@@ -313,6 +313,26 @@ Goal: what Flutter apps do beyond standard widgets (animation, custom drawing, s
 
 ---
 
+## Phase 9: Devices and IoT (v0.9)
+
+Goal: Vex programs on single-board computers such as the Raspberry Pi, talking to sensors and networks, then a first program on a microcontroller. Builds on the C interop steps (V-188 to V-195). New syntax in these tasks is approved before it is built.
+
+### Linux boards
+- [ ] **V-800** Cross builds: `vex build --target linux-arm64` and `linux-armv7` from any host, using the SDK's clang and musl (M)
+- [ ] **V-801** Async tasks and generators on 32-bit ARM: the stack switch for armv7, with the collector's register scan (M)
+- [ ] **V-802** SDK archive for Linux arm64, tested on a Raspberry Pi in CI (S)
+- [ ] **V-803** `vex:gpio`: digital pins, edge events as streams, and PWM through the Linux character device (M)
+- [ ] **V-804** I²C, SPI and serial ports in the standard library or first-party packages (M)
+- [ ] **V-805** MQTT client package with TLS, reconnects and a stream of messages (M)
+- [ ] **V-806** `vex deploy`: copy a build to a board over SSH and run it, streaming its output (S)
+
+### Microcontrollers
+- [ ] **V-810** Spike: a freestanding runtime (no OS, no threads, a fixed heap set at build time) that blinks an LED and reads a sensor on an RP2040 or ESP32-C3; measures flash and RAM use and decides the next tasks (L)
+- [ ] **V-811** Memory-mapped registers and interrupt handlers, if the spike shows the runtime fits (L)
+- [ ] **V-812** `vex flash` and a serial monitor for supported boards (M)
+
+---
+
 ## Ideas / later
 - Self-hosting: rewrite the Vex compiler in Vex
 - LLVM or custom backend instead of C
