@@ -72,7 +72,7 @@ Goal: `vex run hello.vx` compiles and runs native programs with structs, lists, 
 
 Goal: the language features real apps need before any UI work.
 
-**Progress:** 89 of 89 tasks done. The language has enums and `match`, optionals, errors, closures, generics (functions, structs, enums and methods), interfaces (generic, extending others, with properties, static requirements, `Self`, generic methods and extensions, for structs and enums), maps, modules, C interop (handles, sized numbers, callbacks, exports, Objective-C), async/await with an event loop (async closures, function values and interface methods, cancellation, timeouts and streams included), isolates and channels, records, patterns (struct, list and record patterns, `when` guards, `if case`, checked for exhaustiveness and unreachable arms), constants (`const`, `static const`, frozen collections), type aliases (`typedef`, generic ones included), multi-line and raw strings, extensions (methods, getters and static members for structs, enums and built-in types), tear-offs (methods, static methods, cases and constructors as values), operator overloading for structs, bitwise operators, safe number parsing, list sorting and searching, `if` as a value, type tests with smart casts, derived equality and hashing with struct and record map keys, top-level and static variables, platform conditionals, tests with `vex test`, debug and sanitizer builds, warnings for unused variables and unreachable code, collection `if`/`for`/spread, builder blocks, trailing blocks with parameters (`xs.map { x in x * 2 }`, `it`), custom printing with `toString()`, local functions, comma conditions with `if let x` shorthand, `guard cond else` and `?? return`, `defer`, named loops and `repeat { } while`, ranges as values with `step`, `reversed` and slicing (`xs[1..3]`, `s[2..]`), `Iterable<T>` with generators and lazy `map`/`filter`/`take`, `let` and `private(set)` fields with `init` blocks and `copy`, getters, setters and `didSet`, and a first standard library (`vex:math`, `vex:strings`, `vex:time`, `vex:fs`, `vex:os`, and `vex:json` with `Codable` types). A full QA pass has been fixed: compiler crashes and hangs, generated C that failed to compile, wrong runtime behaviour, valid code the parser and type checker rejected, and unclear diagnostics. A second QA pass compared the language with Dart 3, Swift and Kotlin; its gaps are V-150 to V-178. Next come the features the `vex-ui` framework is built on (V-150 to V-159; bitwise operators, safe parsing, list essentials, conditional values, type tests, equality, shared state, async values, cancellation, platform conditionals, `vex test`, build modes, warnings and streams are done), then the features developers expect from a modern language. Each new piece of syntax is approved before it is built.
+**Progress:** 89 of 97 tasks done. The language has enums and `match`, optionals, errors, closures, generics (functions, structs, enums and methods), interfaces (generic, extending others, with properties, static requirements, `Self`, generic methods and extensions, for structs and enums), maps, modules, C interop (handles, sized numbers, callbacks, exports, Objective-C), async/await with an event loop (async closures, function values and interface methods, cancellation, timeouts and streams included), isolates and channels, records, patterns (struct, list and record patterns, `when` guards, `if case`, checked for exhaustiveness and unreachable arms), constants (`const`, `static const`, frozen collections), type aliases (`typedef`, generic ones included), multi-line and raw strings, extensions (methods, getters and static members for structs, enums and built-in types), tear-offs (methods, static methods, cases and constructors as values), operator overloading for structs, bitwise operators, safe number parsing, list sorting and searching, `if` as a value, type tests with smart casts, derived equality and hashing with struct and record map keys, top-level and static variables, platform conditionals, tests with `vex test`, debug and sanitizer builds, warnings for unused variables and unreachable code, collection `if`/`for`/spread, builder blocks, trailing blocks with parameters (`xs.map { x in x * 2 }`, `it`), custom printing with `toString()`, local functions, comma conditions with `if let x` shorthand, `guard cond else` and `?? return`, `defer`, named loops and `repeat { } while`, ranges as values with `step`, `reversed` and slicing (`xs[1..3]`, `s[2..]`), `Iterable<T>` with generators and lazy `map`/`filter`/`take`, `let` and `private(set)` fields with `init` blocks and `copy`, getters, setters and `didSet`, and a first standard library (`vex:math`, `vex:strings`, `vex:time`, `vex:fs`, `vex:os`, and `vex:json` with `Codable` types). A full QA pass has been fixed: compiler crashes and hangs, generated C that failed to compile, wrong runtime behaviour, valid code the parser and type checker rejected, and unclear diagnostics. A second QA pass compared the language with Dart 3, Swift and Kotlin; its gaps are V-150 to V-178. Next come the features the `vex-ui` framework is built on (V-150 to V-159; bitwise operators, safe parsing, list essentials, conditional values, type tests, equality, shared state, async values, cancellation, platform conditionals, `vex test`, build modes, warnings and streams are done), then the features developers expect from a modern language. Next are the C interop steps (V-188 to V-195). Each new piece of syntax is approved before it is built.
 
 ### Done
 - [x] **V-100** Enums with data plus `match` (exhaustive) (L)
@@ -178,6 +178,19 @@ Goal: the compiler, `vex` and programs built with it run on Windows 10 and 11 (x
 - [x] **V-186** SDK archives for Windows, Linux and macOS: `vex`, the standard library, runtime, docs and the C toolchain wherever its license allows (LLVM-MinGW on Windows, clang with a musl sysroot on Linux; macOS uses the Xcode Command Line Tools). The layout is relocatable, finding everything next to the `vex` binary, so the UI framework's archive can embed it as Flutter's embeds Dart. Release CI builds, signs and checksums them, and tests each archive on a clean machine; a `winget` package points at the Windows one (M)
 - [x] **V-187** `vex doctor`: checks the toolchain and, for app builds, Xcode and Android Studio with its SDK and NDK, saying what is missing and how to install it; it never installs those itself (S)
 
+### C interop, next steps
+
+Goal: wrapping a large C library is mostly generated, not written by hand, and the native packages for the UI framework (Firebase, payments, maps) can be built on it. New syntax in these tasks is approved before it is built.
+
+- [ ] **V-188** `extern struct`: C structs passed and returned by value in extern calls, with C field layout, nested structs and fixed-size arrays (M)
+- [ ] **V-189** C memory: a pointer type for C-owned buffers with typed reads and writes, `Bytes` passed to C as a pointer and length without a copy, and C strings borrowed or adopted without a copy (L)
+- [ ] **V-190** Releasing C resources: an `extern type` can name its release function, so the collector frees unreachable handles, alongside explicit `close()` with `defer` (M)
+- [ ] **V-191** C enums, unions, bitfields and `#define` constants (M)
+- [ ] **V-192** Variadic C functions such as `printf` and `open`, using C's default argument promotions (S)
+- [ ] **V-193** Callbacks, next steps: struct, `Bytes` and pointer parameters, and callbacks that C calls from its own threads, queued onto the isolate that owns them (M)
+- [ ] **V-194** `vex bind c`: generates Vex declarations from C headers through clang's AST, filtered by name prefix, and a `bind` entry in the `[c]` section of `package.toml` that regenerates them on build (L)
+- [ ] **V-195** C interop guide with worked SQLite and libcurl wrappers, built and run in CI (S)
+
 ---
 
 ## Phase 3: UI core (v0.3)
@@ -207,6 +220,7 @@ Goal: a Vex app running on the iOS Simulator with real UIKit widgets.
 - [ ] **V-303** `vex build --ios`: produce a `.app`, install on the simulator, launch (L)
 - [ ] **V-304** Demo app: counter + todo list; measure app size and startup time (M)
 - [ ] **V-305** Real device build, signing, `.ipa` (L)
+- [ ] **V-306** `vex bind ios`: Vex declarations from Objective-C framework headers, and from Swift through generated `@objc` shims, with Swift Package Manager and CocoaPods dependencies in `package.toml`, so packages can wrap native SDKs such as Firebase (L)
 
 ---
 
@@ -219,6 +233,7 @@ Goal: the same Vex app running on Android with real Android views.
 - [ ] **V-402** Event path: Android → JNI → C runtime (M)
 - [ ] **V-403** `vex build --android`: build an APK with no Gradle setup for the user (L)
 - [ ] **V-404** Same demo app on both platforms; compare size and startup with Flutter (M)
+- [ ] **V-405** `vex bind android`: Vex declarations from `.jar` and `.aar` libraries through generated JNI glue, with Gradle and Maven dependencies in `package.toml` (L)
 
 ---
 
@@ -295,6 +310,26 @@ Goal: what Flutter apps do beyond standard widgets (animation, custom drawing, s
 
 - [ ] **V-740** Performance overlay: frame times, dropped frames and GPU time, like Flutter's (M)
 - [ ] **V-741** Demo gallery app: animations, canvas, shaders and 3D on both platforms, compared with Flutter for size and frame rate (M)
+
+---
+
+## Phase 9: Devices and IoT (v0.9)
+
+Goal: Vex programs on single-board computers such as the Raspberry Pi, talking to sensors and networks, then a first program on a microcontroller. Builds on the C interop steps (V-188 to V-195). New syntax in these tasks is approved before it is built.
+
+### Linux boards
+- [ ] **V-800** Cross builds: `vex build --target linux-arm64` and `linux-armv7` from any host, using the SDK's clang and musl (M)
+- [ ] **V-801** Async tasks and generators on 32-bit ARM: the stack switch for armv7, with the collector's register scan (M)
+- [ ] **V-802** SDK archive for Linux arm64, tested on a Raspberry Pi in CI (S)
+- [ ] **V-803** `vex:gpio`: digital pins, edge events as streams, and PWM through the Linux character device (M)
+- [ ] **V-804** I²C, SPI and serial ports in the standard library or first-party packages (M)
+- [ ] **V-805** MQTT client package with TLS, reconnects and a stream of messages (M)
+- [ ] **V-806** `vex deploy`: copy a build to a board over SSH and run it, streaming its output (S)
+
+### Microcontrollers
+- [ ] **V-810** Spike: a freestanding runtime (no OS, no threads, a fixed heap set at build time) that blinks an LED and reads a sensor on an RP2040 or ESP32-C3; measures flash and RAM use and decides the next tasks (L)
+- [ ] **V-811** Memory-mapped registers and interrupt handlers, if the spike shows the runtime fits (L)
+- [ ] **V-812** `vex flash` and a serial monitor for supported boards (M)
 
 ---
 
