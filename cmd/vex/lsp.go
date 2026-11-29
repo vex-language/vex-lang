@@ -12,8 +12,10 @@ const lspHelp = `Runs the Vex language server, which an editor starts and talks 
 standard input and output with the Language Server Protocol. It shows
 errors and warnings as you type, the type and doc comment of a name on
 hover, goes to definitions, finds references, renames across the project,
-completes names and members, shows the parameters of a call, and offers
-quick fixes for the compiler's hints.
+completes names and members, shows the parameters of a call, offers
+quick fixes for the compiler's hints, and formats documents as vex fmt
+does, so the editor can format on save. A document with syntax errors is
+left as it is.
 
 A file inside a folder with a package.toml is checked with its whole
 project, its modules and packages; any other file is checked on its own.
