@@ -211,6 +211,11 @@ func (r *resolver) choose(m *manifest) ([]*fetched, error) {
 // inside those repositories, for repositories that hold several packages.
 // Progress goes to [log].
 func Get(dir string, args []string, path string, log io.Writer) error {
+	// Local repositories are found relative to an absolute project folder.
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
 	m, err := readManifest(dir)
 	if err != nil {
 		return err
