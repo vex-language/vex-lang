@@ -23,6 +23,9 @@ func spawnParams(f *types.Func) (cts, names []string) {
 	if f.Enum != nil && !f.Static {
 		cts, names = append(cts, enumName(f.Enum)+" *"), append(names, "self")
 	}
+	if f.Iface != nil {
+		cts, names = append(cts, "void *"), append(names, "self")
+	}
 	if f.Recv != nil {
 		cts, names = append(cts, ctype(f.Recv)), append(names, "self")
 	}
