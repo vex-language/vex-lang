@@ -258,3 +258,34 @@ fn main() {}
 		t.Error("Find")
 	}
 }
+
+func TestPageNamesDiffer(t *testing.T) {
+	pub := "pub fn f() {}\n"
+	mods := load(t, map[string]string{
+		"package.toml": "[package]\nname = \"app\"\n",
+		"main.vx":      "import \"index\"\nimport \"a/b\"\nimport \"a-b\" as d\nimport \"A-B\" as c\n\nfn main() {}\n",
+		"index/i.vx":   pub,
+		"a/b/b.vx":     pub,
+		"a-b/b.vx":     pub,
+		"A-B/b.vx":     pub,
+	})
+	dir := t.TempDir()
+	written, err := NewSet(mods, nil).WriteHTML(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, path := range written {
+		name := strings.ToLower(path)
+		if seen[name] {
+			t.Errorf("%s is written twice", path)
+		}
+		seen[name] = true
+	}
+	if len(written) != len(mods)+1 {
+		t.Errorf("wrote %d pages for %d modules: %v", len(written), len(mods), written)
+	}
+	if got := mods[1].Page(); got == "index.html" {
+		t.Errorf("the module index has the index page")
+	}
+}

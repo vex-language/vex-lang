@@ -3,6 +3,7 @@
 package doc
 
 import (
+	"fmt"
 	"path"
 	"strings"
 
@@ -24,6 +25,10 @@ type Module struct {
 	Doc string
 
 	Decls []*Decl
+
+	// The name of the module's HTML page, set by [NewSet] so that no two
+	// pages of a set share a name.
+	page string
 }
 
 // The kind of a documented declaration.
@@ -131,10 +136,34 @@ func anchorText(s string) string {
 
 // Returns the name of the HTML page of [m].
 func (m *Module) Page() string {
-	if m.Path == "" {
-		return fileText(m.Name) + ".html"
+	if m.page != "" {
+		return m.page
 	}
-	return fileText(m.Path) + ".html"
+	return m.pageBase() + ".html"
+}
+
+// Returns the name of the HTML page of [m] without its extension, before
+// it is made unique.
+func (m *Module) pageBase() string {
+	if m.Path == "" {
+		return fileText(m.Name)
+	}
+	return fileText(m.Path)
+}
+
+// Gives each module of [mods] a page name that differs from the index
+// and from the others, ignoring case, as some file systems do.
+func namePages(mods []*Module) {
+	used := map[string]bool{"index": true}
+	for _, m := range mods {
+		base := m.pageBase()
+		name := base
+		for n := 2; used[strings.ToLower(name)]; n++ {
+			name = fmt.Sprintf("%s-%d", base, n)
+		}
+		used[strings.ToLower(name)] = true
+		m.page = name + ".html"
+	}
 }
 
 // Returns [s] with characters that don't belong in a file name replaced
