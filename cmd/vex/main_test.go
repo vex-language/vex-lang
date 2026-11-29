@@ -348,6 +348,14 @@ test "crashes" {
 }
 
 // A build leaves stack traces out unless asked; vex run keeps them.
+func TestAwaitInTestPointsToRun(t *testing.T) {
+	path := writeFile(t, "async fn one() -> int => 1\n\ntest \"one\" {\n    let v = await one()\n}\n")
+	code, _, errOut := runCLI("test", path)
+	if code == 0 || !strings.Contains(errOut, "tests can't be async; wait with run(future) instead") {
+		t.Errorf("code %d, stderr %q", code, errOut)
+	}
+}
+
 func TestBuildTraces(t *testing.T) {
 	needCC(t)
 	path := writeFile(t, "fn half(n: int) -> int {\n    return 10 / n\n}\n\nfn main() {\n    println(half(0))\n}\n")

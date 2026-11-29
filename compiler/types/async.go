@@ -45,12 +45,19 @@ func (c *checker) futureType(te *ast.NamedType) Type {
 func (c *checker) awaitExpr(e *ast.AwaitExpr, want Type) Type {
 	switch {
 	case len(c.lits) > 0:
-		if !c.lits[len(c.lits)-1].async {
+		switch lit := c.lits[len(c.lits)-1]; {
+		case lit.async:
+		case lit.name != "the closure":
+			c.errorAt(e, "mark the function async: async fn "+lit.name+"(...)", "await is only allowed in async functions")
+		default:
 			c.errorAt(e, "mark the closure async: async fn() { ... }", "await is only allowed in async closures")
 		}
 	case c.fn == nil || !c.fn.Async:
 		hint := "mark the function async: async fn ..."
-		if c.fn != nil && c.fn.Name == "main" && c.fn.Owner == nil && c.fn.Enum == nil {
+		switch {
+		case c.fn != nil && c.fn.Decl != nil && c.fn.Decl.Test != "":
+			hint = "tests can't be async; wait with run(future) instead"
+		case c.fn != nil && c.fn.Name == "main" && c.fn.Owner == nil && c.fn.Enum == nil:
 			hint = "make main async: async fn main()"
 		}
 		c.errorAt(e, hint, "await is only allowed in async functions")
