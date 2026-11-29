@@ -3,7 +3,9 @@
 fn signs(xs: [int]) -> Iterable<int> {
     for n in xs { yield if n > 0 { 1 } else { 2 } }
 }
-fn makers() -> Iterable<async fn() -> int> {
+typedef Maker = async fn() -> int
+
+fn makers() -> Iterable<Maker> {
     yield async fn() -> int => 1
 }
 fn arms(xs: [int]) -> Iterable<int> {
