@@ -2047,30 +2047,86 @@ static void *vx_list_at(vx_list *l, int64_t i, int line) {
     return l->data + i * l->esz;
 }
 
+// A list's capacity also tells whether it can be changed in place. A
+// negative capacity sends every change down a slow path: a constant list
+// can't change, a list being sorted or filtered by removeWhere can't
+// change until that ends, and a list that loops are reading gets a fresh
+// copy of its elements before its first change, so the loops keep
+// visiting the elements it had when they started.
+#define VX_CAP_FROZEN -1
+#define VX_CAP_SORTING -2
+#define VX_CAP_REMOVING -3
+// A shared list of capacity c holds VX_CAP_SHARED - c.
+#define VX_CAP_SHARED -4
+
+// Stops the program at [line] for a change to [l], whose capacity says it
+// can't change now.
+__attribute__((noreturn, cold))
+static void vx_list_stuck(vx_list *l, int line) {
+    if (l->cap == VX_CAP_SORTING) vx_fail(line, "the list changed while it was being sorted");
+    if (l->cap == VX_CAP_REMOVING) vx_fail(line, "the list changed while removeWhere was running");
+    vx_fail(line, "can't change a constant list; change a copy made with .copy()");
+}
+
+// Prepares [l], whose capacity is negative, for a change at [line]: gives
+// a shared list its own copy of its elements, or stops the program.
+__attribute__((noinline))
+static void vx_list_unshare_for_change(vx_list *l, int line) {
+    if (l->cap > VX_CAP_SHARED) vx_list_stuck(l, line);
+    int64_t cap = VX_CAP_SHARED - l->cap;
+    size_t size = vx_size_of(cap, l->esz);
+    char *data = vx_alloc_t(size, vx_mask_of(l->data, (size_t)l->esz), (size_t)l->esz);
+    memcpy(data, l->data, (size_t)l->len * (size_t)l->esz);
+    l->data = data;
+    l->cap = cap;
+    vx_remember(l);
+    vx_remember(data);
+}
+
+// Marks [l] as read by a loop, which then reads its elements from the
+// data it has now. Returns the capacity to give back to [vx_list_done].
+static inline int64_t vx_list_share(vx_list *l) {
+    int64_t cap = l->cap;
+    if (cap >= 0) l->cap = VX_CAP_SHARED - cap;
+    return cap;
+}
+
+// Ends the loop over [l] that [vx_list_share] started, when the data it
+// read was [data] and the list's capacity was [cap].
+static inline void vx_list_done(vx_list *l, const void *data, int64_t cap) {
+    if (cap >= 0 && l->data == data) l->cap = cap;
+}
+
 static void vx_list_push(vx_list *l, const void *item) {
     if (l->len >= l->cap) {
-        if (l->cap < 0) vx_fail(0, "can't change a constant list");
-        l->cap *= 2;
-        l->data = vx_realloc(l->data, vx_size_of(l->cap, l->esz), (size_t)l->esz);
-        vx_remember(l);
+        if (l->cap < 0) vx_list_unshare_for_change(l, 0);
+        if (l->len >= l->cap) {
+            l->cap *= 2;
+            l->data = vx_realloc(l->data, vx_size_of(l->cap, l->esz), (size_t)l->esz);
+            vx_remember(l);
+        }
     }
     memcpy(l->data + l->len * l->esz, item, (size_t)l->esz);
     l->len++;
     vx_remember(l->data);
 }
 
-// Removes the last element and returns a pointer to it, valid until the
-// next push.
-// Marks [l] as part of a constant: changing it is then an error. A frozen
-// list has a negative capacity.
+// Marks [l] as part of a constant: changing it is then an error.
 static vx_list *vx_list_freeze(vx_list *l) {
-    l->cap = -1;
+    l->cap = VX_CAP_FROZEN;
     return l;
 }
 
-// Returns [l], failing at [line] if it is part of a constant.
+// Returns [l], ready to change its length or order at [line].
 static inline vx_list *vx_list_mut(vx_list *l, int line) {
-    if (__builtin_expect(l->cap < 0, 0)) vx_fail(line, "can't change a constant list; change a copy made with .copy()");
+    if (__builtin_expect(l->cap < 0, 0)) vx_list_unshare_for_change(l, line);
+    return l;
+}
+
+// Returns [l], ready for an element to be set at [line]. Loops reading
+// the list see the new value.
+static inline vx_list *vx_list_set(vx_list *l, int line) {
+    if (__builtin_expect(l->cap < 0, 0) && l->cap > VX_CAP_SHARED) vx_list_stuck(l, line);
     return l;
 }
 
@@ -2087,14 +2143,15 @@ static void *vx_list_pop(vx_list *l, int line) {
 // Reports whether the element at [a] goes before the one at [b].
 typedef bool (*vx_less_fn)(void *ctx, const void *a, const void *b);
 
-// Sorts [l] in place with a stable merge sort. The sort works on a copy, so
-// a comparison that changes the list can't break it, but is an error.
-static void vx_list_sort(vx_list *l, vx_less_fn less, void *ctx, int line) {
-    int64_t n = l->len, esz = l->esz;
+// Sorts [l], which [vx_list_mut] prepared, in place with a stable merge
+// sort. A comparison that changes the list stops the program.
+static void vx_list_sort(vx_list *l, vx_less_fn less, void *ctx) {
+    int64_t n = l->len, esz = l->esz, cap = l->cap;
     if (n < 2) return;
+    l->cap = VX_CAP_SORTING;
     uint64_t mask = vx_list_mask(l);
     bool atomic = mask == 0;
-    size_t size = (size_t)(n * esz);
+    size_t size = (size_t)n * (size_t)esz;
     char *a = vx_alloc_t(size, mask, (size_t)esz);
     char *b = vx_alloc_t(size, mask, (size_t)esz);
     memcpy(a, l->data, size);
@@ -2120,7 +2177,7 @@ static void vx_list_sort(vx_list *l, vx_less_fn less, void *ctx, int line) {
         a = b;
         b = t;
     }
-    if (l->len != n) vx_fail(line, "the list changed while it was being sorted");
+    l->cap = cap;
     memcpy(l->data, a, size);
     if (!atomic) vx_remember(l->data);
 }
@@ -2166,7 +2223,7 @@ static vx_list *vx_list_reversed(vx_list *l) {
 static void vx_list_append(vx_list *l, vx_list *src) {
     int64_t n = src->len;
     if (l->len + n > l->cap) {
-        if (l->cap < 0) vx_fail(0, "can't change a constant list");
+        if (l->cap < 0) vx_list_unshare_for_change(l, 0);
         while (l->len + n > l->cap) l->cap *= 2;
         l->data = vx_realloc(l->data, vx_size_of(l->cap, l->esz), (size_t)l->esz);
         vx_remember(l);

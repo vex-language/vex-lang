@@ -109,7 +109,7 @@ fn main() {
         print(y, "")
     }
     println(xs)
-}`, "", "1 2 [1, 2, 3, 10, 20, 30]\n"},
+}`, "", "1 2 3 4 [1, 2, 3, 10, 20, 30]\n"},
 		{"compound assignment reads the target first", `struct Box { n: int }
 fn main() {
     let o = Box(n: 10)
@@ -1325,8 +1325,11 @@ func TestRuntimeErrors(t *testing.T) {
 		{"remove past end", "var xs = [1]\nlet x = xs.remove(at: 1)", "index 1 is out of range for a list of length 1\n --> main.vx:3"},
 		{"huge range to list", "var n = (1 << 61) + 1\nlet xs = (0..n).toList()\nprintln(xs.len)", "out of memory"},
 		{"slice backwards", "let xs = [1, 2, 3]\nprintln(xs.slice(2, 1))", "slice(2, 1) is out of range for a list of length 3\n --> main.vx:3"},
-		{"sort changes list", "var xs = [3, 1, 2]\nxs.sort(by: fn(a, b) {\n    xs.push(0)\n    return a < b\n})", "the list changed while it was being sorted\n --> main.vx:3"},
-		{"removeWhere changes list", "var xs = [3, 1, 2]\nxs.removeWhere(fn(x) {\n    xs.push(0)\n    return x > 1\n})", "the list changed while removeWhere was running\n --> main.vx:3"},
+		{"sort changes list", "var xs = [3, 1, 2]\nxs.sort(by: fn(a, b) {\n    xs.push(0)\n    return a < b\n})", "the list changed while it was being sorted\n --> main.vx:4\n  at closure in main (main.vx:4)\n  at main (main.vx:3)"},
+		{"sort sets an element", "var xs = [3, 1, 2]\nxs.sort(by: fn(a, b) {\n    xs[0] = 100\n    return a < b\n})", "the list changed while it was being sorted\n --> main.vx:4\n  at closure in main (main.vx:4)\n  at main (main.vx:3)"},
+		{"sort pushes and pops", "var xs = [3, 1, 2]\nxs.sort(by: fn(a, b) {\n    xs.push(0)\n    xs.pop()\n    return a < b\n})", "the list changed while it was being sorted\n --> main.vx:4\n  at closure in main (main.vx:4)\n  at main (main.vx:3)"},
+		{"removeWhere changes list", "var xs = [3, 1, 2]\nxs.removeWhere(fn(x) {\n    xs.push(0)\n    return x > 1\n})", "the list changed while removeWhere was running\n --> main.vx:4\n  at closure in main (main.vx:4)\n  at main (main.vx:3)"},
+		{"removeWhere sets an element", "var xs = [3, 1, 2]\nxs.removeWhere(fn(x) {\n    xs[2] = 0\n    return x > 1\n})", "the list changed while removeWhere was running\n --> main.vx:4\n  at closure in main (main.vx:4)\n  at main (main.vx:3)"},
 		{"sum overflow", "let xs = [9223372036854775807, 1]\nprintln(xs.sum())", "integer overflow: 9223372036854775807 + 1 doesn't fit in an int; use &+ to wrap around\n --> main.vx:3"},
 		{"parse int", `println(int("12abc"))`, "can't convert \"12abc\" to int\n --> main.vx:2"},
 		{"parse float", `println(float("abc"))`, "can't convert \"abc\" to float\n --> main.vx:2"},

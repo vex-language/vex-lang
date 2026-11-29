@@ -1,0 +1,103 @@
+// Loops and list methods that take a function visit the elements the list
+// had when they started, whatever the loop does to the list.
+
+/// Returns the first element of [l], leaving its loop early.
+fn first(l: [int]) -> int {
+    for x in l {
+        return x
+    }
+    return 0
+}
+
+fn main() {
+    var xs = [1, 2, 3, 4]
+    let ys = xs.map(fn(x) {
+        if x == 1 { xs.remove(at: 0) }
+        return x * 10
+    })
+    println(ys, xs)
+
+    var a = [1, 2, 3, 4]
+    println(a.filter(fn(x) {
+        a.insert(0, at: 0)
+        return true
+    }))
+
+    var b = ["a", "b", "c"]
+    println(b.map(fn(s) {
+        if s == "a" {
+            b.clear()
+            b.push("new1")
+            b.push("new2")
+        }
+        return s
+    }), b)
+
+    var c = [1, 2, 3]
+    var seen: [int] = []
+    for x in c {
+        c.insert(9, at: 0)
+        seen.push(x)
+    }
+    println(seen)
+
+    var d = [1, 2, 3]
+    seen = []
+    for x in d {
+        d.remove(at: 0)
+        d.push(x * 100)
+        seen.push(x)
+    }
+    println(seen, d)
+
+    // A value set in place is seen by the loop.
+    var e = [1, 2, 3]
+    seen = []
+    for x in e {
+        e[2] = 30
+        seen.push(x)
+    }
+    println(seen)
+
+    var q = [1]
+    var total = 0
+    for x in q {
+        q.push(x + 1)
+        total += x
+    }
+    println(total, q)
+
+    var f = [5, 6, 7]
+    println(f.find(fn(x) {
+        f.removeWhere(fn(y) => true)
+        return x == 7
+    }), f)
+
+    var g = [1, 2, 3]
+    outer: for x in g {
+        for y in g {
+            if y == x + 1 { break outer }
+        }
+    }
+    g.push(4)
+    println(g)
+
+    var h = [3, 1, 2]
+    println(first(h))
+    h.sort()
+    h.push(4)
+    println(h)
+
+    var w = [1, 2, 3, 4]
+    w.removeWhere(fn(x) {
+        println(w)
+        return x % 2 == 0
+    })
+    println(w)
+
+    var words = ["b", "a"]
+    println(words.sorted(by: fn(l, r) {
+        words.push("c")
+        return l < r
+    }), words)
+}
