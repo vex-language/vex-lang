@@ -185,6 +185,7 @@ vex build --debug app.vx    # -O0 -g, keeping the generated C as app.c for a deb
 vex build --traces app.vx   # runtime errors list the calls that led to them
 vex run --sanitize=address,undefined app.vx  # stop at memory errors and undefined behaviour
 vex get https://github.com/ann/charts  # add a package from git and lock it in package.lock
+vex repl                    # type lines of Vex and see their results
 vex doctor                  # check the C compiler, git, Xcode and Android tools
 vex version
 ```
@@ -198,6 +199,20 @@ fn main() {
 ```
 
 Save it as `hello.vx` and run `vex run hello.vx`.
+
+**REPL**
+
+`vex repl` runs each line as you type it. An expression shows its value, a line with an open bracket goes on to the next, and `:type` shows a type without running anything:
+
+```
+> let xs = [1, 2, 3]
+> xs.map { it * 10 }
+[10, 20, 30]
+> :type xs
+[int]
+```
+
+Each line is compiled into a native program with the earlier ones, which run again with their output hidden, so their side effects repeat. `:help` lists the commands and the details.
 
 **Examples**
 
