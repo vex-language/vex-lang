@@ -445,9 +445,9 @@ let hours = 0..24                          // hours: Range
 println(hours.len, hours.start, hours.end) // 24 0 24
 if hours.contains(now) { open() }
 
-for i in (0..10).step(2) { }               // 0 2 4 6 8
-for i in (1..=5).reversed() { }            // 5 4 3 2 1
-for i in (0..=10).reversed().step(3) { }   // 10 7 4 1
+for i in (0..10).step(2) {}                // 0 2 4 6 8
+for i in (1..=5).reversed() {}             // 5 4 3 2 1
+for i in (0..=10).reversed().step(3) {}    // 10 7 4 1
 let evens = (0..10).step(2).toList()       // [0, 2, 4, 6, 8]
 ```
 
@@ -532,7 +532,7 @@ struct CountdownIterator: Iterator<int> {
     }
 }
 
-for x in Countdown(from: 3) { }     // 3 2 1
+for x in Countdown(from: 3) {}      // 3 2 1
 ```
 
 **Generators.** A function that returns `Iterable<T>` and uses `yield` is a generator, as in Python and C#. Its body runs lazily, a step for each value read, and pauses at each `yield`:
@@ -546,7 +546,7 @@ fn evens(limit: int) -> Iterable<int> {
     }
 }
 
-for x in evens(limit: 10) { }       // 0 2 4 6 8
+for x in evens(limit: 10) {}        // 0 2 4 6 8
 ```
 
 - Calling a generator gives its Iterable at once; nothing runs until it is read. Each loop over it, or each `iterator()`, runs the body again from the start, so a generator can be looped many times.
@@ -572,7 +572,7 @@ let firstSquares = naturals()
     .take(3)
     .toList()                       // [0, 4, 16]
 
-for (i, x) in evens(limit: 6).enumerated() { }   // (0, 0) (1, 2) (2, 4)
+for (i, x) in evens(limit: 6).enumerated() {}    // (0, 0) (1, 2) (2, 4)
 ```
 
 - `for i, x in items` gives the position as well, as for lists.
@@ -1227,12 +1227,12 @@ pub struct Cart {
 
     pub fn add(item: Item) { items.push(item) }
     pub static fn empty() -> Cart => Cart(owner: "nobody")
-    fn audit() { }                      // private
+    fn audit() {}                       // private
 }
 
 pub enum Kind { tool, paper }          // cases are public with the enum
 pub interface Shape { fn area() -> int }
-fn helper() { }                         // private to models
+fn helper() {}                          // private to models
 ```
 
 - `pub` goes on functions, structs, enums, interfaces, fields and methods. Enum cases and interface methods are public whenever their enum or interface is, and so is a method a struct writes for one of its interfaces.
