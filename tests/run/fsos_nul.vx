@@ -1,0 +1,42 @@
+// A NUL character can't hide the rest of a path, command or name from C.
+import "vex:fs"
+import "vex:os"
+import "vex:time"
+
+// Returns a new, empty folder.
+fn tempDir() throws -> string {
+    if os.target == .windows {
+        let dir = (os.env("TEMP") ?? ".") + "\\vex-nul-{time.nanos()}"
+        try fs.makeDir(dir)
+        return dir
+    }
+    return (try os.output("mktemp -d")).split("\n")[0]
+}
+
+fn show(e: Error, tmp: string) {
+    println(e.message.replace(tmp, "TMP"))
+}
+
+fn main() throws {
+    let tmp = try tempDir()
+    let safe = tmp + "/safe.txt"
+    try fs.write(safe, "kept")
+    try fs.write(safe + "\u{0}.evil", "lost") catch e { show(e, tmp) }
+    try fs.append(safe + "\u{0}", "lost") catch e { show(e, tmp) }
+    try fs.writeBytes(safe + "\u{0}", "lost".toBytes()) catch e { show(e, tmp) }
+    try fs.appendBytes(safe + "\u{0}", "lost".toBytes()) catch e { show(e, tmp) }
+    try fs.remove(safe + "\u{0}q") catch e { show(e, tmp) }
+    try fs.makeDir(tmp + "/d\u{0}") catch e { show(e, tmp) }
+    println(try fs.read(safe + "\u{0}") catch e { e.message.replace(tmp, "TMP") })
+    println(try fs.readBytes(safe + "\u{0}") catch e { Bytes() })
+    println(try fs.size(safe + "\u{0}") catch e { -1 })
+    println(try fs.list(tmp + "\u{0}") catch e { [e.message.replace(tmp, "TMP")] })
+    println(try fs.read(safe), fs.exists(safe + "\u{0}x"), fs.isDir(tmp + "\u{0}x"))
+
+    println(try os.output("echo hi\u{0}; echo second") catch e { e.message })
+    println(try os.run("echo hi\u{0}") catch e { -1 })
+    println(os.env("PATH\u{0}x") ?? "nil")
+
+    try fs.remove(safe)
+    try fs.remove(tmp)
+}

@@ -1254,6 +1254,8 @@ fn helper() { }                         // private to models
 
 On Windows, `os.run` and `os.output` run the command with `cmd` instead of `sh`, and `os.output` gives its lines ending in `\n`. Arguments, environment variables, file names and console output are UTF-8 there too, and files are read and written byte for byte. Setting an environment variable to `""` with `os.setEnv` keeps it, empty, for the program and the commands it runs.
 
+A path, command or environment variable name holding a NUL character (`\u{0}`) never reaches the system, which would read it only up to the NUL: the `vex:fs` functions and `os.run` and `os.output` throw, `fs.exists` and `fs.isDir` give `false`, `os.env` gives `nil`, and `os.setEnv` stops the program.
+
 ```swift
 import "vex:fs"
 import "vex:os"
