@@ -9,6 +9,7 @@ fn main() {
     let x: int32 = 5
     let d = Db()
 }
+extern fn m(cb: fn() -> float32)
 
 // error: 2:8: 'Db' is already declared as an extern type on line 1
 // error: 3:17: a callback passed to C can't return string
@@ -16,5 +17,6 @@ fn main() {
 // error: 5:18: export functions can't return strings yet, since C would hold memory Vex manages
 // error: 6:11: names starting with vx_ are kept for the Vex runtime
 // error: 7:17: fn() can't be taken from C
-// error: 9:12: int32 is only for the signatures of extern fn and export fn
+// error: 9:12: int32 is only for the signatures of extern fn and export fn, and fields of extern structs
 // error: 10:13: Db is a C type, so it can't be created in Vex
+// error: 12:25: float32 is only for the signatures of extern fn and export fn

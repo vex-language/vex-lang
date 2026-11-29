@@ -476,6 +476,9 @@ type Field struct {
 
 	// Set when the type comes from the default value.
 	Inferred bool
+
+	// The C layout of a field of an extern struct; nil for other structs.
+	C *CLayout
 }
 
 // A computed property of a struct: its getter and setter, either of which
@@ -558,6 +561,12 @@ func (f *Func) String() string {
 			b.WriteString(", ")
 		}
 		b.WriteString(p.Name + ": " + p.Type.String())
+	}
+	if f.Decl != nil && f.Decl.Variadic {
+		if len(f.Params) > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString("...")
 	}
 	b.WriteString(")" + throwsString(f.Throws))
 	if f.Result != Void {
@@ -964,6 +973,13 @@ type Info struct {
 	// order. A closure nested in another also lists what its inner
 	// closures need, so it can pass them on.
 	Captures map[*ast.FuncLit][]*Var
+
+	// What checking the bodies of generic functions and types once, with
+	// their type parameters, learned about their names and expressions:
+	// [Types], [Uses], [Defs], [Calls], [Members], [CaseValues],
+	// [PatternCases] and [PatternStructs]. Code is generated from the
+	// instances instead; tools that look at the source use these.
+	Templates *Info
 }
 
 // Reports whether [f] is a stream function: an async function whose

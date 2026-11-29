@@ -495,6 +495,8 @@ func TestErrors(t *testing.T) {
 		{"optional value", "", "let m: [string: int?] = [:]", "2:17", "map values can't be optional, since a missing key already reads as nil", "remove the key instead of storing nil"},
 		{"empty map without type", "", "let m = [:]", "2:9", "can't tell the type of an empty map", "give the type, e.g. let m: [string: int] = [:]"},
 		{"compound assign to entry", "", "var m = [\"a\": 1]\nm[\"a\"] += 1", "3:1", "the key may be missing, so '+=' can't be used on a map entry", "write m[k] = (m[k] ?? 0) + 1"},
+		{"compound assign to string entry", "", "var m = [\"a\": \"x\"]\nm[\"a\"] += \"y\"", "3:1", "the key may be missing, so '+=' can't be used on a map entry", "write m[k] = (m[k] ?? \"\") + s"},
+		{"compound assign to list entry", "", "var m = [\"a\": [1]]\nm[\"a\"] += [2]", "3:1", "the key may be missing, so '+=' can't be used on a map entry", "unwrap it first: if let v = m[k] { m[k] = v + x }"},
 		{"repeated literal key", "", "let m = [\"a\": 1, \"a\": 2]", "2:18", "key \"a\" is already in this map on line 2", ""},
 		{"lookup is optional", "", "let m = [\"a\": 1]\nlet x: int = m[\"a\"]", "3:14", "expected int, found int?", "it may be nil: unwrap it with if let, or give a default with ?? value"},
 		{"nil map entry", "", "var m = [\"a\": 1]\nm[\"a\"] = nil", "3:10", "a map entry can't be set to nil", "remove the key instead: m.remove(key)"},
@@ -747,5 +749,22 @@ func TestGenericErrorsReportedOnce(t *testing.T) {
 	_, errs = check(t, "fn main<T>() {\n}\n")
 	if len(errs) != 1 || errs[0].Message != "main can't be generic" {
 		t.Fatalf("got %v, want main can't be generic", errs)
+	}
+}
+
+func TestTemplatesKeepGenericBodies(t *testing.T) {
+	info, errs := check(t, "fn largest<T: Comparable>(xs: [T]) -> T {\n    var best = xs[0]\n    for x in xs {\n        if x > best { best = x }\n    }\n    return best\n}\n\nfn main() {\n    println(largest([1, 2]))\n}\n")
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if info.Templates == nil {
+		t.Fatal("no templates")
+	}
+	found := map[string]string{}
+	for id, v := range info.Templates.Defs {
+		found[id.Name] = v.Type.String()
+	}
+	if found["best"] != "T" || found["x"] != "T" {
+		t.Errorf("template locals: %v", found)
 	}
 }

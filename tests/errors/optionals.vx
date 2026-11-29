@@ -26,8 +26,8 @@ fn main() {
     u?.name = "x"
     let g: string = u?.name
     let h = u?.name ?? 3
+    u?.name += "y"
 }
-
 
 // Expected errors:
 // error: 10:13: can't tell the type of nil
@@ -43,3 +43,4 @@ fn main() {
 // error: 26:5: can't assign through ?.
 // error: 27:21: expected string, found string?
 // error: 28:24: the default after ?? must be string, found int
+// error: 29:5: can't assign through ?.

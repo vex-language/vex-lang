@@ -4,6 +4,7 @@ package parser
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -436,6 +437,9 @@ func (p *parser) decl() ast.Decl {
 		if p.peek(1).Kind == lexer.Ident && p.peek(1).Text == "type" {
 			return p.externType()
 		}
+		if p.peek(1).Kind == lexer.Struct {
+			return p.externStruct()
+		}
 		return p.externDecl()
 	case lexer.Ident:
 		if t.Text == "export" && (p.peek(1).Kind == lexer.Fn || p.peek(1).Kind == lexer.Async) {
@@ -553,7 +557,21 @@ func (p *parser) funcDecl(static bool) *ast.FuncDecl {
 	fn := &ast.FuncDecl{Name: p.ident("a function name"), Static: static, Async: async}
 	fn.TypeParams = p.typeParams()
 	open := p.expect(lexer.LParen)
-	p.list(open, lexer.RParen, func() { fn.Params = append(fn.Params, p.param()) })
+	p.list(open, lexer.RParen, func() {
+		if fn.Variadic {
+			p.fail(p.tok(), "move '...' to the end", "'...' must be the last parameter")
+		}
+		if t := p.tok(); t.Kind == lexer.Ellipsis {
+			p.next()
+			if !p.inExtern {
+				p.errorAt(t, "take a list instead, e.g. values: [int]", "only extern functions can take '...'")
+				return
+			}
+			fn.Variadic = true
+			return
+		}
+		fn.Params = append(fn.Params, p.param())
+	})
 	fn.Throws = p.throws()
 	if p.at(lexer.Arrow) {
 		p.next()
@@ -622,6 +640,22 @@ func (p *parser) externType() *ast.ExternTypeDecl {
 	d.CName = p.cName()
 	d.Span = p.span(start)
 	return d
+}
+
+// Parses `extern struct Name { fields }`, a struct laid out as in C.
+func (p *parser) externStruct() *ast.StructDecl {
+	start := p.next().Pos
+	s := p.structDecl()
+	s.Extern = true
+	s.Span = p.span(start)
+	if len(s.TypeParams) > 0 {
+		p.errorAt(lexer.Token{Pos: s.TypeParams[0].Start, Text: s.TypeParams[0].Name.Name}, "C has no generics; declare one extern struct per type", "extern structs can't be generic")
+		s.TypeParams = nil
+	}
+	if p.at(lexer.As) {
+		p.fail(p.tok(), "remove it: only the order and types of the fields must match C", "extern structs have no C name")
+	}
+	return s
 }
 
 // Parses `export fn name(params) -> T { ... }`, a function C can call.
@@ -1504,6 +1538,9 @@ func (p *parser) baseType() ast.TypeExpr {
 		return p.recordType()
 	case lexer.LBracket:
 		p.next()
+		if p.at(lexer.Int) && p.peek(1).Kind == lexer.Ident && p.peek(1).Text == "of" {
+			return p.arrayType(t)
+		}
 		elem := p.typeExpr()
 		if p.at(lexer.Colon) {
 			p.next()
@@ -1550,6 +1587,19 @@ func (p *parser) baseType() ast.TypeExpr {
 	}
 	p.fail(t, "for example int, string, [int] or fn(int) -> bool", "expected a type, found %s", describe(t))
 	return nil
+}
+
+// Parses the rest of `[4 of int32]`, after its opening bracket [open].
+func (p *parser) arrayType(open lexer.Token) ast.TypeExpr {
+	n := p.next()
+	p.next()
+	size, err := strconv.ParseInt(n.Value, 0, 32)
+	if err != nil || size <= 0 {
+		p.fail(n, "write a whole number of at least 1, e.g. [4 of int32]", "'%s' isn't a valid array length", n.Text)
+	}
+	elem := p.typeExpr()
+	p.expect(lexer.RBracket)
+	return &ast.ArrayType{Span: p.span(open.Pos), Len: int(size), Elem: elem}
 }
 
 // Parses comma-separated items up to [end], allowing line breaks and a
