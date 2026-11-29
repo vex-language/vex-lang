@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/vex-language/vex-lang/compiler/format"
 )
 
 const (
@@ -86,5 +88,18 @@ func TestFmtHelp(t *testing.T) {
 	code, out, _ := runCLI("help", "fmt")
 	if code != exitOK || !strings.HasPrefix(out, "Usage: vex fmt") || !strings.Contains(out, "--check") {
 		t.Errorf("help fmt: code %d, output %q", code, out)
+	}
+}
+
+func TestNewTemplatesFormatted(t *testing.T) {
+	for _, lib := range []bool{false, true} {
+		for _, f := range projectFiles("hello", lib) {
+			if !strings.HasSuffix(f.name, ".vx") {
+				continue
+			}
+			if out, err := format.Source([]byte(f.text)); err != nil || string(out) != f.text {
+				t.Errorf("template %s (lib %v) isn't formatted: %v\n%s", f.name, lib, err, out)
+			}
+		}
 	}
 }
