@@ -154,6 +154,8 @@ extension Iterable {
         }
         return nil
     }
+
+    fn head() -> T? => iterator().next()
 }
 
 fn squares() -> Iterable<int> {
@@ -169,7 +171,7 @@ struct Named {
 }
 
 fn extended() {
-    println(squares().take(5).count(), squares().firstWhere { it > 50 })
+    println(squares().take(5).count(), squares().firstWhere { it > 50 }, squares().head())
     let n = Named(map: fn(x: int) -> int => x + 1)
     println(n.map(1))
 }

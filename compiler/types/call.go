@@ -163,6 +163,16 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 			return c.ifaceCall(e, m, nil)
 		}
 	}
+	if c.fn != nil && c.fn.Recv != nil && c.self != nil {
+		// In an extension of a generic interface, a requirement is called
+		// on self.
+		if _, ok := c.self.Type.(*Interface); ok {
+			if _, m := ifaceMethod(c.self.Type, name); m != nil {
+				e.Fn = selfAccess(id)
+				return c.call(e, want)
+			}
+		}
+	}
 	if c.self != nil {
 		if t, ok := c.extCall(e, nil, id, c.self.Type, name); ok {
 			c.info.Uses[id] = c.info.Calls[e].Func
