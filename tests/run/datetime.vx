@@ -77,6 +77,12 @@ fn main() {
     let night = datetime.local(2024, 3, 9, hour: 12)
     println(night + 1.days, (night + 1.days) - night)
 
+    // A zone offset with seconds, as in old local mean times.
+    os.setEnv("TZ", "LMT4:56:02")
+    let mean = datetime.local(2024, 3, 15, hour: 12)
+    println(mean, mean.offset, (try datetime.parse(mean.toIso()) catch { epoch }) == mean)
+    println(tryParse("2024-03-15T09:30+05:30:10"), tryParse("2024-03-15T09:30-00:00:59"), tryParse("2024-03-15T09:30+05:30:60"))
+
     // The clock.
     let now = datetime.now()
     println(now.year >= 2024, !now.isUtc, now.toUtc() == now, datetime.now() - now < 10.seconds)
