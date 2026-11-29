@@ -971,10 +971,12 @@ func (p *parser) matchExpr() ast.Expr {
 			p.fail(p.tok(), "write pattern => result", "expected '=>' after the pattern, found %s", describe(p.tok()))
 		}
 		p.next()
-		switch p.tok().Kind {
-		case lexer.LBrace:
+		next := p.peek(1)
+		yield := p.at(lexer.Ident) && p.tok().Text == "yield" && !next.IsAutoSemi() && startsYield(next.Kind)
+		switch k := p.tok().Kind; {
+		case k == lexer.LBrace:
 			arm.Block = p.block()
-		case lexer.Return, lexer.Break, lexer.Continue, lexer.Throw:
+		case k == lexer.Return, k == lexer.Break, k == lexer.Continue, k == lexer.Throw, yield:
 			st := p.stmt()
 			arm.Block = &ast.Block{Span: ast.Span{Start: st.Pos(), End: st.EndOffset()}, Stmts: []ast.Stmt{st}}
 		default:
@@ -1842,7 +1844,7 @@ func (p *parser) stmt() ast.Stmt {
 		}
 		onLine := !next.IsAutoSemi() && next.Kind != lexer.Semi && next.Kind != lexer.Assign && next.Kind != lexer.Dot
 		switch {
-		case t.Text == "yield" && onLine && startsExpr(next.Kind):
+		case t.Text == "yield" && onLine && startsYield(next.Kind):
 			p.next()
 			value := p.expr()
 			return &ast.YieldStmt{Value: value, Span: p.span(t.Pos)}
@@ -2300,6 +2302,12 @@ func startsExpr(k lexer.Kind) bool {
 		return true
 	}
 	return false
+}
+
+// Reports whether a token of kind [k] can begin the value of a yield,
+// which, as for return, may be an if expression or an async closure.
+func startsYield(k lexer.Kind) bool {
+	return startsExpr(k) || k == lexer.If || k == lexer.Async
 }
 
 // Binding power of binary operators; 0 means the token is not one.
