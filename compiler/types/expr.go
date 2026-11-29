@@ -315,14 +315,18 @@ func (c *checker) ident(id *ast.Ident) Type {
 	return Invalid
 }
 
-// Returns the type of function [f] used as a value.
 // Returns the type of [e], whose own type is [t], where [want] is expected.
 // A function that doesn't throw can be used where a throwing one is
-// expected: `apply(twice)` with `apply(f: fn(int) throws -> int)`.
+// expected: `apply(twice)` with `apply(f: fn(int) throws -> int)`. One
+// that throws an enum can be used where a plain `throws` one is expected;
+// its errors become [Error]s.
 func (c *checker) throwingRef(e ast.Expr, t, want Type) Type {
 	ft, ok := t.(*FuncType)
 	wf, wok := want.(*FuncType)
-	if !ok || !wok || ft.Throws != nil || wf.Throws == nil {
+	if !ok || !wok || wf.Throws == nil {
+		return t
+	}
+	if _, typed := ft.Throws.(*Enum); ft.Throws != nil && (!typed || wf.Throws != Type(c.info.Error)) {
 		return t
 	}
 	id, ok := e.(*ast.Ident)
@@ -332,7 +336,7 @@ func (c *checker) throwingRef(e ast.Expr, t, want Type) Type {
 	if _, ok := c.info.Uses[id].(*Func); !ok {
 		return t
 	}
-	if !Identical(ft, &FuncType{Params: wf.Params, Result: wf.Result}) {
+	if !Identical(ft, &FuncType{Params: wf.Params, Result: wf.Result, Throws: ft.Throws}) {
 		return t
 	}
 	c.info.ThrowingRefs[e] = true

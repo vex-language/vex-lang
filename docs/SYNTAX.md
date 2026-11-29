@@ -2101,7 +2101,7 @@ let file = try open(path) catch e {
 
 - `try` covers every throwing call in the expression after it: `try save(load(path))`. Nothing after a failing call runs.
 - A `catch` block that gives a value ends with an expression of the try's type, or leaves with `return`, `break`, `continue`, `throw` or `panic(...)`. Without a value it is a statement: `try save(x) catch e { println(e.message) }`.
-- A typed error passed up through a plain `throws` function becomes an `Error` whose message describes it, such as `LoadError.notFound(path: "a.txt")`. Passing it up through a function that throws a different enum is an error: catch it there.
+- A typed error passed up through a plain `throws` function becomes an `Error` whose message describes it, such as `LoadError.notFound(path: "a.txt")`. The same happens when a function that throws an enum is passed where a plain `throws` function is expected: `run(open)` with `run(f: fn() throws -> int)`. Passing it up through a function that throws a different enum is an error: catch it there.
 - A catch receives the enum when every call in the try throws the same enum, and `Error` otherwise.
 - Closures and function types can throw too: `fn(int) throws -> int`. A closure passed where a throwing function is expected may throw. Async ones are written `async fn(int) throws -> int`.
 - `fn main() throws` lets errors reach the top: the program prints `error: <message>` and exits with code 1.

@@ -39,6 +39,20 @@ fn hello() { println("hello") }
 fn apply(f: fn(int) throws -> int) throws -> int => try f(3)
 fn later() -> int => panic("not yet")
 
+enum Denied {
+    locked
+    missing(path: string)
+}
+
+fn guarded(x: int) throws(Denied) -> int {
+    if x < 0 {
+        throw .missing(path: "/{x}")
+    }
+    return x
+}
+
+fn lock() throws(Denied) { throw Denied.locked }
+
 fn main() throws {
     // `T?` with an optional T is that optional.
     let maybe: [int?] = [nil, 2]
@@ -73,6 +87,16 @@ fn main() throws {
     hs.push(hello)
     for h in hs { try h() }
     println(try apply(twice), try g(5))
+
+    // One that throws an enum can be used as a plain throwing one.
+    let typed: fn(int) throws -> int = guarded
+    let locker: fn() throws = lock
+    let failure = try typed(-2) catch e {
+        println(e.message)
+        0
+    }
+    println(try apply(guarded), failure)
+    try locker() catch e { println(e.message) }
 
     // panic can be the whole body of a function with a result.
     let never = fn(x: int) -> int => panic("never {x}")

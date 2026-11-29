@@ -866,7 +866,8 @@ type Info struct {
 	Converts map[ast.Expr]Type
 
 	// Names of functions that don't throw, used as values where a
-	// throwing function is expected.
+	// throwing function is expected, and of functions that throw an enum,
+	// used where a plain `throws` function is expected.
 	ThrowingRefs map[ast.Expr]bool
 
 	// The elements of collection literals with a body and of builder
