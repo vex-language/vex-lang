@@ -546,9 +546,9 @@ func assignableType(want, got Type) bool {
 	return ok && implements(got, i)
 }
 
-// Reports whether a [got] list or map can be used where a [want] one is
-// expected by copying it with each element converted, as a [Circle] can be
-// used as a [Shape]. Nested lists and maps convert the same way.
+// Reports whether a [got] list, map or optional can be used where a [want]
+// one is expected by copying it with each element converted, as a
+// [Circle] can be used as a [Shape]. Nested ones convert the same way.
 func convertible(want, got Type) bool {
 	if Identical(want, got) {
 		return false
@@ -562,7 +562,7 @@ func convertible(want, got Type) bool {
 		return ok && Identical(w.Key, g.Key) && elemConverts(w.Value, g.Value)
 	case *Optional:
 		g, ok := got.(*Optional)
-		return ok && convertible(w.Elem, g.Elem)
+		return ok && elemConverts(w.Elem, g.Elem)
 	}
 	return false
 }
