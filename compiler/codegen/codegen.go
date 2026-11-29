@@ -2342,10 +2342,9 @@ func formatted(s *ast.FormatSpec, t types.Type, x string) string {
 		if t == types.Int && s.Precision < 0 {
 			base := map[byte]int{0: 10, 'x': 16, 'X': 16, 'b': 2, 'o': 8}[s.Type]
 			code = fmt.Sprintf("vx_fmt_int(%s, %d, %s, %d)", x, base, fl, s.Width)
+		} else if t == types.Int {
+			code = fmt.Sprintf("vx_fmt_int_fixed(%s, %d, %s, %d)", x, s.Precision, fl, s.Width)
 		} else {
-			if t == types.Int {
-				x = "(double)(" + x + ")"
-			}
 			code = fmt.Sprintf("vx_fmt_float(%s, %d, %s, %d)", x, s.Precision, fl, s.Width)
 		}
 		if s.Zero {

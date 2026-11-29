@@ -3496,22 +3496,27 @@ enum { VX_FMT_PLUS = 1, VX_FMT_ALT = 2, VX_FMT_UPPER = 4, VX_FMT_COMMA = 8, VX_F
 static vx_str vx_fmt_num(bool neg, const char *prefix, vx_str digits, int flags, int64_t width) {
     int64_t lead = 0;
     while (lead < digits.len && digits.ptr[lead] >= '0' && digits.ptr[lead] <= '9') lead++;
-    bool comma = (flags & VX_FMT_COMMA) && lead > 3;
     char sign = neg ? '-' : (flags & VX_FMT_PLUS) ? '+' : 0;
     int64_t plen = (int64_t)strlen(prefix);
-    int64_t n = (sign != 0) + plen + digits.len + (comma ? (lead - 1) / 3 : 0);
-    int64_t zeros = (flags & VX_FMT_ZERO) && width > n ? width - n : 0;
-    char *buf = vx_alloc_atomic((size_t)(n + zeros)), *p = buf;
+    // Zero padding adds digits to the whole part, so separators go between
+    // them too, as in 0,001,234; a separator never comes first.
+    int64_t whole = lead, room = width - (sign != 0) - plen - (digits.len - lead);
+    if (flags & VX_FMT_ZERO) {
+        while (whole + ((flags & VX_FMT_COMMA) ? (whole - 1) / 3 : 0) < room) whole++;
+    }
+    int64_t zeros = whole - lead;
+    bool comma = (flags & VX_FMT_COMMA) && whole > 3;
+    int64_t n = (sign != 0) + plen + zeros + digits.len + (comma ? (whole - 1) / 3 : 0);
+    char *buf = vx_alloc_atomic((size_t)n), *p = buf;
     if (sign) *p++ = sign;
     memcpy(p, prefix, (size_t)plen);
     p += plen;
-    memset(p, '0', (size_t)zeros);
-    p += zeros;
-    for (int64_t i = 0; i < digits.len; i++) {
-        if (comma && i > 0 && i < lead && (lead - i) % 3 == 0) *p++ = ',';
-        *p++ = digits.ptr[i];
+    for (int64_t i = 0; i < whole; i++) {
+        if (comma && i > 0 && (whole - i) % 3 == 0) *p++ = ',';
+        *p++ = i < zeros ? '0' : digits.ptr[i - zeros];
     }
-    return (vx_str){buf, n + zeros};
+    memcpy(p, digits.ptr + lead, (size_t)(digits.len - lead));
+    return (vx_str){buf, n};
 }
 
 // Formats [v] in [base] for a format spec such as `{n:#x}` or `{n:+05}`.
@@ -3555,6 +3560,21 @@ static vx_str vx_fmt_float(double v, int64_t precision, int flags, int64_t width
     }
     vx_str digits = precision < 0 ? vx_float_str(fabs(v)) : vx_float_fixed(fabs(v), precision, 0);
     return vx_fmt_num(signbit(v), "", digits, flags, width);
+}
+
+// Formats the int [v] for a format spec with a precision, such as
+// `{n:.2}`: its exact digits, then [precision] zeros after the point.
+static vx_str vx_fmt_int_fixed(int64_t v, int64_t precision, int flags, int64_t width) {
+    char tmp[24];
+    int n = snprintf(tmp, sizeof tmp, "%" PRIu64, v < 0 ? 0 - (uint64_t)v : (uint64_t)v);
+    char *digits = vx_alloc_atomic((size_t)(n + 1 + precision));
+    memcpy(digits, tmp, (size_t)n);
+    if (precision > 0) {
+        digits[n++] = '.';
+        memset(digits + n, '0', (size_t)precision);
+        n += (int)precision;
+    }
+    return vx_fmt_num(v < 0, "", (vx_str){digits, n}, flags, width);
 }
 
 static int64_t vx_float_to_int(double v, int line) {
