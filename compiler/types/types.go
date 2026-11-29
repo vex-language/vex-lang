@@ -679,6 +679,9 @@ func Identical(a, b Type) bool {
 	case *Channel:
 		b, ok := b.(*Channel)
 		return ok && Identical(a.Elem, b.Elem)
+	case *Pointer:
+		b, ok := b.(*Pointer)
+		return ok && a.Name == b.Name
 	case *Stream:
 		b, ok := b.(*Stream)
 		return ok && a.Controller == b.Controller && Identical(a.Elem, b.Elem)

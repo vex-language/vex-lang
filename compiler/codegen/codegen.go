@@ -492,6 +492,8 @@ func ctype(t types.Type) string {
 		return "vx_map *"
 	case *types.Interface, *types.Handle:
 		return "void *"
+	case *types.Pointer:
+		return t.CElem() + " *"
 	case *types.Future:
 		return "vx_future *"
 	case *types.Channel:
@@ -586,6 +588,8 @@ func mangle(t types.Type) string {
 	case *types.Handle:
 		id := modTag(t.Module) + t.Name
 		return fmt.Sprintf("H%d%s", len(id), id)
+	case *types.Pointer:
+		return "P_" + t.Name
 	case *types.Channel:
 		return "K_" + mangle(t.Elem)
 	case *types.Stream:
@@ -910,6 +914,8 @@ func repr(t types.Type, x string) string {
 		return "VX_LIT(" + cQuote("<"+t.String()+">") + ")"
 	case *types.Handle:
 		return "vx_handle_str(" + cQuote(t.CName) + ", " + x + ")"
+	case *types.Pointer:
+		return "vx_handle_str(" + cQuote(t.String()) + ", (void *)" + x + ")"
 	case *types.Future, *types.Channel, *types.Stream:
 		return "VX_LIT(" + cQuote("<"+t.String()+">") + ")"
 	}
@@ -1499,6 +1505,14 @@ func (g *gen) assign(s *ast.AssignStmt) {
 			target = fmt.Sprintf("(*(%s*)vx_map_set(vx_map_mut(%s, %d), &%s))", ctype(t), m, g.lineOf(x), k)
 			break
 		}
+		if p, ok := g.info.Types[x.X].(*types.Pointer); ok {
+			ptr, idx := g.temp(), g.temp()
+			setup = append(setup,
+				fmt.Sprintf("%s = %s;", decl(p, ptr), g.expr(x.X)),
+				fmt.Sprintf("int64_t %s = %s;", idx, g.expr(x.Index)))
+			target, inHeap = fmt.Sprintf("%s[%s]", ptr, idx), false
+			break
+		}
 		list, idx := g.temp(), g.temp()
 		setup = append(setup,
 			fmt.Sprintf("vx_list *%s = %s;", list, g.expr(x.X)),
@@ -2084,6 +2098,11 @@ func (g *gen) value(e ast.Expr) string {
 				return fmt.Sprintf("((int64_t)*VX_BYTE(%s, %s, %d))", cs[0], cs[1], g.lineOf(e))
 			})
 		}
+		if p, ok := g.info.Types[e.X].(*types.Pointer); ok {
+			return g.ordered([]ast.Expr{e.X, e.Index}, func(cs []string) string {
+				return pointerAt(p, cs[0], cs[1])
+			})
+		}
 		if g.rng != nil && g.rng.inBounds(e.X, e.Index) {
 			return g.ordered([]ast.Expr{e.X, e.Index}, func(cs []string) string {
 				return fmt.Sprintf("(((%s *)%s->data)[%s])", ctype(t), cs[0], cs[1])
@@ -2440,6 +2459,9 @@ func (g *gen) callCode(e *ast.CallExpr) string {
 			return "vx_chan_new()"
 		case "Set":
 			return g.newSetCall(e, c)
+		case "Pointer":
+			p := g.info.Types[e].(*types.Pointer)
+			return fmt.Sprintf("((%s)vx_ptr_alloc(%s, sizeof(%s), %d))", ctype(p), g.expr(c.Args[0]), p.CElem(), line)
 		case "StreamController":
 			elem := g.info.Types[e].(*types.Stream).Elem
 			return "vx_stream_new(" + valueSize(elem) + ", " + layoutOf(elem) + ")"
@@ -2559,6 +2581,9 @@ func (g *gen) memberBuiltin(e *ast.CallExpr, c *types.Call, line int) string {
 		}
 		if recv == types.Bytes {
 			return bytesMember(c, cs, g.info.Types[e], line)
+		}
+		if p, ok := recv.(*types.Pointer); ok {
+			return pointerMember(c, p, cs, line)
 		}
 		if recv == types.Range {
 			switch c.Builtin {

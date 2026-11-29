@@ -786,6 +786,10 @@ func (c *checker) typeOf(te ast.TypeExpr) Type {
 			c.errorAt(te, "write its element type, e.g. Set<int>", "Set needs a type argument")
 			return Invalid
 		}
+		if te.Name == "Pointer" && c.builtinPointer() {
+			c.errorAt(te, pointerHint, "Pointer needs a type argument")
+			return Invalid
+		}
 		if streamName(te.Name) && c.structs[te.Name] == nil && c.enums[te.Name] == nil && c.interfaces[te.Name] == nil && c.handles[te.Name] == nil {
 			c.errorAt(te, "write its value type, e.g. "+te.Name+"<int>", "%s needs a type argument", te.Name)
 			return Invalid
@@ -1010,6 +1014,9 @@ func (c *checker) genericType(te *ast.NamedType) Type {
 	}
 	if te.Name == "Set" && c.builtinSet() {
 		return c.setType(te, te.Args)
+	}
+	if te.Name == "Pointer" && c.builtinPointer() {
+		return c.pointerType(te, te.Args)
 	}
 	args := c.typeArgs(te)
 	if g := c.genEnums[te.Name]; g != nil {

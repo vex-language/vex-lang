@@ -1,0 +1,6 @@
+[package]
+name = "cmemory"
+
+# C memory: pointers, Bytes and strings passed without copies.
+[c]
+sources = ["native/memory.c"]
