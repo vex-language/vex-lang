@@ -26,6 +26,10 @@ func externType(t types.Type, sized string) string {
 	switch t := t.(type) {
 	case *types.Handle:
 		return "void *"
+	case *types.Struct:
+		if types.IsExternStruct(t) {
+			return cStructName(t)
+		}
 	case *types.Optional:
 		if _, ok := t.Elem.(*types.Handle); ok {
 			return "void *"
@@ -61,6 +65,9 @@ func toC(t types.Type, x string) string {
 	if t == types.String {
 		return "vx_cstr(" + x + ")"
 	}
+	if types.IsExternStruct(t) {
+		return "vx_to_c_" + structIdent(t.(*types.Struct)) + "(" + x + ")"
+	}
 	return x
 }
 
@@ -75,6 +82,9 @@ func fromC(t types.Type, x string) string {
 		return "vx_str_from_c(" + x + ")"
 	case types.Int, types.Float:
 		return "(" + ctype(t) + ")" + x
+	}
+	if types.IsExternStruct(t) {
+		return "vx_from_c_" + structIdent(t.(*types.Struct)) + "(" + x + ")"
 	}
 	return x
 }
@@ -198,7 +208,11 @@ func (g *gen) exportFunction(f *types.Func) {
 	if f.Result == types.Void {
 		g.line("    %s;", call)
 	} else {
-		g.line("    return (%s)%s;", externType(f.Result, f.CResult), toC(f.Result, call))
+		if types.IsExternStruct(f.Result) {
+			g.line("    return %s;", toC(f.Result, call))
+		} else {
+			g.line("    return (%s)%s;", externType(f.Result, f.CResult), toC(f.Result, call))
+		}
 	}
 	g.line("}")
 }

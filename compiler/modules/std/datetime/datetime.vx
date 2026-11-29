@@ -76,6 +76,10 @@ pub struct Duration: Hashable {
         if us == 0 {
             return "0s"
         }
+        // The one duration whose size doesn't fit in an int.
+        if us == int.min {
+            return "-2562047788h0m54.775808s"
+        }
         let sign = if us < 0 { "-" } else { "" }
         let u = if us < 0 { -us } else { us }
         if u < microsPerMilli {
@@ -305,8 +309,13 @@ pub struct DateTime: Hashable {
             return text + "Z"
         }
         let sign = if off < 0 { "-" } else { "+" }
-        let mins = (if off < 0 { -off } else { off }) / microsPerMinute
-        return text + "{sign}{pad(mins / 60, 2)}:{pad(mins % 60, 2)}"
+        let secs = (if off < 0 { -off } else { off }) / microsPerSecond
+        text += "{sign}{pad(secs / 3600, 2)}:{pad(secs / 60 % 60, 2)}"
+        // Old local mean times, such as -04:56:02, have seconds.
+        if secs % 60 != 0 {
+            text += ":" + pad(secs % 60, 2)
+        }
+        return text
     }
 
     /// Returns the moment in ISO 8601 form, as [toIso] does.
@@ -460,14 +469,21 @@ struct IsoReader {
             let oh = try digits(2, "offset hours")
             try check(oh, 0, 23, "offset hours")
             var om = 0
-            if peek() == ":" {
+            var os = 0
+            let extended = peek() == ":"
+            if extended {
                 at += 1
                 om = try digits(2, "offset minutes")
             } else if isDigit(peek()) {
                 om = try digits(2, "offset minutes")
             }
             try check(om, 0, 59, "offset minutes")
-            offset = oh * microsPerHour + om * microsPerMinute
+            if extended && peek() == ":" {
+                at += 1
+                os = try digits(2, "offset seconds")
+                try check(os, 0, 59, "offset seconds")
+            }
+            offset = oh * microsPerHour + om * microsPerMinute + os * microsPerSecond
             if zone == "-" {
                 offset = -offset
             }

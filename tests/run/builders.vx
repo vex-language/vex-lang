@@ -40,6 +40,8 @@ fn strings(parts: [string]) -> string {
 
 fn wrap<T>(items: [T]) -> [T] => items
 
+enum Shape { circle(r: int), dot }
+
 fn evens<T>(items: [T]) -> [T] => [for i, x in items if i % 2 == 0 x]
 
 fn screen(user: string?, items: [string]) -> View {
@@ -91,6 +93,18 @@ fn main() {
     println(screen("Ann", ["milk", "eggs"]).draw())
     println(screen(nil, []).draw())
     println(wrap { 1; 2; for x in extras { x } }, wrap<string>() { "s" }, evens(["a", "b", "c", "d", "e"]))
+
+    // Conditions after the first, `if case` and `when` in a builder block.
+    let three = 3
+    let some: int? = 4
+    let shape = Shape.circle(r: 2)
+    println(wrap {
+        if three > 1, three < 2 { "between" }
+        if three > 1, three < 5 { "in" }
+        if let v = some, v > 3 { "v{v}" }
+        if shape case circle(r) when r > 1 { "circle {r}" }
+        if shape case dot { "dot" } else { "not a dot" }
+    })
 
     // Closures made in a loop capture each pass's value.
     var taps: [fn() -> int] = []

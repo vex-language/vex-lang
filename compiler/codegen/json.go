@@ -194,10 +194,12 @@ func (g *gen) fromJSONFunc(t types.Type) string {
 		return name
 	}
 
-	savedB, savedInd, savedTries, savedFrames := g.b, g.ind, g.tries, g.frames
+	savedB, savedInd, savedTries, savedFrames, savedFrame := g.b, g.ind, g.tries, g.frames, g.frameName
 	var b strings.Builder
-	g.b, g.ind, g.tries, g.frames = &b, 0, nil, nil
-	defer func() { g.b, g.ind, g.tries, g.frames = savedB, savedInd, savedTries, savedFrames }()
+	g.b, g.ind, g.tries, g.frames, g.frameName = &b, 0, nil, nil, ""
+	defer func() {
+		g.b, g.ind, g.tries, g.frames, g.frameName = savedB, savedInd, savedTries, savedFrames, savedFrame
+	}()
 
 	zero := "(" + ctype(t) + "){0}"
 	want := func(desc string) {

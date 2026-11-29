@@ -50,24 +50,49 @@ Environment:
                     can override them, e.g. VEX_CFLAGS="-march=native"
 `
 
+// More about `vex build --target`.
+const targetHelp = `
+Cross builds: os.target, os.arch and the [c.<target>] sections of
+package.toml follow --target.
+  macos-*           built on a Mac, for either processor, by Apple's clang
+  linux-*           a static program with musl, built by clang and lld from a
+                    sysroot: musl's usr/include and usr/lib, compiler-rt's
+                    libclang_rt.builtins.a (or GCC's libgcc.a), and OpenSSL's
+                    libcrypto.a for vex:crypto. Alpine's musl-dev, compiler-rt,
+                    openssl-dev and openssl-libs-static packages for the
+                    target, unpacked into one folder, make one. On a Mac, get
+                    lld with brew install lld.
+  windows-x64       on another system, set CC to the clang of LLVM-MinGW
+linux-armv7 isn't supported yet.
+`
+
 var commands []command
 
 func init() {
 	commands = []command{
+		{"new", "[--lib] <name>", "Create a project", runNew, newHelp},
 		{"run", "[flags] [file or folder] [-- args]", "Compile and run a program", runRun,
 			"Flags, before the program:\n" + modeHelp},
 		{"build", "[file or folder] [-o out] [flags]", "Build a native executable", runBuild,
 			"Flags:\n  -o out            where to write the program (default: its name)\n" +
-				"  --traces          list the calls that led to a runtime error; on with --debug\n" + modeHelp +
-				"\nWith --debug, the generated C is kept next to the program as <out>.c, so a\ndebugger can step through it.\n" +
-				"\nRuntime errors show their source line. Stack traces, on for vex run and vex\ntest, cost time in programs made of many small calls, so a build leaves them\nout unless --traces or --debug is given.\n"},
+				"  --traces          list the calls that led to a runtime error; on with --debug\n" +
+				"  --target os-arch  the system to build for: linux-x64, linux-arm64,\n" +
+				"                    macos-arm64, macos-x64 or windows-x64 (default: this one)\n" +
+				"  --sysroot dir     the C library of a Linux target (see below)\n" + modeHelp +
+				"  VEX_SYSROOT_LINUX_ARM64, VEX_SYSROOT_LINUX_X64\n" +
+				"                    the sysroot of a Linux target when --sysroot isn't given\n" +
+				"\nWith --debug, a debugger such as lldb or gdb shows the Vex source: set\nbreakpoints by .vx line (breakpoint set --file app.vx --line 12) and step from\nstatement to statement. The generated C is kept next to the program as\n<out>.c, for the code that comes from no statement, such as the runtime.\n" +
+				"\nRuntime errors show their source line. Stack traces, on for vex run and vex\ntest, cost time in programs made of many small calls, so a build leaves them\nout unless --traces or --debug is given.\n" + targetHelp},
 		{"emit-c", "[file or folder]", "Print the generated C code", runEmitC, ""},
 		{"check", "[file or folder]", "Check a program for errors", runCheck, ""},
 		{"test", "[file or folder] [flags]", "Run the program's tests", runTest,
 			"Flags:\n  -filter text      run only the tests whose names contain text\n" + modeHelp},
 		{"get", "[flags] [repo[@version]]...", "Add dependencies and lock their versions", runGet, getHelp},
+		{"repl", "", "Type lines of Vex and see their results", runRepl, replHelp},
+		{"fmt", "[--check] [paths | -]", "Format source files", runFmt, fmtHelp},
 		{"doc", "[path] [name]", "Show or write the API documentation", runDoc, docHelp},
 		{"doctor", "[-v]", "Check the tools Vex builds with", runDoctor, doctorHelp},
+		{"lsp", "", "Run the language server for editors", runLSP, lspHelp},
 		{"ast", "<file>", "Print the syntax tree of a source file", runAST, ""},
 		{"tokens", "<file>", "Print the tokens of a source file", runTokens, ""},
 		{"version", "", "Print the Vex version", runVersion, ""},

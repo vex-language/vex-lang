@@ -1,0 +1,46 @@
+// A file comment.
+
+/// Adds one.
+///   Indented doc text stays.
+fn inc(x: int) -> int {
+    return x + 1 // trailing comment
+}
+fn chain(xs: [int]) -> [int] {
+    return xs
+        .filter { it % 2 == 0 }
+        .map { x in
+            x * 2
+        }
+}
+fn long(a: int,
+    b: int,
+    c: int) -> int {
+    let total = a +
+        b +
+        c
+    let s = """
+      text
+        kept
+      """
+    match total {
+        0 => println("zero")
+        1 || 2 => {
+            println("small")
+        }
+        _ =>
+            println("big")
+    }
+    if total > 0 { println(s) } else {}
+    let m = [
+        "a": 1,
+        "b": 2,
+    ]
+    call(m, fn() {
+        println("x")
+    })
+    /* block */ println(1) /* after */
+    return total
+}
+fn call(m: [string: int], f: fn()) { f() }
+
+// Trailing comment.

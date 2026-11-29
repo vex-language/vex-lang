@@ -75,6 +75,29 @@ struct Log {
     }
 }
 
+// Init sets its own fields quietly; a peer's field, or one set by a
+// closure made in didSet, runs didSet.
+struct Cell {
+    peer: Cell? = nil
+    later: fn()? = nil
+    v: int = 0 {
+        didSet {
+            println("v {oldValue} -> {v}")
+            if v == 1 {
+                if let p = peer {
+                    p.v = 10
+                }
+                later = fn() { v = 50 }
+                v = 2
+            }
+        }
+    }
+
+    init {
+        v = 7
+    }
+}
+
 struct Holder {
     rect: Rect
 }
@@ -123,4 +146,13 @@ fn main() {
     let h = Holder(rect: r)
     h.rect.scale += 1.0
     println(h.rect.area)
+
+    let a = Cell()
+    let peer = Cell()
+    a.peer = peer
+    a.v = 1
+    if let f = a.later {
+        f()
+    }
+    println(a.v, peer.v)
 }
