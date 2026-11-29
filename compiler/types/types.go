@@ -559,6 +559,12 @@ func (f *Func) String() string {
 		}
 		b.WriteString(p.Name + ": " + p.Type.String())
 	}
+	if f.Decl != nil && f.Decl.Variadic {
+		if len(f.Params) > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString("...")
+	}
 	b.WriteString(")" + throwsString(f.Throws))
 	if f.Result != Void {
 		b.WriteString(" -> " + f.Result.String())

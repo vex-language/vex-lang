@@ -1,0 +1,18 @@
+extern fn printf(format: string, ...) -> int32
+extern fn bad(...)
+fn main() {
+    printf("%d", [1])
+    printf("%d", n: 1)
+    let p = printf
+    printf()
+    printf("%d", nil)
+    printf("x") { }
+}
+
+// error: 2:11: a C function with '...' needs a parameter before it
+// error: 4:18: [int] can't be passed to C through '...'
+// error: 5:18: arguments passed through '...' have no names
+// error: 6:13: 'printf' takes '...', so it can only be called
+// error: 7:5: missing argument 'format' in call to printf
+// error: 8:18: can't tell the type of nil
+// error: 9:17: printf takes '...', so it can't take a trailing block

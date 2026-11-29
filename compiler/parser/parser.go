@@ -526,7 +526,21 @@ func (p *parser) funcDecl(static bool) *ast.FuncDecl {
 	fn := &ast.FuncDecl{Name: p.ident("a function name"), Static: static, Async: async}
 	fn.TypeParams = p.typeParams()
 	open := p.expect(lexer.LParen)
-	p.list(open, lexer.RParen, func() { fn.Params = append(fn.Params, p.param()) })
+	p.list(open, lexer.RParen, func() {
+		if fn.Variadic {
+			p.fail(p.tok(), "move '...' to the end", "'...' must be the last parameter")
+		}
+		if t := p.tok(); t.Kind == lexer.Ellipsis {
+			p.next()
+			if !p.inExtern {
+				p.errorAt(t, "take a list instead, e.g. values: [int]", "only extern functions can take '...'")
+				return
+			}
+			fn.Variadic = true
+			return
+		}
+		fn.Params = append(fn.Params, p.param())
+	})
 	fn.Throws = p.throws()
 	if p.at(lexer.Arrow) {
 		p.next()
