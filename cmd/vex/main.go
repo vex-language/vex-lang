@@ -54,6 +54,7 @@ var commands []command
 
 func init() {
 	commands = []command{
+		{"new", "[--lib] <name>", "Create a project", runNew, newHelp},
 		{"run", "[flags] [file or folder] [-- args]", "Compile and run a program", runRun,
 			"Flags, before the program:\n" + modeHelp},
 		{"build", "[file or folder] [-o out] [flags]", "Build a native executable", runBuild,
