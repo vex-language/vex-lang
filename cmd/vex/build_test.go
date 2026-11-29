@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/vex-language/vex-lang/compiler/cc"
 )
 
 // Fails unless the file at [path] still holds [src].
@@ -67,5 +69,54 @@ func TestBuildDebugKeepsOtherCFiles(t *testing.T) {
 		if code, _, errOut := runCLI("build", path, "-o", out, "--debug"); code != exitOK {
 			t.Fatalf("debug build %d: code %d, stderr %q", i+1, code, errOut)
 		}
+	}
+}
+
+func TestBuildOutputFolder(t *testing.T) {
+	src := "fn main() { println(\"hi\") }\n"
+	dir := t.TempDir()
+	writeProject(t, dir, map[string]string{
+		"p2/package.toml": "[package]\nname = \"p2\"\n",
+		"p2/main.vx":      "import \"p2\" as inner\nfn main() { println(inner.q()) }\n",
+		"p2/p2/q.vx":      "pub fn q() -> int => 1\n",
+		"ro/keep":         "",
+		"script.vx":       src,
+	})
+	project := filepath.Join(dir, "p2")
+	script := filepath.Join(dir, "script.vx")
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{project, "-o", filepath.Join(project, "p2")}, "is a folder"},
+		{[]string{script, "-o", filepath.Join(dir, "nodir", "out")}, "there is no folder"},
+		{[]string{script, "-o", filepath.Join(dir, "newdir") + string(filepath.Separator)}, "there is no folder"},
+	} {
+		code, _, errOut := runCLI(append([]string{"build"}, tt.args...)...)
+		if code != exitUsage || !strings.Contains(errOut, tt.want) {
+			t.Errorf("%v: code %d, stderr %q", tt.args, code, errOut)
+		}
+	}
+	if runtime.GOOS != "windows" && os.Getuid() != 0 {
+		ro := filepath.Join(dir, "ro")
+		os.Chmod(ro, 0o555)
+		defer os.Chmod(ro, 0o755)
+		code, _, errOut := runCLI("build", script, "-o", filepath.Join(ro, "x"))
+		if code != exitUsage || !strings.Contains(errOut, "isn't writable") {
+			t.Errorf("read-only folder: code %d, stderr %q", code, errOut)
+		}
+	}
+
+	// From inside the project, the default output names the module folder.
+	wd, _ := os.Getwd()
+	if err := os.Chdir(project); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(wd)
+	if code, _, errOut := runCLI("build"); code != exitUsage || !strings.Contains(errOut, "p2 is a folder") {
+		t.Errorf("build in the project: code %d, stderr %q", code, errOut)
+	}
+	if _, err := os.Stat(cc.Executable(filepath.Join(project, "p2", "p2"))); err == nil {
+		t.Errorf("the program was written into the module folder")
 	}
 }
