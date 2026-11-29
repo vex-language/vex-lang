@@ -1284,23 +1284,28 @@ fn main() {
 func TestRemovedElementsAreFreed(t *testing.T) {
 	cases := []struct{ name, remove string }{
 		{"clear", "keep.clear()"},
-		{"pop", "for i in 0..8 { keep.pop() }"},
-		{"remove", "for i in 0..8 { keep.remove(at: keep.len - 1) }"},
+		{"pop", "for i in 0..8000 { keep.pop() }"},
+		{"remove", "for i in 0..8000 { keep.remove(at: keep.len - 1) }"},
 		{"removeWhere", "keep.removeWhere(fn(l) => true)"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			exe := build(t, `fn main() {
-    var keep: [[int]] = []
-    for i in 0..8 { keep.push([for j in 0..250000 j]) }
-    `+c.remove+`
+			// Many small lists, made in one presized list, so that a stale
+			// pointer the collector finds on the stack keeps little alive.
+			exe := build(t, `fn make() -> [[int]] => [for i in 0..8000 [for j in 0..250 j]]
+fn churn() -> int {
     var total = 0
     for i in 0..40 {
         let l = [for j in 0..250000 j]
         total += l.len
     }
-    println(keep.len, total)
+    return total
+}
+fn main() {
+    var keep = make()
+    `+c.remove+`
+    println(keep.len, churn())
 }`)
 			out, errOut, code := execute(t, exe, "", "VEX_GC_STATS=1")
 			if code != 0 || out != "0 10000000\n" {
