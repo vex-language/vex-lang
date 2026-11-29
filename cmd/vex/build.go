@@ -221,6 +221,8 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
+	stop := catchStop()
+	defer stop.release()
 	src, prog, code := translate(target(program), true, stderr)
 	if code != exitOK {
 		return code
@@ -240,6 +242,9 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
 	}
+	if code, ok := stop.stopped(); ok {
+		return code
+	}
 	return execute(exe, args, stdout, stderr)
 }
 
@@ -248,7 +253,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 func execute(exe string, args []string, stdout, stderr io.Writer) int {
 	cmd := exec.Command(exe, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
-	if err := cmd.Run(); err != nil {
+	if err := runForwarding(cmd); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
@@ -389,6 +394,8 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return exitUsage
 	}
+	stop := catchStop()
+	defer stop.release()
 	src, prog, code := translateWith(true, target(files), true, stderr)
 	if code != exitOK {
 		return code
@@ -407,6 +414,9 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	if err := cc.CompileWith(src, exe, opts); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
+	}
+	if code, ok := stop.stopped(); ok {
+		return code
 	}
 	return execute(exe, []string{*filter}, stdout, stderr)
 }
