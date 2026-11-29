@@ -177,6 +177,9 @@ vex test                    # run the tests of the project in this folder
 vex run hello.vx            # compile and run
 vex build hello.vx -o hello # build a standalone native binary
 vex emit-c hello.vx         # print the generated C
+vex fmt                     # format the .vx files in this folder and below
+vex fmt --check .           # list unformatted files and exit 1 (for CI)
+cat a.vx | vex fmt -        # format standard input to standard output
 vex doc                     # write HTML API docs from /// comments to doc/
 vex doc vex:json Json       # print one declaration's signature and docs
 vex run                     # run the project in this folder (with a package.toml)
