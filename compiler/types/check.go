@@ -1259,9 +1259,13 @@ func (c *checker) stmt(s ast.Stmt) {
 			c.info.Types[tr] = c.tryExpr(tr, nil, true)
 			break
 		}
-		c.expr(s.X, nil)
+		t := c.expr(s.X, nil)
 		switch s.X.(type) {
-		case *ast.CallExpr, *ast.AwaitExpr:
+		case *ast.CallExpr:
+			if f, ok := t.(*Future); ok && f.Throws != nil {
+				c.warnAt(s.X, "write try await to handle its error, or keep the future with let", "this future can fail, but nothing waits for it")
+			}
+		case *ast.AwaitExpr:
 		default:
 			c.errorAt(s.X, "store it with let, or remove it", "this value isn't used")
 		}

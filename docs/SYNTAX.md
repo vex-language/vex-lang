@@ -2510,5 +2510,6 @@ warning: 'total' is never used
 - A local variable that is never used. Starting its name with `_` says it is meant to be unused; a `catch` can leave its name out.
 - Code after a `return`, `throw`, `break`, `continue`, `panic` or endless loop, which can never run.
 - An import that the file never uses (see [Modules](#modules)).
+- A call of an async function that throws, used as a statement without `await`: its error would be lost.
 
 Features from other languages that Vex lacks get an error that names them and shows what to write instead: `x!` (use `??`, `if let` or `guard let`), `x++` (`x += 1`), `do`/`while` (`repeat { } while`), `switch` (`match`) and `class` (`struct`).
