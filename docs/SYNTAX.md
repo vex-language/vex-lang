@@ -1339,7 +1339,7 @@ fn main() throws {
 - Codable types are `int`, `float`, `bool`, `string`, `Bytes` (as a base64 string), lists, sets, maps with `string` keys and optionals of those, and structs and enums that list `Codable`. Every field of a Codable type must be Codable; a generic one asks for it with `<T: Codable>`.
 - A struct is an object with a key for each field, in the order they are declared. A missing key takes the field's default, or `nil` for an optional; without either it is an error.
 - An enum case without values is its name as a string, `"admin"`, or its raw value when the enum has them. A case with values is an object with one key, the case's name: `{"circle": {"radius": 2.0}}`.
-- An `int` reads only whole numbers. A `float` reads any number, and writes non-finite values as `null`.
+- An `int` reads only whole numbers. A `float` reads any number, and writes non-finite values as `null`, which doesn't decode back into a `float` that isn't optional.
 - `decode` throws a `JsonError`. `syntax(reason, line, column)` means the text isn't JSON; `mismatch(path, reason)` means it doesn't fit the type, and shows as `users[2].age: expected an int, found a string`.
 - A type can write its own conversion, for dates and other values JSON has no form for. It writes both `fn encode() -> json.Json` and `static fn decode(value: json.Json) throws(json.JsonError) -> Self`, naming its own type for `Self`; its fields then don't have to be Codable. An error `decode` throws gets the path to the value in front of its own.
 
@@ -1703,7 +1703,7 @@ let make: fn(int) -> Box<int> = Box.new  // generic types take their type argume
 - Methods of structs, enums and interfaces, extension methods (those added to interfaces included) and built-in members such as `upper` and `push` can be torn off. Inside a struct or enum, a method named alone is torn off `self`, or the type when static: `names.map(greet)`.
 - `x?.method` is nil when `x` is nil, and otherwise a function bound to the value inside.
 - A tear-off has the method's parameters and result, and throws what the method throws. Default arguments don't carry over: the function takes every parameter.
-- A method must be torn off a value: `User.greet` is an error. Async and generic methods, and `map` and `mapValues`, can't be torn off yet; call them in a closure.
+- A method must be torn off a value: `User.greet` is an error. Generic methods, and `map` and `mapValues`, can't be torn off yet; call them in a closure.
 
 **Trailing blocks.** A `{ ... }` block after a call is passed as its last argument, which must be a function or a list (see builder blocks below). A call with only a trailing block can leave out the `()`: `Column { ... }`, `xs.map { ... }`.
 

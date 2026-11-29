@@ -177,7 +177,9 @@ func (p *parser) expect(k lexer.Kind) lexer.Token {
 	return p.next()
 }
 
-// Skips line breaks inside brackets, where they don't end a statement.
+// Skips line breaks where the grammar allows them, such as after an
+// opening bracket, a `,` or an operator; elsewhere a line break inside
+// brackets still ends the expression.
 func (p *parser) skipNewlines() {
 	for p.tok().IsAutoSemi() {
 		p.next()
