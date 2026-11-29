@@ -1363,7 +1363,7 @@ func TestRuntimeErrors(t *testing.T) {
 		{"insert past end", "var xs = [1]\nxs.insert(2, at: 3)", "insert at 3 is out of range for a list of length 1\n --> main.vx:3"},
 		{"remove past end", "var xs = [1]\nlet x = xs.remove(at: 1)", "index 1 is out of range for a list of length 1\n --> main.vx:3"},
 		{"huge range to list", "var n = (1 << 61) + 1\nlet xs = (0..n).toList()\nprintln(xs.len)", "out of memory"},
-		{"slice backwards", "let xs = [1, 2, 3]\nprintln(xs.slice(2, 1))", "slice(2, 1) is out of range for a list of length 3\n --> main.vx:3"},
+		{"slice start past end", "let xs = [1, 2, 3]\nprintln(xs.slice(4, 1))", "slice(4, 1) is out of range for a list of length 3\n --> main.vx:3"},
 		{"sort changes list", "var xs = [3, 1, 2]\nxs.sort(by: fn(a, b) {\n    xs.push(0)\n    return a < b\n})", "the list changed while it was being sorted\n --> main.vx:4\n  at closure in main (main.vx:4)\n  at main (main.vx:3)"},
 		{"sort sets an element", "var xs = [3, 1, 2]\nxs.sort(by: fn(a, b) {\n    xs[0] = 100\n    return a < b\n})", "the list changed while it was being sorted\n --> main.vx:4\n  at closure in main (main.vx:4)\n  at main (main.vx:3)"},
 		{"sort pushes and pops", "var xs = [3, 1, 2]\nxs.sort(by: fn(a, b) {\n    xs.push(0)\n    xs.pop()\n    return a < b\n})", "the list changed while it was being sorted\n --> main.vx:4\n  at closure in main (main.vx:4)\n  at main (main.vx:3)"},
@@ -1401,7 +1401,7 @@ func TestRuntimeErrors(t *testing.T) {
 		{"repeat too long", `println("ab".repeat(int.max))`, "repeat(9223372036854775807) makes a string too long\n --> main.vx:2"},
 		{"pad too long", `println("a".padStart(int.max, with: "ab"))`, "padding to 9223372036854775807 makes a string too long\n --> main.vx:2"},
 		{"substring past end", `println("x".substring(0, 2))`, "substring(0, 2) is out of range for a string of length 1\n --> main.vx:2"},
-		{"substring backwards", `println("héllo".substring(3, 1))`, "substring(3, 1) is out of range for a string of length 5\n --> main.vx:2"},
+		{"substring start past end", `println("héllo".substring(6, 1))`, "substring(6, 1) is out of range for a string of length 5\n --> main.vx:2"},
 		{"substring negative", `println("abc".substring(-1, 1))`, "substring(-1, 1) is out of range for a string of length 3\n --> main.vx:2"},
 		{"any of nothing", "let fs: [Future<int>] = []\nrun(any(fs))", "any() needs at least one future\n --> main.vx:3"},
 

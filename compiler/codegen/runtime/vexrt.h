@@ -2217,10 +2217,11 @@ static void vx_list_remove_at(vx_list *l, int64_t at, int line, void *out) {
 }
 
 static vx_list *vx_list_slice(vx_list *l, int64_t from, int64_t to, int line) {
-    if (from < 0 || to > l->len || from > to) {
+    // An end before the start gives [], as xs[from..to] does.
+    if (from < 0 || from > l->len || (to > from && to > l->len)) {
         vx_fail(line, "slice(%" PRId64 ", %" PRId64 ") is out of range for a list of length %" PRId64, from, to, l->len);
     }
-    return vx_list_make(l->esz, to - from, 0, l->data + from * l->esz, vx_list_mask(l));
+    return vx_list_make(l->esz, to > from ? to - from : 0, 0, l->data + from * l->esz, vx_list_mask(l));
 }
 
 static vx_list *vx_list_reversed(vx_list *l) {
@@ -2339,9 +2340,11 @@ static int64_t vx_str_offset(vx_str s, int64_t i) {
 // [to].
 static vx_str vx_str_substring(vx_str s, int64_t from, int64_t to, int line) {
     int64_t n = vx_str_len(s);
-    if (from < 0 || to > n || from > to) {
+    // An end before the start gives "", as s[from..to] does.
+    if (from < 0 || from > n || (to > from && to > n)) {
         vx_fail(line, "substring(%" PRId64 ", %" PRId64 ") is out of range for a string of length %" PRId64, from, to, n);
     }
+    if (to <= from) return VX_LIT("");
     int64_t a = vx_str_offset(s, from);
     int64_t b = a + vx_str_offset((vx_str){s.ptr + a, s.len - a}, to - from);
     return (vx_str){s.ptr + a, b - a};
