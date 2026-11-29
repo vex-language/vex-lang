@@ -1258,6 +1258,45 @@ fn main() {
 	}
 }
 
+// Elements taken out of a list are no longer kept alive by it.
+func TestRemovedElementsAreFreed(t *testing.T) {
+	cases := []struct{ name, remove string }{
+		{"clear", "keep.clear()"},
+		{"pop", "for i in 0..8 { keep.pop() }"},
+		{"remove", "for i in 0..8 { keep.remove(at: keep.len - 1) }"},
+		{"removeWhere", "keep.removeWhere(fn(l) => true)"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			exe := build(t, `fn main() {
+    var keep: [[int]] = []
+    for i in 0..8 { keep.push([for j in 0..250000 j]) }
+    `+c.remove+`
+    var total = 0
+    for i in 0..40 {
+        let l = [for j in 0..250000 j]
+        total += l.len
+    }
+    println(keep.len, total)
+}`)
+			out, errOut, code := execute(t, exe, "", "VEX_GC_STATS=1")
+			if code != 0 || out != "0 10000000\n" {
+				t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
+			}
+			var collections, allocated, peak, live int
+			if _, err := fmt.Sscanf(errOut, "gc: %d collections, %d KB allocated, %d KB peak heap, %d KB live",
+				&collections, &allocated, &peak, &live); err != nil {
+				t.Fatalf("bad stats %q: %v", errOut, err)
+			}
+			// The removed lists take 16 MB; kept alive, they double the peak.
+			if peak > 36*1024 {
+				t.Errorf("removed elements are kept alive: %s", errOut)
+			}
+		})
+	}
+}
+
 // A heap that shrinks gives its empty pages back to the system.
 func TestMemoryGoesBack(t *testing.T) {
 	// The list is built and dropped in its own function, called through a

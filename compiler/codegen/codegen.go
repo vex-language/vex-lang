@@ -2603,7 +2603,8 @@ func (g *gen) memberBuiltin(e *ast.CallExpr, c *types.Call, line int) string {
 			case "push":
 				return push(l.Elem, fmt.Sprintf("vx_list_mut(%s, %d)", cs[0], line), cs[1])
 			case "pop":
-				return fmt.Sprintf("(*(%s*)vx_list_pop(vx_list_mut(%s, %d), %d))", elem, cs[0], line, line)
+				x := g.temp()
+				return fmt.Sprintf("({ %s; vx_list_pop(vx_list_mut(%s, %d), %d, &%s); %s; })", decl(l.Elem, x), cs[0], line, line, x, x)
 			case "copy":
 				return "vx_list_copy(" + cs[0] + ")"
 			case "cast":

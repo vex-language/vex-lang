@@ -2134,10 +2134,20 @@ static uint64_t vx_list_mask(vx_list *l) { return vx_mask_of(l->data, (size_t)l-
 
 static vx_list *vx_list_copy(vx_list *l) { return vx_list_make(l->esz, l->len, 0, l->data, vx_list_mask(l)); }
 
-static void *vx_list_pop(vx_list *l, int line) {
+// Removes the last element of [l], storing it in [out].
+static void vx_list_pop(vx_list *l, int line, void *out) {
     if (l->len == 0) vx_fail(line, "can't pop from an empty list");
     l->len--;
-    return l->data + l->len * l->esz;
+    char *p = l->data + l->len * l->esz;
+    memcpy(out, p, (size_t)l->esz);
+    // A cleared slot no longer keeps what it held alive.
+    memset(p, 0, (size_t)l->esz);
+}
+
+// Empties [l], which [vx_list_mut] prepared, letting go of its elements.
+static void vx_list_clear(vx_list *l) {
+    memset(l->data, 0, (size_t)l->len * (size_t)l->esz);
+    l->len = 0;
 }
 
 // Reports whether the element at [a] goes before the one at [b].
@@ -2198,6 +2208,7 @@ static void vx_list_remove_at(vx_list *l, int64_t at, int line, void *out) {
     memcpy(out, p, (size_t)l->esz);
     memmove(p, p + l->esz, (size_t)((l->len - 1 - at) * l->esz));
     l->len--;
+    memset(l->data + l->len * l->esz, 0, (size_t)l->esz);
     if (!vx_is_atomic(l->data)) vx_remember(l->data);
 }
 

@@ -145,7 +145,7 @@ func (g *gen) listMember(e *ast.CallExpr, c *types.Call, l *types.List, cs []str
 			list, cs[0], sep, separator, shareList(list, elem, n, data, old), parts, n, k,
 			i, i, n, i, i, parts, k, sep, parts, k, show(l.Elem, data+"["+i+"]"), parts, done, k, parts)
 	case "clear":
-		return fmt.Sprintf("((void)(vx_list_mut(%s, %d)->len = 0))", cs[0], line)
+		return fmt.Sprintf("vx_list_clear(vx_list_mut(%s, %d))", cs[0], line)
 	case "min", "max":
 		best, r, o := g.temp(), g.temp(), g.optOf(e)
 		better := g.less(l.Elem, x, best)
