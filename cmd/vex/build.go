@@ -51,20 +51,48 @@ func loadWith(tests bool, target string, stderr io.Writer) (*modules.Program, *t
 
 // Translates the program at [target] to C, with stack traces when
 // [traces] is set. Returns the exit code to use when it fails.
-func translate(target string, traces bool, stderr io.Writer) (string, *modules.Program, int) {
-	return translateWith(false, target, traces, stderr)
+func translate(target string, traces bool, stderr io.Writer) (string, int) {
+	prog, info, code := load(target, stderr)
+	if code != exitOK {
+		return "", code
+	}
+	return generate(prog, info, codegen.Options{Traces: traces}), exitOK
 }
 
-func translateWith(tests bool, target string, traces bool, stderr io.Writer) (string, *modules.Program, int) {
-	prog, info, code := loadWith(tests, target, stderr)
-	if code != exitOK {
-		return "", nil, code
-	}
+// Returns the C code of the checked program [prog].
+func generate(prog *modules.Program, info *types.Info, opts codegen.Options) string {
 	name := prog.Root.Files[0].Name
 	if prog.Name == "" {
 		name = filepath.Base(name)
 	}
-	return codegen.GenerateWith(info, name, codegen.Options{Traces: traces}), prog, exitOK
+	return codegen.GenerateWith(info, name, opts)
+}
+
+// Returns the code generation options for [prog] built with [opts], with
+// stack traces when [traces] is set. C built with debug information gets
+// `#line` directives, so debuggers show the Vex source.
+func genOptions(prog *modules.Program, info *types.Info, traces bool, opts cc.Options) codegen.Options {
+	out := codegen.Options{Traces: traces}
+	if !opts.Debug && len(opts.Sanitize) == 0 {
+		return out
+	}
+	// The C compiler reads a temporary main.c unless the C is kept.
+	out.CFile = "main.c"
+	if opts.KeepC != "" {
+		out.CFile = opts.KeepC
+	}
+	files := info.Files
+	if len(files) == 0 {
+		files = prog.Root.Files[:1]
+	}
+	for _, f := range files {
+		path := f.Name
+		if abs, err := filepath.Abs(path); err == nil && !strings.HasPrefix(path, "vex:") {
+			path = abs
+		}
+		out.Paths = append(out.Paths, path)
+	}
+	return out
 }
 
 // Returns the program named on the command line, or the current folder.
@@ -80,7 +108,7 @@ func runEmitC(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Usage: vex emit-c [file or folder]")
 		return exitUsage
 	}
-	src, _, code := translate(target(args), true, stderr)
+	src, code := translate(target(args), true, stderr)
 	if code != exitOK {
 		return code
 	}
@@ -143,7 +171,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	path := target(files)
-	src, prog, code := translate(path, *traces || *mode.debug, stderr)
+	prog, info, code := load(path, stderr)
 	if code != exitOK {
 		return code
 	}
@@ -179,6 +207,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 	}
+	src := generate(prog, info, genOptions(prog, info, *traces || *mode.debug, opts))
 	if err := cc.CompileWith(src, *out, opts); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
@@ -212,7 +241,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
-	src, prog, code := translate(target(program), true, stderr)
+	prog, info, code := load(target(program), stderr)
 	if code != exitOK {
 		return code
 	}
@@ -227,6 +256,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	if !mode.apply(&opts, stderr) {
 		return exitUsage
 	}
+	src := generate(prog, info, genOptions(prog, info, true, opts))
 	if err := cc.CompileWith(src, exe, opts); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
@@ -319,7 +349,7 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return exitUsage
 	}
-	src, prog, code := translateWith(true, target(files), true, stderr)
+	prog, info, code := loadWith(true, target(files), stderr)
 	if code != exitOK {
 		return code
 	}
@@ -334,6 +364,7 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	if !mode.apply(&opts, stderr) {
 		return exitUsage
 	}
+	src := generate(prog, info, genOptions(prog, info, true, opts))
 	if err := cc.CompileWith(src, exe, opts); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
