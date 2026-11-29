@@ -71,6 +71,8 @@ func TypeString(t TypeExpr) string {
 		return t.typeString()
 	case *ListType:
 		return "[" + TypeString(t.Elem) + "]"
+	case *ArrayType:
+		return fmt.Sprintf("[%d of %s]", t.Len, TypeString(t.Elem))
 	case *RecordType:
 		var parts []string
 		for _, p := range t.Positional {
@@ -342,9 +344,15 @@ func build(n Node) *tree {
 		case n.Lazy:
 			keyword = "let "
 		}
+		if n.Extern {
+			keyword = "extern const "
+		}
 		label := keyword + n.Name.Name
 		if n.Type != nil {
 			label += ": " + TypeString(n.Type)
+		}
+		if n.CName != "" {
+			label += " as " + n.CName
 		}
 		if n.Pub {
 			label = "pub " + label
@@ -355,6 +363,12 @@ func build(n Node) *tree {
 		if n.Extension {
 			label = "extension type " + n.Name.Name + typeParamsString(n.TypeParams)
 		}
+		if n.Union {
+			label = "union " + n.Name.Name
+		}
+		if n.Extern {
+			label = "extern " + label
+		}
 		if n.Pub {
 			label = "pub " + label
 		}
@@ -364,6 +378,9 @@ func build(n Node) *tree {
 			label := "field " + f.Name.Name
 			if f.Type != nil {
 				label += ": " + TypeString(f.Type)
+			}
+			if f.Bits > 0 {
+				label += fmt.Sprintf(" : %d", f.Bits)
 			}
 			if f.Let {
 				label = "let " + label
@@ -403,6 +420,9 @@ func build(n Node) *tree {
 		return t
 	case *EnumDecl:
 		label := "enum " + n.Name.Name + typeParamsString(n.TypeParams)
+		if n.Extern {
+			label = "extern " + label
+		}
 		if n.Pub {
 			label = "pub " + label
 		}

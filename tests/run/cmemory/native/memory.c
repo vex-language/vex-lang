@@ -54,3 +54,9 @@ int32_t seen_before(const char *s) {
 static uint8_t packet[] = {0xde, 0xad, 0xbe, 0xef};
 
 uint8_t *packet_data(void) { return packet; }
+
+typedef struct { int32_t *data; int32_t len; int32_t *spare; } Span;
+
+Span span_make(int32_t n) { Span s = {squares(n), n, NULL}; return s; }
+
+int64_t span_total(Span s) { return total(s.data, s.len) + (s.spare ? 1000 : 0); }

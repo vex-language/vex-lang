@@ -72,5 +72,4 @@ fn main() {
     println(state.Theme.current.name)
     state.Theme.current = state.Theme(name: "dark")
     println(state.Theme.current.name)
-
 }

@@ -28,6 +28,10 @@ type Project struct {
 	// Apple frameworks to link, such as Foundation or UIKit.
 	CFrameworks []string
 
+	// C headers whose constants `extern const` reads, such as "stdio.h"
+	// or "native/config.h".
+	CHeaders []string
+
 	// The C code for one target only, from sections such as [c.macos],
 	// by the name of the target.
 	CTargets map[string]*Project
@@ -168,6 +172,10 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 					} else if ext := path.Ext(item); ext != ".c" && ext != ".m" && ext != ".o" && ext != ".a" {
 						fail(vcol, 1, "list .c and Objective-C .m files, or built .o and .a files", "'%s' isn't a C source file", item)
 					}
+				case "headers":
+					if !strings.HasSuffix(item, ".h") || strings.Contains(item, "\\") || strings.ContainsAny(item, "\"<>") {
+						fail(vcol, 1, `name a header such as "stdio.h" or "native/config.h"`, "'%s' isn't a C header", item)
+					}
 				case "frameworks":
 					if !cLib.MatchString(item) {
 						fail(vcol, 1, `name the framework without -framework, e.g. "Foundation"`, "'%s' isn't a framework name", item)
@@ -191,8 +199,10 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 				dst.CFlags = list
 			case "frameworks":
 				dst.CFrameworks = list
+			case "headers":
+				dst.CHeaders = list
 			default:
-				fail(col, len(key), "known keys are sources, libs, frameworks and flags", "unknown key '%s' in [%s]", key, section)
+				fail(col, len(key), "known keys are sources, libs, frameworks, flags and headers", "unknown key '%s' in [%s]", key, section)
 			}
 			continue
 		}
@@ -203,7 +213,7 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 		s := val[1 : len(val)-1]
 		switch key {
 		case "name":
-			if !validName.MatchString(s) || lexer.IsKeyword(s) {
+			if !ValidPackageName(s) {
 				fail(vcol, len(val), "use letters, digits and _, not starting with a digit or being a keyword", "'%s' isn't a valid package name", s)
 				continue
 			}
@@ -294,4 +304,10 @@ func stripComment(line string) string {
 		}
 	}
 	return line
+}
+
+// Reports whether [s] can be a package name: letters, digits and _, not
+// starting with a digit or being a keyword.
+func ValidPackageName(s string) bool {
+	return validName.MatchString(s) && !lexer.IsKeyword(s)
 }

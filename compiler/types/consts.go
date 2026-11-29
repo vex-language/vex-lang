@@ -33,6 +33,10 @@ type Const struct {
 	// Nil for constants built when the program starts.
 	Value any
 
+	// For an extern constant, the C type of a sized number, such as
+	// `int32_t`, or "".
+	CType string
+
 	unit  *unit
 	state uint8
 }
@@ -129,6 +133,10 @@ func (c *checker) checkConst(k *Const) {
 		k.state = 2
 	}()
 
+	if k.Decl.Extern {
+		c.externConst(k)
+		return
+	}
 	var want Type
 	if k.Decl.Type != nil {
 		want = c.resolveType(k.Decl.Type)
@@ -624,6 +632,8 @@ func (c *checker) ownConst(name string) *Const {
 		s, e = c.constOwner.Owner, c.constOwner.Enum
 	case c.fn != nil:
 		s, e = c.fn.Owner, c.fn.Enum
+	case c.defaultsOwner != nil:
+		s = c.defaultsOwner
 	}
 	if s != nil {
 		return constNamed(s.Consts, name)

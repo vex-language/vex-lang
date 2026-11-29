@@ -46,6 +46,23 @@ func (c *checker) call(e *ast.CallExpr, want Type) Type {
 	return t
 }
 
+// Returns the instance of [g] whose static method [name] the call [e]
+// runs, with type arguments worked out from the arguments and [want], as
+// in `Box.of(3)`. Returns the template when [g] has no such static method,
+// for the caller to report, and nil after reporting an error.
+func (c *checker) staticOwner(e *ast.CallExpr, g *genericStruct, name string, want Type) *Struct {
+	tmpl := c.structTemplate(g)
+	method := tmpl.Method(name)
+	if method == nil || !method.Static {
+		return tmpl
+	}
+	args := c.inferTypeArgs(e, g.params, paramSlots(method), method.Result, want, g.decl.Name.Name+"."+name)
+	if args == nil {
+		return nil
+	}
+	return c.instStruct(g, args, e)
+}
+
 func (c *checker) callTarget(e *ast.CallExpr, want Type) Type {
 	switch fn := e.Fn.(type) {
 	case *ast.Ident:
@@ -73,6 +90,12 @@ func (c *checker) callTarget(e *ast.CallExpr, want Type) Type {
 // Checks a call creating struct [s].
 func (c *checker) construct(e *ast.CallExpr, s *Struct) Type {
 	c.inferFields(s)
+	if IsExternUnion(s) && len(e.Args) > 0 && e.Args[0].Name != nil {
+		name := e.Args[0].Name.Name
+		c.errorAt(e.Args[0], fmt.Sprintf("create it empty, then set the field: let u = %s(); u.%s = ...", s.Name, name), "%s is a union, so it is created with all its fields zero", s.Name)
+		c.checkArgs(e)
+		return s
+	}
 	c.info.Calls[e] = &Call{Kind: ConstructorCall, Struct: s, Args: c.bind(e, fieldSlots(s), s.String())}
 	return s
 }
@@ -331,7 +354,22 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		}
 		return c.caseCall(e, en, m.Name, en.Name+"."+name)
 	}
-	if s := c.structRef(m.X); s != nil {
+	s := c.structRef(m.X)
+	if s == nil {
+		g := c.genStructRef(m.X)
+		if ta, ok := m.X.(*ast.TypeArgsExpr); ok && c.genStructRef(ta.X) != nil {
+			// Its type arguments are wrong, which is reported.
+			c.checkArgs(e)
+			return Invalid
+		}
+		if g != nil {
+			if s = c.staticOwner(e, g, name, want); s == nil {
+				c.checkArgs(e)
+				return Invalid
+			}
+		}
+	}
+	if s != nil {
 		method := s.Method(name)
 		if method != nil && c.methodPrivate(m.Name, method) {
 			c.checkArgs(e)

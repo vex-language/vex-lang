@@ -57,6 +57,15 @@ type gen struct {
 	// Set when functions keep frames for stack traces.
 	traces bool
 
+	// The `#line` directive that points the C lines being written at the
+	// statement they come from, or "" for lines that come from no
+	// statement. Directives are written only into [root], the builder of
+	// the function being generated, at the start of its lines, and only
+	// when [lines], the options naming the files, is set.
+	srcLine string
+	root    *strings.Builder
+	lines   *Options
+
 	// The name shown in stack traces for the function being generated, set
 	// while it has a frame that its calls record their lines in.
 	frameName string
@@ -149,6 +158,17 @@ type Options struct {
 	// then records itself, which slows down programs made of many small
 	// calls.
 	Traces bool
+
+	// Where the C compiler reads the generated C from. When set, the C of
+	// each statement starts with a `#line` directive naming its Vex source,
+	// so debuggers show and stop at Vex lines, and the code in between
+	// points back at this file.
+	CFile string
+
+	// The paths those directives name: one for each file of
+	// [types.Info.Files], or the one source file of a program without
+	// them.
+	Paths []string
 }
 
 // Returns the C source of the program described by [info], with stack
@@ -163,6 +183,9 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 		opts: map[string]*types.Optional{}, recs: map[string]*types.Record{}, recvs: map[ast.Expr]string{}, chaining: map[ast.Expr]bool{},
 		builds: map[ast.Expr]string{}, fills: map[ast.Expr]fill{}, litNames: map[*ast.FuncLit]string{}, localNames: map[*ast.FuncLit]string{}, codecs: map[string]bool{},
 		ifResults: map[*ast.IfExpr]string{}}
+	if opts.CFile != "" {
+		g.lines = &opts
+	}
 	g.collectOptionals()
 	for _, t := range info.Types {
 		g.needRepr(t)
@@ -186,6 +209,14 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	g.b = &defs
 	for _, s := range heapStructs(info) {
 		g.constructor(s)
+	}
+	for _, s := range externStructs(info) {
+		g.externConverters(s)
+	}
+	for _, e := range info.Enums {
+		if types.IsExternEnum(e) {
+			g.externEnumConverters(e)
+		}
 	}
 	for _, e := range info.Enums {
 		for _, cs := range e.Cases {
@@ -234,10 +265,15 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	}
 	g.valueTypedefs()
 	g.descType()
+	g.externLayouts(info)
 	for _, s := range heapStructs(info) {
 		g.line("struct %s {", structName(s))
 		if len(s.Interfaces) > 0 {
 			g.line("    const vx_desc *vx_t;")
+		}
+		if types.IsExternUnion(s) {
+			// It holds no pointers the collector follows.
+			g.line("    %s u;", cStructName(s))
 		}
 		var fields []string
 		for _, f := range s.Fields {
@@ -342,7 +378,51 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	}
 	g.line("    return 0;")
 	g.line("}")
+	g.externConsts(info)
+	if g.lines != nil {
+		return pointBack(g.b.String(), g.lines.CFile)
+	}
 	return g.b.String()
+}
+
+// Returns the C source [src] with a `#line` directive pointing back at
+// [cfile] before each run of lines that follows lines from Vex source. A
+// directive naming the file the one before it named leaves the name out.
+func pointBack(src, cfile string) string {
+	var b strings.Builder
+	b.Grow(len(src))
+	n, mapped, after, file := 0, false, false, ""
+	for _, l := range strings.SplitAfter(src, "\n") {
+		if num, name, ok := strings.Cut(strings.TrimPrefix(l, "#line "), " "); ok && strings.HasPrefix(l, "#line ") {
+			if strings.TrimSuffix(name, "\n") == file {
+				l = "#line " + num + "\n"
+			}
+			file = strings.TrimSuffix(name, "\n")
+			mapped, after = true, true
+			b.WriteString(l)
+			n++
+			continue
+		}
+		if !after && mapped && strings.TrimSpace(l) != "" {
+			file = cQuote(cfile)
+			fmt.Fprintf(&b, "#line %d %s\n", n+2, file)
+			n++
+			mapped = false
+		}
+		after = false
+		b.WriteString(l)
+		n++
+	}
+	return b.String()
+}
+
+// Returns the `#line` directive for the source line of [n], or "" when
+// line information is off.
+func (g *gen) directive(n ast.Node) string {
+	if g.lines == nil || g.file >= len(g.lines.Paths) {
+		return ""
+	}
+	return fmt.Sprintf("#line %d %s", n.Pos().Line, cQuote(g.lines.Paths[g.file]))
 }
 
 // Writes one line at the current indentation.
@@ -353,6 +433,13 @@ func (g *gen) lineOf(n ast.Node) int { return g.file<<lineBits | n.Pos().Line }
 const lineBits = 20
 
 func (g *gen) line(format string, args ...any) {
+	if g.srcLine != "" && g.b == g.root {
+		// Every line of the statement, including those of statements
+		// nested in its expressions, points at the statement.
+		text := strings.Repeat("    ", g.ind) + fmt.Sprintf(format, args...)
+		fmt.Fprintf(g.b, "%s\n%s\n", g.srcLine, strings.ReplaceAll(text, "\n", "\n"+g.srcLine+"\n"))
+		return
+	}
 	if format != "" {
 		g.b.WriteString(strings.Repeat("    ", g.ind))
 		fmt.Fprintf(g.b, format, args...)
@@ -670,7 +757,7 @@ func (g *gen) selfRef() string {
 
 // Starts generating a new function or closure body into [b].
 func (g *gen) enter(b *strings.Builder) {
-	g.b, g.ind = b, 0
+	g.b, g.ind, g.root, g.srcLine = b, 0, b, ""
 	g.vals, g.boxes, g.used, g.tmp, g.self = map[*types.Var]string{}, map[*types.Var]string{}, map[string]bool{}, 0, nil
 	g.frameName = ""
 }
@@ -790,6 +877,11 @@ func (g *gen) params(f *types.Func, define bool) []string {
 }
 
 func (g *gen) function(f *types.Func) {
+	if f.Member != nil {
+		g.enter(g.b)
+		g.unionAccessor(f)
+		return
+	}
 	if f.Decl.Variadic {
 		return
 	}
@@ -803,6 +895,7 @@ func (g *gen) function(f *types.Func) {
 	}
 	g.file = g.info.FileOf[f.Decl]
 	g.enter(g.b)
+	defer func() { g.srcLine = "" }()
 	g.result, g.throws, g.tries, g.frames = f.Result, f.Throws, nil, nil
 	if f.Streams() {
 		g.streamFunction(f)
@@ -822,6 +915,7 @@ func (g *gen) function(f *types.Func) {
 		g.vals[self] = "self"
 	}
 	g.line("")
+	g.srcLine = g.directive(f.Decl)
 	g.line("static %s {", g.signature(f, true))
 	g.ind++
 	g.enterFrame(traceName(f))
@@ -1054,7 +1148,18 @@ func (g *gen) repr(name string, t types.Type) {
 			g.line("    %s", writeLit("b", label))
 			g.line("    %s", write(f.Type, "b", "v->f_"+f.Name))
 		}
-		if len(t.Fields) == 0 {
+		// A union shows each field read from its storage.
+		for i, f := range t.Members {
+			label := f.Name + ": "
+			if i == 0 {
+				label = t.Name + "(" + label
+			} else {
+				label = ", " + label
+			}
+			g.line("    %s", writeLit("b", label))
+			g.line("    %s", write(f.Type, "b", funcName(t.Property(f.Name).Get)+"(v)"))
+		}
+		if len(t.Fields) == 0 && len(t.Members) == 0 {
 			g.line("    %s", writeLit("b", t.Name+"("))
 		}
 		g.line("    vx_repr_leave(v);")
@@ -1130,6 +1235,11 @@ func cond(c string) string {
 }
 
 func (g *gen) stmt(s ast.Stmt) {
+	if g.lines != nil {
+		saved := g.srcLine
+		g.srcLine = g.directive(s)
+		defer func() { g.srcLine = saved }()
+	}
 	r := g.rng
 	if r == nil || g.constMode {
 		g.emitStmt(s)
@@ -1686,6 +1796,7 @@ func (g *gen) funcLit(e *ast.FuncLit) string {
 
 	outer, ind, vals, boxes, used, tmp, self, rng := g.b, g.ind, g.vals, g.boxes, g.used, g.tmp, g.self, g.rng
 	result, throws, tries, frames, frameName := g.result, g.throws, g.tries, g.frames, g.frameName
+	root, srcLine := g.root, g.srcLine
 	g.frames = nil
 	var body strings.Builder
 	g.enter(&body)
@@ -1704,6 +1815,7 @@ func (g *gen) funcLit(e *ast.FuncLit) string {
 	}
 	sig := decl(ft.Result, name+"("+strings.Join(params, ", ")+")")
 	g.line("")
+	g.srcLine = g.directive(e)
 	g.line("static %s {", sig)
 	g.ind++
 	switch {
@@ -1744,6 +1856,7 @@ func (g *gen) funcLit(e *ast.FuncLit) string {
 	g.line("}")
 	g.b, g.ind, g.vals, g.boxes, g.used, g.tmp, g.self, g.rng = outer, ind, vals, boxes, used, tmp, self, rng
 	g.result, g.throws, g.tries, g.frames, g.frameName = result, throws, tries, frames, frameName
+	g.root, g.srcLine = root, srcLine
 
 	if len(caps) > 0 {
 		fmt.Fprintf(&g.lamDecls, "struct %s {", env)

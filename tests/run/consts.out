@@ -1,3 +1,6 @@
+circle 2 unit dot
+primes other codes other
+span other admin user
 100 2.5 2.0 vex 201 true -9223372036854775808 1.25
 hello from vex, max 100
 (x: 0, y: 0) 0 Light.red Light.green
@@ -7,6 +10,8 @@ hello from vex, max 100
 [Light.red, Light.yellow, Light.green] 3
 ok missing other
 true false
+default green
+Dial(value: 3, twice: 6)
 pi is 3.14159
 [2, 3, 5, 7, 11] [2, 3, 5, 7]
 3 2

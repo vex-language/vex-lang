@@ -183,6 +183,8 @@ func (c *checker) scratch(keepErrors bool, f func()) {
 		c.locals = c.locals[:locals]
 		if !keepErrors {
 			i.Warnings = saved.Warnings
+		} else {
+			c.keepTemplate()
 		}
 		i.Types, i.Uses, i.Defs, i.Calls, i.Members = saved.Types, saved.Uses, saved.Defs, saved.Calls, saved.Members
 		i.Selves, i.Captures, i.CaseValues, i.Wraps, i.Converts = saved.Selves, saved.Captures, saved.CaseValues, saved.Wraps, saved.Converts
@@ -695,6 +697,14 @@ func (c *checker) inferBound(e *ast.CallExpr, b *binding, slots []slot, result, 
 		}
 	} else {
 		c.scratch(false, func() { c.inferFromArgs(e, slots, b) })
+		// A result that is only a type parameter the arguments leave open
+		// takes the whole optional expected, so `let a: int? = decode()`
+		// decodes an int?.
+		if tp, ok := result.(*TypeParam); ok && b.types[tp] == nil && want != nil {
+			if o := c.optWants[e]; o != nil && Identical(o.Elem, want) {
+				b.types[tp] = o
+			}
+		}
 		if want != nil {
 			// The expected type wins where the arguments fit it, so
 			// `let b: Box<Shape> = Box(v: Circle())` gives a Box<Shape>.

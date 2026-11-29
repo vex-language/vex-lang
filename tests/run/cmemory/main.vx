@@ -15,6 +15,15 @@ extern fn seen_before(s: string) -> int32
 extern fn packet_data() -> Pointer<uint8>
 extern fn strlen(s: string) -> int
 
+extern struct Span {
+    data: Pointer<int32>
+    len: int32
+    spare: Pointer<int32>?
+}
+
+extern fn span_make(n: int32) -> Span
+extern fn span_total(s: Span) -> int
+
 struct Buffer {
     data: Pointer<int32>
     len: int
@@ -79,4 +88,12 @@ fn main() {
     println(seen_before(text), seen_before(text))
     println(strlen(text[0..5]), strlen(text[6..]))
     println(packet_data().copyBytes(4), packet_data().copyBytes(0))
+
+    // Pointers as fields of C structs.
+    let span = span_make(4)
+    span.data[0] = 100
+    println(span.len, span.spare == nil, span_total(span))
+    span.spare = span.data
+    println(span_total(span))
+    span.data.free()
 }

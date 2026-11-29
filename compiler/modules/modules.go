@@ -69,6 +69,10 @@ type Program struct {
 	// The project folder on disk, set by [Load] for a project.
 	Dir string
 
+	// The paths on disk of the program's `.vx` files and project files,
+	// set by [LoadWith].
+	Sources []string
+
 	// C code to build into the program, from the project file's [c]
 	// section; source paths are relative to [Dir].
 	CSources []string
@@ -77,6 +81,10 @@ type Program struct {
 
 	// Apple frameworks to link, such as Foundation or UIKit.
 	CFrameworks []string
+
+	// C headers whose constants `extern const` reads, from the project
+	// file; paths are relative to [Dir] or the C compiler's include path.
+	CHeaders []string
 
 	// The system the program is built for.
 	Target Target
@@ -89,10 +97,25 @@ type Program struct {
 	Tests   []*ast.FuncDecl
 }
 
+// Returns the C headers of the project file as the generated C includes
+// them: a header inside the project by its full path, others as written.
+func (p *Program) CHeaderPaths() []string {
+	var out []string
+	for _, h := range p.CHeaders {
+		if full := filepath.Join(p.Dir, filepath.FromSlash(h)); p.Dir != "" {
+			if _, err := os.Stat(full); err == nil {
+				h = filepath.ToSlash(full)
+			}
+		}
+		out = append(out, h)
+	}
+	return out
+}
+
 // Returns the C code of the project file, with paths made absolute, for
 // the C compiler.
 func (p *Program) CCOptions() cc.Options {
-	opts := cc.Options{Libs: p.CLibs, Frameworks: p.CFrameworks}
+	opts := cc.Options{Libs: p.CLibs, Frameworks: p.CFrameworks, Target: p.Target}
 	for _, s := range p.CSources {
 		opts.Sources = append(opts.Sources, filepath.Join(p.Dir, filepath.FromSlash(s)))
 	}
@@ -165,15 +188,23 @@ func LoadWith(target string, opts Options) (*Program, error) {
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Stat(abs)
-	if err != nil {
-		return nil, err
+	isDir := false
+	if _, ok := opts.Overlay[abs]; !ok {
+		info, err := os.Stat(abs)
+		if err != nil {
+			return nil, err
+		}
+		isDir = info.IsDir()
 	}
-	fsys := os.DirFS(filepath.VolumeName(abs) + string(filepath.Separator))
-	rel := filepath.ToSlash(strings.TrimPrefix(abs, filepath.VolumeName(abs)+string(filepath.Separator)))
-	opts.volume = filepath.ToSlash(filepath.VolumeName(abs) + string(filepath.Separator))
-	prog, err := loadFS(fsys, rel, target, info.IsDir(), opts)
-	if prog != nil && info.IsDir() {
+	volume := filepath.VolumeName(abs) + string(filepath.Separator)
+	var fsys fs.FS = os.DirFS(volume)
+	if len(opts.Overlay) > 0 {
+		fsys = newOverlay(fsys, volume, opts.Overlay)
+	}
+	rel := filepath.ToSlash(strings.TrimPrefix(abs, volume))
+	opts.volume = filepath.ToSlash(volume)
+	prog, err := loadFS(fsys, rel, target, isDir, opts)
+	if prog != nil && isDir {
 		prog.Dir = abs
 	}
 	return prog, err
@@ -202,6 +233,9 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 	}
 	l.main = &scope{base: l.base, shown: l.shown, deps: opts.Packages}
 	l.prog = &Program{Target: Host(), Testing: tests}
+	if opts.Target != (Target{}) {
+		l.prog.Target = opts.Target
+	}
 	var m *Module
 	if isDir {
 		proj, err := l.project(root)
@@ -210,7 +244,9 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 		}
 		l.prog.Name = proj.Name
 		l.prog.CSources, l.prog.CLibs, l.prog.CFlags, l.prog.CFrameworks = proj.CSources, proj.CLibs, proj.CFlags, proj.CFrameworks
+		l.prog.CHeaders = proj.CHeaders
 		if t := proj.CTargets[l.prog.Target.OS]; t != nil {
+			l.prog.CHeaders = append(slices.Clip(l.prog.CHeaders), t.CHeaders...)
 			l.prog.CSources = append(slices.Clip(l.prog.CSources), t.CSources...)
 			l.prog.CLibs = append(slices.Clip(l.prog.CLibs), t.CLibs...)
 			l.prog.CFlags = append(slices.Clip(l.prog.CFlags), t.CFlags...)
@@ -294,6 +330,14 @@ func (l *loader) takeTests() {
 	}
 }
 
+// Records the file at [p] in [fsys] as one of the program's sources when
+// loading from disk.
+func (l *loader) source(p string) {
+	if l.opts.volume != "" {
+		l.prog.Sources = append(l.prog.Sources, filepath.FromSlash(l.opts.volume+p))
+	}
+}
+
 // Returns the name of a file at [p] in [fsys], as shown in messages.
 func (l *loader) display(p string) string { return l.main.display(p) }
 
@@ -302,6 +346,7 @@ func (l *loader) addFile(m *Module, p, shown string) error {
 	if err != nil {
 		return err
 	}
+	l.source(p)
 	f := diag.NewFile(shown, string(src))
 	tree, err := parser.Parse(f)
 	var list diag.List
@@ -392,7 +437,7 @@ func (l *loader) stdModule(name string, imp *Import) *Module {
 		}
 	}
 	if name == "os" {
-		sources = append(sources, source{"target.vx", l.prog.Target.source()})
+		sources = append(sources, source{"target.vx", targetSource(l.prog.Target)})
 	}
 	for _, s := range sources {
 		f := diag.NewFile(key+"/"+s.name, s.text)
@@ -536,6 +581,7 @@ func (l *loader) project(dir string) (*Project, error) {
 	if err != nil {
 		return nil, fmt.Errorf("no %s in %s; create one with:\n\n[package]\nname = \"%s\"", ProjectFile, l.shown, safeName(path.Base(dir)))
 	}
+	l.source(p)
 	f := diag.NewFile(l.display(p), string(src))
 	proj, errs := ParseProject(f)
 	if len(errs) > 0 {

@@ -1,0 +1,37 @@
+import   "vex:strings"
+struct Box<T>{
+  value:T
+  operator ==(other:Box<T>)->bool=>true
+  operator [](i:int)->T=>value
+  operator []=(i:int,v:T){value=v}
+  pub operator -()->Box<T> =>self
+}
+fn swap<A,B>(p:(A,B))->(B,A){return (p.$2,p.$1)}
+fn bounds(xs:[int])->({int min,int max}){
+    return (min:xs[0],max:xs[xs.len-1])
+}
+fn main(){
+  let a=-1
+  let b = 2*-a+(a-1)
+  let c :[string:int] = [:]
+  let d: Box<Box<int>>= Box(value:Box(value:1))
+  let e = d.value.value>>1
+  let f=b>=a&&!(a<b)||a!=b
+  var g: int?=nil
+  g = g??3
+  let h = try? parse("1")
+  let xs=[1,2,3]
+  let ys=[if a>0 -1 else 0,if a>0 [1] else [],...xs,...?nil]
+  let zs=[?g,for x in xs x*2]
+  let r = 0 ..   10
+  for i in 0..xs.len{println(xs[i ..])}
+  let (:min,:max) = bounds(xs)
+  println("{a:>4} and {b+1}",xs?[0],xs[1..=2])
+  println(e as? int ?? 0,f is bool)
+}
+
+extern struct Flags {
+ready:bool:1
+ kind : uint32  :  3
+ m: [String: Int] = [k:1]
+}

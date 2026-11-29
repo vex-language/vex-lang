@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vex-language/vex-lang/compiler/diag"
 )
@@ -175,6 +176,7 @@ func TestMultilineStringErrors(t *testing.T) {
 		{"unterminated raw", `r"abc`, "1:1", "unterminated string"},
 		{"only opening quotes", `"""`, "1:1", "unterminated multi-line string"},
 		{"opening quotes then text", `"""a`, "1:1", "unterminated multi-line string"},
+		{"interpolation across lines", "\"\"\"\n  a {x +\n    1}\n  it's\n  \"\"\"", "2:5", "unterminated string interpolation"},
 	}
 	for _, c := range cases {
 		_, errs := lex(t, c.src)
@@ -293,6 +295,8 @@ func TestErrors(t *testing.T) {
 		{"hash comment", "# hi", "1:1", `unexpected character '#'`, "comments start with //"},
 		{"curly quotes", "“hi”", "1:1", `unexpected character '“'`, `use straight quotes: "text"`},
 		{"unicode name", "let ñ = 1", "1:5", `unexpected character 'ñ'`, "names may use only ASCII letters, digits and _"},
+		{"non-breaking space", "let\u00a0x = 1", "1:4", "unexpected non-breaking space (U+00A0)", "use a plain space"},
+		{"minus sign", "a \u2212 b", "1:3", "unexpected minus sign '−' (U+2212)", "use the ASCII -"},
 		{"letters in number", "12abc", "1:1", `invalid number "12abc"`, ""},
 		{"empty hex", "0x", "1:1", "0x has no digits", ""},
 		{"bad binary digit", "0b102", "1:1", `invalid number "0b102"`, ""},
@@ -386,5 +390,63 @@ func TestScanDocs(t *testing.T) {
 		if docs[i] != want[i] {
 			t.Errorf("doc %d = %+v, want %+v", i, docs[i], want[i])
 		}
+	}
+}
+
+func TestLongLineLexesInLinearTime(t *testing.T) {
+	src := "let xs = [" + strings.Repeat("1,", 300_000) + "1]\n"
+	start := time.Now()
+	toks, err := Tokenize(diag.NewFile("a.vx", src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("lexing a %d-byte line took %v", len(src), d)
+	}
+	last := toks[len(toks)-3]
+	if last.Kind != RBracket || last.Pos.Col != len(src)-1 {
+		t.Errorf("last bracket at %v, want 1:%d", last.Pos, len(src)-1)
+	}
+}
+
+func TestByteOrderMarkIsSkipped(t *testing.T) {
+	f := diag.NewFile("a.vx", "\uFEFF/// Doc.\nlet x = 1\n")
+	toks, docs, err := Scan(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if toks[0].Kind != Let || toks[0].Pos.Line != 2 || len(docs) != 1 {
+		t.Errorf("got %v at %v, %d docs", toks[0].Kind, toks[0].Pos, len(docs))
+	}
+	toks, _ = Tokenize(diag.NewFile("b.vx", "\uFEFFlet x"))
+	if p := toks[0].Pos; p.Col != 1 || p.Offset != 3 {
+		t.Errorf("first token at %v offset %d, want 1:1 offset 3", p, p.Offset)
+	}
+}
+
+func TestInvalidUTF8IsReportedEverywhere(t *testing.T) {
+	for _, src := range []string{
+		"let s = \"ab\xF0\"",
+		"let s = r\"ab\xF0\"",
+		"let s = \"\"\"\n  ab\xF0\n  \"\"\"",
+		"// ab\xF0\nlet x = 1",
+		"/* ab\xF0 */ let x = 1",
+		"let \xF0 = 1",
+	} {
+		_, errs := lex(t, src)
+		if len(errs) != 1 || errs[0].Message != "invalid UTF-8 in source" {
+			t.Errorf("%q: got %v", src, errs)
+		}
+	}
+}
+
+func TestCodeAfterColonInInterpolation(t *testing.T) {
+	_, errs := lex(t, `"{if s case t: Sq { 1 } else { 0 }}"`)
+	if len(errs) != 1 || errs[0].Hint != "put the expression in ( ) when its : doesn't start a format spec" {
+		t.Errorf("got %v", errs)
+	}
+	_, errs = lex(t, `"{x:{w}}"`)
+	if len(errs) != 1 || errs[0].Hint != "write the width and precision as numbers, as in {x:8.2}" {
+		t.Errorf("got %v", errs)
 	}
 }

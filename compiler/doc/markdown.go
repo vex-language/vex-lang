@@ -318,12 +318,16 @@ func (r *mdRenderer) bracket(s string, i int) int {
 	}
 	label := s[i+1 : end]
 	if end+1 < len(s) && s[end+1] == '(' {
-		if close := strings.IndexByte(s[end+2:], ')'); close >= 0 {
-			url := strings.TrimSpace(s[end+2 : end+2+close])
+		if close := closingParen(s, end+1); close >= 0 {
+			url := strings.TrimSpace(s[end+2 : close])
+			if !safeURL(url) {
+				r.inline(label)
+				return close + 1
+			}
 			r.out.WriteString(`<a href="` + html.EscapeString(url) + `">`)
 			r.inline(label)
 			r.out.WriteString("</a>")
-			return end + 2 + close + 1
+			return close + 1
 		}
 	}
 	if !referenceRe.MatchString(label) {
@@ -345,6 +349,45 @@ func (r *mdRenderer) bracket(s string, i int) int {
 		r.out.WriteString(`<a href="` + html.EscapeString(href) + `">` + code + "</a>")
 	}
 	return end + 1
+}
+
+// Returns the offset of the `)` that closes the `(` at offset [i] of [s],
+// counting nested pairs, or -1 when there is none.
+func closingParen(s string, i int) int {
+	depth := 0
+	for j := i; j < len(s); j++ {
+		switch s[j] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return j
+			}
+		}
+	}
+	return -1
+}
+
+// Reports whether a link to [url] is safe on a page without scripts: a
+// relative link, or one using http, https or mailto.
+func safeURL(url string) bool {
+	// Browsers skip control characters and spaces, as in "java\tscript:".
+	clean := strings.Map(func(r rune) rune {
+		if r <= ' ' || r == 0x7f {
+			return -1
+		}
+		return r
+	}, url)
+	colon := strings.IndexByte(clean, ':')
+	if colon < 0 || strings.ContainsAny(clean[:colon], "/?#") {
+		return true
+	}
+	switch strings.ToLower(clean[:colon]) {
+	case "http", "https", "mailto":
+		return true
+	}
+	return false
 }
 
 // Returns the offset of the `]` that closes the `[` at offset [i] of

@@ -69,13 +69,17 @@ func (g *gen) eqFunc(t types.Type) string {
 	switch t := t.(type) {
 	case *types.Struct:
 		parts := []string{"a == b"}
+		if types.IsExternUnion(t) {
+			parts = append(parts, "memcmp(&a->u, &b->u, sizeof a->u) == 0")
+		}
 		var fields []string
 		for _, f := range t.Fields {
 			fields = append(fields, g.eq(f.Type, "a->f_"+f.Name, "b->f_"+f.Name))
 		}
-		if len(fields) > 0 {
+		switch {
+		case len(fields) > 0:
 			parts = append(parts, "("+strings.Join(fields, " && ")+")")
-		} else {
+		case !types.IsExternUnion(t):
 			parts = append(parts, "true")
 		}
 		body = "return " + strings.Join(parts, " || ") + ";"
@@ -168,6 +172,9 @@ func (g *gen) hashFunc(t types.Type) string {
 	add := func(ft types.Type, x string) { fmt.Fprintf(&b, "h = vx_hash_add(h, %s); ", g.hashOf(ft, x)) }
 	switch t := t.(type) {
 	case *types.Struct:
+		if types.IsExternUnion(t) {
+			b.WriteString("h = vx_hash_add(h, vx_hash_bytes((const char *)&v->u, sizeof v->u)); ")
+		}
 		for _, f := range t.Fields {
 			add(f.Type, "v->f_"+f.Name)
 		}
