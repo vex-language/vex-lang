@@ -1373,7 +1373,7 @@ func (c *checker) assign(s *ast.AssignStmt) {
 		c.writing = true
 		target = c.expr(x, nil)
 		c.writing = false
-		c.assignMember(s, x, c.info.Uses[x])
+		c.assignMember(s, x, c.info.Uses[x], true)
 		switch u := c.info.Uses[x].(type) {
 		case *Const:
 			c.constAssign(x, u)
@@ -1410,9 +1410,9 @@ func (c *checker) assign(s *ast.AssignStmt) {
 		} else if m != nil && m.Const != nil {
 			c.constAssign(x, m.Const)
 		} else if m != nil && m.Property != nil {
-			c.assignMember(s, x.Name, m.Property)
+			c.assignMember(s, x.Name, m.Property, false)
 		} else if m != nil {
-			c.assignMember(s, x.Name, m.Field)
+			c.assignMember(s, x.Name, m.Field, c.isSelf(x.X))
 		}
 	case *ast.IndexExpr:
 		if x.Optional {
@@ -1482,16 +1482,19 @@ func (c *checker) assign(s *ast.AssignStmt) {
 }
 
 // Checks the assignment [s] to the field or property [m], named at [n]:
-// a property needs a setter, and a compound assignment a getter too. An
-// assignment to a field with `didSet` runs it, except inside that block.
-func (c *checker) assignMember(s *ast.AssignStmt, n ast.Node, m any) {
+// a property needs a setter, and a compound assignment a getter too.
+// [onSelf] tells whether the field belongs to self. An assignment to a
+// field with `didSet` runs it, except for self's field inside that block
+// or in init.
+func (c *checker) assignMember(s *ast.AssignStmt, n ast.Node, m any, onSelf bool) {
 	switch m := m.(type) {
 	case *Field:
 		if m == nil {
 			return
 		}
-		c.fieldWrite(n, m)
-		if m.DidSet != nil && c.fn != m.DidSet {
+		c.fieldWrite(n, m, onSelf)
+		quiet := onSelf && len(c.lits) == 0 && (c.fn == m.DidSet || c.inInit() && c.fn.Owner == m.Owner)
+		if m.DidSet != nil && !quiet {
 			c.info.Observers[s] = m.DidSet
 		}
 	case *Property:

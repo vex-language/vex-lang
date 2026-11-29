@@ -225,11 +225,12 @@ func (c *checker) inInit() bool {
 }
 
 // Checks an assignment to field [f], named at [n]: a let field changes
-// only in init, and a private(set) one only in its struct's methods.
-func (c *checker) fieldWrite(n ast.Node, f *Field) {
+// only in init, and only on self, and a private(set) one only in its
+// struct's methods. [onSelf] tells whether the field belongs to self.
+func (c *checker) fieldWrite(n ast.Node, f *Field, onSelf bool) {
 	switch {
 	case f.Let:
-		if c.inInit() && c.fn.Owner == f.Owner {
+		if onSelf && c.inInit() && c.fn.Owner == f.Owner {
 			return
 		}
 		c.errorAt(n, fmt.Sprintf("set it when creating the %s, or make a changed copy with copy(%s: ...)", f.Owner, f.Name),
