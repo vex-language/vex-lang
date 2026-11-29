@@ -240,6 +240,12 @@ func (s *server) dispatch(m *message) (any, *rpcError) {
 			return nil, err
 		}
 		return s.signatureHelp(p), nil
+	case "textDocument/formatting":
+		var p formattingParams
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		return s.formatting(p), nil
 	case "textDocument/codeAction":
 		var p codeActionParams
 		if err := decode(&p); err != nil {
@@ -273,6 +279,7 @@ func (s *server) capabilities() any {
 				"triggerCharacters":   []string{"(", ","},
 				"retriggerCharacters": []string{","},
 			},
+			"documentFormattingProvider": true,
 			"codeActionProvider": map[string]any{
 				"codeActionKinds": []string{"quickfix"},
 			},
