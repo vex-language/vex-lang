@@ -1257,6 +1257,8 @@ fn helper() {}                          // private to models
 
 On Windows, `os.run` and `os.output` run the command with `cmd` instead of `sh`, and `os.output` gives its lines ending in `\n`. Arguments, environment variables, file names and console output are UTF-8 there too, and files are read and written byte for byte. Setting an environment variable to `""` with `os.setEnv` keeps it, empty, for the program and the commands it runs.
 
+A path, command or environment variable name holding a NUL character (`\u{0}`) never reaches the system, which would read it only up to the NUL: the `vex:fs` functions and `os.run` and `os.output` throw, `fs.exists` and `fs.isDir` give `false`, `os.env` gives `nil`, and `os.setEnv` stops the program.
+
 ```swift
 import "vex:fs"
 import "vex:os"
@@ -1272,7 +1274,7 @@ fn main() throws {
 `vex run app.vx a b` passes `a` and `b` to the program; write `vex run -- a b` to run the project in the current folder with arguments.
 - Modules may import each other. A name that is already an import, such as a variable called `math`, is an error, so `math.max` always means the module.
 - Errors in a program of several modules are listed with the root module's first, then module by module in the order they are imported, and by position within each file.
-- `vex run` with no file runs the project in the current folder, and `vex run store` runs the one in `store/`. A single file can import too: `vex run hello.vx`.
+- `vex run` with no file runs the project in the current folder, and `vex run store` runs the one in `store/`. A single file can import too: `vex run hello.vx`. Outside a project, any file runs, with or without `.vx`: `vex run script`.
 - `vex new myapp` creates a project in `myapp/`: `package.toml`, a `main.vx` with `main`, a test in `main_test.vx`, a README and a `.gitignore` for what `vex build` writes. `vex new --lib mylib` creates a [package](#packages) instead: `mylib.vx` with a `pub` function and `mylib_test.vx` with its test. Either refuses a folder that already holds files.
 
 ### Packages
@@ -1389,8 +1391,8 @@ fn main() throws {
 - `fromUnix(seconds, utc:)` and `fromUnixMicros(micros, utc:)` make one from a count since 1970-01-01 UTC, shown in local time unless `utc: true`. `unix`, `unixMillis` and `unixMicros` read it back.
 - The fields are `year`, `month` (1 to 12), `day`, `hour`, `minute`, `second`, `millisecond`, `microsecond` and `weekday` (1 for Monday to 7 for Sunday, as in ISO 8601), with `isUtc` and `offset`, the time zone's offset from UTC as a `Duration`. `toUtc()` and `toLocal()` show the same moment the other way.
 - `+` and `add(d)` move a moment later by a `Duration`, and `subtract(d)` moves it earlier. `a - b` of two moments gives the `Duration` between them. Moments compare with `==`, `<` and the rest by the instant, whichever way they are shown, and can be map keys.
-- `toIso()`, which printing uses, writes `2024-03-15T09:30:00Z` in UTC and `2024-03-15T15:00:00+05:30` in local time, with milliseconds or microseconds when there are any. Years outside 0 to 9999 get a sign and six digits, `+012345`.
-- `datetime.parse(text)` reads `YYYY-MM-DD`, optionally followed by `T` or a space and `HH:MM`, `HH:MM:SS` or `HH:MM:SS.fraction`, then optionally `Z` or an offset such as `+05:30`, `+0530` or `+05`. With `Z` or an offset it gives the moment shown in UTC; without one the time is local, and a date alone is local midnight. Text that isn't a valid date throws an `Error` saying what is wrong: `'2023-02-29' isn't an ISO 8601 date: the day must be from 1 to 28, found 29`. Leap seconds aren't read.
+- `toIso()`, which printing uses, writes `2024-03-15T09:30:00Z` in UTC and `2024-03-15T15:00:00+05:30` in local time, with milliseconds or microseconds when there are any, and seconds in the offset when it has them, as old local mean times do: `-04:56:02`. Years outside 0 to 9999 get a sign and six digits, `+012345`.
+- `datetime.parse(text)` reads `YYYY-MM-DD`, optionally followed by `T` or a space and `HH:MM`, `HH:MM:SS` or `HH:MM:SS.fraction`, then optionally `Z` or an offset such as `+05:30`, `+0530`, `+05` or `-04:56:02`. With `Z` or an offset it gives the moment shown in UTC; without one the time is local, and a date alone is local midnight. Text that isn't a valid date throws an `Error` saying what is wrong: `'2023-02-29' isn't an ISO 8601 date: the day must be from 1 to 28, found 29`. Leap seconds aren't read.
 - A `Duration` is made with `Duration.days(n)`, `hours`, `minutes`, `seconds`, `millis` and `micros`, or, in a file that imports `vex:datetime`, as `n.days`, `n.hours`, `n.minutes`, `n.seconds`, `n.millis` and `n.micros`. `inDays`, `inHours`, `inMinutes`, `inSeconds`, `inMillis` and `inMicros` give it back in whole units, rounded toward zero. It has `+`, `-`, unary `-`, `* n` and `/ n`, comparisons, `abs()` and `isNegative`, and prints as Go writes durations: `1h30m0s`, `2.5s`, `750ms`.
 - The local time zone comes from the system, or from the `TZ` environment variable, which is read again each time it is needed.
 - `vex:time` stays the module for measuring and waiting: `time.nanos()` for how long code takes and `time.sleep(ms)`, which takes `d.inMillis` for a `Duration`.
@@ -2409,7 +2411,7 @@ $ vex doc vex:json Json        # the standard library too
 - `vex doc` documents the `pub` declarations of the project's modules; the standard library is documented with `vex doc vex:name`. A root module without any `pub` declaration, such as a program of one file, has all its declarations documented.
 - Signatures are shown without bodies, and constants with their values: `fn add(a: int, b: int = 1) -> int`, `const limit = 10`.
 - `[Name]` refers to a declaration of the module, `[Type.member]` to a member, and `[module.Name]` to a declaration of another module of the project. Inside a type, `[member]` refers to its own members, and in a function `[param]` to a parameter. A reference that names nothing is shown as code, with a warning.
-- The pages are plain HTML and CSS, without scripts or anything loaded from elsewhere, and follow the system's light or dark appearance.
+- The pages are plain HTML and CSS, without scripts or anything loaded from elsewhere, and follow the system's light or dark appearance. Links keep only relative, `http`, `https` and `mailto` addresses; any other, such as `javascript:`, leaves just the link's text.
 
 ## Built-ins
 

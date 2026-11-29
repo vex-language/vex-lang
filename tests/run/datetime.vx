@@ -27,6 +27,7 @@ fn main() {
     let d = 1.hours + 30.minutes
     println(d, d.inMinutes, d.inSeconds, d.inMillis, d.inMicros, d.inHours, d.inDays)
     println(datetime.Duration.days(2), datetime.Duration.seconds(5), datetime.Duration.millis(1500), datetime.Duration.micros(7))
+    println(datetime.Duration.micros(int.min), datetime.Duration.micros(int.max))
     println(0.seconds, 999.micros, 1.millis, 1500.micros, 59_999_999.micros, 60.seconds, 3600.seconds, 26.hours + 3.minutes + 4005.millis)
     println(-d, (-d).abs(), (-d).isNegative, d.isNegative, (-90.seconds).inMinutes, d * 3, d / 4, d - 2.hours)
     println(1.seconds < 2.seconds, 1000.millis == 1.seconds, 1.minutes > 59.seconds, 3.seconds <= 3.seconds)
@@ -76,6 +77,12 @@ fn main() {
     println(datetime.local(2024, 3, 10, hour: 2, minute: 30), datetime.local(2024, 11, 3, hour: 1, minute: 30))
     let night = datetime.local(2024, 3, 9, hour: 12)
     println(night + 1.days, (night + 1.days) - night)
+
+    // A zone offset with seconds, as in old local mean times.
+    os.setEnv("TZ", "LMT4:56:02")
+    let mean = datetime.local(2024, 3, 15, hour: 12)
+    println(mean, mean.offset, (try datetime.parse(mean.toIso()) catch { epoch }) == mean)
+    println(tryParse("2024-03-15T09:30+05:30:10"), tryParse("2024-03-15T09:30-00:00:59"), tryParse("2024-03-15T09:30+05:30:60"))
 
     // The clock.
     let now = datetime.now()

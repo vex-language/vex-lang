@@ -129,8 +129,9 @@ func caseString(c *ast.EnumCase) string {
 }
 
 // Returns a constant or variable as written, such as
-// `const limit: int = 10`, with `static` when [static] is set.
-func constString(k *ast.ConstDecl, static bool) string {
+// `const limit: int = 10`, with `static` when [static] is set. [typeOf]
+// gives the inferred type of a value that isn't a literal, or "".
+func constString(k *ast.ConstDecl, static bool, typeOf func(ast.Expr) string) string {
 	kw := "const"
 	switch {
 	case k.Lazy && k.Mutable:
@@ -150,7 +151,11 @@ func constString(k *ast.ConstDecl, static bool) string {
 	if !k.Lazy && k.Value != nil {
 		s += " = " + exprString(k.Value)
 	} else if k.Type == nil && k.Value != nil {
-		if t := literalType(k.Value); t != "" {
+		t := literalType(k.Value)
+		if t == "" {
+			t = typeOf(k.Value)
+		}
+		if t != "" {
 			s += ": " + t
 		}
 	}

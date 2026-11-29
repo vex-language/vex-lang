@@ -17,8 +17,17 @@ extern fn cListOpen(path: string) -> int as "vx_fs_list_open"
 extern fn cListName(i: int) -> string as "vx_fs_list_name"
 extern fn cError() -> string as "vx_os_error"
 
+/// Throws when [path] holds a NUL character, which would end the name C
+/// sees early and so name another file.
+fn check(path: string) throws {
+    if path.contains("\u{0}") {
+        throw Error("can't use {path.replace("\u{0}", "\\0")}: the path contains a NUL character")
+    }
+}
+
 /// Returns the contents of the file at [path].
 pub fn read(path: string) throws -> string {
+    try check(path)
     guard let text = cRead(path) else {
         throw Error("can't read {path}: {cError()}")
     }
@@ -27,6 +36,7 @@ pub fn read(path: string) throws -> string {
 
 /// Writes [text] to the file at [path], replacing what it held.
 pub fn write(path: string, text: string) throws {
+    try check(path)
     if !cWrite(path, text, false) {
         throw Error("can't write {path}: {cError()}")
     }
@@ -34,6 +44,7 @@ pub fn write(path: string, text: string) throws {
 
 /// Adds [text] to the end of the file at [path], creating it if needed.
 pub fn append(path: string, text: string) throws {
+    try check(path)
     if !cWrite(path, text, true) {
         throw Error("can't write {path}: {cError()}")
     }
@@ -41,6 +52,7 @@ pub fn append(path: string, text: string) throws {
 
 /// Returns the contents of the file at [path] as bytes.
 pub fn readBytes(path: string) throws -> Bytes {
+    try check(path)
     guard let data = cReadBytes(path) else {
         throw Error("can't read {path}: {cError()}")
     }
@@ -49,6 +61,7 @@ pub fn readBytes(path: string) throws -> Bytes {
 
 /// Writes [data] to the file at [path], replacing what it held.
 pub fn writeBytes(path: string, data: Bytes) throws {
+    try check(path)
     if !cWriteBytes(path, data, false) {
         throw Error("can't write {path}: {cError()}")
     }
@@ -56,19 +69,21 @@ pub fn writeBytes(path: string, data: Bytes) throws {
 
 /// Adds [data] to the end of the file at [path], creating it if needed.
 pub fn appendBytes(path: string, data: Bytes) throws {
+    try check(path)
     if !cWriteBytes(path, data, true) {
         throw Error("can't write {path}: {cError()}")
     }
 }
 
 /// Reports whether a file or folder exists at [path].
-pub fn exists(path: string) -> bool => cExists(path)
+pub fn exists(path: string) -> bool => !path.contains("\u{0}") && cExists(path)
 
 /// Reports whether [path] is a folder.
-pub fn isDir(path: string) -> bool => cIsDir(path)
+pub fn isDir(path: string) -> bool => !path.contains("\u{0}") && cIsDir(path)
 
 /// Returns the size of the file at [path] in bytes.
 pub fn size(path: string) throws -> int {
+    try check(path)
     let n = cSize(path)
     if n < 0 {
         throw Error("can't read {path}: {cError()}")
@@ -78,6 +93,7 @@ pub fn size(path: string) throws -> int {
 
 /// Removes the file or empty folder at [path].
 pub fn remove(path: string) throws {
+    try check(path)
     if !cRemove(path) {
         throw Error("can't remove {path}: {cError()}")
     }
@@ -85,6 +101,7 @@ pub fn remove(path: string) throws {
 
 /// Creates the folder [path], and any missing folders above it.
 pub fn makeDir(path: string) throws {
+    try check(path)
     if !cMakeDir(path) {
         throw Error("can't create {path}: {cError()}")
     }
@@ -92,6 +109,7 @@ pub fn makeDir(path: string) throws {
 
 /// Returns the names of the entries in the folder [path], sorted.
 pub fn list(path: string) throws -> [string] {
+    try check(path)
     let n = cListOpen(path)
     if n < 0 {
         throw Error("can't list {path}: {cError()}")

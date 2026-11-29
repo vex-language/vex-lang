@@ -1,0 +1,14 @@
+can't use TMP/safe.txt\0.evil: the path contains a NUL character
+can't use TMP/safe.txt\0: the path contains a NUL character
+can't use TMP/safe.txt\0: the path contains a NUL character
+can't use TMP/safe.txt\0: the path contains a NUL character
+can't use TMP/safe.txt\0q: the path contains a NUL character
+can't use TMP/d\0: the path contains a NUL character
+can't use TMP/safe.txt\0: the path contains a NUL character
+Bytes(0 bytes)
+-1
+["can't use TMP\\0: the path contains a NUL character"]
+kept false false
+can't run 'echo hi\0; echo second': the command contains a NUL character
+-1
+nil
