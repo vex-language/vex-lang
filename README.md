@@ -415,7 +415,7 @@ fn main() {
 }
 ```
 
-**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, C pointers get their own types, C structs pass by value, closures can be passed as callbacks, and C can call `export fn` functions. A project can build its own C and Objective-C files.
+**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, C pointers get their own types, C structs and unions pass by value, C enums, bitfields and `#define` constants have their own declarations, closures can be passed as callbacks, and C can call `export fn` functions. A project can build its own C and Objective-C files.
 
 ```swift
 extern fn getenv(name: string) -> string?
@@ -427,6 +427,8 @@ extern fn set_alpha(view: View, alpha: float32)
 
 extern struct Point { x: int32; y: int32 }   // laid out as in C
 extern fn point_add(a: Point, b: Point) -> Point
+extern enum Mode { read = 1; write = 2 }
+extern const BUFSIZ: int                     // read from C when built
 
 on_tap(button, fn() => println("tapped"))
 export fn vex_frame(t: float) -> int => render(t)
