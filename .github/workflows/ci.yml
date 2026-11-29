@@ -29,7 +29,7 @@ jobs:
       - name: Set up the linux-arm64 cross build
         if: matrix.cc == 'clang'
         run: |
-          sudo apt-get install -y lld qemu-user-static
+          sudo apt-get update -q && sudo apt-get install -y lld qemu-user
           tools/sysroot.sh linux-arm64 "$RUNNER_TEMP/sysroot-linux-arm64"
           echo "VEX_SYSROOT_LINUX_ARM64=$RUNNER_TEMP/sysroot-linux-arm64" >> "$GITHUB_ENV"
       - name: Format
