@@ -1848,9 +1848,40 @@ static int64_t vx_uni_case(char *out, int32_t cp, int kind) {
     return vx_utf8_put(out, m);
 }
 
+// Returns the Cased and Case_Ignorable flags of [cp].
+static int vx_uni_casing_of(int32_t cp) {
+    int64_t lo = 0, hi = VX_LEN(vx_uni_casing);
+    while (lo < hi) {
+        int64_t mid = (lo + hi) / 2;
+        if (vx_uni_casing[mid][0] <= (uint32_t)cp) lo = mid + 1; else hi = mid;
+    }
+    return lo > 0 && (uint32_t)cp <= vx_uni_casing[lo - 1][1] ? (int)vx_uni_casing[lo - 1][2] : 0;
+}
+
+// Reports whether a cased character comes before byte [i] of [s], when
+// [back], or from byte [i] on, with only case-ignorable ones between.
+static bool vx_cased_near(vx_str s, int64_t i, bool back) {
+    while (back ? i > 0 : i < s.len) {
+        int64_t at = i;
+        if (back) {
+            at = i - 1;
+            while (at > 0 && i - at < 4 && ((unsigned char)s.ptr[at] & 0xC0) == 0x80) at--;
+        }
+        int64_t w = vx_utf8_width(s, at);
+        if (back && at + w != i) return false;
+        int32_t cp = vx_utf8_decode(s, at, w);
+        int f = cp < 0 ? 0 : vx_uni_casing_of(cp);
+        if (f & VX_UNI_CASED) return true;
+        if (!(f & VX_UNI_CASE_IGNORABLE)) return false;
+        i = back ? at : at + w;
+    }
+    return false;
+}
+
 // Maps the characters of [s] from byte [from] up to [to] to the case
 // [kind], writing them to [out], if not NULL; returns their byte length.
-// Bytes that aren't valid UTF-8 stay as they are.
+// Bytes that aren't valid UTF-8 stay as they are. A capital sigma ending
+// a word becomes the final sigma in lower case.
 static int64_t vx_str_case_into(char *out, vx_str s, int64_t from, int64_t to, int kind) {
     int64_t n = 0;
     for (int64_t i = from; i < to;) {
@@ -1866,6 +1897,8 @@ static int64_t vx_str_case_into(char *out, vx_str s, int64_t from, int64_t to, i
         if (cp < 0) {
             if (out) memcpy(out + n, s.ptr + i, (size_t)w);
             n += w;
+        } else if (cp == 0x3A3 && kind == VX_CASE_LOWER && vx_cased_near(s, i, true) && !vx_cased_near(s, i + w, false)) {
+            n += vx_utf8_put(out ? out + n : NULL, 0x3C2);
         } else {
             n += vx_uni_case(out ? out + n : NULL, cp, kind);
         }
@@ -1880,11 +1913,11 @@ static vx_str vx_str_case(vx_str s, int first, int rest) {
     int64_t w = s.len > 0 ? vx_utf8_width(s, 0) : 0;
     vx_str tail = {s.ptr + w, s.len - w};
     int64_t a = vx_str_case_into(NULL, s, 0, w, first);
-    int64_t b = rest < 0 ? tail.len : vx_str_case_into(NULL, tail, 0, tail.len, rest);
+    int64_t b = rest < 0 ? tail.len : vx_str_case_into(NULL, s, w, s.len, rest);
     char *buf = vx_alloc_atomic((size_t)(a + b) + 1);
     vx_str_case_into(buf, s, 0, w, first);
     if (rest < 0) memcpy(buf + a, tail.ptr, (size_t)tail.len);
-    else vx_str_case_into(buf + a, tail, 0, tail.len, rest);
+    else vx_str_case_into(buf + a, s, w, s.len, rest);
     buf[a + b] = 0;
     return (vx_str){buf, a + b};
 }

@@ -1,0 +1,6 @@
+// A capital sigma that ends a word lowers to the final sigma.
+fn main() {
+    println("ΟΔΟΣ ΟΔΟΣ".lower(), "ΟΔΟΣ.".lower(), "ΣΑ".lower(), "Σ".lower())
+    println("Α'Σ".lower(), "ΑΣ'Α".lower(), "ΑΣ'".lower(), "1Σ".lower())
+    println("ΟΔΟΣ".capitalize(), "ὈΔΥΣΣΕΎΣ".lower())
+}

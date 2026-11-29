@@ -1,5 +1,6 @@
-// Command unigen writes the Unicode tables of the C runtime: case mappings
-// and the grapheme cluster break property, from Unicode 15.0.0.
+// Command unigen writes the Unicode tables of the C runtime: case mappings,
+// the Cased and Case_Ignorable properties and the grapheme cluster break
+// property, from Unicode 15.0.0.
 //
 // Simple case mappings come from Go's unicode package, which must be at the
 // pinned version; the rest come from the extracts of the Unicode Character
@@ -13,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -64,8 +66,51 @@ func build(ucd string) ([]byte, error) {
 	for i, name := range []string{"lower", "title", "upper"} {
 		writeSpecial(&b, name, special, i)
 	}
+	writeCasing(&b)
 	writeBreaks(&b, gcb)
 	return b.Bytes(), nil
+}
+
+// The code points whose Word_Break property is MidLetter, MidNumLet or
+// Single_Quote, which Go's unicode package doesn't have; they are
+// Case_Ignorable.
+var wordBreakMids = []rune{
+	0x27, 0x2E, 0x3A, 0xB7, 0x387, 0x55F, 0x5F4, 0x2018, 0x2019, 0x2024,
+	0x2027, 0xFE13, 0xFE52, 0xFE55, 0xFF07, 0xFF0E, 0xFF1A,
+}
+
+// Writes the Cased and Case_Ignorable properties, which the final sigma
+// rule of lower casing needs, as ranges.
+func writeCasing(b *bytes.Buffer) {
+	cased := []*unicode.RangeTable{unicode.Lu, unicode.Ll, unicode.Lt, unicode.Other_Lowercase, unicode.Other_Uppercase}
+	ignorable := []*unicode.RangeTable{unicode.Mn, unicode.Me, unicode.Cf, unicode.Lm, unicode.Sk}
+	flags := func(r rune) int {
+		f := 0
+		if unicode.IsOneOf(cased, r) {
+			f |= 1
+		}
+		if unicode.IsOneOf(ignorable, r) || slices.Contains(wordBreakMids, r) {
+			f |= 2
+		}
+		return f
+	}
+	var items []string
+	for r := rune(0); r <= unicode.MaxRune; {
+		f := flags(r)
+		if f == 0 {
+			r++
+			continue
+		}
+		lo := r
+		for r++; r <= unicode.MaxRune && flags(r) == f; r++ {
+		}
+		items = append(items, fmt.Sprintf("{0x%X,0x%X,%d}", lo, r-1, f))
+	}
+	b.WriteString("enum {\n    VX_UNI_CASED = 1,\n    VX_UNI_CASE_IGNORABLE = 2,\n};\n\n")
+	b.WriteString("// The Cased and Case_Ignorable properties: {first, last, flags}.\n")
+	b.WriteString("static const uint32_t vx_uni_casing[][3] = {\n")
+	writeItems(b, items)
+	b.WriteString("};\n\n")
 }
 
 // A run of code points mapped by adding [delta]: every [stride]th one
