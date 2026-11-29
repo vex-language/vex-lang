@@ -75,6 +75,10 @@ func Scan(f *diag.File) ([]Token, []Doc, error) {
 }
 
 func (l *lexer) run() {
+	l.pos = len(diag.ByteOrderMark(l.src))
+	if !utf8.ValidString(l.src) {
+		l.invalidUTF8()
+	}
 	for l.pos < len(l.src) && len(l.errs) < maxErrors {
 		start := l.pos
 		c := l.src[l.pos]
@@ -282,7 +286,7 @@ func (l *lexer) skipLineComment() {
 
 // Reports whether only spaces come before offset [at] on its line.
 func (l *lexer) aloneOnLine(at int) bool {
-	for i := at - 1; i >= 0 && l.src[i] != '\n'; i-- {
+	for i := at - 1; i >= len(diag.ByteOrderMark(l.src)) && l.src[i] != '\n'; i-- {
 		if c := l.src[i]; c != ' ' && c != '\t' {
 			return false
 		}
@@ -635,10 +639,22 @@ func (l *lexer) nonASCII() {
 		hint = "names may use only ASCII letters, digits and _"
 	}
 	if r == utf8.RuneError && size == 1 {
-		l.errorAt(start, 1, "", "invalid UTF-8 in source")
+		// Already reported by [lexer.invalidUTF8].
 		return
 	}
 	l.errorAt(start, 1, hint, "unexpected character %q", r)
+}
+
+// Reports each byte of the source that isn't valid UTF-8, inside strings
+// and comments too.
+func (l *lexer) invalidUTF8() {
+	for i := 0; i < len(l.src) && len(l.errs) < maxErrors; {
+		r, size := utf8.DecodeRuneInString(l.src[i:])
+		if r == utf8.RuneError && size == 1 {
+			l.errorAt(i, 1, "save the file as UTF-8", "invalid UTF-8 in source")
+		}
+		i += size
+	}
 }
 
 func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' }

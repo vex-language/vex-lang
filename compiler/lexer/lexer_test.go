@@ -406,3 +406,34 @@ func TestLongLineLexesInLinearTime(t *testing.T) {
 		t.Errorf("last bracket at %v, want 1:%d", last.Pos, len(src)-1)
 	}
 }
+
+func TestByteOrderMarkIsSkipped(t *testing.T) {
+	f := diag.NewFile("a.vx", "\uFEFF/// Doc.\nlet x = 1\n")
+	toks, docs, err := Scan(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if toks[0].Kind != Let || toks[0].Pos.Line != 2 || len(docs) != 1 {
+		t.Errorf("got %v at %v, %d docs", toks[0].Kind, toks[0].Pos, len(docs))
+	}
+	toks, _ = Tokenize(diag.NewFile("b.vx", "\uFEFFlet x"))
+	if p := toks[0].Pos; p.Col != 1 || p.Offset != 3 {
+		t.Errorf("first token at %v offset %d, want 1:1 offset 3", p, p.Offset)
+	}
+}
+
+func TestInvalidUTF8IsReportedEverywhere(t *testing.T) {
+	for _, src := range []string{
+		"let s = \"ab\xF0\"",
+		"let s = r\"ab\xF0\"",
+		"let s = \"\"\"\n  ab\xF0\n  \"\"\"",
+		"// ab\xF0\nlet x = 1",
+		"/* ab\xF0 */ let x = 1",
+		"let \xF0 = 1",
+	} {
+		_, errs := lex(t, src)
+		if len(errs) != 1 || errs[0].Message != "invalid UTF-8 in source" {
+			t.Errorf("%q: got %v", src, errs)
+		}
+	}
+}

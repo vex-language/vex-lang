@@ -98,3 +98,13 @@ func TestPosOfInAnyOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestByteOrderMarkIsNotAColumn(t *testing.T) {
+	f := NewFile("a.vx", "\uFEFFab\ncd")
+	if p := f.PosOf(4); p.Col != 2 {
+		t.Errorf("PosOf(4) = %v, want 1:2", p)
+	}
+	if got := f.Line(1); got != "ab" {
+		t.Errorf("Line(1) = %q", got)
+	}
+}

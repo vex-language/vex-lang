@@ -110,7 +110,19 @@ func (f *File) Line(n int) string {
 	if n < len(f.lineStarts) {
 		end = f.lineStarts[n] - 1
 	}
+	if start == 0 {
+		start = len(ByteOrderMark(f.Src))
+	}
 	return strings.TrimSuffix(f.Src[start:end], "\r")
+}
+
+// Returns the UTF-8 byte-order mark that starts [src], or "" when there is
+// none. It is skipped like white space and not counted in columns.
+func ByteOrderMark(src string) string {
+	if strings.HasPrefix(src, "\uFEFF") {
+		return "\uFEFF"
+	}
+	return ""
 }
 
 // Returns the [Pos] for a byte offset in the file.
@@ -120,6 +132,9 @@ func (f *File) PosOf(offset int) Pos {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	from, col := start, 1
+	if start == 0 {
+		from = min(len(ByteOrderMark(f.Src)), offset)
+	}
 	if f.last.Line == line && f.last.Offset >= start && f.last.Offset <= offset {
 		from, col = f.last.Offset, f.last.Col
 	}
