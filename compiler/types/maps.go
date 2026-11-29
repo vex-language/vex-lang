@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
 	"github.com/vex-language/vex-lang/compiler/lexer"
@@ -61,10 +62,26 @@ func (c *checker) mapTarget(x *ast.IndexExpr, m *Map, s *ast.AssignStmt) Type {
 	}
 	if s.Op != lexer.Assign {
 		c.expr(s.Value, nil)
-		c.errorAt(s, "write m[k] = (m[k] ?? 0) + 1", "the key may be missing, so %s can't be used on a map entry", s.Op)
+		c.errorAt(s, entryHint(m.Value, s.Op), "the key may be missing, so %s can't be used on a map entry", s.Op)
 		return nil
 	}
 	return m.Value
+}
+
+// Returns how to apply the compound assignment [op] to a map entry of
+// type [t]: with a default for numbers and strings, otherwise by
+// unwrapping the entry.
+func entryHint(t Type, op lexer.Kind) string {
+	bin := strings.TrimSuffix(strings.Trim(op.String(), "'"), "=")
+	switch {
+	case t == Int:
+		return fmt.Sprintf("write m[k] = (m[k] ?? 0) %s 1", bin)
+	case t == Float:
+		return fmt.Sprintf("write m[k] = (m[k] ?? 0.0) %s 1.0", bin)
+	case t == String && bin == "+":
+		return `write m[k] = (m[k] ?? "") + s`
+	}
+	return fmt.Sprintf("unwrap it first: if let v = m[k] { m[k] = v %s x }", bin)
 }
 
 func (c *checker) mapLit(e *ast.MapLit, want Type) Type {
