@@ -2140,7 +2140,7 @@ let first = try await any([fetch("x.com"), fetch("y.com")])   // the first to fi
 - `async fn main()` runs as the first task. The program ends when main is done and nothing else is pending: tasks still running keep it alive, and so do the timers they wait for. A plain `fn main()` can start tasks too, and they run after it returns.
 - `run(future)` waits for a future from code that isn't async, running the other tasks meanwhile: `let page = try run(fetch("a.com"))`. Async functions use `await` instead.
 - Methods, static methods and interface methods can be async; `extern fn` and `export fn` can't be. A struct method that implements an async interface method must be async too.
-- Each task has its own small stack, so an `await` deep inside nested calls costs no more than one at the top, and code that doesn't await pays nothing.
+- Each task has its own stack, so an `await` deep inside nested calls costs no more than one at the top, and code that doesn't await pays nothing. A task's stack holds 4 MB (1 MB on Windows), less than the main thread's, so very deep recursion fits better in plain `main`.
 - Apps with their own run loop, such as iOS and Android, call the C function `int64_t vex_poll(void)` from it. It runs everything that is ready and returns the milliseconds until the next timer, or -1 when nothing is pending.
 - `all`, `any` and `run` are ordinary names: a function of the program with the same name replaces them.
 

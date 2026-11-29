@@ -1495,8 +1495,20 @@ static void vx_repr_leave(const void *p) {
 
 // --- Startup ---
 
+#ifdef _WIN32
+// Windows commits the whole of a task's stack up front, so it stays small.
+#define VX_TASK_STACK ((size_t)1 << 20)
+#define VX_TASK_STACK_TEXT "1 MB"
+#else
+// A page of a task's stack takes memory only once it is used.
+#define VX_TASK_STACK ((size_t)4 << 20)
+#define VX_TASK_STACK_TEXT "4 MB"
+#endif
+
 static const char vx_overflow_msg[] = "error: stack overflow: too many nested function calls, "
                                       "probably a function that calls itself without stopping\n";
+static const char vx_task_overflow_msg[] = "error: stack overflow: too many nested function calls for a task's "
+                                           VX_TASK_STACK_TEXT " stack, probably a function that calls itself without stopping\n";
 
 #ifdef _WIN32
 // The bottom of a task's stack on Windows: room for vx_on_fault, which
@@ -1517,7 +1529,11 @@ static LONG WINAPI vx_on_fault(EXCEPTION_POINTERS *e) {
     if (code != EXCEPTION_STACK_OVERFLOW && !task_guard) return EXCEPTION_CONTINUE_SEARCH;
     fflush(stdout);
     DWORD n;
-    WriteFile(GetStdHandle(STD_ERROR_HANDLE), vx_overflow_msg, sizeof(vx_overflow_msg) - 1, &n, NULL);
+    if (vx_cur && vx_cur->stack) {
+        WriteFile(GetStdHandle(STD_ERROR_HANDLE), vx_task_overflow_msg, sizeof(vx_task_overflow_msg) - 1, &n, NULL);
+    } else {
+        WriteFile(GetStdHandle(STD_ERROR_HANDLE), vx_overflow_msg, sizeof(vx_overflow_msg) - 1, &n, NULL);
+    }
     _exit(1);
 }
 
@@ -1545,7 +1561,8 @@ static void vx_on_fault(int sig, siginfo_t *info, void *ctx) {
     bool task_guard = vx_cur && vx_cur->stack && addr >= (uintptr_t)vx_cur->stack && addr < (uintptr_t)vx_cur->stack + VX_STACK_GUARD;
     if (task_guard || ((!vx_cur || vx_cur == &vx_main_task) && addr < base && base - addr <= vx_stack_limit + ((size_t)1 << 20))) {
         fflush(stdout);
-        ssize_t n = write(STDERR_FILENO, vx_overflow_msg, sizeof(vx_overflow_msg) - 1);
+        ssize_t n = task_guard ? write(STDERR_FILENO, vx_task_overflow_msg, sizeof(vx_task_overflow_msg) - 1)
+                               : write(STDERR_FILENO, vx_overflow_msg, sizeof(vx_overflow_msg) - 1);
         (void)n;
         _exit(1);
     }
@@ -5392,8 +5409,6 @@ void __sanitizer_start_switch_fiber(void **fake_stack_save, const void *bottom, 
 void __sanitizer_finish_switch_fiber(void *fake_stack_save, const void **bottom_old, size_t *size_old);
 void __asan_unpoison_memory_region(const volatile void *addr, size_t size);
 #endif
-
-#define VX_TASK_STACK ((size_t)256 << 10)
 
 #ifdef _WIN32
 // Returns a new task stack of [size] bytes, starting with VX_STACK_GUARD,

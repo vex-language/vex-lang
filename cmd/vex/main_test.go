@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -490,11 +491,18 @@ async fn main() {
 }
 `,
 	}
-	want := "error: stack overflow: too many nested function calls, probably a function that calls itself without stopping\n"
+	stack := "4 MB"
+	if runtime.GOOS == "windows" {
+		stack = "1 MB"
+	}
+	wants := map[string]string{
+		"task":    "error: stack overflow: too many nested function calls for a task's " + stack + " stack, probably a function that calls itself without stopping\n",
+		"isolate": "error: stack overflow: too many nested function calls, probably a function that calls itself without stopping\n",
+	}
 	for name, src := range tests {
 		t.Run(name, func(t *testing.T) {
 			code, out, errOut := runCLI("run", writeFile(t, src))
-			if code != exitError || out != "start\n" || errOut != want {
+			if want := wants[name]; code != exitError || out != "start\n" || errOut != want {
 				t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
 			}
 		})
