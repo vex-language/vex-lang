@@ -69,6 +69,10 @@ type Program struct {
 	// The project folder on disk, set by [Load] for a project.
 	Dir string
 
+	// The paths on disk of the program's `.vx` files and project files,
+	// set by [LoadWith].
+	Sources []string
+
 	// C code to build into the program, from the project file's [c]
 	// section; source paths are relative to [Dir].
 	CSources []string
@@ -294,6 +298,14 @@ func (l *loader) takeTests() {
 	}
 }
 
+// Records the file at [p] in [fsys] as one of the program's sources when
+// loading from disk.
+func (l *loader) source(p string) {
+	if l.opts.volume != "" {
+		l.prog.Sources = append(l.prog.Sources, filepath.FromSlash(l.opts.volume+p))
+	}
+}
+
 // Returns the name of a file at [p] in [fsys], as shown in messages.
 func (l *loader) display(p string) string { return l.main.display(p) }
 
@@ -302,6 +314,7 @@ func (l *loader) addFile(m *Module, p, shown string) error {
 	if err != nil {
 		return err
 	}
+	l.source(p)
 	f := diag.NewFile(shown, string(src))
 	tree, err := parser.Parse(f)
 	var list diag.List
@@ -536,6 +549,7 @@ func (l *loader) project(dir string) (*Project, error) {
 	if err != nil {
 		return nil, fmt.Errorf("no %s in %s; create one with:\n\n[package]\nname = \"%s\"", ProjectFile, l.shown, safeName(path.Base(dir)))
 	}
+	l.source(p)
 	f := diag.NewFile(l.display(p), string(src))
 	proj, errs := ParseProject(f)
 	if len(errs) > 0 {
