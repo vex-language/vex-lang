@@ -82,6 +82,19 @@ struct Ledger {
     static fn empty() -> Ledger => Ledger()
 }
 
+struct Partial {
+    let low: int
+    let names: [string]
+
+    init {
+        while false { names = [] }
+        guard low < 100 else { return }
+        let f = fn() -> int { return 1 }
+        names = ["ok"]
+        if low > 5 { return }
+    }
+}
+
 // error: 7:9: field 'name' is a let field, so it can't provide the setter Named requires
 // error: 11:9: can't change 'name': it's a let field of User
 // error: 24:17: 'size' is read before init sets it
@@ -99,3 +112,4 @@ struct Ledger {
 // error: 73:13: init can't throw
 // error: 75:17: the error can't pass up: init can't throw
 // error: 80:5: struct 'Ledger' contains itself through field 'next', so it could never be created
+// error: 91:32: init can't return before it sets 'names'
