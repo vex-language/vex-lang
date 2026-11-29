@@ -330,7 +330,7 @@ let scores = ["ann": 3, if bonus "bob": 5, ...others]
 ```
 
 - The element follows the condition or loop directly, without braces. `if` and `for` nest, and `else if` chains work.
-- A `(`, `[` or `-` after a space starts the element: in `[if wide [1, 2]]` the list is the element, and in `[if neg -1]` the element is `-1`. Without the space, `xs[0]` and `f(x)` stay part of the condition.
+- A `(`, `[`, `-`, `.`, `?.` or `!` after a space starts the element: in `[if wide [1, 2]]` the list is the element, in `[if neg -1]` the element is `-1`, and in `[if ok .red else .green]` it is a case. Without the space, `xs[0]`, `f(x)` and `a.b` stay part of the condition.
 - `if let n = maybe n` works too.
 - Spreading a map into a map sets its entries in order, so a later key replaces an earlier one.
 
@@ -554,6 +554,7 @@ for x in evens(limit: 10) {}        // 0 2 4 6 8
 - A generator ends by finishing its body or with a bare `return`. It can't `throw` yet. Generators can be methods and generic, and can loop forever: the reader decides how many values to take.
 - A generator that is left before its end, by `break` or by keeping only a few values, is freed with its iterator.
 - Closures and local functions can't be generators yet.
+- `yield` can't name a function, since `yield(x)` would read as a yield.
 - `Iterable` and `Iterator` can't hold optionals, `Iterable<int?>`, since `nil` from `next()` marks the end.
 
 **Helpers.** Every Iterable has lazy `map`, `filter`, `take`, `skip` and `enumerated`, which give new Iterables and do no work until read, so they work on endless generators. `toList()` collects the values:
@@ -875,7 +876,7 @@ struct Index<K: Hashable & Comparable, V> { ... }
 
 - Generic code is checked once, with `T` standing for any type that meets its constraints, so `a > b` on a plain `T` is an error that names the missing constraint.
 - Each use with new types compiles to its own copy, specialised for those types. Generic code runs as fast as code written for one type.
-- Type arguments in a call touch the name and the `(`: `first<int>(xs)`. With spaces, `<` and `>` are comparisons.
+- Type arguments touch the name, in types too: `Box<int>`, and in a call they touch the `(` as well: `first<int>(xs)`. In an expression, `<` and `>` with spaces are comparisons.
 
 **Generic enums.** The type arguments come from the case's values or from the expected type; write them out only when neither says, as in `Option<int>.none`:
 
@@ -1345,7 +1346,7 @@ fn main() throws {
 - Codable types are `int`, `float`, `bool`, `string`, `Bytes` (as a base64 string), lists, sets, maps with `string` keys and optionals of those, and structs and enums that list `Codable`. Every field of a Codable type must be Codable; a generic one asks for it with `<T: Codable>`.
 - A struct is an object with a key for each field, in the order they are declared. A missing key takes the field's default, or `nil` for an optional; without either it is an error.
 - An enum case without values is its name as a string, `"admin"`, or its raw value when the enum has them. A case with values is an object with one key, the case's name: `{"circle": {"radius": 2.0}}`.
-- An `int` reads only whole numbers. A `float` reads any number, and writes non-finite values as `null`.
+- An `int` reads only whole numbers. A `float` reads any number, and writes non-finite values as `null`, which doesn't decode back into a `float` that isn't optional.
 - `decode` throws a `JsonError`. `syntax(reason, line, column)` means the text isn't JSON; `mismatch(path, reason)` means it doesn't fit the type, and shows as `users[2].age: expected an int, found a string`.
 - A type can write its own conversion, for dates and other values JSON has no form for. It writes both `fn encode() -> json.Json` and `static fn decode(value: json.Json) throws(json.JsonError) -> Self`, naming its own type for `Self`; its fields then don't have to be Codable. An error `decode` throws gets the path to the value in front of its own.
 
@@ -1546,7 +1547,8 @@ println(["a", "bb"].map(strlen))          // a C function is a value like any ot
 | `int8` ... `int64`, `uint8` ... `uint64` | `int8_t` ... `uint64_t`; `int` in Vex code |
 | `float32`, `float64` | `float`, `double`; `float` in Vex code |
 | an `extern type`, such as `Db` | a pointer; `Db?` may be `NULL` |
-| an `extern struct`, such as `Point` | the C struct, by value |
+| an `extern struct` or `extern union`, such as `Point` | the C struct or union, by value |
+| an `extern enum`, such as `Mode` | its raw value, an `int32_t` unless it names another C integer |
 | `fn(...)` | a function pointer and its `void *` context: two C parameters |
 | no result | `void` |
 
@@ -1632,6 +1634,59 @@ println(p.rgba[1])              // 128
 - A list fills a fixed-size array the way a C initializer does: items past its length are left out, and missing ones are zero. An array read back from C is a new list.
 - `export fn` can take and return extern structs too. Callbacks can't yet, and `Point?` can't cross into C, since a C struct has no `nil`.
 
+**C enums, unions and bitfields.** `extern enum` declares a C enum: its cases are raw values that cross into C as integers, `int32` (C's `int`) unless the enum names another C integer type. `extern union` declares a C union, whose fields share their storage, and a field written `: 3` after its type is a C bitfield of that many bits.
+
+```swift
+// C: typedef enum { MODE_READ = 1, MODE_WRITE = 2, MODE_APPEND = 8 } Mode;
+//    typedef union { int64_t i; double d; uint8_t bytes[8]; } Value;
+//    typedef struct { Mode mode; Value value; uint32_t ready : 1, kind : 3; } Packet;
+extern enum Mode {
+    read = 1
+    write = 2
+    append = 8
+}
+
+extern union Value {
+    i: int
+    d: float
+    bytes: [8 of uint8]
+}
+
+extern struct Packet {
+    mode: Mode = .read
+    value: Value
+    ready: bool : 1
+    kind: uint32 : 3
+}
+
+extern fn mode_next(m: Mode) -> Mode?      // nil when C gives no case's value
+
+let v = Value()                 // a union starts at zero
+v.i = 1
+println(v.bytes[0])             // 1: the same bytes, read another way
+let p = Packet(mode: .append, kind: 5)
+p.value.d = 0.5
+```
+
+- An extern enum is an enum with `int` raw values, which count up from 0 as in C. Its cases can't carry values. A C value that is no case stops the program, unless the result is an optional such as `Mode?`, which gives `nil`.
+- A union is created with all its fields zero, then one is set. Each field reads the shared bytes as its own type, and writing one changes the others. Unions take the same field types as extern structs, compare their bytes with `==` (and hash them when they list `Hashable`), and print every field. A field that is a struct or array reads as a copy, so assign the whole field to change it: `let q = v.p; q.x = 1; v.p = q`.
+- A bitfield is a sized integer or `bool`, at most as wide as its type, and must have the type C declares, since Windows packs bitfields by type. Vex keeps the whole value; only its low bits reach C.
+
+**C constants.** `extern const` declares a constant whose value comes from C when the program is built, such as a `#define`. `as "NAME"` reads it under another C name. It can be a number, sized number, `bool` or `string`, and is set when the program starts, so it can't appear in a pattern.
+
+```swift
+extern const EOF: int32                     // from <stdio.h>
+extern const MAX_ITEMS: int                 // #define MAX_ITEMS 64 in native/config.h
+extern const version: string as "SQLITE_VERSION"
+```
+
+The C standard headers are always included; others are listed in the project file's `[c]` section, by a path inside the project or a name the C compiler finds:
+
+```toml
+[c]
+headers = ["native/config.h", "sqlite3.h"]
+```
+
 **Callbacks.** A `fn(...)` parameter passes a Vex closure to C as two C parameters: a function pointer that takes a `void *` context first, then the context. Callback parameters may be `int`, `float`, `bool`, `string`, `string?` and extern types, using the C types in the table above. The result may be `int`, `float`, `bool` or an extern type.
 
 ```swift
@@ -1663,6 +1718,7 @@ sources = ["native/sqlite3.c", "native/glue.m"]   # .c and .m files, or built .o
 libs = ["z"]                                       # linked as -lz
 frameworks = ["Foundation"]                        # linked as -framework Foundation
 flags = ["-DSQLITE_OMIT_LOAD_EXTENSION", "-Inative"]
+headers = ["native/sqlite3.h"]                     # for extern const
 ```
 
 `.m` files are Objective-C, compiled with automatic reference counting (`-fobjc-arc`). Together with `frameworks`, this is how Vex code reaches Apple's APIs. Frameworks can only be linked on macOS.
@@ -1773,7 +1829,7 @@ let make: fn(int) -> Box<int> = Box.new  // generic types take their type argume
 - Methods of structs, enums and interfaces, extension methods (those added to interfaces included) and built-in members such as `upper` and `push` can be torn off. Inside a struct or enum, a method named alone is torn off `self`, or the type when static: `names.map(greet)`.
 - `x?.method` is nil when `x` is nil, and otherwise a function bound to the value inside.
 - A tear-off has the method's parameters and result, and throws what the method throws. Default arguments don't carry over: the function takes every parameter.
-- A method must be torn off a value: `User.greet` is an error. Async and generic methods, and `map` and `mapValues`, can't be torn off yet; call them in a closure.
+- A method must be torn off a value: `User.greet` is an error. Generic methods, and `map` and `mapValues`, can't be torn off yet; call them in a closure.
 
 **Trailing blocks.** A `{ ... }` block after a call is passed as its last argument, which must be a function or a list (see builder blocks below). A call with only a trailing block can leave out the `()`: `Column { ... }`, `xs.map { ... }`.
 
@@ -2114,6 +2170,7 @@ for Point(:x, :y) in points {
 - `let`, `var` and `for` patterns must match every value; use `match` or `if case` for ones that can fail.
 - Names bound by `match` and `if case` can't be changed; `var` patterns make changeable variables.
 - `...rest` copies the remaining elements into a new list.
+- A pattern can't use a qualified name such as `Light.red` or `C.pi`: write the case alone, as in `red`, or compare in a `when`, as in `x when x == C.pi`.
 
 ## Errors
 
@@ -2170,7 +2227,7 @@ let file = try open(path) catch e {
 }
 ```
 
-- `try` covers every throwing call in the expression after it: `try save(load(path))`. Nothing after a failing call runs.
+- `try` covers every throwing call in the expression after it: `try save(load(path))`, `try a() == b() && ready`. A `??` right after the first operand is outside it, so `try? parse(s) ?? 0` gives `0` when parsing fails. Nothing after a failing call runs.
 - A `catch` block that gives a value ends with an expression of the try's type, or leaves with `return`, `break`, `continue`, `throw` or `panic(...)`. Without a value it is a statement: `try save(x) catch e { println(e.message) }`.
 - A typed error passed up through a plain `throws` function becomes an `Error` whose message describes it, such as `LoadError.notFound(path: "a.txt")`. Passing it up through a function that throws a different enum is an error: catch it there.
 - A catch receives the enum when every call in the try throws the same enum, and `Error` otherwise.
@@ -2598,4 +2655,4 @@ warning: 'total' is never used
 - Code after a `return`, `throw`, `break`, `continue`, `panic` or endless loop, which can never run.
 - An import that the file never uses (see [Modules](#modules)).
 
-Features from other languages that Vex lacks get an error that names them and shows what to write instead: `x!` (use `??`, `if let` or `guard let`), `x++` (`x += 1`), `do`/`while` (`repeat { } while`), `switch` (`match`) and `class` (`struct`).
+Features from other languages that Vex lacks get an error that names them and shows what to write instead: `x!` (use `??`, `if let` or `guard let`), `x++` and `++x` (`x += 1`), `do`/`while` (`repeat { } while`), `switch` (`match`) and `class` (`struct`).

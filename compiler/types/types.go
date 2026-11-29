@@ -265,6 +265,10 @@ type Struct struct {
 	// The `init` block, or nil.
 	Init *Func
 
+	// The fields of an extern union, which share its storage and are read
+	// and written through getters and setters. A union has no [Fields].
+	Members []*Field
+
 	// Where working out the types of fields declared without one stands.
 	inference inferState
 
@@ -388,6 +392,9 @@ type Enum struct {
 	// The type of the cases' raw values, [Int] or [String], or nil when the
 	// enum has none.
 	Raw Type
+
+	// For an extern enum, the C type of its raw values, such as `int32_t`.
+	CRaw string
 
 	generic *genericEnum
 
@@ -529,6 +536,10 @@ type Func struct {
 
 	// The module of the extension that declares this member, or nil.
 	Ext *Module
+
+	// The field of an extern union that this getter or setter reads or
+	// writes; nil for other functions.
+	Member *Field
 
 	// The built-in type an extension adds this member to, such as
 	// `string`; it is passed as `self`.
@@ -831,6 +842,9 @@ type Member struct {
 type Info struct {
 	// The modules of the program, the root first.
 	Modules []*Module
+
+	// The C headers the generated C includes for extern constants.
+	CHeaders []string
 
 	// The source files, and the file of each declaration and of each
 	// default value; empty for a program of one file.
