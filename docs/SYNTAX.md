@@ -731,7 +731,7 @@ counter.count += 1           // runs didSet
 - Assigning the field inside its own `didSet` doesn't run it again. Assigning the same field of another instance does, as does a closure made in `didSet` that runs later.
 - Changing what a field refers to, such as pushing to a list field, isn't an assignment and doesn't run it.
 
-**Printing.** A struct or enum shows as its name and fields, such as `User(name: "Ann", age: 30)`. A `toString()` method replaces that, as in Dart and Kotlin, wherever the value is shown: `println`, `str`, interpolation, and inside lists, maps, optionals and other structs.
+**Printing.** A struct or enum shows as its name and fields, such as `User(name: "Ann", age: 30)`. A `toString()` method replaces that, as in Dart and Kotlin, wherever the value is shown: `println`, `str`, interpolation, and inside lists, maps, optionals and other structs. Strings inside these show in quotes, written with the escapes of a string literal: a list holding a tab and a NUL character prints as `["\t", "\u{0}"]`.
 
 ```swift
 struct Money {
