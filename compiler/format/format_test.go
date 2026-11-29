@@ -89,6 +89,22 @@ func firstDiff(a, b []byte) string {
 	return "(same lines)"
 }
 
+// Checks that the repository's own programs are formatted.
+func TestRepoFormatted(t *testing.T) {
+	for _, dir := range formattedDirs {
+		for _, name := range vxFiles(t, dir) {
+			src, err := os.ReadFile(filepath.Join(root, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := check(t, name, src)
+			if out != nil && !keepLayout[name] && !bytes.Equal(out, src) {
+				t.Errorf("%s isn't formatted; run vex fmt on it:\n%s", name, firstDiff(src, out))
+			}
+		}
+	}
+}
+
 // Checks that the compile-error tests that parse format to programs that
 // mean the same; they stay as written, since their expected errors name
 // columns.
@@ -137,6 +153,24 @@ func syntaxBlocks(t *testing.T) []source {
 		t.Errorf("only %d of %d code blocks parse", len(blocks), len(all))
 	}
 	return blocks
+}
+
+// Spaces before a trailing comment.
+var commentGap = regexp.MustCompile(`(\S) +//`)
+
+// Checks that the code in docs/SYNTAX.md is formatted, apart from the
+// alignment of trailing comments, which the document spreads wider.
+func TestSyntaxDoc(t *testing.T) {
+	for _, b := range syntaxBlocks(t) {
+		out := check(t, b.name, b.src)
+		if out == nil {
+			continue
+		}
+		got, want := commentGap.ReplaceAll(out, []byte("$1 //")), commentGap.ReplaceAll(b.src, []byte("$1 //"))
+		if !bytes.Equal(got, want) {
+			t.Errorf("%s isn't formatted:\n%s", b.name, firstDiff(want, got))
+		}
+	}
 }
 
 // Words that start a declaration at the top level of a file.

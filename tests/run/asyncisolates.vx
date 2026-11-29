@@ -7,7 +7,7 @@ async fn slow() -> int {
 async fn main() {
     println(await isolate.run(async fn() -> int { return await slow() }))
     println(await isolate.run(slow))
-    try await more() catch { }
+    try await more() catch {}
     await time.sleep(50)
 }
 async fn bad() throws -> int {
