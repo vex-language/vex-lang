@@ -172,6 +172,8 @@ Then run `vex doctor` to check the tools Vex builds with: the C compiler, git fo
 **Usage**
 
 ```sh
+vex new myapp               # create a project: package.toml, main.vx, a test, README, .gitignore
+vex new --lib mylib         # create a package for other projects to import
 vex check hello.vx          # check for errors without building
 vex test                    # run the tests of the project in this folder
 vex run hello.vx            # compile and run
@@ -184,10 +186,11 @@ vex doc                     # write HTML API docs from /// comments to doc/
 vex doc vex:json Json       # print one declaration's signature and docs
 vex run                     # run the project in this folder (with a package.toml)
 vex run app.vx one two      # arguments after the program go to it (os.args())
-vex build --debug app.vx    # -O0 -g, keeping the generated C as app.c for a debugger
+vex build --debug app.vx    # -O0 -g for lldb or gdb, which show and stop at .vx lines
 vex build --traces app.vx   # runtime errors list the calls that led to them
 vex run --sanitize=address,undefined app.vx  # stop at memory errors and undefined behaviour
 vex get https://github.com/ann/charts  # add a package from git and lock it in package.lock
+vex repl                    # type lines of Vex and see their results
 vex doctor                  # check the C compiler, git, Xcode and Android tools
 vex version
 ```
@@ -201,6 +204,20 @@ fn main() {
 ```
 
 Save it as `hello.vx` and run `vex run hello.vx`.
+
+**REPL**
+
+`vex repl` runs each line as you type it. An expression shows its value, a line with an open bracket goes on to the next, and `:type` shows a type without running anything:
+
+```
+> let xs = [1, 2, 3]
+> xs.map { it * 10 }
+[10, 20, 30]
+> :type xs
+[int]
+```
+
+Each line is compiled into a native program with the earlier ones, which run again with their output hidden, so their side effects repeat. `:help` lists the commands and the details.
 
 **Examples**
 
@@ -418,11 +435,14 @@ fn main() {
 }
 ```
 
-**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, C pointers get their own types, closures can be passed as callbacks, and C can call `export fn` functions. A project can build its own C and Objective-C files.
+**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, functions such as `printf` take `...`, C pointers get their own types, closures can be passed as callbacks, and C can call `export fn` functions. A project can build its own C and Objective-C files.
 
 ```swift
 extern fn getenv(name: string) -> string?
 extern fn next() -> int as "counter_next"   // from native/counter.c
+extern fn printf(format: string, ...) -> int32
+
+printf("%s has %lld items\n", "cart", 3)
 
 extern type View as "UIView"
 extern fn on_tap(view: View, handler: fn())

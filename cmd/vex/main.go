@@ -54,18 +54,20 @@ var commands []command
 
 func init() {
 	commands = []command{
+		{"new", "[--lib] <name>", "Create a project", runNew, newHelp},
 		{"run", "[flags] [file or folder] [-- args]", "Compile and run a program", runRun,
 			"Flags, before the program:\n" + modeHelp},
 		{"build", "[file or folder] [-o out] [flags]", "Build a native executable", runBuild,
 			"Flags:\n  -o out            where to write the program (default: its name)\n" +
 				"  --traces          list the calls that led to a runtime error; on with --debug\n" + modeHelp +
-				"\nWith --debug, the generated C is kept next to the program as <out>.c, so a\ndebugger can step through it.\n" +
+				"\nWith --debug, a debugger such as lldb or gdb shows the Vex source: set\nbreakpoints by .vx line (breakpoint set --file app.vx --line 12) and step from\nstatement to statement. The generated C is kept next to the program as\n<out>.c, for the code that comes from no statement, such as the runtime.\n" +
 				"\nRuntime errors show their source line. Stack traces, on for vex run and vex\ntest, cost time in programs made of many small calls, so a build leaves them\nout unless --traces or --debug is given.\n"},
 		{"emit-c", "[file or folder]", "Print the generated C code", runEmitC, ""},
 		{"check", "[file or folder]", "Check a program for errors", runCheck, ""},
 		{"test", "[file or folder] [flags]", "Run the program's tests", runTest,
 			"Flags:\n  -filter text      run only the tests whose names contain text\n" + modeHelp},
 		{"get", "[flags] [repo[@version]]...", "Add dependencies and lock their versions", runGet, getHelp},
+		{"repl", "", "Type lines of Vex and see their results", runRepl, replHelp},
 		{"fmt", "[--check] [paths | -]", "Format source files", runFmt, fmtHelp},
 		{"doc", "[path] [name]", "Show or write the API documentation", runDoc, docHelp},
 		{"doctor", "[-v]", "Check the tools Vex builds with", runDoctor, doctorHelp},

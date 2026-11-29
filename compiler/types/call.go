@@ -225,7 +225,7 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 		return c.jsonBuiltin(e, name, want)
 	}
 	if f := c.funcs[name]; f != nil {
-		c.info.Calls[e] = &Call{Kind: FuncCall, Func: f, Args: c.bind(e, paramSlots(f), f.Name)}
+		c.info.Calls[e] = &Call{Kind: FuncCall, Func: f, Args: c.bindCall(e, f, f.Name)}
 		return f.Result
 	}
 	if g := c.genFuncs[name]; g != nil {
