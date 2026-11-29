@@ -187,6 +187,10 @@ func (c *checker) jsonBuiltin(e *ast.CallExpr, name string, want Type) Type {
 		}
 		return json
 	}
+	if o := c.optWants[e]; o != nil && want != nil && Identical(o.Elem, want) {
+		// `null` reads as nil only when the optional itself is wanted.
+		want = o
+	}
 	c.assignable(json, c.expr(arg, json), arg, "argument")
 	switch {
 	case want == nil:

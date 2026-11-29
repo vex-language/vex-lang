@@ -123,11 +123,18 @@ type checker struct {
 	// a task.
 	awaited *ast.CallExpr
 
+	// The optional types expected of calls being checked, which are given
+	// the type inside as their hint.
+	optWants map[*ast.CallExpr]*Optional
+
 	// The try expressions whose calls are being checked, innermost last.
 	tries []*tryCtx
 
 	// The constant whose value is being checked, or nil.
 	constOwner *Const
+
+	// The struct whose field defaults are being checked, or nil.
+	defaultsOwner *Struct
 }
 
 // Checks [file] and returns what was learned about it.
@@ -908,14 +915,15 @@ func (c *checker) checkDefaults() {
 			continue
 		}
 		back := c.enter(s.Decl)
+		c.defaultsOwner = s
 		for _, f := range s.Fields {
 			if f.Default != nil && !f.Inferred {
 				c.assignable(f.Type, c.expr(f.Default, f.Type), f.Default, "default of '"+f.Name+"'")
 			}
 		}
+		c.defaultsOwner = nil
 		back()
 	}
-	c.checkDefaultCycles()
 	for _, f := range c.info.Funcs {
 		if instanced(f) {
 			continue
@@ -995,6 +1003,8 @@ func (c *checker) bodies() {
 		c.jobs = c.jobs[1:]
 		job()
 	}
+	// Defaults of generic struct instances are checked by the jobs.
+	c.checkDefaultCycles()
 }
 
 // Returns the type written as `Name<Args>`.
@@ -1372,7 +1382,7 @@ func (c *checker) assign(s *ast.AssignStmt) {
 		c.writing = true
 		target = c.expr(x, nil)
 		c.writing = false
-		c.assignMember(s, x, c.info.Uses[x])
+		c.assignMember(s, x, c.info.Uses[x], true)
 		switch u := c.info.Uses[x].(type) {
 		case *Const:
 			c.constAssign(x, u)
@@ -1398,6 +1408,9 @@ func (c *checker) assign(s *ast.AssignStmt) {
 	case *ast.MemberExpr:
 		if x.Optional {
 			c.errorAt(x, "unwrap it first with if let", "can't assign through ?.")
+			c.expr(x, nil)
+			c.expr(s.Value, nil)
+			return
 		}
 		c.writing = true
 		target = c.expr(x, nil)
@@ -1409,9 +1422,9 @@ func (c *checker) assign(s *ast.AssignStmt) {
 		} else if m != nil && m.Const != nil {
 			c.constAssign(x, m.Const)
 		} else if m != nil && m.Property != nil {
-			c.assignMember(s, x.Name, m.Property)
+			c.assignMember(s, x.Name, m.Property, false)
 		} else if m != nil {
-			c.assignMember(s, x.Name, m.Field)
+			c.assignMember(s, x.Name, m.Field, c.isSelf(x.X))
 		}
 	case *ast.IndexExpr:
 		if x.Optional {
@@ -1481,16 +1494,19 @@ func (c *checker) assign(s *ast.AssignStmt) {
 }
 
 // Checks the assignment [s] to the field or property [m], named at [n]:
-// a property needs a setter, and a compound assignment a getter too. An
-// assignment to a field with `didSet` runs it, except inside that block.
-func (c *checker) assignMember(s *ast.AssignStmt, n ast.Node, m any) {
+// a property needs a setter, and a compound assignment a getter too.
+// [onSelf] tells whether the field belongs to self. An assignment to a
+// field with `didSet` runs it, except for self's field inside that block
+// or in init.
+func (c *checker) assignMember(s *ast.AssignStmt, n ast.Node, m any, onSelf bool) {
 	switch m := m.(type) {
 	case *Field:
 		if m == nil {
 			return
 		}
-		c.fieldWrite(n, m)
-		if m.DidSet != nil && c.fn != m.DidSet {
+		c.fieldWrite(n, m, onSelf)
+		quiet := onSelf && len(c.lits) == 0 && (c.fn == m.DidSet || c.inInit() && c.fn.Owner == m.Owner)
+		if m.DidSet != nil && !quiet {
 			c.info.Observers[s] = m.DidSet
 		}
 	case *Property:
@@ -1685,15 +1701,25 @@ func (c *checker) checkDefaultCycles() {
 		state[at] = done
 		return cyclic
 	}
+	// Instances of a generic struct share its defaults, so each is
+	// reported once.
+	reported := map[*genericStruct]bool{}
 	for _, s := range c.info.Structs {
-		if s.generic != nil {
+		if s.generic != nil && reported[s.generic] {
 			continue
+		}
+		name := s.Name
+		if s.generic != nil {
+			name = s.Base
 		}
 		for i, f := range s.Fields {
 			if f.Default != nil && state[slot{s, i}] == 0 && visit(slot{s, i}) {
 				back := c.enter(s.Decl)
-				c.errorAt(f.Default, "pass that field explicitly, or default it to nil", "the default of '%s' creates another %s that uses the same default, so it never ends", f.Name, s.Name)
+				c.errorAt(f.Default, "pass that field explicitly, or default it to nil", "the default of '%s' creates another %s that uses the same default, so it never ends", f.Name, name)
 				back()
+				if s.generic != nil {
+					reported[s.generic] = true
+				}
 			}
 		}
 	}

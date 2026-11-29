@@ -671,7 +671,8 @@ struct Range {
 let r = Range(low: 2, high: 9)   // r.size is 7
 ```
 
-- A `let` field without a default that `init` sets in one of its own top-level statements isn't a parameter of the constructor. Until `init` has set all of these, it can't read them, use `self` or call methods.
+- A `let` field without a default that `init` sets in one of its own top-level statements isn't a parameter of the constructor. Until `init` has set all of these, it can't read them, use `self`, call methods or `return`.
+- `init` sets `let` fields of the struct being created only, not those of another instance.
 - `init` takes no parameters, can't be called, and can't throw. For creation that can fail, write a `static fn` that throws.
 
 **Copies.** Every struct has `copy`, which makes a new struct with some fields changed, as in Kotlin. The others are copied as they are, and `init` runs on the copy.
@@ -726,11 +727,11 @@ struct Counter {
 counter.count += 1           // runs didSet
 ```
 
-- It runs for every assignment, `x.count = ...` and `count = ...` in methods alike, but not when the struct is created.
-- Assigning the field inside its own `didSet` doesn't run it again.
+- It runs for every assignment, `x.count = ...` and `count = ...` in methods alike, but not when the struct is created: assignments in `init` to the struct's own fields don't run it.
+- Assigning the field inside its own `didSet` doesn't run it again. Assigning the same field of another instance does, as does a closure made in `didSet` that runs later.
 - Changing what a field refers to, such as pushing to a list field, isn't an assignment and doesn't run it.
 
-**Printing.** A struct or enum shows as its name and fields, such as `User(name: "Ann", age: 30)`. A `toString()` method replaces that, as in Dart and Kotlin, wherever the value is shown: `println`, `str`, interpolation, and inside lists, maps, optionals and other structs.
+**Printing.** A struct or enum shows as its name and fields, such as `User(name: "Ann", age: 30)`. A `toString()` method replaces that, as in Dart and Kotlin, wherever the value is shown: `println`, `str`, interpolation, and inside lists, maps, optionals and other structs. Strings inside these show in quotes, written with the escapes of a string literal: a list holding a tab and a NUL character prints as `["\t", "\u{0}"]`.
 
 ```swift
 struct Money {
@@ -845,10 +846,12 @@ fn first<T>(xs: [T]) -> T? {
 struct Box<T> {
     value: T
     fn get() -> T => value
+    static fn of(x: T) -> Box<T> => Box(value: x)
 }
 
 let n = first([3, 1, 2])          // T is int
 let b = Box(value: "hi")          // Box<string>
+let c = Box.of(2)                 // static method: Box<int>, or Box<int>.of(2)
 let s = Stack<string>()           // written out: nothing to infer from
 let e: [int] = empty()            // T from the type it is stored in
 let x = first<int>([])

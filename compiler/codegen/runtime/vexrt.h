@@ -3133,7 +3133,8 @@ static vx_str vx_float_str(double v) {
 static vx_str vx_bool_str(bool v) { return v ? VX_LIT("true") : VX_LIT("false"); }
 
 // Writes [s] in quotes with escapes into [buf], which holds at least
-// `2 * s.len + 2` bytes, and returns the length written.
+// `6 * s.len + 2` bytes, and returns the length written. Other control
+// characters are written as `\u{...}`.
 static int64_t vx_quote_into(char *buf, vx_str s) {
     int64_t n = 0;
     buf[n++] = '"';
@@ -3145,7 +3146,15 @@ static int64_t vx_quote_into(char *buf, vx_str s) {
         case '\n': buf[n++] = '\\'; buf[n++] = 'n'; break;
         case '\t': buf[n++] = '\\'; buf[n++] = 't'; break;
         case '\r': buf[n++] = '\\'; buf[n++] = 'r'; break;
-        default: buf[n++] = c;
+        default:
+            if ((unsigned char)c < 0x20 || c == 0x7f) {
+                static const char hex[] = "0123456789abcdef";
+                buf[n++] = '\\'; buf[n++] = 'u'; buf[n++] = '{';
+                if ((unsigned char)c >= 0x10) buf[n++] = hex[(unsigned char)c >> 4];
+                buf[n++] = hex[c & 0xf]; buf[n++] = '}';
+            } else {
+                buf[n++] = c;
+            }
         }
     }
     buf[n++] = '"';
@@ -3154,7 +3163,7 @@ static int64_t vx_quote_into(char *buf, vx_str s) {
 
 // Returns [s] in quotes with escapes, as shown inside lists and structs.
 static vx_str vx_str_quote(vx_str s) {
-    char *buf = vx_alloc_atomic((size_t)s.len * 2 + 3);
+    char *buf = vx_alloc_atomic((size_t)s.len * 6 + 3);
     return (vx_str){buf, vx_quote_into(buf, s)};
 }
 
@@ -3206,7 +3215,7 @@ static void vx_buf_float(vx_buf *b, double v) {
 }
 
 static void vx_buf_quote(vx_buf *b, vx_str s) {
-    b->len += vx_quote_into(vx_buf_reserve(b, s.len * 2 + 2), s);
+    b->len += vx_quote_into(vx_buf_reserve(b, s.len * 6 + 2), s);
 }
 
 // Returns the text of [b] as a string.

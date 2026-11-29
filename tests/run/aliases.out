@@ -8,6 +8,7 @@ false
 1.5
 Tree<int>.pair(p: (1, 2))
 5
+pt 2
 Level.high Level.low Level.mid true
 not low
 5
