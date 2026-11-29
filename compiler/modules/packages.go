@@ -11,6 +11,9 @@ type Options struct {
 	// Loads the root module's tests, as [LoadTests] does.
 	Tests bool
 
+	// The system to build for; the zero value means the host.
+	Target Target
+
 	// The packages the project's `package:` imports name, by their key in
 	// the project file.
 	Packages map[string]*Package

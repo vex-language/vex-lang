@@ -61,6 +61,18 @@ The Linux toolchain targets `x86_64-linux-musl`. A `clang.cfg` next to clang set
 
 clang itself is the LLVM release build, which needs glibc 2.35 or newer on the machine building programs (Ubuntu 22.04, Debian 12, Fedora 36 or newer). Sanitizers need the system's dynamic C library, so `--sanitize` asks for `CC=clang` with the distribution's clang instead.
 
+## Cross builds
+
+`vex build --target <os-arch>` builds for another system. The SDK bundles no sysroot for other targets: a Linux target needs compiler-rt's builtins built for its processor, which LLVM ships only inside that processor's release (over a gigabyte to fetch for one small library), and most users never cross build. Instead `vex` takes a sysroot from `--sysroot` or `VEX_SYSROOT_<OS>_<ARCH>`, such as `VEX_SYSROOT_LINUX_ARM64`, and links it itself, so any clang works, the SDK's, a distribution's or Apple's:
+
+- For a Linux target other than the host, `vex` passes `--target=<cpu>-unknown-linux-musl --sysroot=<dir> -static -fuse-ld=lld -nostdlib`, names the sysroot's `crt1.o`, `crti.o` and `crtn.o`, and links `libc.a` with compiler-rt's builtins. The builtins come from the compiler when it has them for the target, else from the sysroot: `usr/lib/libclang_rt.builtins.a`, the folder where Alpine's `compiler-rt` package puts them, or GCC's `libgcc.a`. clang isn't left to find them, since it looks only among its own files. On arm64, atomics are compiled inline (`-mno-outline-atomics`), so builtins without the outline helpers do.
+- Alpine's `musl-dev`, `compiler-rt`, `openssl-dev` and `openssl-libs-static` packages for the target, unpacked into one folder, make a complete sysroot; `tools/sysroot.sh` does it, and CI uses it to build for linux-arm64 and run the result under qemu.
+- A Mac builds for either Mac processor with `-arch`, and compiles the Swift of `vex:crypto` for it too. Mac programs aren't built elsewhere, since Apple's SDK may not be passed on.
+- A Windows program from another system needs `CC` to name the clang of LLVM-MinGW, which finds its own MinGW files; `vex` passes `--target=x86_64-w64-mingw32`.
+- `linux-armv7` is rejected until the runtime has a stack switch for 32-bit ARM.
+
+An SDK for Linux on arm64 fetches that release anyway, so it may bundle a sysroot for the other Linux processor in `toolchain/` later; `--sysroot` and the variables keep working either way.
+
 ## Embedding the SDK
 
 A framework built on Vex, such as the native UI framework, ships its own archive with this SDK inside it, the way Flutter's archive carries the Dart SDK:
