@@ -47,7 +47,43 @@ fn isDefault(l: Light) -> bool => match l {
     _ => false
 }
 
+enum Shape: Equatable { circle(r: int), dot }
+extension type Email(value: string): Equatable
+
+const unitCircle = Shape.circle(r: 1)
+const span = 1..3
+const admin = Email(value: "admin@example.com")
+
+// Constant patterns match values equal to the constant.
+fn constPatterns() {
+    let shape = fn(s: Shape) -> string => match s {
+        unitCircle => "unit"
+        circle(r) => "circle {r}"
+        dot => "dot"
+    }
+    let list = fn(xs: [int]) -> string => match xs {
+        primes => "primes"
+        _ => "other"
+    }
+    let map = fn(m: [string: int]) -> string => match m {
+        codes => "codes"
+        _ => "other"
+    }
+    let range = fn(r: Range) -> string => match r {
+        span => "span"
+        _ => "other"
+    }
+    let email = fn(e: Email) -> string => match e {
+        admin => "admin"
+        _ => "user"
+    }
+    println(shape(.circle(r: 2)), shape(.circle(r: 1)), shape(.dot))
+    println(list([2, 3, 5, 7]), list([2]), map(["ok": 200, "missing": 404]), map([:]))
+    println(range(1..3), range(1..4), email(Email(value: "admin@example.com")), email(Email(value: "a@b.c")))
+}
+
 fn main() {
+    constPatterns()
     println(maxUsers, timeout, ratio, appName, limit, enabled, wrapped, half)
     println(greeting)
     println(origin, origin.x, defaultLight, defaultLight.next())
