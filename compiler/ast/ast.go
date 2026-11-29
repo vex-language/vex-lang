@@ -99,6 +99,10 @@ type FuncDecl struct {
 	Extern bool
 	CName  string
 
+	// Set for an extern function whose parameters end in `...`, which
+	// takes any number of further arguments, as C's `printf` does.
+	Variadic bool
+
 	// Set for `export fn`, which C code can call by its name.
 	Export bool
 

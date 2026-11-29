@@ -430,11 +430,14 @@ fn main() {
 }
 ```
 
-**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, C pointers get their own types, closures can be passed as callbacks, and C can call `export fn` functions. A project can build its own C and Objective-C files.
+**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, functions such as `printf` take `...`, C pointers get their own types, closures can be passed as callbacks, and C can call `export fn` functions. A project can build its own C and Objective-C files.
 
 ```swift
 extern fn getenv(name: string) -> string?
 extern fn next() -> int as "counter_next"   // from native/counter.c
+extern fn printf(format: string, ...) -> int32
+
+printf("%s has %lld items\n", "cart", 3)
 
 extern type View as "UIView"
 extern fn on_tap(view: View, handler: fn())

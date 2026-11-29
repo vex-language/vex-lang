@@ -267,6 +267,9 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 		}
 	}
 	for _, f := range info.Funcs {
+		if f.Decl.Variadic {
+			continue
+		}
 		g.line("static %s;", g.signature(f, false))
 		if f.Async && !f.Streams() {
 			g.line("static %s;", spawnSig(f))
@@ -783,6 +786,9 @@ func (g *gen) params(f *types.Func, define bool) []string {
 }
 
 func (g *gen) function(f *types.Func) {
+	if f.Decl.Variadic {
+		return
+	}
 	if f.Decl.Extern {
 		g.enter(g.b)
 		g.externFunction(f)
@@ -2384,6 +2390,11 @@ func (g *gen) callCode(e *ast.CallExpr) string {
 	rank := sourceRank(e, c.Args)
 	switch c.Kind {
 	case types.FuncCall, types.StaticCall:
+		if c.Func.Decl.Variadic {
+			return g.orderedBy(c.Args, rank, func(cs []string) string {
+				return g.atLine(line, g.variadicCall(c.Func, c.Args, cs))
+			})
+		}
 		return g.orderedBy(c.Args, rank, func(cs []string) string {
 			return g.atLine(line, g.callee(e, c.Func)+"("+g.args(e, cs)+")")
 		})

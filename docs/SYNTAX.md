@@ -1548,6 +1548,27 @@ println(["a", "bb"].map(strlen))          // a C function is a value like any ot
 - Extern functions can't be generic, throw, or be methods.
 - Sized numbers convert at the call: an `int` passed as `int32` keeps its low 32 bits, as a C cast does. They can only be used in `extern fn` and `export fn` signatures. Everywhere else, Vex has one `int` and one `float`.
 
+**Variadic C functions.** A C function that takes `...`, such as `printf` or `open`, is declared with `...` after its last parameter, as in C. The arguments after the parameters may be `int`, `float`, `bool`, `string`, `string?` and extern types, and are passed with C's default argument promotions:
+
+```swift
+extern fn printf(format: string, ...) -> int32
+extern fn open(path: string, flags: int32, ...) -> int32
+
+printf("%s has %lld items, %.1f%% left\n", "cart", 3, 12.5)
+let fd = open("log.txt", 0x41, 0o644)        // O_WRONLY | O_CREAT on Linux
+```
+
+| Vex | passed through `...` as |
+|---|---|
+| `int` | `long long`, so read it with `%lld` |
+| `float` | `double` |
+| `bool` | `int` |
+| `string`, `string?` | `const char *`, as for parameters |
+| an extern type | a pointer |
+
+- C can't check what it reads through `...`: the format or the count must match the arguments, as in C. A C function that reads an `int` gets the low 32 bits of an `int`, on every system Vex supports.
+- A function with `...` needs at least one parameter before it, and can only be called, not used as a value.
+
 **C pointer types.** `extern type` declares a type for pointers that C code owns, such as a `sqlite3 *` or a `UIView *`. Vex passes them around but never looks inside, so a `Db` can't be passed where a `View` is expected. `as "name"` gives the C name used when one is printed.
 
 ```swift
