@@ -23,7 +23,7 @@ typedef union {
 typedef struct {
     Mode mode;
     Value value;
-    uint32_t ready : 1;
+    bool ready : 1;
     uint32_t kind : 3;
     int32_t delta : 4;
     uint32_t rest : 24;

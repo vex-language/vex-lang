@@ -1668,7 +1668,7 @@ p.value.d = 0.5
 
 - An extern enum is an enum with `int` raw values, which count up from 0 as in C. Its cases can't carry values. A C value that is no case stops the program, unless the result is an optional such as `Mode?`, which gives `nil`.
 - A union is created with all its fields zero, then one is set. Each field reads the shared bytes as its own type, and writing one changes the others. Unions take the same field types as extern structs, compare their bytes with `==` (and hash them when they list `Hashable`), and print every field. A field that is a struct or array reads as a copy, so assign the whole field to change it: `let q = v.p; q.x = 1; v.p = q`.
-- A bitfield is a sized integer or `bool`, at most as wide as its type. Vex keeps the whole value; only its low bits reach C.
+- A bitfield is a sized integer or `bool`, at most as wide as its type, and must have the type C declares, since Windows packs bitfields by type. Vex keeps the whole value; only its low bits reach C.
 
 **C constants.** `extern const` declares a constant whose value comes from C when the program is built, such as a `#define`. `as "NAME"` reads it under another C name. It can be a number, sized number, `bool` or `string`, and is set when the program starts, so it can't appear in a pattern.
 
