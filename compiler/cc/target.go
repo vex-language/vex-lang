@@ -1,0 +1,205 @@
+package cc
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+// A system to build programs for, such as linux-arm64.
+type Target struct {
+	// The operating system: macos, linux or windows.
+	OS string
+
+	// The processor architecture: arm64 or x64.
+	Arch string
+}
+
+// The targets `--target` accepts.
+var Targets = []Target{{"linux", "x64"}, {"linux", "arm64"}, {"macos", "arm64"}, {"macos", "x64"}, {"windows", "x64"}}
+
+// Returns the system vex runs on.
+func Host() Target {
+	t := Target{OS: "linux", Arch: "x64"}
+	switch runtime.GOOS {
+	case "darwin":
+		t.OS = "macos"
+	case "windows":
+		t.OS = "windows"
+	}
+	if runtime.GOARCH == "arm64" {
+		t.Arch = "arm64"
+	}
+	return t
+}
+
+// Returns the target named [name], such as "linux-arm64", or an error
+// listing the ones that can be used.
+func ParseTarget(name string) (Target, error) {
+	for _, t := range Targets {
+		if t.String() == name {
+			return t, nil
+		}
+	}
+	if name == "linux-armv7" {
+		return Target{}, errors.New("building for linux-armv7 isn't supported yet: async functions and generators need a stack switch for 32-bit ARM")
+	}
+	names := make([]string, len(Targets))
+	for i, t := range Targets {
+		names[i] = t.String()
+	}
+	return Target{}, fmt.Errorf("unknown target %q; use %s", name, strings.Join(names, ", "))
+}
+
+// Returns the name of [t], such as "linux-arm64".
+func (t Target) String() string { return t.OS + "-" + t.Arch }
+
+// Returns the file name of the program [name] built for [t]: for Windows
+// it ends in .exe, which is added when missing.
+func (t Target) Executable(name string) string {
+	if t.OS == "windows" && !strings.EqualFold(filepath.Ext(name), ".exe") {
+		return name + ".exe"
+	}
+	return name
+}
+
+// Returns the environment variable that names the sysroot for [t], such
+// as `VEX_SYSROOT_LINUX_ARM64`.
+func (t Target) SysrootVar() string {
+	return "VEX_SYSROOT_" + strings.ToUpper(t.OS+"_"+t.Arch)
+}
+
+// Returns the processor name clang uses for [t].
+func (t Target) cpu() string {
+	if t.Arch == "arm64" {
+		if t.OS == "linux" {
+			return "aarch64"
+		}
+		return "arm64"
+	}
+	return "x86_64"
+}
+
+// Returns the target triple clang uses for [t].
+func (t Target) triple() string {
+	switch t.OS {
+	case "linux":
+		return t.cpu() + "-unknown-linux-musl"
+	case "windows":
+		return t.cpu() + "-w64-mingw32"
+	}
+	return t.cpu() + "-apple-macos"
+}
+
+// The arguments that make [command] build for a target other than the
+// host: [front] goes before the sources and [back] after the libraries.
+type crossArgs struct {
+	front, back []string
+
+	// The sysroot of a Linux target, for messages.
+	sysroot string
+}
+
+// Returns the arguments that make the C compiler [command] build for
+// [t] instead of the host, with the Linux sysroot [sysroot] when it isn't
+// empty. A build for the host needs none, unless a sysroot is given.
+func crossFor(command []string, t Target, sysroot string) (crossArgs, error) {
+	host := Host()
+	if t == host && sysroot == "" {
+		return crossArgs{}, nil
+	}
+	switch t.OS {
+	case "linux":
+		return linuxArgs(command, t, sysroot)
+	case "macos":
+		if host.OS != "macos" {
+			return crossArgs{}, fmt.Errorf("building for %s needs a Mac: Apple's SDK and linker can't be used on other systems", t)
+		}
+		return crossArgs{front: []string{"-arch", t.cpu()}}, nil
+	}
+	if sysroot == "" {
+		sysroot = os.Getenv(t.SysrootVar())
+	}
+	args := crossArgs{front: []string{"--target=" + t.triple()}}
+	if sysroot != "" {
+		args.front = append(args.front, "--sysroot="+sysroot)
+	}
+	return args, nil
+}
+
+// Returns the arguments of a static build for Linux target [t] with musl
+// from [sysroot], or from the sysroot named by the target's environment
+// variable. The startup files, the C library and compiler-rt's builtins
+// are named here rather than left to clang, which looks for the builtins
+// only among its own files, where few installations have them for other
+// systems.
+func linuxArgs(command []string, t Target, sysroot string) (crossArgs, error) {
+	if sysroot == "" {
+		sysroot = os.Getenv(t.SysrootVar())
+	}
+	if sysroot == "" {
+		return crossArgs{}, fmt.Errorf("building for %s needs a sysroot with musl's headers and static libraries for it; name its folder with --sysroot or $%s (see vex help build)", t, t.SysrootVar())
+	}
+	if abs, err := filepath.Abs(sysroot); err == nil {
+		sysroot = abs
+	}
+	var lib string
+	for _, dir := range []string{"usr/lib", "lib"} {
+		if _, err := os.Stat(filepath.Join(sysroot, dir, "crt1.o")); err == nil {
+			lib = filepath.Join(sysroot, dir)
+			break
+		}
+	}
+	if lib == "" {
+		return crossArgs{}, fmt.Errorf("the sysroot %s has no musl C library: usr/lib/crt1.o is missing", sysroot)
+	}
+	builtins := findBuiltins(command, t, sysroot)
+	if builtins == "" {
+		return crossArgs{}, fmt.Errorf("no compiler-rt builtins for %s: put libclang_rt.builtins.a in %s", t, filepath.Join(sysroot, "usr", "lib"))
+	}
+	args := crossArgs{sysroot: sysroot}
+	args.front = []string{"--target=" + t.triple(), "--sysroot=" + sysroot, "-static", "-fuse-ld=lld", "-nostdlib"}
+	if t.Arch == "arm64" {
+		// Atomics inline, so they don't call helpers some builtins lack.
+		args.front = append(args.front, "-mno-outline-atomics")
+	}
+	args.front = append(args.front, filepath.Join(lib, "crt1.o"), filepath.Join(lib, "crti.o"))
+	args.back = []string{"-Wl,--start-group", "-lc", builtins, "-Wl,--end-group", filepath.Join(lib, "crtn.o")}
+	return args, nil
+}
+
+// Returns the path of compiler-rt's builtins for [t]: the compiler's own,
+// else one in [sysroot], in the folders where musl, Alpine and Debian keep
+// it, or GCC's libgcc, which stands in for it. Returns "" when there is
+// none.
+func findBuiltins(command []string, t Target, sysroot string) string {
+	args := append(command[1:len(command):len(command)], "--target="+t.triple(), "--rtlib=compiler-rt", "-print-libgcc-file-name")
+	if out, err := exec.Command(command[0], args...).Output(); err == nil {
+		if path := strings.TrimSpace(string(out)); filepath.IsAbs(path) {
+			if info, err := os.Stat(path); err == nil && !info.IsDir() {
+				return path
+			}
+		}
+	}
+	patterns := []string{
+		"usr/lib/libclang_rt.builtins.a",
+		"usr/lib/libclang_rt.builtins-" + t.cpu() + ".a",
+		"lib/libclang_rt.builtins.a",
+		"lib/libclang_rt.builtins-" + t.cpu() + ".a",
+		"usr/lib/llvm*/lib/clang/*/lib/*/libclang_rt.builtins-" + t.cpu() + ".a",
+		"usr/lib/llvm*/lib/clang/*/lib/*/libclang_rt.builtins.a",
+		"usr/lib/libgcc.a",
+		"usr/lib/gcc/*/*/libgcc.a",
+		"lib/gcc/*/*/libgcc.a",
+	}
+	for _, p := range patterns {
+		if matches, _ := filepath.Glob(filepath.Join(sysroot, filepath.FromSlash(p))); len(matches) > 0 {
+			return matches[0]
+		}
+	}
+	return ""
+}
