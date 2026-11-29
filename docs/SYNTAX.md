@@ -2305,7 +2305,7 @@ $ vex test
 - Tests go in any file, or in files ending in `_test.vx`, which only `vex test` reads. Both see the private declarations of their module. Tests of imported modules don't run.
 - `expect(cond)` reports a failure and lets the test go on, so one run shows every problem. When `cond` compares two values (`==`, `!=`, `<`, `<=`, `>`, `>=`), the failure shows both; an optional second argument adds a message. `expect` only works in tests.
 - A test with `throws` may use `try`; an error passed up out of it fails the test.
-- Each test runs in its own process, so a runtime error or crash fails that test and the others still run. `vex test -filter parse` runs only the tests whose names contain `parse`.
+- Each test runs in its own process, so a runtime error or crash fails that test and the others still run. `vex test -filter parse` runs only the tests whose names contain `parse`. A test that runs longer than 30 seconds fails, and the others still run; `vex test -timeout 120` sets another limit.
 - A test can't await; use `run(future)` to wait for async work.
 - The exit status is 1 when a test fails.
 

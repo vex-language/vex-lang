@@ -6808,8 +6808,9 @@ static int64_t vx_cores(void) {
 
 #ifdef _WIN32
 // Runs test [i] of [fns] in a child process, which shares [*marked], and
-// returns its exit status, or -1 when it can't start.
-static int64_t vx_test_child(int i, HANDLE marked) {
+// returns its exit status, -1 when it can't start, or -2 when it runs
+// longer than [secs] seconds and is stopped.
+static int64_t vx_test_child(int i, HANDLE marked, int64_t secs) {
     char spec[64];
     snprintf(spec, sizeof spec, "%d:%llu", i, (unsigned long long)(uintptr_t)marked);
     SetEnvironmentVariableA("VEX_TEST_CHILD", spec);
@@ -6824,19 +6825,47 @@ static int64_t vx_test_child(int i, HANDLE marked) {
     SetEnvironmentVariableA("VEX_TEST_CHILD", NULL);
     if (!started) return -1;
     DWORD code = 1;
-    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD ms = secs >= 4000000 ? INFINITE : (DWORD)(secs * 1000);
+    bool late = WaitForSingleObject(pi.hProcess, ms) == WAIT_TIMEOUT;
+    if (late) {
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, INFINITE);
+    }
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-    return code;
+    return late ? -2 : code;
+}
+#else
+// Waits for the test in child process [pid] to end, storing how in
+// [status], and returns false when it runs longer than [secs] seconds and
+// is stopped.
+static bool vx_test_wait(pid_t pid, int *status, int64_t secs) {
+    int64_t deadline = vx_time_ns() + secs * 1000000000;
+    long nap = 1000000;
+    for (;;) {
+        pid_t done = waitpid(pid, status, WNOHANG);
+        if (done == pid || (done < 0 && errno != EINTR)) return true;
+        if (vx_time_ns() >= deadline) {
+            kill(pid, SIGKILL);
+            while (waitpid(pid, status, 0) < 0 && errno == EINTR) {}
+            return false;
+        }
+        struct timespec ts = {0, nap};
+        nanosleep(&ts, NULL);
+        if (nap < 20000000) nap *= 2;
+    }
 }
 #endif
 
 // Runs the [n] tests [fns], named [names], whose names contain the text
-// given as the program's first argument, and prints a summary. Returns the
-// exit status: 1 when a test failed.
+// given as the program's first argument, and prints a summary. A test that
+// runs longer than the seconds given as the second argument, 30 by
+// default, fails. Returns the exit status: 1 when a test failed.
 static int vx_test_run(int n, const char *const names[], void (*const fns[])(void)) {
     const char *filter = vx_argc > 1 ? vx_argv[1] : "";
+    int64_t secs = vx_argc > 2 ? atoll(vx_argv[2]) : 0;
+    if (secs <= 0) secs = 30;
 #ifdef _WIN32
     const char *child = getenv("VEX_TEST_CHILD");
     if (child) {
@@ -6866,7 +6895,13 @@ static int vx_test_run(int n, const char *const names[], void (*const fns[])(voi
         fflush(stdout);
         fflush(stderr);
 #ifdef _WIN32
-        int64_t code = vx_test_child(i, shared);
+        int64_t code = vx_test_child(i, shared, secs);
+        if (code == -2) {
+            failed++;
+            if (!*vx_test_marked) printf("\u2717 %s\n", names[i]);
+            printf("  timed out after %lld second%s\n", (long long)secs, secs == 1 ? "" : "s");
+            continue;
+        }
         if (code < 0) {
             fprintf(stderr, "error: can't start the test: Windows error %lu\n", GetLastError());
             return 1;
@@ -6898,7 +6933,12 @@ static int vx_test_run(int n, const char *const names[], void (*const fns[])(voi
             _exit(*vx_test_marked ? 1 : 0);
         }
         int status = 0;
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        if (!vx_test_wait(pid, &status, secs)) {
+            failed++;
+            if (!*vx_test_marked) printf("\u2717 %s\n", names[i]);
+            printf("  timed out after %lld second%s\n", (long long)secs, secs == 1 ? "" : "s");
+            continue;
+        }
         if (WIFEXITED(status) && WEXITSTATUS(status) == 0 && !*vx_test_marked) {
             printf("\u2713 %s\n", names[i]);
             continue;

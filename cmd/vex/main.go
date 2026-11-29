@@ -64,7 +64,8 @@ func init() {
 		{"emit-c", "[file or folder]", "Print the generated C code", runEmitC, ""},
 		{"check", "[file or folder]", "Check a program for errors", runCheck, ""},
 		{"test", "[file or folder] [flags]", "Run the program's tests", runTest,
-			"Flags:\n  -filter text      run only the tests whose names contain text\n" + modeHelp},
+			"Flags:\n  -filter text      run only the tests whose names contain text\n" +
+				"  -timeout seconds  fail a test that runs longer (default 30)\n" + modeHelp},
 		{"get", "[flags] [repo[@version]]...", "Add dependencies and lock their versions", runGet, getHelp},
 		{"doc", "[path] [name]", "Show or write the API documentation", runDoc, docHelp},
 		{"doctor", "[-v]", "Check the tools Vex builds with", runDoctor, doctorHelp},

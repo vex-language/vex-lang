@@ -348,6 +348,22 @@ test "crashes" {
 }
 
 // A build leaves stack traces out unless asked; vex run keeps them.
+func TestTestTimeout(t *testing.T) {
+	needCC(t)
+	path := writeFile(t, `test "first" { expect(true) }
+test "spins" { while true {} }
+test "last" { expect(true) }
+`)
+	code, out, _ := runCLI("test", path, "-timeout", "1")
+	want := "\u2713 first\n\u2717 spins\n  timed out after 1 second\n\u2713 last\n\n3 tests: 2 passed, 1 failed\n"
+	if code != exitError || out != want {
+		t.Errorf("code %d, stdout %q", code, out)
+	}
+	if code, _, _ := runCLI("test", path, "-timeout", "0"); code != exitUsage {
+		t.Errorf("-timeout 0: code %d", code)
+	}
+}
+
 func TestAwaitInTestPointsToRun(t *testing.T) {
 	path := writeFile(t, "async fn one() -> int => 1\n\ntest \"one\" {\n    let v = await one()\n}\n")
 	code, _, errOut := runCLI("test", path)
