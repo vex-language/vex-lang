@@ -3832,7 +3832,13 @@ static int64_t vx_fs_size(const char *path) {
 }
 
 static bool vx_fs_remove(const char *path) {
-    if (remove(path) != 0) { vx_errno = errno; return false; }
+#ifdef _WIN32
+    // The C library's remove takes only files there.
+    int r = vx_fs_is_dir(path) ? _rmdir(path) : remove(path);
+#else
+    int r = remove(path);
+#endif
+    if (r != 0) { vx_errno = errno; return false; }
     return true;
 }
 
