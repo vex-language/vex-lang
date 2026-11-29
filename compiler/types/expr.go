@@ -871,6 +871,15 @@ func (c *checker) indexOf(e *ast.IndexExpr, x Type) Type {
 // Returns the struct named by [e] when it is used as a type, as in
 // `User.guest()`, or nil.
 func (c *checker) structRef(e ast.Expr) *Struct {
+	if ta, ok := e.(*ast.TypeArgsExpr); ok {
+		g := c.genStructRef(ta.X)
+		if g == nil {
+			return nil
+		}
+		te := &ast.NamedType{Span: ta.Span, Name: g.decl.Name.Name, Args: ta.Args}
+		s, _ := c.genericInst(te, g, c.typeArgs(te)).(*Struct)
+		return s
+	}
 	id, ok := e.(*ast.Ident)
 	if ok && id.Module != "" {
 		s, _ := c.moduleRef(id)

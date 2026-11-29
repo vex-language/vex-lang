@@ -846,10 +846,12 @@ fn first<T>(xs: [T]) -> T? {
 struct Box<T> {
     value: T
     fn get() -> T => value
+    static fn of(x: T) -> Box<T> => Box(value: x)
 }
 
 let n = first([3, 1, 2])          // T is int
 let b = Box(value: "hi")          // Box<string>
+let c = Box.of(2)                 // static method: Box<int>, or Box<int>.of(2)
 let s = Stack<string>()           // written out: nothing to infer from
 let e: [int] = empty()            // T from the type it is stored in
 let x = first<int>([])

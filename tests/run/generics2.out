@@ -7,3 +7,6 @@ value 5
 1.5 ["ab", "ab", "ab"]
 4 z nil 12
 ["q", "q"]
+Box<int>(item: 3) Box<string>(item: "s") [] [] Box<int>(item: 9)
+[Box<int>(item: 1), Box<int>(item: 2)] [Box<string>(item: "x"), Box<string>(item: "y")]
+Box<bool>(item: true) Box<int>(item: 4)
