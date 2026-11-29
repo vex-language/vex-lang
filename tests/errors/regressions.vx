@@ -25,6 +25,10 @@ fn main() {
     h = fn() -> int => 2
 }
 
+struct G<T> { o: G<T>? = G<T>() }
+fn useG() -> G<int> => G<int>()
+fn useG2() -> G<string> => G<string>()
+
 // error: 3:20: the default of 'a' creates another S that uses the same default, so it never ends
 // error: 4:20: the default of 'b' creates another A that uses the same default, so it never ends
 // error: 8:31: generic 'Node' is used with types nested too deeply
@@ -32,3 +36,4 @@ fn main() {
 // error: 19:1: missing return: f must return int
 // error: 24:5: can't assign to enum case 'a'
 // error: 25:5: can't assign to function 'h'
+// error: 28:26: the default of 'o' creates another G that uses the same default, so it never ends

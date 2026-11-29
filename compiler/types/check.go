@@ -915,7 +915,6 @@ func (c *checker) checkDefaults() {
 		}
 		back()
 	}
-	c.checkDefaultCycles()
 	for _, f := range c.info.Funcs {
 		if instanced(f) {
 			continue
@@ -995,6 +994,8 @@ func (c *checker) bodies() {
 		c.jobs = c.jobs[1:]
 		job()
 	}
+	// Defaults of generic struct instances are checked by the jobs.
+	c.checkDefaultCycles()
 }
 
 // Returns the type written as `Name<Args>`.
@@ -1685,15 +1686,25 @@ func (c *checker) checkDefaultCycles() {
 		state[at] = done
 		return cyclic
 	}
+	// Instances of a generic struct share its defaults, so each is
+	// reported once.
+	reported := map[*genericStruct]bool{}
 	for _, s := range c.info.Structs {
-		if s.generic != nil {
+		if s.generic != nil && reported[s.generic] {
 			continue
+		}
+		name := s.Name
+		if s.generic != nil {
+			name = s.Base
 		}
 		for i, f := range s.Fields {
 			if f.Default != nil && state[slot{s, i}] == 0 && visit(slot{s, i}) {
 				back := c.enter(s.Decl)
-				c.errorAt(f.Default, "pass that field explicitly, or default it to nil", "the default of '%s' creates another %s that uses the same default, so it never ends", f.Name, s.Name)
+				c.errorAt(f.Default, "pass that field explicitly, or default it to nil", "the default of '%s' creates another %s that uses the same default, so it never ends", f.Name, name)
 				back()
+				if s.generic != nil {
+					reported[s.generic] = true
+				}
 			}
 		}
 	}
