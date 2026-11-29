@@ -444,7 +444,7 @@ func (c *checker) conformMember(t conformer, i *Interface, im *Func, report func
 		report(at(m), "", "'%s' doesn't match %s: expected %s, found %s", m.Name, i.Name, methodDesc(im), methodDesc(m))
 	case m.gen != nil && !c.sameGenericMethod(m, im):
 		report(at(m), "", "'%s' doesn't match %s: expected %s, found %s", m.Name, i.Name, methodDesc(im), methodDesc(m))
-	case m.gen == nil && !Identical(methodType(m), methodType(im)):
+	case m.gen == nil && !implementsType(methodType(m), methodType(im)):
 		report(at(m), "", "'%s' doesn't match %s: expected %s, found %s", m.Name, i.Name, memberType(im), memberType(m))
 	case m.Async && !im.Async:
 		report(at(m), "remove async", "'%s' can't be async, since it implements %s", m.Name, i.Name)
@@ -484,6 +484,17 @@ func memberExample(m *Func) string {
 }
 
 // Returns the type of method [m] without its receiver.
+// Reports whether a method of type [m] can implement a requirement of
+// type [im]: the same type, or one that doesn't throw where [im] may.
+func implementsType(m, im *FuncType) bool {
+	if m.Throws == nil && im.Throws != nil {
+		cp := *im
+		cp.Throws = nil
+		im = &cp
+	}
+	return Identical(m, im)
+}
+
 func methodType(m *Func) *FuncType {
 	ft := &FuncType{Result: m.Result, Throws: m.Throws}
 	for _, p := range m.Params {

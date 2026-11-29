@@ -938,6 +938,7 @@ fn largest<T: Shape>(items: [T]) -> T? { ... }
 
 - A struct can be used wherever an interface it implements is expected: in a `[Shape]`, a `Shape` parameter or a `Shape?`. Without a written type, values must have the same type, so write `let shapes: [Shape] = [...]` for a mixed list.
 - Methods with a body are defaults. A struct that leaves one out gets it, and a default calls the struct's own versions of the other methods.
+- A method that doesn't throw can meet a requirement that does, as in Swift: `fn load() -> int` implements `fn load() throws -> int`. Callers through the interface still write `try`.
 - Calls on an interface value go through a table of the struct's methods, which is as fast as Go's interfaces. In generic code like `largest<T: Shape>`, each type gets its own copy and calls go straight to its methods.
 - Interface values print as the value inside them. They can't be compared with `==`, but `===` tells whether two hold the same object.
 
