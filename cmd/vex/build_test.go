@@ -120,3 +120,11 @@ func TestBuildOutputFolder(t *testing.T) {
 		t.Errorf("the program was written into the module folder")
 	}
 }
+
+func TestRunDecodesFieldDefaultCalls(t *testing.T) {
+	needCC(t)
+	path := writeFile(t, "import \"vex:json\"\nfn seven() -> int => 7\nstruct S: Codable {\n    n: int = seven()\n    b: Bytes = Bytes()\n}\nfn main() throws {\n    let s: S = try json.decode(\"\\{\\}\")\n    println(s.n, s.b.len)\n}\n")
+	if code, out, errOut := runCLI("run", path); code != exitOK || out != "7 0\n" {
+		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
