@@ -3,7 +3,9 @@ package modules
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -212,6 +214,7 @@ flags = ["-DNAME=\"x, y\"", "-Inative", "-O3", "-Wall", "-Wno-unused", "-fvisibi
 		{"[c]\nsources = [\"x.py\"]\n", "2:11: 'x.py' isn't a C source file"},
 		{"[c]\nframeworks = [\"-framework UIKit\"]\n", "2:14: '-framework UIKit' isn't a framework name"},
 		{"[c]\nlibs = [\"-lz\"]\n", "2:8: '-lz' isn't a library name"},
+		{"[c]\nheaders = [\"<stdio.h>\", \"x.c\"]\n", "2:11: '<stdio.h>' isn't a C header\n2:11: 'x.c' isn't a C header"},
 		{"[c]\nflags = [\"-o\", \"out\"]\n", "2:9: flag '-o' isn't allowed\n2:9: flag 'out' isn't allowed"},
 		{"[c]\nflags = [\"-D\"]\n", "2:9: flag '-D' isn't allowed"},
 		{"[c]\nflags = [\"-fplugin=/tmp/x.dylib\"]\n", "2:9: flag '-fplugin=/tmp/x.dylib' isn't allowed"},
@@ -236,6 +239,21 @@ flags = ["-DNAME=\"x, y\"", "-Inative", "-O3", "-Wall", "-Wno-unused", "-fvisibi
 		if strings.Join(got, "\n") != tt.want {
 			t.Errorf("%q:\n got %q\nwant %q", tt.src, strings.Join(got, "\n"), tt.want)
 		}
+	}
+}
+
+func TestCHeaderPaths(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "native"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "native", "config.h"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prog := &Program{Dir: dir, CHeaders: []string{"native/config.h", "stdio.h"}}
+	got := prog.CHeaderPaths()
+	if want := []string{filepath.ToSlash(filepath.Join(dir, "native", "config.h")), "stdio.h"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 
