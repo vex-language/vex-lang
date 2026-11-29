@@ -5766,12 +5766,19 @@ static void vx_stop(void) {
     vx_task_end(t);
 }
 
+// Marks the running task as stopped, as [vx_stop] does, but returns, so
+// that generated code unwinds, running its deferred blocks. The task ends
+// once its function returns.
+static void vx_unwind(void) {
+    if (!vx_cur->cancelled) vx_task_cancel(vx_cur);
+}
+
 // Waits until [f] is settled in any way, letting other tasks run
-// meanwhile. A cancelled task stops here.
-static void vx_wait_settled(vx_future *f) {
+// meanwhile. Returns false, without waiting, once the task is cancelled.
+static bool vx_wait_until(vx_future *f) {
     for (;;) {
-        if (vx_cur->cancelled) vx_stop();
-        if (f->state != 0) return;
+        if (vx_cur->cancelled) return false;
+        if (f->state != 0) return true;
         if (vx_cur == &vx_main_task) {
             fflush(stdout);
             fputs("error: await outside a task\n", stderr);
@@ -5784,18 +5791,41 @@ static void vx_wait_settled(vx_future *f) {
     }
 }
 
+// Waits until [f] is settled in any way, letting other tasks run
+// meanwhile. A cancelled task stops here.
+static void vx_wait_settled(vx_future *f) {
+    if (!vx_wait_until(f)) vx_stop();
+}
+
+static void vx_awaited_cancelled(void) {
+    if (vx_cur == &vx_main_task) {
+        fflush(stdout);
+        fputs("error: awaited a cancelled task\n", stderr);
+        exit(1);
+    }
+}
+
 // Waits until [f] is settled, letting other tasks run meanwhile, and
 // returns its error, or NULL when it is done. A cancelled task stops here,
 // and so does one whose future was cancelled.
 static void *vx_await(vx_future *f) {
     vx_wait_settled(f);
     if (f->state == 3) {
-        if (vx_cur == &vx_main_task) {
-            fflush(stdout);
-            fputs("error: awaited a cancelled task\n", stderr);
-            exit(1);
-        }
+        vx_awaited_cancelled();
         vx_stop();
+    }
+    return f->state == 2 ? f->err : NULL;
+}
+
+// Like [vx_await], for an await in generated code: a cancelled task, and
+// one whose future was cancelled, returns NULL with vx_cur->cancelled set
+// and unwinds.
+static void *vx_await_user(vx_future *f) {
+    if (!vx_wait_until(f)) return NULL;
+    if (f->state == 3) {
+        vx_awaited_cancelled();
+        vx_unwind();
+        return NULL;
     }
     return f->state == 2 ? f->err : NULL;
 }
@@ -5873,6 +5903,7 @@ typedef struct vx_gen {
     size_t slot;              // its place in vx_gens, while it has a task
     int line;                 // the generator function's, for errors
     bool done, running, scanned;
+    bool closing;             // set once a loop left it early, so its body unwinds
 } vx_gen;
 
 static VX_TLS vx_gen **vx_gens;
@@ -5930,6 +5961,22 @@ static bool vx_gen_next(vx_gen *g, void *out) {
 
 // Gives the generator's caller the value that its body stored in out.
 static void vx_gen_yield(void) { vx_suspend(); }
+
+// Ends the iterator [it], which a for loop leaves, if it is a generator
+// paused at a yield: its body unwinds from there, running its deferred
+// blocks.
+static void vx_gen_close(void *it) {
+    for (size_t i = 0; i < vx_gens_len; i++) {
+        vx_gen *g = vx_gens[i];
+        if (g != it) continue;
+        if (g->running || g->done) return;
+        g->closing = true;
+        g->running = true;
+        vx_resume(g->task);
+        g->running = false;
+        return;
+    }
+}
 
 static bool vx_is_marked(const void *p) {
     char *start;
@@ -6101,22 +6148,18 @@ static void vx_stream_close(vx_stream *s) {
 }
 
 // Gives [value] from the body of a stream function, and waits until the
-// reader has taken it.
+// reader has taken it, or the task is cancelled and unwinds.
 static void vx_stream_yield(vx_stream *s, const void *value) {
     vx_list_push(s->queue, value);
     vx_stream_wake(&s->reader);
-    while (s->queue->len > 0) {
-        if (vx_cur->cancelled) vx_stop();
-        vx_stream_park(&s->producer);
-    }
-    if (vx_cur->cancelled) vx_stop();
+    while (s->queue->len > 0 && !vx_cur->cancelled) vx_stream_park(&s->producer);
 }
 
 // Takes the next value of [s] into [out], waiting for it. Returns false
-// once the stream has ended.
+// once the stream has ended, or once the task is cancelled and unwinds.
 static bool vx_stream_next(vx_stream *s, void *out, int line) {
     for (;;) {
-        if (vx_cur->cancelled) vx_stop();
+        if (vx_cur->cancelled) return false;
         if (s->queue->len > 0) {
             int64_t esz = s->queue->esz;
             memcpy(out, s->queue->data, (size_t)esz);

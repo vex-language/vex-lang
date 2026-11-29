@@ -106,9 +106,22 @@ func (g *gen) spawnWrapper(f *types.Func) {
 // it here, on this task's stack.
 func (g *gen) await(e *ast.AwaitExpr) string {
 	if call, ok := e.X.(*ast.CallExpr); ok && g.asyncCallee(g.info.Calls[call]) {
-		return g.expr(e.X)
+		x := g.expr(e.X)
+		t := g.info.Types[e]
+		if t == types.Void || t == types.Invalid {
+			return fmt.Sprintf("({ %s; %s })", x, g.unwindIf("vx_cur->cancelled", ""))
+		}
+		r := g.temp()
+		return fmt.Sprintf("({ %s = %s; %s %s; })", decl(t, r), x, g.unwindIf("vx_cur->cancelled", ""), r)
 	}
-	return g.settle(e, g.expr(e.X), "vx_await(%s)")
+	return g.settle(e, g.expr(e.X), "vx_await_user(%s)")
+}
+
+// Returns C code that unwinds when [cond] holds, as in a cancelled task or
+// a generator a loop left early: it runs [first], then the deferred blocks
+// around it, and returns.
+func (g *gen) unwindIf(cond, first string) string {
+	return fmt.Sprintf("if (__builtin_expect(%s, 0)) { %s%s%s }", cond, first, g.leaving(), zeroReturn(g.result))
 }
 
 // Reports whether [c] calls an async function, method or function value.
@@ -181,11 +194,15 @@ func (g *gen) settle(e ast.Expr, x, wait string) string {
 	if t != types.Void && t != types.Invalid {
 		value = fmt.Sprintf(" *(%s *)%s->value;", ctype(t), f)
 	}
+	check := ""
+	if strings.HasPrefix(wait, "vx_await_user(") {
+		check = " " + g.unwindIf("vx_cur->cancelled", "")
+	}
 	thrown := g.info.Throwing[e]
 	if thrown == nil {
-		return fmt.Sprintf("({ vx_future *%s = %s; %s;%s })", f, x, fmt.Sprintf(wait, f), value)
+		return fmt.Sprintf("({ vx_future *%s = %s; %s;%s%s })", f, x, fmt.Sprintf(wait, f), check, value)
 	}
-	code := fmt.Sprintf("({ vx_future *%s = %s; %s = %s;%s })", f, x, g.tries[len(g.tries)-1].err, fmt.Sprintf(wait, f), value)
+	code := fmt.Sprintf("({ vx_future *%s = %s; %s = %s;%s%s })", f, x, g.tries[len(g.tries)-1].err, fmt.Sprintf(wait, f), check, value)
 	return g.throwingCall(e, code, thrown)
 }
 

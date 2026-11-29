@@ -62,10 +62,10 @@ func (g *gen) streamFunction(f *types.Func) {
 func (g *gen) yieldStmt(s *ast.YieldStmt) {
 	x := g.temp()
 	if g.generating {
-		g.line("{ %s = %s; *(%s *)vx_yg->out = %s; vx_gen_yield(); }", decl(g.yields, x), g.expr(s.Value), ctype(g.yields), x)
+		g.line("{ %s = %s; *(%s *)vx_yg->out = %s; vx_gen_yield(); %s }", decl(g.yields, x), g.expr(s.Value), ctype(g.yields), x, g.unwindIf("vx_yg->closing", ""))
 		return
 	}
-	g.line("{ %s = %s; vx_stream_yield(vx_ys, &%s); }", decl(g.yields, x), g.expr(s.Value), x)
+	g.line("{ %s = %s; vx_stream_yield(vx_ys, &%s); %s }", decl(g.yields, x), g.expr(s.Value), x, g.unwindIf("vx_cur->cancelled", ""))
 }
 
 // Generates `for await x in stream`. Leaving the loop stops the stream.
@@ -79,12 +79,12 @@ func (g *gen) forAwait(s *ast.ForStmt) {
 	g.ind++
 	v := g.declare(elem)
 	g.line("%s;", decl(elem.Type, v))
-	g.line("if (!vx_stream_next(%s, &%s, %d)) break;", st, v, g.lineOf(s))
+	g.line("if (!vx_stream_next(%s, &%s, %d)) { %s break; }", st, v, g.lineOf(s), g.unwindIf("vx_cur->cancelled", "vx_stream_stop("+st+"); "))
 	if s.Pattern != nil {
 		g.letBind(s.Pattern, g.varName(elem))
 	}
 	g.ind--
-	g.loopOf(s.Body).stream = st
+	g.loopOf(s.Body).stop = "vx_stream_stop(" + st + ");"
 	g.body(s.Body)
 	g.line("}")
 	g.line("vx_stream_stop(%s);", st)

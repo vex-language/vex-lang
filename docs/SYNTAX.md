@@ -551,7 +551,7 @@ for x in evens(limit: 10) { }       // 0 2 4 6 8
 
 - Calling a generator gives its Iterable at once; nothing runs until it is read. Each loop over it, or each `iterator()`, runs the body again from the start, so a generator can be looped many times.
 - A generator ends by finishing its body or with a bare `return`. It can't `throw` yet. Generators can be methods and generic, and can loop forever: the reader decides how many values to take.
-- A generator that is left before its end, by `break` or by keeping only a few values, is freed with its iterator.
+- A generator that a `for` loop leaves before its end, by `break`, `return` or an error, ends at the `yield` it is paused at, running its deferred blocks, as C# and Python do. An iterator kept and dropped part way is freed without running them.
 - Closures and local functions can't be generators yet.
 - `Iterable` and `Iterator` can't hold optionals, `Iterable<int?>`, since `nil` from `next()` marks the end.
 
@@ -2189,7 +2189,7 @@ let screen = loadScreen()
 screen.cancel()                 // cancels a and b too
 ```
 
-- A cancelled task stops at its next `await` that waits for a future or a timer; the code after it never runs. Work that never awaits runs to its end.
+- A cancelled task stops at its next `await` that waits for a future or a timer; the code after it never runs, but its deferred blocks do, as Swift and Kotlin run `defer` and `finally`. An `await` inside them returns at once. Work that never awaits runs to its end.
 - A task waiting for a cancelled future stops too, so cancellation reaches the code that needed the result. In code that isn't async, `run` of a cancelled future stops the program with an error; check `f.isCancelled` first.
 - Cancelling a task also cancels every task it started that is still running, and theirs in turn.
 - `time.timeout(f, ms)` is a future of the value as an optional: the value when `f` finishes in time, otherwise `nil`. Errors from `f` still need `try`. For a `Future<void>` it gives whether `f` finished. A future whose value is already optional can't be timed out, since `nil` would be ambiguous.
@@ -2217,7 +2217,7 @@ for await p in taps.stream {    // ends after taps.close()
 ```
 
 - Calling a stream function gives its stream at once, without `await`. Its body starts when the stream is first read, and pauses at each `yield` until the reader takes the value.
-- `for await` works only in async code. Leaving the loop early, with `break`, `return` or an error, stops the stream: a stream function stops at its next `yield` or `await`.
+- `for await` works only in async code. Leaving the loop early, with `break`, `return` or an error, stops the stream: a stream function stops at its next `yield` or `await`, and runs its deferred blocks.
 - A stream function ends its stream by finishing its body or with a bare `return`. It can't `throw` yet; catch errors inside it, or yield a result value.
 - A `StreamController<T>` makes a stream that other code fills: `add(value)` queues a value, `close()` ends the stream once the queued values are read, and `isClosed` tells whether it was closed. Adding to a closed controller is a runtime error.
 - A stream has one reader at a time. Streams belong to the isolate that made them, so channels can't carry them.

@@ -28,8 +28,10 @@ func (g *gen) iterableLoop(s *ast.ForStmt, it *types.Interface) {
 		g.letBind(s.Pattern, g.varName(elem))
 	}
 	g.ind--
+	g.loopOf(s.Body).stop = "vx_gen_close(" + itv + ");"
 	g.body(s.Body)
 	g.line("}")
+	g.line("vx_gen_close(%s);", itv)
 	g.ind--
 	g.line("}")
 }
