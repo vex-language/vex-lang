@@ -3537,8 +3537,7 @@ static vx_str vx_fmt_int(int64_t v, int base, int flags, int64_t width) {
 // Pads [s] with [fill] to [width] characters, keeping it on the side that
 // [align] names: '<', '>' or '^', where an odd padding leans right.
 static vx_str vx_fmt_pad(vx_str s, int64_t width, char align, const char *fill) {
-    int64_t chars = 0;
-    for (int64_t i = 0; i < s.len; i++) chars += ((unsigned char)s.ptr[i] & 0xC0) != 0x80;
+    int64_t chars = vx_str_len(s);
     if (chars >= width) return s;
     int64_t pad = width - chars, left = align == '>' ? pad : align == '^' ? pad / 2 : 0;
     int64_t flen = (int64_t)strlen(fill);
