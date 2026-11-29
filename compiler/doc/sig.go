@@ -139,6 +139,9 @@ func constString(k *ast.ConstDecl, static bool, typeOf func(ast.Expr) string) st
 	case k.Lazy:
 		kw = "let"
 	}
+	if k.Extern {
+		kw = "extern const"
+	}
 	s := kw + " " + k.Name.Name
 	if static {
 		s = "static " + s

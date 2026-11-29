@@ -532,8 +532,14 @@ func (c *checker) structMembers(s *Struct) {
 			c.errorAt(fd.Name, "", "field '%s' is already declared on line %d", fd.Name.Name, prev.Decl.Pos().Line)
 			continue
 		}
+		if fd.Bits > 0 && !s.Decl.Extern {
+			c.errorAt(fd.Name, "declare the struct with extern struct", "bitfields are only for fields of extern structs")
+		}
 		f := &Field{Name: fd.Name.Name, Default: fd.Default, Owner: s, Decl: fd, Let: fd.Let, PrivateSet: fd.PrivateSet}
 		switch {
+		case s.Decl.Union:
+			c.unionMember(s, fd)
+			continue
 		case s.Decl.Extern:
 			f.Type, f.C = c.externField(s, fd)
 			if f.C != nil && f.Default == nil {
@@ -1105,7 +1111,7 @@ func dedupe(errs diag.List) diag.List {
 }
 
 func (c *checker) funcBody(f *Func) {
-	if f.Decl.Extern {
+	if f.Decl.Extern || f.Member != nil {
 		return
 	}
 	defer c.enter(f.Decl)()

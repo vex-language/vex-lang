@@ -1545,7 +1545,8 @@ println(["a", "bb"].map(strlen))          // a C function is a value like any ot
 | `int8` ... `int64`, `uint8` ... `uint64` | `int8_t` ... `uint64_t`; `int` in Vex code |
 | `float32`, `float64` | `float`, `double`; `float` in Vex code |
 | an `extern type`, such as `Db` | a pointer; `Db?` may be `NULL` |
-| an `extern struct`, such as `Point` | the C struct, by value |
+| an `extern struct` or `extern union`, such as `Point` | the C struct or union, by value |
+| an `extern enum`, such as `Mode` | its raw value, an `int32_t` unless it names another C integer |
 | `fn(...)` | a function pointer and its `void *` context: two C parameters |
 | no result | `void` |
 
@@ -1631,6 +1632,59 @@ println(p.rgba[1])              // 128
 - A list fills a fixed-size array the way a C initializer does: items past its length are left out, and missing ones are zero. An array read back from C is a new list.
 - `export fn` can take and return extern structs too. Callbacks can't yet, and `Point?` can't cross into C, since a C struct has no `nil`.
 
+**C enums, unions and bitfields.** `extern enum` declares a C enum: its cases are raw values that cross into C as integers, `int32` (C's `int`) unless the enum names another C integer type. `extern union` declares a C union, whose fields share their storage, and a field written `: 3` after its type is a C bitfield of that many bits.
+
+```swift
+// C: typedef enum { MODE_READ = 1, MODE_WRITE = 2, MODE_APPEND = 8 } Mode;
+//    typedef union { int64_t i; double d; uint8_t bytes[8]; } Value;
+//    typedef struct { Mode mode; Value value; uint32_t ready : 1, kind : 3; } Packet;
+extern enum Mode {
+    read = 1
+    write = 2
+    append = 8
+}
+
+extern union Value {
+    i: int
+    d: float
+    bytes: [8 of uint8]
+}
+
+extern struct Packet {
+    mode: Mode = .read
+    value: Value
+    ready: bool : 1
+    kind: uint32 : 3
+}
+
+extern fn mode_next(m: Mode) -> Mode?      // nil when C gives no case's value
+
+let v = Value()                 // a union starts at zero
+v.i = 1
+println(v.bytes[0])             // 1: the same bytes, read another way
+let p = Packet(mode: .append, kind: 5)
+p.value.d = 0.5
+```
+
+- An extern enum is an enum with `int` raw values, which count up from 0 as in C. Its cases can't carry values. A C value that is no case stops the program, unless the result is an optional such as `Mode?`, which gives `nil`.
+- A union is created with all its fields zero, then one is set. Each field reads the shared bytes as its own type, and writing one changes the others. Unions take the same field types as extern structs, compare their bytes with `==` (and hash them when they list `Hashable`), and print every field. A field that is a struct or array reads as a copy, so assign the whole field to change it: `let q = v.p; q.x = 1; v.p = q`.
+- A bitfield is a sized integer or `bool`, at most as wide as its type, and must have the type C declares, since Windows packs bitfields by type. Vex keeps the whole value; only its low bits reach C.
+
+**C constants.** `extern const` declares a constant whose value comes from C when the program is built, such as a `#define`. `as "NAME"` reads it under another C name. It can be a number, sized number, `bool` or `string`, and is set when the program starts, so it can't appear in a pattern.
+
+```swift
+extern const EOF: int32                     // from <stdio.h>
+extern const MAX_ITEMS: int                 // #define MAX_ITEMS 64 in native/config.h
+extern const version: string as "SQLITE_VERSION"
+```
+
+The C standard headers are always included; others are listed in the project file's `[c]` section, by a path inside the project or a name the C compiler finds:
+
+```toml
+[c]
+headers = ["native/config.h", "sqlite3.h"]
+```
+
 **Callbacks.** A `fn(...)` parameter passes a Vex closure to C as two C parameters: a function pointer that takes a `void *` context first, then the context. Callback parameters may be `int`, `float`, `bool`, `string`, `string?` and extern types, using the C types in the table above. The result may be `int`, `float`, `bool` or an extern type.
 
 ```swift
@@ -1662,6 +1716,7 @@ sources = ["native/sqlite3.c", "native/glue.m"]   # .c and .m files, or built .o
 libs = ["z"]                                       # linked as -lz
 frameworks = ["Foundation"]                        # linked as -framework Foundation
 flags = ["-DSQLITE_OMIT_LOAD_EXTENSION", "-Inative"]
+headers = ["native/sqlite3.h"]                     # for extern const
 ```
 
 `.m` files are Objective-C, compiled with automatic reference counting (`-fobjc-arc`). Together with `frameworks`, this is how Vex code reaches Apple's APIs. Frameworks can only be linked on macOS.

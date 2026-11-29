@@ -1,0 +1,9 @@
+80 Mode.write nil Level.mid 2
+Value(i: 0, d: 0.0, bytes: [0, 0, 0, 0, 0, 0, 0, 0], p: Point(x: 0, y: 0))
+1 true 1
+true true
+Point(x: 3, y: 4) 4
+255 [255, 0, 0, 0, 0, 0, 0, 0]
+Mode.append 77 true 5 -3 123456 24
+9 108
+64 2.5 hello from C true 4294967295 -1

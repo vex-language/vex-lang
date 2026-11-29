@@ -414,8 +414,13 @@ func (p *parser) decl() ast.Decl {
 		if p.peek(1).Kind == lexer.Ident && p.peek(1).Text == "type" {
 			return p.externType()
 		}
-		if p.peek(1).Kind == lexer.Struct {
+		switch next := p.peek(1); {
+		case next.Kind == lexer.Struct, next.Kind == lexer.Ident && next.Text == "union" && p.peek(2).Kind == lexer.Ident:
 			return p.externStruct()
+		case next.Kind == lexer.Enum:
+			return p.externEnum()
+		case next.Kind == lexer.Const:
+			return p.externConst()
 		}
 		return p.externDecl()
 	case lexer.Ident:
@@ -615,20 +620,65 @@ func (p *parser) externType() *ast.ExternTypeDecl {
 	return d
 }
 
-// Parses `extern struct Name { fields }`, a struct laid out as in C.
+// Parses `extern struct Name { fields }`, a struct laid out as in C, or
+// `extern union Name { fields }`, whose fields share their storage.
 func (p *parser) externStruct() *ast.StructDecl {
 	start := p.next().Pos
-	s := p.structDecl()
+	kind := "struct"
+	var s *ast.StructDecl
+	if p.at(lexer.Struct) {
+		s = p.structDecl()
+	} else {
+		kind = "union"
+		s = p.structRest(p.next().Pos, "a union name")
+		s.Union = true
+	}
 	s.Extern = true
 	s.Span = p.span(start)
 	if len(s.TypeParams) > 0 {
-		p.errorAt(lexer.Token{Pos: s.TypeParams[0].Start, Text: s.TypeParams[0].Name.Name}, "C has no generics; declare one extern struct per type", "extern structs can't be generic")
+		p.errorAt(lexer.Token{Pos: s.TypeParams[0].Start, Text: s.TypeParams[0].Name.Name}, fmt.Sprintf("C has no generics; declare one extern %s per type", kind), "extern %ss can't be generic", kind)
 		s.TypeParams = nil
 	}
+	if s.Union && s.Init != nil {
+		p.errorAt(lexer.Token{Pos: s.Init.Start, Text: "init"}, "set a field after creating the union", "extern unions have no init block")
+	}
 	if p.at(lexer.As) {
-		p.fail(p.tok(), "remove it: only the order and types of the fields must match C", "extern structs have no C name")
+		p.fail(p.tok(), "remove it: only the order and types of the fields must match C", "extern %ss have no C name", kind)
 	}
 	return s
+}
+
+// Parses `extern enum Name: int32 { cases }`, whose cases are C int
+// constants.
+func (p *parser) externEnum() *ast.EnumDecl {
+	start := p.next().Pos
+	e := p.enumDecl()
+	e.Extern = true
+	e.Span = p.span(start)
+	if len(e.TypeParams) > 0 {
+		p.errorAt(lexer.Token{Pos: e.TypeParams[0].Start, Text: e.TypeParams[0].Name.Name}, "C has no generics; declare one extern enum per type", "extern enums can't be generic")
+		e.TypeParams = nil
+	}
+	return e
+}
+
+// Parses `extern const NAME: T`, optionally followed by `as "C_NAME"`: a
+// constant whose value C gives when the program is built.
+func (p *parser) externConst() *ast.ConstDecl {
+	start := p.next().Pos
+	p.next()
+	k := &ast.ConstDecl{Name: p.ident("a constant name"), Extern: true}
+	if !p.at(lexer.Colon) {
+		p.fail(p.tok(), fmt.Sprintf("write its type: extern const %s: int", k.Name.Name), "extern constants need a type")
+	}
+	p.next()
+	k.Type = p.typeExpr()
+	if p.at(lexer.Assign) {
+		p.fail(p.tok(), "remove the value, or declare it with const", "extern constants take their value from C")
+	}
+	k.CName = p.cName()
+	k.Span = p.span(start)
+	return k
 }
 
 // Parses `export fn name(params) -> T { ... }`, a function C can call.
@@ -741,7 +791,12 @@ func (p *parser) interfaceDecl() *ast.InterfaceDecl {
 func (p *parser) structDecl() *ast.StructDecl {
 	start := p.tok().Pos
 	p.expect(lexer.Struct)
-	s := &ast.StructDecl{Name: p.ident("a struct name")}
+	return p.structRest(start, "a struct name")
+}
+
+// Parses a struct after its keyword, which starts at [start].
+func (p *parser) structRest(start diag.Pos, what string) *ast.StructDecl {
+	s := &ast.StructDecl{Name: p.ident(what)}
 	s.TypeParams = p.typeParams()
 	s.Interfaces = p.ifaceList()
 	open := p.expect(lexer.LBrace)
@@ -1253,6 +1308,18 @@ func (p *parser) field(s *ast.StructDecl, pub, privateSet, let bool, start diag.
 	case p.at(lexer.Colon):
 		p.next()
 		f.Type = p.typeExpr()
+		if p.at(lexer.Colon) {
+			p.next()
+			if !p.at(lexer.Int) {
+				p.fail(p.tok(), fmt.Sprintf("write the width in bits, e.g. %s: uint32 : 3", name.Name), "expected the bitfield's width, found %s", describe(p.tok()))
+			}
+			w := p.next()
+			bits, err := strconv.ParseInt(w.Value, 0, 32)
+			if err != nil || bits <= 0 {
+				p.fail(w, "write a width of at least 1", "'%s' isn't a valid bitfield width", w.Text)
+			}
+			f.Bits = int(bits)
+		}
 	case !p.at(lexer.Assign):
 		p.fail(p.tok(), fmt.Sprintf("write it as %s: int, or give it a value: %s = 0", name.Name, name.Name), "field '%s' needs a type", name.Name)
 	}
