@@ -78,6 +78,10 @@ func (c *checker) tearOff(e *ast.MemberExpr, sig *tearSig, recv Type, callee fun
 	}
 	id := func(name string) *ast.Ident { return &ast.Ident{Span: at, Name: name} }
 	lit := &ast.FuncLit{Span: e.Span}
+	if c.tearLits == nil {
+		c.tearLits = map[*ast.FuncLit]bool{}
+	}
+	c.tearLits[lit] = true
 	call := &ast.CallExpr{Span: e.Span}
 	x := e.X
 	if recv != nil {

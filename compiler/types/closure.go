@@ -134,6 +134,12 @@ func (c *checker) funcLit(e *ast.FuncLit, want Type) Type {
 		switch {
 		case ctx.result == nil:
 			ctx.result = t
+		case ctx.result != Void && c.tearLits[e] && t != Invalid && !assignableType(ctx.result, t):
+			// A tear-off's closure isn't written by the user, so the
+			// error shows the function types.
+			got := *ft
+			got.Result = t
+			c.errorAt(e, "", "expected %s, found %s", ft, &got)
 		case ctx.result != Void && !IsPanic(e.ExprBody):
 			c.assignable(ctx.result, t, e.ExprBody, "closure result")
 		}

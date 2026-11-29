@@ -136,6 +136,9 @@ type checker struct {
 	// The type each catch receives, for instances of generic code whose
 	// calls don't throw.
 	catchTargets map[recvSite]Type
+
+	// The closures that tear-offs stand for.
+	tearLits map[*ast.FuncLit]bool
 }
 
 // A place in the source, such as where an extension member is used.
