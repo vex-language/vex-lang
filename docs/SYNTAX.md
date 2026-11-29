@@ -553,6 +553,7 @@ for x in evens(limit: 10) { }       // 0 2 4 6 8
 - A generator ends by finishing its body or with a bare `return`. It can't `throw` yet. Generators can be methods and generic, and can loop forever: the reader decides how many values to take.
 - A generator that is left before its end, by `break` or by keeping only a few values, is freed with its iterator.
 - Closures and local functions can't be generators yet.
+- `yield` can't name a function, since `yield(x)` would read as a yield.
 - `Iterable` and `Iterator` can't hold optionals, `Iterable<int?>`, since `nil` from `next()` marks the end.
 
 **Helpers.** Every Iterable has lazy `map`, `filter`, `take`, `skip` and `enumerated`, which give new Iterables and do no work until read, so they work on endless generators. `toList()` collects the values:

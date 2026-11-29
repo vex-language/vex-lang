@@ -256,11 +256,10 @@ func (l *lexer) nextLineStartsWithDot(from int) bool {
 				i++
 			}
 		case strings.HasPrefix(l.src[i:], "/*"):
-			end := strings.Index(l.src[i+2:], "*/")
-			if end < 0 {
+			i = blockCommentEnd(l.src, i)
+			if i < 0 {
 				return false
 			}
-			i += end + 4
 		default:
 			if strings.HasPrefix(l.src[i:], "?.") || strings.HasPrefix(l.src[i:], "??") {
 				return true
@@ -269,6 +268,28 @@ func (l *lexer) nextLineStartsWithDot(from int) bool {
 		}
 	}
 	return false
+}
+
+// Returns the offset just after the `/* */` comment that starts at [i],
+// which may nest, or -1 when it is never closed.
+func blockCommentEnd(src string, i int) int {
+	depth := 0
+	for i < len(src) {
+		switch {
+		case strings.HasPrefix(src[i:], "/*"):
+			depth++
+			i += 2
+		case strings.HasPrefix(src[i:], "*/"):
+			depth--
+			i += 2
+			if depth == 0 {
+				return i
+			}
+		default:
+			i++
+		}
+	}
+	return -1
 }
 
 func (l *lexer) skipLineComment() {

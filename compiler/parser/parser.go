@@ -544,6 +544,10 @@ func (p *parser) funcDecl(static bool) *ast.FuncDecl {
 		}
 	}
 	p.expect(lexer.Fn)
+	if t := p.tok(); t.Text == "yield" {
+		// A call of it would read as a yield statement.
+		p.fail(t, "yield is a keyword; choose another name", "expected a function name, found 'yield'")
+	}
 	fn := &ast.FuncDecl{Name: p.ident("a function name"), Static: static, Async: async}
 	fn.TypeParams = p.typeParams()
 	open := p.expect(lexer.LParen)
@@ -1229,7 +1233,7 @@ func (p *parser) member(s *ast.StructDecl) {
 			s.Methods = append(s.Methods, m)
 			return
 		}
-		if t.Text == "operator" && p.peek(1).Kind != lexer.Colon {
+		if t.Text == "operator" && p.peek(1).Kind != lexer.Colon && p.peek(1).Kind != lexer.Assign {
 			m := p.operatorDecl()
 			m.Pub = pub
 			s.Methods = append(s.Methods, m)
@@ -1826,7 +1830,9 @@ func (p *parser) stmt() ast.Stmt {
 	case lexer.Return:
 		p.next()
 		r := &ast.ReturnStmt{}
-		if !p.at(lexer.Semi) && !p.at(lexer.RBrace) && !p.at(lexer.Comma) && !p.at(lexer.RParen) && !p.at(lexer.RBracket) {
+		switch p.tok().Kind {
+		case lexer.Semi, lexer.RBrace, lexer.Comma, lexer.RParen, lexer.RBracket, lexer.Colon, lexer.StringMid, lexer.StringTail, lexer.FormatSpec:
+		default:
 			r.Value = p.expr()
 		}
 		r.Span = p.span(t.Pos)
@@ -2449,7 +2455,7 @@ func (p *parser) rangeRest(lo ast.Expr, prec int) ast.Expr {
 		if r.Inclusive {
 			p.fail(t, "write xs[a..] to go to the end", "a range with ..= needs an end")
 		}
-	case next.Pos.Line > t.Pos.Line || next.Kind == lexer.RParen || next.Kind == lexer.Comma || next.Kind == lexer.RBrace || next.Kind == lexer.EOF:
+	case next.Kind == lexer.RParen || next.Kind == lexer.Comma || next.Kind == lexer.RBrace || next.Kind == lexer.EOF:
 		p.fail(t, "write both ends, e.g. 0..10; only xs[a..] leaves the end out", "a range needs an end")
 	default:
 		r.Hi = p.binary(prec + 1)
@@ -3137,5 +3143,6 @@ func (p *parser) constDecl() *ast.ConstDecl {
 	p.next()
 	k.Value = p.expr()
 	k.Span = p.span(start)
+	p.endStmt()
 	return k
 }

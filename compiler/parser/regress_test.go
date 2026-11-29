@@ -3,6 +3,8 @@ package parser
 import (
 	"strings"
 	"testing"
+
+	"github.com/vex-language/vex-lang/compiler/ast"
 )
 
 // Parses [src] and reports whether its first error matches [msg] and [hint].
@@ -99,5 +101,27 @@ func TestQualifiedNamePatternIsOneError(t *testing.T) {
 	_, errs := parse(t, src)
 	if len(errs) != 2 || errs[0].Message != "patterns can't use qualified names such as Light.red" || errs[1].Message != "patterns can't use qualified names such as models.Acct" {
 		t.Errorf("got %v", errs)
+	}
+}
+
+func TestLowParserQuirks(t *testing.T) {
+	wantError(t, "fn yield(x: int) {}", "expected a function name, found 'yield'", "yield is a keyword; choose another name")
+	wantError(t, "const a = 1 const b = 3", "expected end of statement, found 'const'", "put each statement on its own line or separate them with ;")
+	wantError(t, "var x = 0 fn main() {}", "expected end of statement, found 'fn'", "put each statement on its own line or separate them with ;")
+	wantError(t, "struct S {\n  static let k = 1 n: int\n}", "expected end of statement, found 'n'", "put each statement on its own line or separate them with ;")
+	cases := []struct{ src, want string }{
+		{`f("v={a ?? return}")`, `(call f (interp "v=" (?? a return)))`},
+		{`f([a ?? return: 1])`, `(call f (map (: (?? a return) 1)))`},
+		{"let y = xs\n/* a /* b */ c */\n.len", "(let y (. xs len))"},
+		{"let r = 0..\n5", "(let r (.. 0 5))"},
+	}
+	for _, c := range cases {
+		if got := body(t, c.src); got != "(block "+c.want+")" {
+			t.Errorf("%s:\n got: %s\nwant: %s", c.src, got, c.want)
+		}
+	}
+	f, errs := parse(t, "struct S {\n  operator = \"+\"\n}")
+	if errs != nil || len(f.Decls[0].(*ast.StructDecl).Fields) != 1 {
+		t.Errorf("field named operator: %v", errs)
 	}
 }
