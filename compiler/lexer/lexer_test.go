@@ -437,3 +437,14 @@ func TestInvalidUTF8IsReportedEverywhere(t *testing.T) {
 		}
 	}
 }
+
+func TestCodeAfterColonInInterpolation(t *testing.T) {
+	_, errs := lex(t, `"{if s case t: Sq { 1 } else { 0 }}"`)
+	if len(errs) != 1 || errs[0].Hint != "put the expression in ( ) when its : doesn't start a format spec" {
+		t.Errorf("got %v", errs)
+	}
+	_, errs = lex(t, `"{x:{w}}"`)
+	if len(errs) != 1 || errs[0].Hint != "write the width and precision as numbers, as in {x:8.2}" {
+		t.Errorf("got %v", errs)
+	}
+}

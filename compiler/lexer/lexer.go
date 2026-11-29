@@ -493,6 +493,7 @@ func (l *lexer) stringBody(tokStart, strStart int, first bool) {
 func (l *lexer) formatSpec() {
 	start := l.pos
 	l.pos++
+	reported := false
 	for l.pos < len(l.src) {
 		switch l.src[l.pos] {
 		case '}':
@@ -503,7 +504,15 @@ func (l *lexer) formatSpec() {
 			l.errorAt(start, utf8.RuneCountInString(l.src[start:l.pos]), "end the spec with }, as in {price:.2}", "unterminated format spec")
 			return
 		case '{':
-			l.errorAt(l.pos, 1, "write the width and precision as numbers, as in {x:8.2}", "a format spec can't contain an interpolation")
+			if !reported {
+				hint := "write the width and precision as numbers, as in {x:8.2}"
+				if strings.ContainsAny(l.src[start:l.pos], " \t") {
+					// More likely code, such as a type pattern, than a spec.
+					hint = "put the expression in ( ) when its : doesn't start a format spec"
+				}
+				l.errorAt(l.pos, 1, hint, "a format spec can't contain an interpolation")
+				reported = true
+			}
 			end := strings.IndexAny(l.src[l.pos:], "}\n\"")
 			if end < 0 {
 				l.pos = len(l.src)
