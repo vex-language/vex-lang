@@ -2484,6 +2484,23 @@ error: index 5 is out of range for a list of length 3
 - Each async task has its own chain, which ends with the call that started it: `in a task started by main (app.vx:20)`. A generator's chain goes on with the code asking it for its next value.
 - An error thrown with `throw` and passed up out of `main` shows where it was thrown and the calls that led there, the same way.
 
+## Debugging
+
+A program built with `--debug` can be run under lldb or gdb with Vex source lines: breakpoints are set by `.vx` line, stepping goes from statement to statement, and backtraces show `file.vx:line`.
+
+```sh
+vex build --debug app.vx      # builds app, and keeps the generated C as app.c
+lldb ./app
+(lldb) breakpoint set --file app.vx --line 12
+(lldb) run
+```
+
+- Each statement's C starts with a `#line` directive naming its `.vx` file and line; the rest of the generated C, such as the runtime, keeps its own lines in the kept `app.c`.
+- A statement inside an expression, such as a branch of an `if` used as a value, shows as the line of the statement around it.
+- Functions and variables keep their C names: `fn_main`, the method `Cart.add` as `m4Cart_add`, a local `total` as `v_total`.
+- `--sanitize` adds the same line information, so sanitizer reports show `.vx` lines. `vex run --debug` and `vex test --debug` build the same way.
+- A build without `--debug` or `--sanitize` carries no debug information or `#line` directives. Line information changes no code, and stack traces record their lines themselves.
+
 ## Planned
 
 ### Mobile UI (v0.3+)
