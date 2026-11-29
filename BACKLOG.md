@@ -248,7 +248,7 @@ Goal: editor support and a debugger on par with Flutter's. Tools that inspect ru
 - [ ] **V-502** `vex fmt` code formatter (M)
 - [ ] **V-503** `vex new myapp` project template (S)
 - [ ] **V-505** `vex repl`: type a line, see its result (compiled behind the scenes) (M)
-- [ ] **V-504** Debugging: line info in the generated C (`#line`) so lldb shows `.vx` lines (M)
+- [x] **V-504** Debugging: line info in the generated C (`#line`) so lldb shows `.vx` lines (M)
 - [ ] **V-506** Debug adapter, `vex dap`: breakpoints, stepping, call stacks and variables shown as Vex values over lldb, for any editor that speaks the Debug Adapter Protocol (L)
 
 ### Editor plugins
