@@ -1271,7 +1271,7 @@ fn main() throws {
 `vex run app.vx a b` passes `a` and `b` to the program; write `vex run -- a b` to run the project in the current folder with arguments.
 - Modules may import each other. A name that is already an import, such as a variable called `math`, is an error, so `math.max` always means the module.
 - Errors in a program of several modules are listed with the root module's first, then module by module in the order they are imported, and by position within each file.
-- `vex run` with no file runs the project in the current folder, and `vex run store` runs the one in `store/`. A single file can import too: `vex run hello.vx`.
+- `vex run` with no file runs the project in the current folder, and `vex run store` runs the one in `store/`. A single file can import too: `vex run hello.vx`. Outside a project, any file runs, with or without `.vx`: `vex run script`.
 
 ### Packages
 
