@@ -1,7 +1,11 @@
 // Package lexer turns Vex source text into tokens.
 package lexer
 
-import "github.com/vex-language/vex-lang/compiler/diag"
+import (
+	"sort"
+
+	"github.com/vex-language/vex-lang/compiler/diag"
+)
 
 // The category of a [Token].
 type Kind uint8
@@ -293,3 +297,13 @@ type Token struct {
 
 // Reports whether the token is a statement end inserted at a line break.
 func (t Token) IsAutoSemi() bool { return t.Kind == Semi && t.Text == "\n" }
+
+// Returns the keywords of the language, sorted.
+func Keywords() []string {
+	out := make([]string, 0, len(keywords))
+	for k := range keywords {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}

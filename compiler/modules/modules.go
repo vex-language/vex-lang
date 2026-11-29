@@ -169,15 +169,23 @@ func LoadWith(target string, opts Options) (*Program, error) {
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Stat(abs)
-	if err != nil {
-		return nil, err
+	isDir := false
+	if _, ok := opts.Overlay[abs]; !ok {
+		info, err := os.Stat(abs)
+		if err != nil {
+			return nil, err
+		}
+		isDir = info.IsDir()
 	}
-	fsys := os.DirFS(filepath.VolumeName(abs) + string(filepath.Separator))
-	rel := filepath.ToSlash(strings.TrimPrefix(abs, filepath.VolumeName(abs)+string(filepath.Separator)))
-	opts.volume = filepath.ToSlash(filepath.VolumeName(abs) + string(filepath.Separator))
-	prog, err := loadFS(fsys, rel, target, info.IsDir(), opts)
-	if prog != nil && info.IsDir() {
+	volume := filepath.VolumeName(abs) + string(filepath.Separator)
+	var fsys fs.FS = os.DirFS(volume)
+	if len(opts.Overlay) > 0 {
+		fsys = newOverlay(fsys, volume, opts.Overlay)
+	}
+	rel := filepath.ToSlash(strings.TrimPrefix(abs, volume))
+	opts.volume = filepath.ToSlash(volume)
+	prog, err := loadFS(fsys, rel, target, isDir, opts)
+	if prog != nil && isDir {
 		prog.Dir = abs
 	}
 	return prog, err

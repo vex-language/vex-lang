@@ -193,10 +193,34 @@ vex run --sanitize=address,undefined app.vx  # stop at memory errors and undefin
 vex get https://github.com/ann/charts  # add a package from git and lock it in package.lock
 vex repl                    # type lines of Vex and see their results
 vex doctor                  # check the C compiler, git, Xcode and Android tools
+vex lsp                     # the language server that editors start
 vex version
 ```
 
 **Cross builds.** `--target` builds for another system: `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64` or `windows-x64`, and `os.target` and `os.arch` follow it. A Mac builds for either Mac processor with nothing more. A Linux target from any other system gives a static musl program and needs clang, lld and a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_X64` for x64): musl's headers and static libraries, compiler-rt's builtins and, for `vex:crypto`, OpenSSL's static libcrypto. `tools/sysroot.sh linux-arm64 <dir>` makes one from Alpine's packages. A Windows program from another system needs `CC` set to the clang of [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw). `linux-armv7` isn't supported yet. `vex help build` has the details.
+
+**Editors**
+
+`vex lsp` is a language server: any editor that speaks the Language Server Protocol starts it and talks to it over standard input and output. It shows errors and warnings as you type, the type and `///` doc comment of a name on hover, goes to definitions (including the standard library's), finds references, renames across the project, completes locals, members after `.`, module names and `vex:` imports, shows a call's parameters, and offers quick fixes for compiler hints such as `did you mean 'count'?`. A file in a folder with a `package.toml` is checked with its whole project; any other file on its own. Point the editor at the command `vex lsp` for `.vx` files, e.g. in Neovim:
+
+```lua
+vim.lsp.config('vex', { cmd = { 'vex', 'lsp' }, filetypes = { 'vex' } })
+vim.lsp.enable('vex')
+```
+
+or in Helix's `languages.toml`:
+
+```toml
+[language-server.vex]
+command = "vex"
+args = ["lsp"]
+
+[[language]]
+name = "vex"
+scope = "source.vex"
+file-types = ["vx"]
+language-servers = ["vex"]
+```
 
 **Hello, world**
 
