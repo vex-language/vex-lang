@@ -307,6 +307,9 @@ func (b *builder) decl(d ast.Decl) *Decl {
 		}
 		x := b.new(Struct, d.Name.Name, d, d.Doc)
 		x.Signature = "struct " + d.Name.Name + typeParamsString(d.TypeParams) + interfacesString(d.Interfaces)
+		if d.Union {
+			x.Signature = "union" + strings.TrimPrefix(x.Signature, "struct")
+		}
 		if d.Extern {
 			x.Signature = "extern " + x.Signature
 		}
@@ -337,6 +340,9 @@ func (b *builder) decl(d ast.Decl) *Decl {
 			header = append([]*ast.NamedType{d.RawType}, header...)
 		}
 		x.Signature = "enum " + d.Name.Name + typeParamsString(d.TypeParams) + interfacesString(header)
+		if d.Extern {
+			x.Signature = "extern " + x.Signature
+		}
 		x.Params = typeParamNames(d.TypeParams)
 		for _, c := range d.Cases {
 			m := b.new(Case, c.Name.Name, c, c.Doc)

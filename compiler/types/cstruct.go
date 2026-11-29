@@ -17,6 +17,9 @@ type CLayout struct {
 	// [Elem]; 0 for other values.
 	Len  int
 	Elem *CLayout
+
+	// The width of a bitfield; 0 for other values.
+	Bits int
 }
 
 // Reports whether [t] is a struct declared with `extern struct`.
@@ -25,7 +28,19 @@ func IsExternStruct(t Type) bool {
 	return ok && s.Decl != nil && s.Decl.Extern
 }
 
-const externFieldHint = "extern struct fields are numbers such as int32, bool, extern structs, extern types and fixed-size arrays such as [4 of int32]"
+// Reports whether [t] is a union declared with `extern union`.
+func IsExternUnion(t Type) bool {
+	s, ok := t.(*Struct)
+	return ok && s.Decl != nil && s.Decl.Union
+}
+
+// Reports whether [t] is an enum declared with `extern enum`.
+func IsExternEnum(t Type) bool {
+	e, ok := t.(*Enum)
+	return ok && e.Decl != nil && e.Decl.Extern
+}
+
+const externFieldHint = "extern struct fields are numbers such as int32, bool, extern structs, unions and enums, extern types and fixed-size arrays such as [4 of int32]"
 
 // Returns the Vex type and C layout of field [fd] of extern struct [s].
 func (c *checker) externField(s *Struct, fd *ast.Field) (Type, *CLayout) {
@@ -33,7 +48,23 @@ func (c *checker) externField(s *Struct, fd *ast.Field) (Type, *CLayout) {
 		c.errorAt(fd.Name, fmt.Sprintf("write its type, e.g. %s: int32", fd.Name.Name), "fields of an extern struct need a type, since C lays them out by type")
 		return Invalid, nil
 	}
-	return c.externValue(s, fd.Type)
+	t, l := c.externValue(s, fd.Type)
+	if fd.Bits > 0 && l != nil {
+		size := map[string]int{"int8_t": 8, "uint8_t": 8, "int16_t": 16, "uint16_t": 16, "int32_t": 32, "uint32_t": 32, "int64_t": 64, "uint64_t": 64}[l.Number]
+		if t == Bool && l.Len == 0 {
+			l.Number, size = "bool", 1
+		}
+		switch {
+		case size == 0:
+			c.errorAt(fd.Type, "use a C integer type, e.g. uint32", "a bitfield must be an integer or bool, not %s", ast.TypeString(fd.Type))
+			return Invalid, nil
+		case fd.Bits > size:
+			c.errorAt(fd.Type, fmt.Sprintf("use at most %d bits, or a wider type", size), "%s has only %d bits, so it can't hold a %d-bit field", ast.TypeString(fd.Type), size, fd.Bits)
+			return Invalid, nil
+		}
+		l.Bits = fd.Bits
+	}
+	return t, l
 }
 
 // Returns the Vex type and C layout of [te], written in extern struct [s].
@@ -61,7 +92,7 @@ func (c *checker) externValue(s *Struct, te ast.TypeExpr) (Type, *CLayout) {
 		return t, &CLayout{Number: "double"}
 	case t == Bool:
 		return t, &CLayout{}
-	case IsExternStruct(t):
+	case IsExternStruct(t), IsExternEnum(t):
 		return t, &CLayout{}
 	}
 	switch t := t.(type) {
@@ -79,7 +110,11 @@ func (c *checker) externValue(s *Struct, te ast.TypeExpr) (Type, *CLayout) {
 		c.errorAt(te, "declare it with extern struct", "%s isn't an extern struct, so C doesn't know its layout", t)
 		return Invalid, nil
 	}
-	c.errorAt(te, externFieldHint, "%s can't be a field of extern struct %s", t, s.Name)
+	kind := "struct"
+	if s.Decl.Union {
+		kind = "union"
+	}
+	c.errorAt(te, externFieldHint, "%s can't be a field of extern %s %s", t, kind, s.Name)
 	return Invalid, nil
 }
 
@@ -163,11 +198,62 @@ func (c *checker) checkExternCycles() {
 	}
 }
 
-// Returns the C array length of [l] and its elements, as in `[4][2]`.
-func (l *CLayout) Dims() string {
+// Returns what follows the name of a C field with layout [l]: the
+// lengths of an array, as in `[4][2]`, or the width of a bitfield.
+func (l *CLayout) Suffix() string {
+	if l.Bits > 0 {
+		return " : " + strconv.Itoa(l.Bits)
+	}
 	s := ""
 	for ; l != nil && l.Len > 0; l = l.Elem {
 		s += "[" + strconv.Itoa(l.Len) + "]"
 	}
 	return s
+}
+
+// Declares field [fd] of extern union [s]: a getter and a setter reading
+// and writing the storage all its fields share.
+func (c *checker) unionMember(s *Struct, fd *ast.Field) {
+	switch {
+	case fd.Default != nil:
+		c.errorAt(fd.Default, "remove the value, and set the field after creating the union", "fields of an extern union start at zero")
+	case fd.Let || fd.PrivateSet:
+		c.errorAt(fd.Name, "remove it", "fields of an extern union share their storage, so they can't be let or private(set)")
+	}
+	for _, m := range s.Members {
+		if m.Name == fd.Name.Name {
+			c.errorAt(fd.Name, "", "field '%s' is already declared on line %d", m.Name, m.Decl.Pos().Line)
+			return
+		}
+	}
+	t, l := c.externField(s, fd)
+	if l == nil {
+		return
+	}
+	m := &Field{Name: fd.Name.Name, Type: t, Owner: s, Decl: fd, C: l}
+	s.Members = append(s.Members, m)
+	at := fd.Name.Span
+	known := &ast.KnownType{Span: at, Type: t}
+	get := &ast.FuncDecl{Span: fd.Span, Pub: fd.Pub, Name: fd.Name, Accessor: ast.Getter, Result: known}
+	set := &ast.FuncDecl{Span: fd.Span, Pub: fd.Pub, Name: fd.Name, Accessor: ast.Setter,
+		Params: []*ast.Param{{Span: at, Name: &ast.Ident{Span: at, Name: "value"}, Type: known}}}
+	for _, d := range []*ast.FuncDecl{get, set} {
+		c.units[d] = c.units[s.Decl]
+		c.addMethod(s, &Func{Name: m.Name, Decl: d, Owner: s, Member: m})
+	}
+}
+
+// Checks extern constant [k], whose value C gives when the program starts.
+func (c *checker) externConst(k *Const) {
+	k.Type, k.CType = c.nativeType(k.Decl.Type, true)
+	switch k.Type {
+	case Invalid:
+		return
+	case Int, Float, Bool, String:
+	default:
+		c.errorAt(k.Decl.Type, "C constants are numbers, bool or string", "an extern constant can't be %s", k.Type)
+		k.Type = Invalid
+		return
+	}
+	c.info.Consts = append(c.info.Consts, k)
 }

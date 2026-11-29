@@ -96,7 +96,19 @@ func (c *checker) enumMembers(e *Enum) {
 // at 0, and for string the case's name.
 func (c *checker) rawValues(e *Enum) {
 	d := e.Decl
-	if d.RawType != nil {
+	if d.Extern {
+		e.Raw, e.CRaw = Int, "int32_t"
+		if d.RawType != nil {
+			e.CRaw = cNumbers[d.RawType.Name]
+			if d.RawType.Name == "int" {
+				e.CRaw = "int64_t"
+			}
+			if e.CRaw == "" || e.CRaw == "float" || e.CRaw == "double" {
+				c.errorAt(d.RawType, fmt.Sprintf("use a C integer type, e.g. extern enum %s: int32", d.Name.Name), "the cases of an extern enum are C integers, not %s", d.RawType.Name)
+				e.CRaw = "int32_t"
+			}
+		}
+	} else if d.RawType != nil {
 		switch t := builtinTypes[d.RawType.Name]; t {
 		case Int, String:
 			e.Raw = t
@@ -109,13 +121,16 @@ func (c *checker) rawValues(e *Enum) {
 	for _, cs := range e.Cases {
 		v := cs.Decl.Value
 		switch {
+		case len(cs.Fields) > 0 && d.Extern:
+			c.errorAt(cs.Decl.Name, "remove the values; a C enum is a plain integer", "cases of an extern enum can't carry values")
+			continue
 		case len(cs.Fields) > 0 && v != nil:
 			c.errorAt(v, "remove the raw value, or the values the case carries", "case '%s' carries values, so it can't have a raw value", cs.Name)
 			continue
 		case len(cs.Fields) > 0 && d.RawType != nil:
 			c.errorAt(cs.Decl.Name, fmt.Sprintf("remove the values, or remove ': %s'", d.RawType.Name), "case '%s' carries values, so %s can't have raw values", cs.Name, e.Name)
 			continue
-		case v != nil && d.RawType == nil:
+		case v != nil && d.RawType == nil && !d.Extern:
 			c.errorAt(v, fmt.Sprintf("give the enum a raw type: enum %s: int", d.Name.Name), "case '%s' has a raw value, but %s has no raw type", cs.Name, e.Name)
 			continue
 		case e.Raw == nil:

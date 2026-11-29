@@ -203,6 +203,10 @@ type StructDecl struct {
 	// values can be passed to and returned from C functions.
 	Extern bool
 
+	// Set for `extern union`, whose fields share their storage, as in a C
+	// union.
+	Union bool
+
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
 }
@@ -246,6 +250,9 @@ type Field struct {
 	// can change.
 	PrivateSet bool
 
+	// The width of a C bitfield, `flags: uint32 : 3`; 0 for other fields.
+	Bits int
+
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
 }
@@ -257,6 +264,9 @@ type EnumDecl struct {
 	Pub        bool
 	Name       *Ident
 	TypeParams []*TypeParam
+
+	// Set for `extern enum`, whose cases are C int constants.
+	Extern bool
 
 	// The type of the cases' raw values, written first after the colon as
 	// in `enum Color: int`, or nil.
@@ -312,6 +322,12 @@ type ConstDecl struct {
 	Name    *Ident
 	Type    TypeExpr
 	Value   Expr
+
+	// Set for `extern const`, whose value C gives when the program is
+	// built, under [CName] when it differs from the Vex name. [Value] is
+	// then nil.
+	Extern bool
+	CName  string
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string

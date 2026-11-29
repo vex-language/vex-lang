@@ -30,9 +30,16 @@ func externType(t types.Type, sized string) string {
 		if types.IsExternStruct(t) {
 			return cStructName(t)
 		}
+	case *types.Enum:
+		if types.IsExternEnum(t) {
+			return t.CRaw
+		}
 	case *types.Optional:
 		if _, ok := t.Elem.(*types.Handle); ok {
 			return "void *"
+		}
+		if types.IsExternEnum(t.Elem) {
+			return externType(t.Elem, "")
 		}
 		if t.Elem == types.Bytes {
 			return "vx_list *"
@@ -68,13 +75,23 @@ func toC(t types.Type, x string) string {
 	if types.IsExternStruct(t) {
 		return "vx_to_c_" + structIdent(t.(*types.Struct)) + "(" + x + ")"
 	}
+	if types.IsExternEnum(t) {
+		return "vx_to_c_" + enumIdent(t.(*types.Enum)) + "(" + x + ")"
+	}
 	return x
 }
 
 // Returns C code giving the C value [x] as a Vex value of type [t].
 func fromC(t types.Type, x string) string {
 	switch t := t.(type) {
+	case *types.Enum:
+		if types.IsExternEnum(t) {
+			return fmt.Sprintf("vx_from_c_%s(%s, false)", enumIdent(t), x)
+		}
 	case *types.Optional:
+		if e, ok := t.Elem.(*types.Enum); ok && types.IsExternEnum(e) {
+			return fmt.Sprintf("vx_from_c_%s(%s, true)", enumIdent(e), x)
+		}
 		return fmt.Sprintf("({ %s r = %s; r ? (%s){true, %s} : (%s){false}; })", externType(t, ""), x, ctype(t), fromC(t.Elem, "r"), ctype(t))
 	}
 	switch t {
@@ -208,7 +225,7 @@ func (g *gen) exportFunction(f *types.Func) {
 	if f.Result == types.Void {
 		g.line("    %s;", call)
 	} else {
-		if types.IsExternStruct(f.Result) {
+		if types.IsExternStruct(f.Result) || types.IsExternEnum(f.Result) {
 			g.line("    return %s;", toC(f.Result, call))
 		} else {
 			g.line("    return (%s)%s;", externType(f.Result, f.CResult), toC(f.Result, call))

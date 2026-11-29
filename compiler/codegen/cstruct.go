@@ -3,6 +3,7 @@ package codegen
 import (
 	"fmt"
 
+	"github.com/vex-language/vex-lang/compiler/ast"
 	"github.com/vex-language/vex-lang/compiler/types"
 )
 
@@ -19,7 +20,7 @@ func externStructs(info *types.Info) []*types.Struct {
 			return
 		}
 		done[s] = true
-		for _, f := range s.Fields {
+		for _, f := range externFields(s) {
 			if inner := heldStruct(f); inner != nil {
 				visit(inner)
 			}
@@ -32,6 +33,14 @@ func externStructs(info *types.Info) []*types.Struct {
 		}
 	}
 	return out
+}
+
+// Returns the fields of extern struct or union [s] that C lays out.
+func externFields(s *types.Struct) []*types.Field {
+	if s.Decl.Union {
+		return s.Members
+	}
+	return s.Fields
 }
 
 // Returns the extern struct that field [f] of an extern struct holds,
@@ -62,26 +71,94 @@ func cFieldType(t types.Type, l *types.CLayout) string {
 	return externType(t, "")
 }
 
-// Writes the C layouts of the extern structs and declares the functions
-// converting them to and from Vex structs.
+// Writes the C layouts of the extern structs and unions, and declares the
+// functions converting them, and extern enums, to and from Vex values.
 func (g *gen) externLayouts(info *types.Info) {
 	for _, s := range externStructs(info) {
-		g.line("typedef struct {")
-		for _, f := range s.Fields {
+		kind := "struct"
+		if s.Decl.Union {
+			kind = "union"
+		}
+		g.line("typedef %s {", kind)
+		for _, f := range externFields(s) {
 			if f.C != nil {
-				g.line("    %s f_%s%s;", cFieldType(f.Type, f.C), f.Name, f.C.Dims())
+				g.line("    %s f_%s%s;", cFieldType(f.Type, f.C), f.Name, f.C.Suffix())
 			}
 		}
 		g.line("} %s;", cStructName(s))
 		g.line("static inline %s vx_to_c_%s(%s *v);", cStructName(s), structIdent(s), structName(s))
 		g.line("static inline %s *vx_from_c_%s(%s c);", structName(s), structIdent(s), cStructName(s))
 	}
+	for _, e := range info.Enums {
+		if types.IsExternEnum(e) {
+			g.line("static inline %s vx_to_c_%s(%s *v);", e.CRaw, enumIdent(e), enumName(e))
+			g.line("static inline %s *vx_from_c_%s(int64_t v, bool nil);", enumName(e), enumIdent(e))
+		}
+	}
+}
+
+// Writes the functions converting extern enum [e] to and from its C
+// value. A value that is no case gives NULL when [nil] is set, and
+// otherwise stops the program.
+func (g *gen) externEnumConverters(e *types.Enum) {
+	id, en := enumIdent(e), enumName(e)
+	g.line("")
+	g.line("static inline %s vx_to_c_%s(%s *v) {", e.CRaw, id, en)
+	g.line("    switch (v->tag) {")
+	for _, cs := range e.Cases {
+		g.line("    case %d: return (%s)%s;", cs.Index, e.CRaw, rawLit(cs.Raw))
+	}
+	g.line("    }")
+	g.line("    return 0;")
+	g.line("}")
+	g.line("")
+	g.line("static inline %s *vx_from_c_%s(int64_t v, bool nil) {", en, id)
+	g.line("    switch (v) {")
+	for _, cs := range e.Cases {
+		g.line("    case %s: return %s();", rawLit(cs.Raw), caseFunc(cs))
+	}
+	g.line("    }")
+	g.line("    if (!nil) vx_fail(vx_top ? vx_top->line : 0, \"C gave %%lld, which is no case of %s\", (long long)v);", e.Name)
+	g.line("    return NULL;")
+	g.line("}")
+}
+
+// Writes the getter or setter [f] of a field of an extern union, which
+// reads or writes the C union the Vex struct holds.
+func (g *gen) unionAccessor(f *types.Func) {
+	m := f.Member
+	dst := "self->u.f_" + m.Name
+	g.line("")
+	g.line("static %s {", g.signature(f, false))
+	if f.Decl.Accessor == ast.Getter {
+		g.line("    return %s;", fromCField(dst, m.Type, m.C, 0))
+	} else {
+		if m.C.Len > 0 {
+			g.line("    memset(&%s, 0, sizeof %s);", dst, dst)
+		}
+		g.toCField("    ", dst, "v_value", m.Type, m.C, 0)
+	}
+	g.line("}")
 }
 
 // Writes the functions converting extern struct [s] to and from its C
 // layout. Values cross by copy, as C passes structs.
 func (g *gen) externConverters(s *types.Struct) {
 	id, cs, vs := structIdent(s), cStructName(s), structName(s)
+	if s.Decl.Union {
+		g.line("")
+		g.line("static inline %s vx_to_c_%s(%s *v) { return v->u; }", cs, id, vs)
+		g.line("")
+		g.line("static inline %s *vx_from_c_%s(%s c) {", vs, id, cs)
+		g.line("    %s *o = vx_alloc_obj(sizeof(%s), VXPM_%s);", vs, vs, vs)
+		if len(s.Interfaces) > 0 {
+			g.line("    o->vx_t = &desc_%s;", id)
+		}
+		g.line("    o->u = c;")
+		g.line("    return o;")
+		g.line("}")
+		return
+	}
 	g.line("")
 	g.line("static inline %s vx_to_c_%s(%s *v) {", cs, id, vs)
 	g.line("    %s c;", cs)

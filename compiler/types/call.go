@@ -73,6 +73,12 @@ func (c *checker) callTarget(e *ast.CallExpr, want Type) Type {
 // Checks a call creating struct [s].
 func (c *checker) construct(e *ast.CallExpr, s *Struct) Type {
 	c.inferFields(s)
+	if IsExternUnion(s) && len(e.Args) > 0 && e.Args[0].Name != nil {
+		name := e.Args[0].Name.Name
+		c.errorAt(e.Args[0], fmt.Sprintf("create it empty, then set the field: let u = %s(); u.%s = ...", s.Name, name), "%s is a union, so it is created with all its fields zero", s.Name)
+		c.checkArgs(e)
+		return s
+	}
 	c.info.Calls[e] = &Call{Kind: ConstructorCall, Struct: s, Args: c.bind(e, fieldSlots(s), s.String())}
 	return s
 }
