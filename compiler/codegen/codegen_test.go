@@ -1323,6 +1323,7 @@ func TestRuntimeErrors(t *testing.T) {
 		{"pop", "var xs: [int] = []\nxs.pop()", "can't pop from an empty list\n --> main.vx:3"},
 		{"insert past end", "var xs = [1]\nxs.insert(2, at: 3)", "insert at 3 is out of range for a list of length 1\n --> main.vx:3"},
 		{"remove past end", "var xs = [1]\nlet x = xs.remove(at: 1)", "index 1 is out of range for a list of length 1\n --> main.vx:3"},
+		{"huge range to list", "var n = (1 << 61) + 1\nlet xs = (0..n).toList()\nprintln(xs.len)", "out of memory"},
 		{"slice backwards", "let xs = [1, 2, 3]\nprintln(xs.slice(2, 1))", "slice(2, 1) is out of range for a list of length 3\n --> main.vx:3"},
 		{"sort changes list", "var xs = [3, 1, 2]\nxs.sort(by: fn(a, b) {\n    xs.push(0)\n    return a < b\n})", "the list changed while it was being sorted\n --> main.vx:3"},
 		{"removeWhere changes list", "var xs = [3, 1, 2]\nxs.removeWhere(fn(x) {\n    xs.push(0)\n    return x > 1\n})", "the list changed while removeWhere was running\n --> main.vx:3"},

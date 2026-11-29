@@ -457,6 +457,14 @@ static void vx_out_of_memory(void) {
     exit(1);
 }
 
+// Returns the size in bytes of [n] elements of [esz] bytes, stopping with
+// out of memory when no allocation could hold them.
+static inline size_t vx_size_of(int64_t n, int64_t esz) {
+    uint64_t size;
+    if (n < 0 || __builtin_mul_overflow((uint64_t)n, (uint64_t)esz, &size) || size > (uint64_t)PTRDIFF_MAX) vx_out_of_memory();
+    return (size_t)size;
+}
+
 static void *vx_grow(void *p, size_t *cap, size_t esz) {
     *cap = *cap ? *cap * 2 : 256;
     p = realloc(p, *cap * esz);
@@ -1170,6 +1178,7 @@ static void vx_collect_now(void) {
 }
 
 static void *vx_alloc_large(size_t n, uint64_t mask, size_t esz) {
+    if (n > (size_t)PTRDIFF_MAX) vx_out_of_memory();
     size_t total = sizeof(vx_large) + n;
     vx_large *l = total >= VX_LARGE_OS ? (vx_large *)vx_os_alloc(total, 16) : calloc(1, total);
     if (!l) vx_out_of_memory();
@@ -1972,9 +1981,9 @@ static vx_list *vx_list_make(int64_t esz, int64_t n, int64_t cap, const void *it
     l->esz = esz;
     l->len = n;
     l->cap = cap < 4 ? 4 : cap;
-    size_t size = (size_t)(l->cap * esz);
+    size_t size = vx_size_of(l->cap, esz);
     l->data = vx_alloc_t(size, mask, (size_t)esz);
-    if (n > 0) memcpy(l->data, items, (size_t)(n * esz));
+    if (n > 0) memcpy(l->data, items, (size_t)n * (size_t)esz);
     vx_remember(l);
     vx_remember(l->data);
     return l;
@@ -2042,7 +2051,7 @@ static void vx_list_push(vx_list *l, const void *item) {
     if (l->len >= l->cap) {
         if (l->cap < 0) vx_fail(0, "can't change a constant list");
         l->cap *= 2;
-        l->data = vx_realloc(l->data, (size_t)(l->cap * l->esz), (size_t)l->esz);
+        l->data = vx_realloc(l->data, vx_size_of(l->cap, l->esz), (size_t)l->esz);
         vx_remember(l);
     }
     memcpy(l->data + l->len * l->esz, item, (size_t)l->esz);
@@ -2159,7 +2168,7 @@ static void vx_list_append(vx_list *l, vx_list *src) {
     if (l->len + n > l->cap) {
         if (l->cap < 0) vx_fail(0, "can't change a constant list");
         while (l->len + n > l->cap) l->cap *= 2;
-        l->data = vx_realloc(l->data, (size_t)(l->cap * l->esz), (size_t)l->esz);
+        l->data = vx_realloc(l->data, vx_size_of(l->cap, l->esz), (size_t)l->esz);
         vx_remember(l);
     }
     if (n > 0) memcpy(l->data + l->len * l->esz, src->data, (size_t)(n * l->esz));
