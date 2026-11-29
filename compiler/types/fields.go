@@ -147,8 +147,9 @@ func (c *checker) initOrder(s *Struct) {
 	}
 }
 
-// Reports a use in [n] of a field in [pending], of `self`, or of a method
-// called on self, which could read a field before `init` sets it.
+// Reports a use in [n] of a field in [pending], of `self`, or of a
+// method, property or `didSet` of self, which could read a field before
+// `init` sets it.
 func (c *checker) earlyUse(n ast.Node, pending map[*Field]bool) {
 	names := func() string {
 		var out []string
@@ -173,9 +174,19 @@ func (c *checker) earlyUse(n ast.Node, pending map[*Field]bool) {
 					return false
 				}
 			case *Func:
-				if u.Owner != nil && !u.Static {
+				if !u.Static && (u.Owner != nil || u.Iface != nil) {
 					c.errorAt(n, "set "+names()+" first", "init can't call method '%s' before it sets every let field", u.Name)
 				}
+			case *SelfMember:
+				if x, ok := u.Expr.X.(*ast.Ident); ok && x.Name == "self" {
+					c.errorAt(n, "set "+names()+" first", "init can't use method '%s' before it sets every let field", n.Name)
+				}
+			case *Property:
+				c.errorAt(n, "set "+names()+" first", "init can't use property '%s' before it sets every let field", n.Name)
+			}
+		case *ast.AssignStmt:
+			if f := c.info.Observers[n]; f != nil {
+				c.errorAt(n.Target, "set "+names()+" first", "init can't run the didSet of '%s' before it sets every let field", f.Name)
 			}
 		case *ast.MemberExpr:
 			if m := c.info.Members[n]; m != nil && m.Field != nil && pending[m.Field] {

@@ -82,6 +82,37 @@ struct Ledger {
     static fn empty() -> Ledger => Ledger()
 }
 
+struct Through: Sized {
+    let tags: [string]
+    hits: int = 0 {
+        didSet { println(tags) }
+    }
+
+    get shout -> string => "{tags.len}"
+    set level(value: int) { hits = value }
+
+    init {
+        println(shout)
+        level = 1
+        let f = count
+        hits = 2
+        println(size())
+        tags = []
+        println(shout, f())
+        hits = 3
+    }
+
+    fn count() -> int => tags.len
+}
+
+interface Sized {
+    get tags -> [string]
+}
+
+extension Sized {
+    fn size() -> int => tags.len
+}
+
 // error: 7:9: field 'name' is a let field, so it can't provide the setter Named requires
 // error: 11:9: can't change 'name': it's a let field of User
 // error: 24:17: 'size' is read before init sets it
@@ -99,3 +130,8 @@ struct Ledger {
 // error: 73:13: init can't throw
 // error: 75:17: the error can't pass up: init can't throw
 // error: 80:5: struct 'Ledger' contains itself through field 'next', so it could never be created
+// error: 95:17: init can't use property 'shout' before it sets every let field
+// error: 96:9: init can't use property 'level' before it sets every let field
+// error: 97:17: init can't use method 'count' before it sets every let field
+// error: 98:9: init can't run the didSet of 'hits' before it sets every let field
+// error: 99:17: init can't call method 'size' before it sets every let field
