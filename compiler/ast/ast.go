@@ -99,6 +99,10 @@ type FuncDecl struct {
 	Extern bool
 	CName  string
 
+	// Set for an extern function whose parameters end in `...`, which
+	// takes any number of further arguments, as C's `printf` does.
+	Variadic bool
+
 	// Set for `export fn`, which C code can call by its name.
 	Export bool
 
@@ -198,6 +202,10 @@ type StructDecl struct {
 	// Set for `extension type Name(value: T) { ... }`, a distinct type
 	// whose one field is its whole value.
 	Extension bool
+
+	// Set for `extern struct`, whose fields are laid out as in C, so its
+	// values can be passed to and returned from C functions.
+	Extern bool
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
@@ -393,6 +401,13 @@ type ListType struct {
 	Elem TypeExpr
 }
 
+// A C fixed-size array, for fields of an extern struct: `[4 of int32]`.
+type ArrayType struct {
+	Span
+	Len  int
+	Elem TypeExpr
+}
+
 // A map type: `[string: int]`.
 type MapType struct {
 	Span
@@ -445,6 +460,7 @@ type OptionalType struct {
 }
 
 func (*ListType) typeNode()     {}
+func (*ArrayType) typeNode()    {}
 func (*RecordType) typeNode()   {}
 func (*MapType) typeNode()      {}
 func (*OptionalType) typeNode() {}

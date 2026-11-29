@@ -34,6 +34,7 @@ type Set struct {
 // of to [warn], which may be nil.
 func NewSet(mods []*Module, warn io.Writer) *Set {
 	s := &Set{Modules: mods, known: map[string]bool{}, warn: warn, seen: map[string]bool{}}
+	namePages(mods)
 	for name := range builtinNames {
 		s.known[name] = true
 	}

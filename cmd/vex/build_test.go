@@ -1,0 +1,155 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/vex-language/vex-lang/compiler/cc"
+)
+
+// Fails unless the file at [path] still holds [src].
+func unchanged(t *testing.T, path, src string) {
+	t.Helper()
+	if got, err := os.ReadFile(path); err != nil || string(got) != src {
+		t.Errorf("%s was changed: %q, %v", path, got, err)
+	}
+}
+
+func TestBuildKeepsSourceFiles(t *testing.T) {
+	files := map[string]string{
+		"package.toml":   "[package]\nname = \"app\"\n\n[c]\nsources = [\"native/app.c\"]\n",
+		"main.vx":        "import \"models\"\nfn main() { println(models.m()) }\n",
+		"models/m.vx":    "pub fn m() -> int => 3\n",
+		"native/app.c":   "int app_helper(void) { return 1; }\n",
+		"models/note.md": "notes\n",
+	}
+	dir := t.TempDir()
+	writeProject(t, dir, files)
+	path := func(name string) string { return filepath.Join(dir, filepath.FromSlash(name)) }
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{dir, "-o", path("main.vx")}, "would replace the source file"},
+		{[]string{path("main.vx"), "-o", path("models/m.vx")}, "would replace the source file"},
+		{[]string{dir, "-o", path("package.toml")}, "would replace the source file"},
+		{[]string{dir, "-o", path("native/app"), "--debug"}, "keeping the C would replace the source file"},
+	} {
+		if runtime.GOOS == "windows" && !strings.Contains(tt.want, "keeping") {
+			// The program gets an .exe name there, which leaves the source alone.
+			continue
+		}
+		code, _, errOut := runCLI(append([]string{"build"}, tt.args...)...)
+		if code != exitUsage || !strings.Contains(errOut, tt.want) {
+			t.Errorf("%v: code %d, stderr %q", tt.args, code, errOut)
+		}
+	}
+	for name, src := range files {
+		unchanged(t, path(name), src)
+	}
+}
+
+func TestBuildDebugKeepsOtherCFiles(t *testing.T) {
+	path := writeFile(t, "fn main() { println(\"hi\") }\n")
+	out := filepath.Join(filepath.Dir(path), "tool")
+	mine := "// my C\n"
+	os.WriteFile(out+".c", []byte(mine), 0o644)
+	code, _, errOut := runCLI("build", path, "-o", out, "--debug")
+	if code != exitUsage || !strings.Contains(errOut, "which an earlier debug build didn't write") {
+		t.Errorf("code %d, stderr %q", code, errOut)
+	}
+	unchanged(t, out+".c", mine)
+
+	needCC(t)
+	os.Remove(out + ".c")
+	for i := range 2 {
+		if code, _, errOut := runCLI("build", path, "-o", out, "--debug"); code != exitOK {
+			t.Fatalf("debug build %d: code %d, stderr %q", i+1, code, errOut)
+		}
+	}
+}
+
+func TestBuildOutputFolder(t *testing.T) {
+	src := "fn main() { println(\"hi\") }\n"
+	dir := t.TempDir()
+	writeProject(t, dir, map[string]string{
+		"p2/package.toml": "[package]\nname = \"p2\"\n",
+		"p2/main.vx":      "import \"p2\" as inner\nfn main() { println(inner.q()) }\n",
+		"p2/p2/q.vx":      "pub fn q() -> int => 1\n",
+		"ro/keep":         "",
+		"script.vx":       src,
+	})
+	project := filepath.Join(dir, "p2")
+	script := filepath.Join(dir, "script.vx")
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{project, "-o", filepath.Join(project, "p2")}, "is a folder"},
+		{[]string{script, "-o", filepath.Join(dir, "nodir", "out")}, "there is no folder"},
+		{[]string{script, "-o", filepath.Join(dir, "newdir") + string(filepath.Separator)}, "there is no folder"},
+	} {
+		code, _, errOut := runCLI(append([]string{"build"}, tt.args...)...)
+		if code != exitUsage || !strings.Contains(errOut, tt.want) {
+			t.Errorf("%v: code %d, stderr %q", tt.args, code, errOut)
+		}
+	}
+	if runtime.GOOS != "windows" && os.Getuid() != 0 {
+		ro := filepath.Join(dir, "ro")
+		os.Chmod(ro, 0o555)
+		defer os.Chmod(ro, 0o755)
+		code, _, errOut := runCLI("build", script, "-o", filepath.Join(ro, "x"))
+		if code != exitUsage || !strings.Contains(errOut, "isn't writable") {
+			t.Errorf("read-only folder: code %d, stderr %q", code, errOut)
+		}
+	}
+
+	// From inside the project, the default output names the module folder.
+	wd, _ := os.Getwd()
+	if err := os.Chdir(project); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(wd)
+	if code, _, errOut := runCLI("build"); code != exitUsage || !strings.Contains(errOut, "p2 is a folder") {
+		t.Errorf("build in the project: code %d, stderr %q", code, errOut)
+	}
+	if _, err := os.Stat(cc.Executable(filepath.Join(project, "p2", "p2"))); err == nil {
+		t.Errorf("the program was written into the module folder")
+	}
+}
+
+func TestRunDecodesFieldDefaultCalls(t *testing.T) {
+	needCC(t)
+	path := writeFile(t, "import \"vex:json\"\nfn seven() -> int => 7\nstruct S: Codable {\n    n: int = seven()\n    b: Bytes = Bytes()\n}\nfn main() throws {\n    let s: S = try json.decode(\"\\{\\}\")\n    println(s.n, s.b.len)\n}\n")
+	if code, out, errOut := runCLI("run", path); code != exitOK || out != "7 0\n" {
+		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestRunFileWithoutExtension(t *testing.T) {
+	needCC(t)
+	dir := t.TempDir()
+	writeProject(t, dir, map[string]string{"script": "import \"vex:os\"\nfn main() { println(os.args()) }\n"})
+	wd, _ := os.Getwd()
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(wd)
+	if code, out, errOut := runCLI("run", "script", "a"); code != exitOK || out != "[\"a\"]\n" {
+		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestTestEndsOpenLines(t *testing.T) {
+	needCC(t)
+	path := writeFile(t, "fn main() {}\ntest \"prints\" {\n    print(\"no newline\")\n}\ntest \"fails\" {\n    print(\"partial\")\n    expect(false)\n}\n")
+	_, out, _ := runCLI("test", path)
+	for _, want := range []string{"no newline\n\u2713 prints\n", "partial\n\u2717 fails\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}

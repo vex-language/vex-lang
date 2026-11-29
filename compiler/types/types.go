@@ -476,6 +476,9 @@ type Field struct {
 
 	// Set when the type comes from the default value.
 	Inferred bool
+
+	// The C layout of a field of an extern struct; nil for other structs.
+	C *CLayout
 }
 
 // A computed property of a struct: its getter and setter, either of which
@@ -558,6 +561,12 @@ func (f *Func) String() string {
 			b.WriteString(", ")
 		}
 		b.WriteString(p.Name + ": " + p.Type.String())
+	}
+	if f.Decl != nil && f.Decl.Variadic {
+		if len(f.Params) > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString("...")
 	}
 	b.WriteString(")" + throwsString(f.Throws))
 	if f.Result != Void {

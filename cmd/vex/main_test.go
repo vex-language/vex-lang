@@ -2,13 +2,18 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/vex-language/vex-lang/compiler/cc"
 )
@@ -351,7 +356,10 @@ test "crashes" {
 func TestTestTimeout(t *testing.T) {
 	needCC(t)
 	path := writeFile(t, `test "first" { expect(true) }
-test "spins" { while true {} }
+test "spins" {
+    print("partial")
+    while true {}
+}
 test "last" { expect(true) }
 `)
 	code, out, _ := runCLI("test", path, "-timeout", "1")
@@ -434,6 +442,86 @@ func TestBuildModes(t *testing.T) {
 		if code != exitOK || !strings.Contains(stdout, want) {
 			t.Errorf("help build lacks %q:\n%s", want, stdout)
 		}
+	}
+}
+
+// A debug build points the C of each statement at its Vex line, and the
+// rest back at the kept C file.
+func TestBuildLineInfo(t *testing.T) {
+	needCC(t)
+	path := writeFile(t, "fn half(n: int) -> int {\n    let x = 10\n    return x / n\n}\n\nfn main() {\n    for i in 0..2 {\n        println(half(i + 1))\n    }\n    println(\"done\")\n}\n")
+	out := filepath.Join(filepath.Dir(path), "app")
+	if code, _, errOut := runCLI("build", path, "-o", out, "--debug"); code != exitOK {
+		t.Fatalf("build --debug: code %d, stderr %q", code, errOut)
+	}
+	src, err := os.ReadFile(out + ".c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(src), "\n")
+	first := slices.Index(lines, "#line 1 "+strconv.Quote(path))
+	if first < 0 {
+		t.Fatalf("no directive naming %s", path)
+	}
+	for _, tt := range []struct {
+		code string
+		line int
+	}{
+		{"static int64_t fn_half(", 1},
+		{"int64_t v_x = INT64_C(10);", 2},
+		{"vx_div(v_x, v_n", 3},
+		{"static void fn_main(", 6},
+		{"vx_int_str(", 8},
+		{`VX_LIT("done")`, 10},
+	} {
+		found := false
+		for i := first + 1; i < len(lines); i++ {
+			if !strings.Contains(lines[i], tt.code) {
+				continue
+			}
+			found = true
+			want := fmt.Sprintf("#line %d", tt.line)
+			if prev := lines[i-1]; prev != want && !strings.HasPrefix(prev, want+" ") {
+				t.Errorf("%s: preceded by %q, want %q", tt.code, prev, want)
+			}
+		}
+		if !found {
+			t.Errorf("no C line holds %s", tt.code)
+		}
+	}
+	back := 0
+	for i, l := range lines {
+		var n int
+		if _, err := fmt.Sscanf(l, "#line %d "+strconv.Quote(out+".c"), &n); err == nil {
+			back++
+			if n != i+2 {
+				t.Errorf("line %d points back at line %d, want %d", i+1, n, i+2)
+			}
+		}
+	}
+	if back == 0 {
+		t.Error("no directive points back at the C file")
+	}
+	if got, err := exec.Command(out).Output(); err != nil || string(got) != "10\n5\ndone\n" {
+		t.Errorf("debug program: %q, %v", got, err)
+	}
+	if code, c, _ := runCLI("emit-c", path); code != exitOK || strings.Contains(c, "#line") {
+		t.Errorf("emit-c: code %d, has #line: %v", code, strings.Contains(c, "#line"))
+	}
+
+	lldb, err := exec.LookPath("lldb")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("no lldb to set a breakpoint with")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, lldb, "-b", "-o", "breakpoint set --file main.vx --line 3", out)
+	got, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Skipf("lldb: %v\n%s", err, got)
+	}
+	if !strings.Contains(string(got), "fn_half") || !strings.Contains(string(got), "main.vx:3") {
+		t.Errorf("breakpoint at main.vx:3:\n%s", got)
 	}
 }
 

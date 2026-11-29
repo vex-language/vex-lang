@@ -69,6 +69,10 @@ type Program struct {
 	// The project folder on disk, set by [Load] for a project.
 	Dir string
 
+	// The paths on disk of the program's `.vx` files and project files,
+	// set by [LoadWith].
+	Sources []string
+
 	// C code to build into the program, from the project file's [c]
 	// section; source paths are relative to [Dir].
 	CSources []string
@@ -92,7 +96,7 @@ type Program struct {
 // Returns the C code of the project file, with paths made absolute, for
 // the C compiler.
 func (p *Program) CCOptions() cc.Options {
-	opts := cc.Options{Libs: p.CLibs, Frameworks: p.CFrameworks}
+	opts := cc.Options{Libs: p.CLibs, Frameworks: p.CFrameworks, Target: p.Target}
 	for _, s := range p.CSources {
 		opts.Sources = append(opts.Sources, filepath.Join(p.Dir, filepath.FromSlash(s)))
 	}
@@ -202,6 +206,9 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 	}
 	l.main = &scope{base: l.base, shown: l.shown, deps: opts.Packages}
 	l.prog = &Program{Target: Host(), Testing: tests}
+	if opts.Target != (Target{}) {
+		l.prog.Target = opts.Target
+	}
 	var m *Module
 	if isDir {
 		proj, err := l.project(root)
@@ -294,6 +301,14 @@ func (l *loader) takeTests() {
 	}
 }
 
+// Records the file at [p] in [fsys] as one of the program's sources when
+// loading from disk.
+func (l *loader) source(p string) {
+	if l.opts.volume != "" {
+		l.prog.Sources = append(l.prog.Sources, filepath.FromSlash(l.opts.volume+p))
+	}
+}
+
 // Returns the name of a file at [p] in [fsys], as shown in messages.
 func (l *loader) display(p string) string { return l.main.display(p) }
 
@@ -302,6 +317,7 @@ func (l *loader) addFile(m *Module, p, shown string) error {
 	if err != nil {
 		return err
 	}
+	l.source(p)
 	f := diag.NewFile(shown, string(src))
 	tree, err := parser.Parse(f)
 	var list diag.List
@@ -392,7 +408,7 @@ func (l *loader) stdModule(name string, imp *Import) *Module {
 		}
 	}
 	if name == "os" {
-		sources = append(sources, source{"target.vx", l.prog.Target.source()})
+		sources = append(sources, source{"target.vx", targetSource(l.prog.Target)})
 	}
 	for _, s := range sources {
 		f := diag.NewFile(key+"/"+s.name, s.text)
@@ -536,6 +552,7 @@ func (l *loader) project(dir string) (*Project, error) {
 	if err != nil {
 		return nil, fmt.Errorf("no %s in %s; create one with:\n\n[package]\nname = \"%s\"", ProjectFile, l.shown, safeName(path.Base(dir)))
 	}
+	l.source(p)
 	f := diag.NewFile(l.display(p), string(src))
 	proj, errs := ParseProject(f)
 	if len(errs) > 0 {

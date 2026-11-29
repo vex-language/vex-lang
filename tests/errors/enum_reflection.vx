@@ -52,6 +52,11 @@ fn main() {
     let f = Light.red + Light.green
     let g = Shape.empty.cases
 }
+
+enum Huge: int {
+    big = 9223372036854775807
+    over
+}
 // error: 2:12: raw values must be int or string, found float
 // error: 8:9: raw value 1 is already used by case 'a'
 // error: 10:5: raw value 1 is already used by case 'a'
@@ -70,3 +75,4 @@ fn main() {
 // error: 51:13: enums are created from one of their cases
 // error: 52:13: '+' can't be used with Light
 // error: 53:25: Shape has no member 'cases'
+// error: 58:5: the raw value of 'over' would be past the largest int

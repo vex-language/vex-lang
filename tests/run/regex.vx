@@ -73,7 +73,7 @@ fn main() {
     // Replacing.
     let words = re(r"(\w+)@(?<host>\w+)")
     println(words.replace("ann@home, bo@work", with: "$2:$1"))
-    println(words.replace("ann@home", with: "<$0> <$<host>> <$<1>> $$ $9 $<nope> $x $"))
+    println(words.replace("ann@home", with: "<$0> <$<host>> <$<1>> $$ $9 $<nope> $<-1> $x $"))
     println(words.replaceFirst("a@b c@d", with: "[$0]"), words.replace("none here", with: "x"), words.replaceFirst("none", with: "x"))
     println(re("a*").replace("baac", with: "-"), re(r"\s+").replace(" a  b ", with: " "), re("(x)|(y)").replace("xy", with: "[$1$2]"))
     println(re("é").replace("café é", with: "e"), re("").replace("ab", with: "."))

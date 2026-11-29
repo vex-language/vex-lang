@@ -182,11 +182,11 @@ Goal: the compiler, `vex` and programs built with it run on Windows 10 and 11 (x
 
 Goal: wrapping a large C library is mostly generated, not written by hand, and the native packages for the UI framework (Firebase, payments, maps) can be built on it. New syntax in these tasks is approved before it is built.
 
-- [ ] **V-188** `extern struct`: C structs passed and returned by value in extern calls, with C field layout, nested structs and fixed-size arrays (M)
+- [x] **V-188** `extern struct`: C structs passed and returned by value in extern calls, with C field layout, nested structs and fixed-size arrays (M)
 - [ ] **V-189** C memory: a pointer type for C-owned buffers with typed reads and writes, `Bytes` passed to C as a pointer and length without a copy, and C strings borrowed or adopted without a copy (L)
 - [ ] **V-190** Releasing C resources: an `extern type` can name its release function, so the collector frees unreachable handles, alongside explicit `close()` with `defer` (M)
 - [ ] **V-191** C enums, unions, bitfields and `#define` constants (M)
-- [ ] **V-192** Variadic C functions such as `printf` and `open`, using C's default argument promotions (S)
+- [x] **V-192** Variadic C functions such as `printf` and `open`, using C's default argument promotions (S)
 - [ ] **V-193** Callbacks, next steps: struct, `Bytes` and pointer parameters, and callbacks that C calls from its own threads, queued onto the isolate that owns them (M)
 - [ ] **V-194** `vex bind c`: generates Vex declarations from C headers through clang's AST, filtered by name prefix, and a `bind` entry in the `[c]` section of `package.toml` that regenerates them on build (L)
 - [ ] **V-195** C interop guide with worked SQLite and libcurl wrappers, built and run in CI (S)
@@ -245,10 +245,10 @@ Goal: editor support and a debugger on par with Flutter's. Tools that inspect ru
 
 - [ ] **V-500** Hot reload on the simulator: reload code as a dynamic library, keep state (XL)
 - [ ] **V-501** Language server, `vex lsp`: errors as you type, hover, go-to-definition, find references, rename, autocomplete, signature help and quick fixes from the compiler's hints, for every editor (L)
-- [ ] **V-502** `vex fmt` code formatter (M)
-- [ ] **V-503** `vex new myapp` project template (S)
-- [ ] **V-505** `vex repl`: type a line, see its result (compiled behind the scenes) (M)
-- [ ] **V-504** Debugging: line info in the generated C (`#line`) so lldb shows `.vx` lines (M)
+- [x] **V-502** `vex fmt` code formatter (M)
+- [x] **V-503** `vex new myapp` project template (S)
+- [x] **V-505** `vex repl`: type a line, see its result (compiled behind the scenes) (M)
+- [x] **V-504** Debugging: line info in the generated C (`#line`) so lldb shows `.vx` lines (M)
 - [ ] **V-506** Debug adapter, `vex dap`: breakpoints, stepping, call stacks and variables shown as Vex values over lldb, for any editor that speaks the Debug Adapter Protocol (L)
 
 ### Editor plugins
@@ -318,7 +318,7 @@ Goal: what Flutter apps do beyond standard widgets (animation, custom drawing, s
 Goal: Vex programs on single-board computers such as the Raspberry Pi, talking to sensors and networks, then a first program on a microcontroller. Builds on the C interop steps (V-188 to V-195). New syntax in these tasks is approved before it is built.
 
 ### Linux boards
-- [ ] **V-800** Cross builds: `vex build --target linux-arm64` and `linux-armv7` from any host, using the SDK's clang and musl (M)
+- [x] **V-800** Cross builds: `vex build --target linux-arm64` and `linux-armv7` from any host, using the SDK's clang and musl (M)
 - [ ] **V-801** Async tasks and generators on 32-bit ARM: the stack switch for armv7, with the collector's register scan (M)
 - [ ] **V-802** SDK archive for Linux arm64, tested on a Raspberry Pi in CI (S)
 - [ ] **V-803** `vex:gpio`: digital pins, edge events as streams, and PWM through the Linux character device (M)
@@ -414,6 +414,11 @@ Goal: Vex programs on single-board computers such as the Raspberry Pi, talking t
 | 2026-11-27 | Tests are `test "name" { ... }` blocks, as in Zig and Swift Testing, in any file or in `_test.vx` files that only `vex test` reads. One `expect(cond)` built-in, like Swift's `#expect`, shows both sides of a failed comparison and lets the test go on. Each test runs in a forked process, so a crash fails only that test (V-176) |
 | 2026-11-27 | Build modes are flags on `build`, `run` and `test`: `--debug` (`-O0 -g`; `build` keeps the C as `<out>.c` for a debugger) and `--sanitize=address,undefined,thread`, as Go and Rust spell them; `thread` can't be combined with `address`. `$VEX_CFLAGS` still comes last, so it overrides them (V-177) |
 | 2026-11-29 | Deferred blocks run when a task is cancelled, when a stream is left early and when a `for` loop leaves a generator early, as Swift and Kotlin run `defer` and `finally` on cancellation and C# and Python finish an abandoned iterator. Cancellation now unwinds: each await checks the task and returns through its callers, instead of discarding the stack. The alternatives were to keep skipping them, as Dart's sync* and Kotlin sequences do, which leaks files and locks, or to run them when the collector frees a generator, which runs cleanup at unpredictable times. |
+| 2026-11-29 | C structs are `extern struct Name { fields }`, Vex structs whose fields have C types, converted to and from the C layout at each `extern fn` call, so methods, printing, lists and optionals work as for other structs. Fixed-size arrays are `[4 of int32]`, Swift 6.2's `InlineArray` sugar, which keeps Vex's brackets; Go's `[4]int32` and Rust's `[i32; 4]` were the alternatives. Arrays read as lists, filled like C initializers. Fields left out are zero, as Swift's imported C structs offer `init()`, and extern structs are `Equatable`, since values copied at each call would never be `===`. They take no `as` name: only the layout must match C (V-188) |
+| 2026-11-29 | `vex fmt` keeps the line breaks of the source and only re-indents (four spaces per open bracket, one more for a continued line such as `.map { ... }`), normalises the spaces between tokens, collapses blank lines and lines up trailing comments, like gofmt rather than a line-filling pretty-printer such as `dart format`, so its output is predictable and never moves code between lines, which ends statements in Vex. Where spacing changes meaning (`f (x)` in a collection `if` head, `a<b` against type arguments, `n -1`), the source's spacing is kept. Every result is re-parsed and checked to hold the same tokens and syntax tree. |
+| 2026-11-29 | Cross builds use `vex build --target <os>-<arch>` named like the SDK archives (`linux-arm64`, `macos-x64`, `windows-x64`); `--target` is the flag Rust, Zig, Deno and clang use. A Linux target links statically against a musl sysroot named by `--sysroot` or `VEX_SYSROOT_<OS>_<ARCH>`, with `-nostdlib` and the startup files, libc and compiler-rt builtins named by `vex`, so any clang works, Apple's included; the SDK doesn't bundle an arm64 sysroot, since the builtins come only with LLVM's arm64 release, and `tools/sysroot.sh` builds one from Alpine's packages instead. `linux-armv7` is rejected until the runtime has a 32-bit ARM stack switch. |
+| 2026-11-29 | Variadic C functions are declared with `...` after the last parameter, `extern fn printf(format: string, ...) -> int32`, copying the C prototype being declared. Swift's `_ args: CVarArg...` and Kotlin's `vararg` name a parameter and a type that Vex code never sees, and Vex has no variadic functions of its own to match. Arguments use C's default promotions, with `int` as `long long` so `%lld` reads it everywhere; only extern functions may take `...`, and they can't be used as values (V-192) |
+| 2026-11-29 | `vex repl` compiles each input with the earlier ones into one native program (functions, types, imports and top-level `let`/`var` at the top, statements in `main`, built with `-O0`) and runs it, hiding the output printed before a marker. The earlier lines run again, so their side effects repeat; a long-lived process that loads each line as a library was rejected because every program carries its own runtime. Declarations without starting values are only checked, a line that fails is forgotten, a later function or type replaces the earlier one, and a variable can't be declared twice. |
 | 2026-11-28 | The SDK bundles LLVM-MinGW (UCRT) on Windows, and on Linux clang 23 with a musl sysroot and a static OpenSSL 3.5 libcrypto, so programs are static and `vex:crypto` needs no `libssl-dev`; macOS bundles no toolchain and uses the Xcode Command Line Tools. `vex` looks for `$CC`, then the toolchain next to its own binary, then the PATH. |
 | 2026-11-28 | Empty heap pages go back to the system only after a major collection, keeping the most pages needed since the previous one (`madvise` on macOS and Linux, `MEM_DECOMMIT` on Windows); objects of 1 MB or more get their own mapping. |
 | 2026-11-28 | The collector scans heap objects, globals and runtime roots precisely from per-type layouts emitted by the compiler, kept once per page by grouping pages by size class and layout, but scans thread stacks conservatively: a shadow stack cost 13 to 27% for no gain in a collector that never moves objects. |

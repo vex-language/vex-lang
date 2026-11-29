@@ -1617,7 +1617,7 @@ func TestGeneratedCodeIsWarningFree(t *testing.T) {
 	if out, _ := exec.Command(command[0], "--version").Output(); !bytes.Contains(out, []byte("clang")) {
 		t.Skip("strict warning flags are tuned for clang")
 	}
-	for _, path := range []string{"../parser/testdata/tour.vx", "../../examples/enums.vx", "../../examples/closures.vx", "../../examples/optionals.vx"} {
+	for _, path := range []string{"../parser/testdata/tour.vx", "../../examples/enums.vx", "../../examples/closures.vx", "../../examples/optionals.vx", "../../tests/run/cstructs/main.vx"} {
 		src, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)

@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"testing/fstest"
 
 	"github.com/vex-language/vex-lang/compiler/doc"
 	"github.com/vex-language/vex-lang/compiler/modules"
+	"github.com/vex-language/vex-lang/compiler/types"
 )
 
 const docHelp = `Flags:
@@ -105,11 +107,28 @@ func loadDocs(path string, stderr io.Writer) ([]*doc.Module, int) {
 		if err != nil {
 			return nil, report(nil, err, stderr)
 		}
+		// Checked as part of a program, for the types it infers.
+		src := fmt.Sprintf("import %q\nfn main() {}\n", path)
+		if prog, err := modules.LoadFS(fstest.MapFS{"main.vx": {Data: []byte(src)}}, "main.vx", "main.vx", false); err == nil {
+			if info, err := types.CheckProgram(prog); err == nil {
+				for _, checked := range prog.Modules {
+					if checked.Path == path {
+						return []*doc.Module{doc.FromModuleWith(checked, false, info)}, exitOK
+					}
+				}
+			}
+		}
 		return []*doc.Module{doc.FromModule(m, false)}, exitOK
 	}
 	prog, err := modules.Load(path)
 	if err != nil {
 		return nil, report(nil, err, stderr)
 	}
-	return doc.FromProgram(prog), exitOK
+	// A program with type errors is still documented, without the types
+	// the checker infers.
+	info, err := types.CheckProgram(prog)
+	if err != nil {
+		info = nil
+	}
+	return doc.FromProgramWith(prog, info), exitOK
 }

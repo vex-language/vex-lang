@@ -624,6 +624,8 @@ func (c *checker) ownConst(name string) *Const {
 		s, e = c.constOwner.Owner, c.constOwner.Enum
 	case c.fn != nil:
 		s, e = c.fn.Owner, c.fn.Enum
+	case c.defaultsOwner != nil:
+		s = c.defaultsOwner
 	}
 	if s != nil {
 		return constNamed(s.Consts, name)
