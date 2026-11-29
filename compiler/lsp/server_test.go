@@ -302,8 +302,8 @@ func TestInitializeCapabilities(t *testing.T) {
 			t.Errorf("missing capability %s", k)
 		}
 	}
-	if res.Capabilities["documentFormattingProvider"] != nil {
-		t.Errorf("formatting isn't offered yet")
+	if res.Capabilities["documentFormattingProvider"] != true {
+		t.Errorf("formatting isn't offered")
 	}
 }
 
@@ -830,5 +830,37 @@ func TestTypingNeverFails(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestFormatting(t *testing.T) {
+	messy := "fn main( ) {\n  let x=1\n\n\n      println( x )\n}\n"
+	dir := writeFiles(t, map[string]string{"main.vx": messy})
+	c := start(t)
+	uri := c.open(filepath.Join(dir, "main.vx"))
+	req := formattingParams{TextDocument: textDocumentIdentifier{URI: uri}}
+
+	var edits []TextEdit
+	decodeInto(t, c.request("textDocument/formatting", req), &edits)
+	if len(edits) != 1 {
+		t.Fatalf("edits: %+v", edits)
+	}
+	formatted := applyEdits(messy, edits)
+	if want := "fn main() {\n    let x = 1\n\n    println(x)\n}\n"; formatted != want {
+		t.Errorf("formatted:\n%s\nwant:\n%s", formatted, want)
+	}
+
+	// Already formatted: no edits.
+	c.change(uri, 2, formatted)
+	decodeInto(t, c.request("textDocument/formatting", req), &edits)
+	if len(edits) != 0 {
+		t.Errorf("edits for formatted text: %+v", edits)
+	}
+
+	// A syntax error: no edits, and no error.
+	c.change(uri, 3, "fn main( {\n  let x=1\n}\n")
+	decodeInto(t, c.request("textDocument/formatting", req), &edits)
+	if len(edits) != 0 {
+		t.Errorf("edits for broken text: %+v", edits)
 	}
 }

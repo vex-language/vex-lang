@@ -19,4 +19,4 @@ extern fn m(cb: fn() -> float32)
 // error: 7:17: fn() can't be taken from C
 // error: 9:12: int32 is only for the signatures of extern fn and export fn, and fields of extern structs
 // error: 10:13: Db is a C type, so it can't be created in Vex
-// error: 12:25: float32 is only for the signatures of extern fn and export fn
+// error: 12:25: float32 is only for the signatures of extern fn and export fn, and fields of extern structs
