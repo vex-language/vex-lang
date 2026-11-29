@@ -24,6 +24,13 @@ func (c *checker) expr(e ast.Expr, want Type) Type {
 			hint = o.Elem
 		}
 	}
+	if call, ok := e.(*ast.CallExpr); ok && opt {
+		if c.optWants == nil {
+			c.optWants = map[*ast.CallExpr]*Optional{}
+		}
+		c.optWants[call] = o
+		defer delete(c.optWants, call)
+	}
 	t := c.exprType(e, hint)
 	t = c.throwingRef(e, t, hint)
 	c.info.Types[e] = t

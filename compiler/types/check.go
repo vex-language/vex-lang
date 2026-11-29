@@ -123,6 +123,10 @@ type checker struct {
 	// a task.
 	awaited *ast.CallExpr
 
+	// The optional types expected of calls being checked, which are given
+	// the type inside as their hint.
+	optWants map[*ast.CallExpr]*Optional
+
 	// The try expressions whose calls are being checked, innermost last.
 	tries []*tryCtx
 
