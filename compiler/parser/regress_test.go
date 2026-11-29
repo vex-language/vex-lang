@@ -73,3 +73,17 @@ func TestSpaceBeforeTypeArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestSpacedPrefixStartsCollectionElement(t *testing.T) {
+	cases := []struct{ src, want string }{
+		{"f([if ok .red else .green])", "(call f (list (if ok (block .red) (block .green))))"},
+		{"f([for x in ns .red])", "(call f (list (for x ns (block .red))))"},
+		{"f([if ok !ok])", "(call f (list (if ok (block (! ok)))))"},
+		{"f([if a.b?.c x])", "(call f (list (if (?. (. a b) c) (block x))))"},
+	}
+	for _, c := range cases {
+		if got := body(t, c.src); got != "(block "+c.want+")" {
+			t.Errorf("%s:\n got: %s\nwant: %s", c.src, got, c.want)
+		}
+	}
+}

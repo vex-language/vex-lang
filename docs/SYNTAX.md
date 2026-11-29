@@ -329,7 +329,7 @@ let scores = ["ann": 3, if bonus "bob": 5, ...others]
 ```
 
 - The element follows the condition or loop directly, without braces. `if` and `for` nest, and `else if` chains work.
-- A `(`, `[` or `-` after a space starts the element: in `[if wide [1, 2]]` the list is the element, and in `[if neg -1]` the element is `-1`. Without the space, `xs[0]` and `f(x)` stay part of the condition.
+- A `(`, `[`, `-`, `.`, `?.` or `!` after a space starts the element: in `[if wide [1, 2]]` the list is the element, in `[if neg -1]` the element is `-1`, and in `[if ok .red else .green]` it is a case. Without the space, `xs[0]`, `f(x)` and `a.b` stay part of the condition.
 - `if let n = maybe n` works too.
 - Spreading a map into a map sets its entries in order, so a later key replaces an earlier one.
 

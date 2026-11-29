@@ -2530,10 +2530,16 @@ func (p *parser) postfix(x ast.Expr) ast.Expr {
 			call.Span = p.span(x.Pos())
 			x = call
 		case lexer.Dot, lexer.QuestionDot:
+			if p.spacedInHead() {
+				return x
+			}
 			opt := p.next().Kind == lexer.QuestionDot
 			name := p.ident("a member name")
 			x = &ast.MemberExpr{Span: p.span(x.Pos()), X: x, Name: name, Optional: opt}
 		case lexer.Not:
+			if p.spacedInHead() {
+				return x
+			}
 			p.fail(p.tok(), "use x ?? fallback, or open it with if let or guard let", "Vex has no ! to force an optional open")
 		case lexer.Plus, lexer.Minus:
 			op := p.tok()
