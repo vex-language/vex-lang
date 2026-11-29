@@ -689,10 +689,11 @@ func (c *checker) typeParamRef(x ast.Expr) *TypeParam {
 	return tp
 }
 
-// Checks `T.name(...)`, a call of a static requirement of one of the
-// interfaces type parameter [tp] must implement.
-func (c *checker) staticRequirementCall(e *ast.CallExpr, m *ast.MemberExpr, tp *TypeParam, want Type) Type {
-	name := m.Name.Name
+// Returns the static requirement [name] of one of the interfaces type
+// parameter [tp] must implement, with its signature for [tp], or nils after
+// reporting an error at [at].
+func (c *checker) staticRequirement(at *ast.Ident, tp *TypeParam) (*Func, *Func) {
+	name := at.Name
 	for _, i := range tp.Ifaces {
 		for _, j := range i.All() {
 			im := j.Method(name)
@@ -700,23 +701,31 @@ func (c *checker) staticRequirementCall(e *ast.CallExpr, m *ast.MemberExpr, tp *
 				continue
 			}
 			if !im.Static {
-				c.checkArgs(e)
-				c.errorAt(m.Name, fmt.Sprintf("call it on a value of type %s", tp.Name), "'%s' isn't a static requirement of %s", name, j.Name)
-				return Invalid
+				c.errorAt(at, fmt.Sprintf("call it on a value of type %s", tp.Name), "'%s' isn't a static requirement of %s", name, j.Name)
+				return nil, nil
 			}
-			sig := c.forSelf(im, tp)
-			if im.gen != nil {
-				if sig = c.genericRequirement(e, sig, im); sig == nil {
-					return Invalid
-				}
-			}
-			c.info.Calls[e] = &Call{Kind: StaticCall, Func: im, Args: c.bind(e, paramSlots(sig), tp.Name+"."+name)}
-			return sig.Result
+			return im, c.forSelf(im, tp)
 		}
 	}
-	c.checkArgs(e)
-	c.errorAt(m.Name, fmt.Sprintf("require an interface with static fn %s: <%s: Name>", name, tp.Name), "%s has no static requirement '%s'", tp.Name, name)
-	return Invalid
+	c.errorAt(at, fmt.Sprintf("require an interface with static fn %s: <%s: Name>", name, tp.Name), "%s has no static requirement '%s'", tp.Name, name)
+	return nil, nil
+}
+
+// Checks `T.name(...)`, a call of a static requirement of one of the
+// interfaces type parameter [tp] must implement.
+func (c *checker) staticRequirementCall(e *ast.CallExpr, m *ast.MemberExpr, tp *TypeParam, want Type) Type {
+	im, sig := c.staticRequirement(m.Name, tp)
+	if im == nil {
+		c.checkArgs(e)
+		return Invalid
+	}
+	if im.gen != nil {
+		if sig = c.genericRequirement(e, sig, im); sig == nil {
+			return Invalid
+		}
+	}
+	c.info.Calls[e] = &Call{Kind: StaticCall, Func: im, Args: c.bind(e, paramSlots(sig), tp.Name+"."+m.Name.Name)}
+	return sig.Result
 }
 
 // Returns the names of the methods available on [t], for hints.

@@ -951,6 +951,14 @@ func (c *checker) member(e *ast.MemberExpr) Type {
 	if t := basicRef(e.X); t != nil {
 		return c.basicStatic(e, t, writing, want)
 	}
+	if tp := c.typeParamRef(e.X); tp != nil {
+		if _, sig := c.staticRequirement(e.Name, tp); sig != nil {
+			if ts := c.funcSig(e.Name, sig); ts != nil {
+				return c.tearOff(e, ts, nil, called, want)
+			}
+		}
+		return Invalid
+	}
 	if g := c.genStructRef(e.X); g != nil && name == "new" {
 		var names []string
 		for _, f := range c.structTemplate(g).Fields {
