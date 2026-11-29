@@ -27,6 +27,9 @@ type interpolation struct {
 
 	// The multi-line string the interpolation is in, or nil.
 	multi *multiline
+
+	// The byte offset of the interpolation's `{`.
+	open int
 }
 
 // Splits source text into tokens.
@@ -79,6 +82,14 @@ func (l *lexer) run() {
 		case c == ' ' || c == '\t' || c == '\r':
 			l.pos++
 		case c == '\n':
+			if n := len(l.interp); n > 0 && l.interp[n-1].multi != nil {
+				// The rest of the line is text of the multi-line string.
+				top := l.interp[n-1]
+				l.interp = l.interp[:n-1]
+				l.errorAt(top.open, 1, "close it with } on the same line", "unterminated string interpolation")
+				l.multilineBody(l.pos, false, top.multi, false)
+				break
+			}
 			if len(l.interp) > 0 {
 				l.unterminatedInterpolation()
 			}

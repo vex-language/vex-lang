@@ -176,6 +176,7 @@ func TestMultilineStringErrors(t *testing.T) {
 		{"unterminated raw", `r"abc`, "1:1", "unterminated string"},
 		{"only opening quotes", `"""`, "1:1", "unterminated multi-line string"},
 		{"opening quotes then text", `"""a`, "1:1", "unterminated multi-line string"},
+		{"interpolation across lines", "\"\"\"\n  a {x +\n    1}\n  it's\n  \"\"\"", "2:5", "unterminated string interpolation"},
 	}
 	for _, c := range cases {
 		_, errs := lex(t, c.src)
