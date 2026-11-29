@@ -23,7 +23,7 @@ func TestDeepNestingIsAnError(t *testing.T) {
 	cases := []string{
 		// Deep enough to overflow the stack without the limit.
 		"fn main() {\n let x = " + strings.Repeat("(", 400_000) + "1" + strings.Repeat(")", 400_000) + "\n}",
-		"fn main() {\n let x = " + strings.Repeat("-", n) + "1\n}",
+		"fn main() {\n let x = " + strings.Repeat("- ", n) + "1\n}",
 		"fn main() {\n let x: " + strings.Repeat("[", n) + "int" + strings.Repeat("]", n) + " = []\n}",
 		"fn main() {\n" + strings.Repeat("if a {\n", n) + strings.Repeat("}\n", n) + "}",
 	}
@@ -86,4 +86,10 @@ func TestSpacedPrefixStartsCollectionElement(t *testing.T) {
 			t.Errorf("%s:\n got: %s\nwant: %s", c.src, got, c.want)
 		}
 	}
+}
+
+func TestPrefixIncrementIsAnError(t *testing.T) {
+	wantError(t, "fn main() {\n let y = --x\n}", "Vex has no -- operator", "write x -= 1")
+	wantError(t, "fn main() {\n let y = ++x\n}", "Vex has no ++ operator", "write x += 1")
+	wantError(t, "fn main() {\n --x\n}", "Vex has no -- operator", "write x -= 1")
 }

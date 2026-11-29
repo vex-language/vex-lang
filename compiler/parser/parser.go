@@ -2482,6 +2482,9 @@ func (p *parser) unary() ast.Expr {
 		x := p.unary()
 		return &ast.AwaitExpr{Span: ast.Span{Start: t.Pos, End: x.EndOffset()}, X: x}
 	}
+	if next := p.peek(1); (t.Kind == lexer.Minus || t.Kind == lexer.Plus) && next.Kind == t.Kind && next.Pos.Offset == t.End {
+		p.fail(t, fmt.Sprintf("write x %s= 1", t.Text), "Vex has no %s%s operator", t.Text, t.Text)
+	}
 	if t.Kind == lexer.Minus || t.Kind == lexer.Not || t.Kind == lexer.Tilde {
 		p.next()
 		p.tryMin = maxPrec
