@@ -274,6 +274,11 @@ func (c *checker) casePattern(p *ast.CasePattern, t Type, b *binder) {
 				return
 			}
 		}
+		for _, a := range p.Args {
+			if f := t.Field(a.Name.Name); f != nil {
+				c.fieldPrivate(a.Name, f)
+			}
+		}
 		fields := make([]slotField, len(t.Fields))
 		for i, f := range t.Fields {
 			fields[i] = slotField{f.Name, f.Type}
