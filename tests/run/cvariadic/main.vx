@@ -1,0 +1,33 @@
+// C functions that take '...', with C's default argument promotions.
+
+extern fn printf(format: string, ...) -> int32
+extern fn sum(count: int32, ...) -> int
+extern fn mean(count: int32, ...) -> float
+extern fn format(fmt: string, ...) -> string
+extern fn count_nulls(count: int32, ...) -> int
+extern fn each_arg(f: fn(int), count: int32, ...)
+extern fn describe(fmt: string, ...) -> string as "format"
+
+fn next(n: int) -> int {
+    println("next", n)
+    return n
+}
+
+fn main() {
+    let n = printf("%s has %lld items and %.2f%% left\n", "cart", 3, 12.5)
+    println("printed", n)
+    println(sum(0), sum(3, 1, 2, 3), sum(2, -9000000000, 1))
+    println(mean(3, 1.0, 2.0, 4.5), mean(0))
+    println(format("%d|%s|%5.1f|%c", true, "vex", 3.14159, 65))
+    println(describe("%s and %s", "left", "right"))
+    let missing: string? = nil
+    let present: string? = "here"
+    println(count_nulls(3, missing, present, missing))
+
+    // Arguments run left to right.
+    println(sum(3, next(1), next(2), next(3)))
+
+    var seen: [int] = []
+    each_arg(fn(x: int) { seen.push(x * 10) }, 3, 1, 2, 3)
+    println(seen)
+}
