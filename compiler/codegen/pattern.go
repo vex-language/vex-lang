@@ -112,6 +112,9 @@ func (g *gen) patCond(p ast.Pattern, x string) string {
 		}
 		return joinConds(conds)
 	case *ast.LiteralPattern:
+		if _, ok := t.(*types.Optional); ok {
+			return g.eq(t, x, g.expr(p.Value))
+		}
 		if t == types.String {
 			return fmt.Sprintf("vx_str_eq(%s, %s)", x, g.expr(p.Value))
 		}
