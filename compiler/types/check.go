@@ -128,6 +128,16 @@ type checker struct {
 
 	// The constant whose value is being checked, or nil.
 	constOwner *Const
+
+	// The extension member generic code chose at each place, so that its
+	// instances choose the same one.
+	genericRecvs map[recvSite]*recvFunc
+}
+
+// A place in the source where an extension member is used.
+type recvSite struct {
+	file   *diag.File
+	offset int
 }
 
 // Checks [file] and returns what was learned about it.

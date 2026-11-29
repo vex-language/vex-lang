@@ -1151,7 +1151,7 @@ Inside an extension, the value is `self`, and its members can be used without `s
   }
   ```
 
-- An extension for one type, such as `[int]`, is chosen before one for all lists.
+- An extension for one type, such as `[int]`, is chosen before one for all lists. Generic code is checked once, so inside `fn f<T>(xs: [T])` a call `xs.m()` uses the extension for all lists, even when `T` is `int`.
 - Extensions can't add fields, and can't change what a type already has: a member with the same name as an existing one is an error. A method an extension adds can meet an interface the struct already lists after `:`.
 - An extension works in its own module. In other modules, its `pub` members work in files that import the extension's module; `pub extension` makes every member public.
 - Interfaces are extended with methods only. A generic interface is named without type arguments, and its members use its own parameters, as for `extension Iterable` in [Iterables](#iterables-and-generators).
