@@ -92,7 +92,7 @@ type Program struct {
 // Returns the C code of the project file, with paths made absolute, for
 // the C compiler.
 func (p *Program) CCOptions() cc.Options {
-	opts := cc.Options{Libs: p.CLibs, Frameworks: p.CFrameworks}
+	opts := cc.Options{Libs: p.CLibs, Frameworks: p.CFrameworks, Target: p.Target}
 	for _, s := range p.CSources {
 		opts.Sources = append(opts.Sources, filepath.Join(p.Dir, filepath.FromSlash(s)))
 	}
@@ -210,6 +210,9 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 	}
 	l.main = &scope{base: l.base, shown: l.shown, deps: opts.Packages}
 	l.prog = &Program{Target: Host(), Testing: tests}
+	if opts.Target != (Target{}) {
+		l.prog.Target = opts.Target
+	}
 	var m *Module
 	if isDir {
 		proj, err := l.project(root)
@@ -400,7 +403,7 @@ func (l *loader) stdModule(name string, imp *Import) *Module {
 		}
 	}
 	if name == "os" {
-		sources = append(sources, source{"target.vx", l.prog.Target.source()})
+		sources = append(sources, source{"target.vx", targetSource(l.prog.Target)})
 	}
 	for _, s := range sources {
 		f := diag.NewFile(key+"/"+s.name, s.text)
