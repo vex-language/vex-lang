@@ -16,6 +16,10 @@ import (
 // The maximum number of errors reported before parsing stops.
 const maxErrors = 20
 
+// The deepest nesting of expressions, statements, types and patterns the
+// parser accepts, well below what would overflow the stack.
+const maxDepth = 1000
+
 // Unwinds the current statement or declaration after a syntax error.
 type bailout struct{}
 
@@ -46,6 +50,12 @@ type parser struct {
 	// Set while parsing a field's default value, where a block that starts
 	// with `didSet` belongs to the field.
 	inDefault bool
+
+	// The current nesting, counted by [parser.enter].
+	depth int
+	// The lowest precedence of the operators the expression being parsed
+	// may still take, which bounds how far a `try` reaches.
+	tryMin int
 }
 
 // Parses [f] into a syntax tree.
@@ -168,7 +178,9 @@ func (p *parser) expect(k lexer.Kind) lexer.Token {
 	return p.next()
 }
 
-// Skips line breaks inside brackets, where they don't end a statement.
+// Skips line breaks where the grammar allows them, such as after an
+// opening bracket, a `,` or an operator; elsewhere a line break inside
+// brackets still ends the expression.
 func (p *parser) skipNewlines() {
 	for p.tok().IsAutoSemi() {
 		p.next()
@@ -218,6 +230,17 @@ func (p *parser) errorAt(t lexer.Token, hint, format string, args ...any) {
 // Records an error of [length] characters at [pos].
 func (p *parser) errorAtPos(pos diag.Pos, length int, hint, format string, args ...any) {
 	p.errorAt(lexer.Token{Pos: pos, Text: strings.Repeat(" ", max(length, 1))}, hint, format, args...)
+}
+
+// Enters one level of nesting and returns the function that leaves it.
+// Past [maxDepth] it reports the error once and stops parsing.
+func (p *parser) enter() func() {
+	p.depth++
+	if p.depth > maxDepth {
+		p.errorAt(p.tok(), "move inner parts into separate variables or functions", "nested too deeply")
+		panic(tooMany{})
+	}
+	return func() { p.depth-- }
 }
 
 // Records an error at token [t] and abandons the current statement.
@@ -414,8 +437,13 @@ func (p *parser) decl() ast.Decl {
 		if p.peek(1).Kind == lexer.Ident && p.peek(1).Text == "type" {
 			return p.externType()
 		}
-		if p.peek(1).Kind == lexer.Struct {
+		switch next := p.peek(1); {
+		case next.Kind == lexer.Struct, next.Kind == lexer.Ident && next.Text == "union" && p.peek(2).Kind == lexer.Ident:
 			return p.externStruct()
+		case next.Kind == lexer.Enum:
+			return p.externEnum()
+		case next.Kind == lexer.Const:
+			return p.externConst()
 		}
 		return p.externDecl()
 	case lexer.Ident:
@@ -527,6 +555,10 @@ func (p *parser) funcDecl(static bool) *ast.FuncDecl {
 		}
 	}
 	p.expect(lexer.Fn)
+	if t := p.tok(); t.Text == "yield" {
+		// A call of it would read as a yield statement.
+		p.fail(t, "yield is a keyword; choose another name", "expected a function name, found 'yield'")
+	}
 	fn := &ast.FuncDecl{Name: p.ident("a function name"), Static: static, Async: async}
 	fn.TypeParams = p.typeParams()
 	open := p.expect(lexer.LParen)
@@ -615,20 +647,65 @@ func (p *parser) externType() *ast.ExternTypeDecl {
 	return d
 }
 
-// Parses `extern struct Name { fields }`, a struct laid out as in C.
+// Parses `extern struct Name { fields }`, a struct laid out as in C, or
+// `extern union Name { fields }`, whose fields share their storage.
 func (p *parser) externStruct() *ast.StructDecl {
 	start := p.next().Pos
-	s := p.structDecl()
+	kind := "struct"
+	var s *ast.StructDecl
+	if p.at(lexer.Struct) {
+		s = p.structDecl()
+	} else {
+		kind = "union"
+		s = p.structRest(p.next().Pos, "a union name")
+		s.Union = true
+	}
 	s.Extern = true
 	s.Span = p.span(start)
 	if len(s.TypeParams) > 0 {
-		p.errorAt(lexer.Token{Pos: s.TypeParams[0].Start, Text: s.TypeParams[0].Name.Name}, "C has no generics; declare one extern struct per type", "extern structs can't be generic")
+		p.errorAt(lexer.Token{Pos: s.TypeParams[0].Start, Text: s.TypeParams[0].Name.Name}, fmt.Sprintf("C has no generics; declare one extern %s per type", kind), "extern %ss can't be generic", kind)
 		s.TypeParams = nil
 	}
+	if s.Union && s.Init != nil {
+		p.errorAt(lexer.Token{Pos: s.Init.Start, Text: "init"}, "set a field after creating the union", "extern unions have no init block")
+	}
 	if p.at(lexer.As) {
-		p.fail(p.tok(), "remove it: only the order and types of the fields must match C", "extern structs have no C name")
+		p.fail(p.tok(), "remove it: only the order and types of the fields must match C", "extern %ss have no C name", kind)
 	}
 	return s
+}
+
+// Parses `extern enum Name: int32 { cases }`, whose cases are C int
+// constants.
+func (p *parser) externEnum() *ast.EnumDecl {
+	start := p.next().Pos
+	e := p.enumDecl()
+	e.Extern = true
+	e.Span = p.span(start)
+	if len(e.TypeParams) > 0 {
+		p.errorAt(lexer.Token{Pos: e.TypeParams[0].Start, Text: e.TypeParams[0].Name.Name}, "C has no generics; declare one extern enum per type", "extern enums can't be generic")
+		e.TypeParams = nil
+	}
+	return e
+}
+
+// Parses `extern const NAME: T`, optionally followed by `as "C_NAME"`: a
+// constant whose value C gives when the program is built.
+func (p *parser) externConst() *ast.ConstDecl {
+	start := p.next().Pos
+	p.next()
+	k := &ast.ConstDecl{Name: p.ident("a constant name"), Extern: true}
+	if !p.at(lexer.Colon) {
+		p.fail(p.tok(), fmt.Sprintf("write its type: extern const %s: int", k.Name.Name), "extern constants need a type")
+	}
+	p.next()
+	k.Type = p.typeExpr()
+	if p.at(lexer.Assign) {
+		p.fail(p.tok(), "remove the value, or declare it with const", "extern constants take their value from C")
+	}
+	k.CName = p.cName()
+	k.Span = p.span(start)
+	return k
 }
 
 // Parses `export fn name(params) -> T { ... }`, a function C can call.
@@ -741,7 +818,12 @@ func (p *parser) interfaceDecl() *ast.InterfaceDecl {
 func (p *parser) structDecl() *ast.StructDecl {
 	start := p.tok().Pos
 	p.expect(lexer.Struct)
-	s := &ast.StructDecl{Name: p.ident("a struct name")}
+	return p.structRest(start, "a struct name")
+}
+
+// Parses a struct after its keyword, which starts at [start].
+func (p *parser) structRest(start diag.Pos, what string) *ast.StructDecl {
+	s := &ast.StructDecl{Name: p.ident(what)}
 	s.TypeParams = p.typeParams()
 	s.Interfaces = p.ifaceList()
 	open := p.expect(lexer.LBrace)
@@ -1032,6 +1114,7 @@ func (p *parser) matchExpr() ast.Expr {
 
 // Parses a pattern, with `||` between alternatives.
 func (p *parser) pattern() ast.Pattern {
+	defer p.enter()()
 	first := p.primaryPattern()
 	if !p.at(lexer.OrOr) {
 		return first
@@ -1055,6 +1138,15 @@ func (p *parser) primaryPattern() ast.Pattern {
 			return &ast.WildcardPattern{Span: p.span(t.Pos)}
 		}
 		name := &ast.Ident{Span: ast.Span{Start: t.Pos, End: t.End}, Name: t.Text}
+		if p.at(lexer.Dot) && p.peek(1).Kind == lexer.Ident {
+			// Reported once; the last name stands in so parsing goes on.
+			p.errorAt(t, "write a case without its type, as in red, or compare with when, as in x when x == C.pi", "patterns can't use qualified names such as %s.%s", t.Text, p.peek(1).Text)
+			for p.at(lexer.Dot) && p.peek(1).Kind == lexer.Ident {
+				p.next()
+				last := p.next()
+				name = &ast.Ident{Span: ast.Span{Start: last.Pos, End: last.End}, Name: last.Text}
+			}
+		}
 		if p.at(lexer.Colon) {
 			p.next()
 			return &ast.TypedPattern{Name: name, Type: p.typeExpr(), Span: p.span(t.Pos)}
@@ -1232,7 +1324,7 @@ func (p *parser) member(s *ast.StructDecl) {
 			s.Methods = append(s.Methods, m)
 			return
 		}
-		if t.Text == "operator" && p.peek(1).Kind != lexer.Colon {
+		if t.Text == "operator" && p.peek(1).Kind != lexer.Colon && p.peek(1).Kind != lexer.Assign {
 			m := p.operatorDecl()
 			m.Pub = pub
 			s.Methods = append(s.Methods, m)
@@ -1253,6 +1345,18 @@ func (p *parser) field(s *ast.StructDecl, pub, privateSet, let bool, start diag.
 	case p.at(lexer.Colon):
 		p.next()
 		f.Type = p.typeExpr()
+		if p.at(lexer.Colon) {
+			p.next()
+			if !p.at(lexer.Int) {
+				p.fail(p.tok(), fmt.Sprintf("write the width in bits, e.g. %s: uint32 : 3", name.Name), "expected the bitfield's width, found %s", describe(p.tok()))
+			}
+			w := p.next()
+			bits, err := strconv.ParseInt(w.Value, 0, 32)
+			if err != nil || bits <= 0 {
+				p.fail(w, "write a width of at least 1", "'%s' isn't a valid bitfield width", w.Text)
+			}
+			f.Bits = int(bits)
+		}
 	case !p.at(lexer.Assign):
 		p.fail(p.tok(), fmt.Sprintf("write it as %s: int, or give it a value: %s = 0", name.Name, name.Name), "field '%s' needs a type", name.Name)
 	}
@@ -1477,6 +1581,7 @@ func (p *parser) observer(f *ast.Field) *ast.FuncDecl {
 }
 
 func (p *parser) typeExpr() ast.TypeExpr {
+	defer p.enter()()
 	start := p.tok().Pos
 	te := p.baseType()
 	// After a space, ?? is the operator, as in `v as? Text ?? fallback`.
@@ -1520,6 +1625,9 @@ func (p *parser) baseType() ast.TypeExpr {
 			nt.Module, nt.Name = t.Text, p.next().Text
 		}
 		if p.at(lexer.Lt) {
+			if p.tok().Pos.Offset != p.lastEnd {
+				p.errorAt(p.tok(), "write "+nt.Name+"<...> without a space", "type arguments go right after the type's name")
+			}
 			nt.Args = p.typeArgs()
 		}
 		nt.Span = p.span(t.Pos)
@@ -1675,12 +1783,17 @@ func (p *parser) splitGtEq() {
 	p.toks = append(p.toks[:p.p], append([]lexer.Token{gt, eq}, p.toks[p.p+1:]...)...)
 }
 
+// The most tokens [parser.typeArgsAhead] looks through.
+const maxTypeArgsTokens = 256
+
 func (p *parser) typeArgsAhead() bool {
 	if p.tok().Pos.Offset != p.lastEnd {
 		return false
 	}
 	depth, braces := 0, 0
-	for i := 0; ; i++ {
+	// Real type arguments are far shorter; the limit keeps long runs of
+	// comparisons such as `[a<b, c<d, ...]` linear.
+	for i := 0; i < maxTypeArgsTokens; i++ {
 		t := p.peek(i)
 		switch t.Kind {
 		// Braces only open a record type's named fields, as in
@@ -1710,11 +1823,12 @@ func (p *parser) typeArgsAhead() bool {
 				return false
 			}
 		case lexer.Ident, lexer.LBracket, lexer.RBracket, lexer.Colon, lexer.Comma, lexer.Question,
-			lexer.Fn, lexer.LParen, lexer.RParen, lexer.Arrow, lexer.Throws, lexer.Dot:
+			lexer.Fn, lexer.Async, lexer.LParen, lexer.RParen, lexer.Arrow, lexer.Throws, lexer.Dot:
 		default:
 			return false
 		}
 	}
+	return false
 }
 
 // --- Statements ---
@@ -1814,6 +1928,7 @@ func (p *parser) endStmt() {
 }
 
 func (p *parser) stmt() ast.Stmt {
+	defer p.enter()()
 	t := p.tok()
 	switch t.Kind {
 	case lexer.Let, lexer.Var:
@@ -1840,7 +1955,9 @@ func (p *parser) stmt() ast.Stmt {
 	case lexer.Return:
 		p.next()
 		r := &ast.ReturnStmt{}
-		if !p.at(lexer.Semi) && !p.at(lexer.RBrace) && !p.at(lexer.Comma) && !p.at(lexer.RParen) && !p.at(lexer.RBracket) {
+		switch p.tok().Kind {
+		case lexer.Semi, lexer.RBrace, lexer.Comma, lexer.RParen, lexer.RBracket, lexer.Colon, lexer.StringMid, lexer.StringTail, lexer.FormatSpec:
+		default:
 			r.Value = p.expr()
 		}
 		r.Span = p.span(t.Pos)
@@ -2149,20 +2266,25 @@ func (p *parser) throws() *ast.Throws {
 
 // Parses `try x`, `try? x` or `try x catch e { ... }`.
 func (p *parser) tryExpr() ast.Expr {
+	outer := max(p.tryMin, 1)
 	start := p.next().Pos
 	e := &ast.TryExpr{}
 	if p.at(lexer.Question) && p.tok().Pos.Offset == p.lastEnd {
 		p.next()
 		e.Optional = true
 	}
+	// It covers the rest of the expression, as far as the operators around
+	// the try allow, but not a `??` right after the first operand, so
+	// `try? parse(s) ?? 0` gives the default when parsing fails.
 	if p.at(lexer.Await) {
 		t := p.next()
 		x := p.postfix(p.primary())
-		e.X = &ast.AwaitExpr{Span: ast.Span{Start: t.Pos, End: x.EndOffset()}, X: x}
+		e.X = p.binaryRest(&ast.AwaitExpr{Span: ast.Span{Start: t.Pos, End: x.EndOffset()}, X: x}, precedence(lexer.DotDot))
 	} else {
-		// It covers arithmetic, as in `try a() + b()`, but not `??`, so
-		// `try? parse(s) ?? 0` gives the default when parsing fails.
-		e.X = p.binary(precedence(lexer.Plus))
+		e.X = p.binary(precedence(lexer.DotDot))
+	}
+	if k, _ := p.operator(); precedence(k) >= outer && precedence(k) < precedence(lexer.QuestionQuestion) {
+		e.X = p.binaryRest(e.X, outer)
 	}
 	if p.at(lexer.Catch) {
 		ct := p.next()
@@ -2353,6 +2475,9 @@ func startsExpr(k lexer.Kind) bool {
 }
 
 // Binding power of binary operators; 0 means the token is not one.
+// Higher than the precedence of every binary operator.
+const maxPrec = 100
+
 func precedence(k lexer.Kind) int {
 	switch k {
 	case lexer.OrOr:
@@ -2399,7 +2524,14 @@ func (p *parser) operator() (lexer.Kind, int) {
 func (p *parser) expr() ast.Expr { return p.binary(1) }
 
 func (p *parser) binary(min int) ast.Expr {
-	x := p.unary()
+	defer p.enter()()
+	p.tryMin = min
+	return p.binaryRest(p.unary(), min)
+}
+
+// Parses the operators after the operand [x] that bind at least as
+// tightly as [min].
+func (p *parser) binaryRest(x ast.Expr, min int) ast.Expr {
 	for {
 		k, n := p.operator()
 		prec := precedence(k)
@@ -2448,7 +2580,7 @@ func (p *parser) rangeRest(lo ast.Expr, prec int) ast.Expr {
 		if r.Inclusive {
 			p.fail(t, "write xs[a..] to go to the end", "a range with ..= needs an end")
 		}
-	case next.Pos.Line > t.Pos.Line || next.Kind == lexer.RParen || next.Kind == lexer.Comma || next.Kind == lexer.RBrace || next.Kind == lexer.EOF:
+	case next.Kind == lexer.RParen || next.Kind == lexer.Comma || next.Kind == lexer.RBrace || next.Kind == lexer.EOF:
 		p.fail(t, "write both ends, e.g. 0..10; only xs[a..] leaves the end out", "a range needs an end")
 	default:
 		r.Hi = p.binary(prec + 1)
@@ -2476,6 +2608,7 @@ func (p *parser) typeTest(x ast.Expr) ast.Expr {
 }
 
 func (p *parser) unary() ast.Expr {
+	defer p.enter()()
 	t := p.tok()
 	if t.Kind == lexer.Try {
 		return p.tryExpr()
@@ -2485,11 +2618,16 @@ func (p *parser) unary() ast.Expr {
 	}
 	if t.Kind == lexer.Await {
 		p.next()
+		p.tryMin = maxPrec
 		x := p.unary()
 		return &ast.AwaitExpr{Span: ast.Span{Start: t.Pos, End: x.EndOffset()}, X: x}
 	}
+	if next := p.peek(1); (t.Kind == lexer.Minus || t.Kind == lexer.Plus) && next.Kind == t.Kind && next.Pos.Offset == t.End {
+		p.fail(t, fmt.Sprintf("write x %s= 1", t.Text), "Vex has no %s%s operator", t.Text, t.Text)
+	}
 	if t.Kind == lexer.Minus || t.Kind == lexer.Not || t.Kind == lexer.Tilde {
 		p.next()
+		p.tryMin = maxPrec
 		x := p.unary()
 		return &ast.UnaryExpr{Span: ast.Span{Start: t.Pos, End: x.EndOffset()}, Op: t.Kind, X: x}
 	}
@@ -2535,10 +2673,16 @@ func (p *parser) postfix(x ast.Expr) ast.Expr {
 			call.Span = p.span(x.Pos())
 			x = call
 		case lexer.Dot, lexer.QuestionDot:
+			if p.spacedInHead() {
+				return x
+			}
 			opt := p.next().Kind == lexer.QuestionDot
 			name := p.ident("a member name")
 			x = &ast.MemberExpr{Span: p.span(x.Pos()), X: x, Name: name, Optional: opt}
 		case lexer.Not:
+			if p.spacedInHead() {
+				return x
+			}
 			p.fail(p.tok(), "use x ?? fallback, or open it with if let or guard let", "Vex has no ! to force an optional open")
 		case lexer.Plus, lexer.Minus:
 			op := p.tok()
@@ -3124,5 +3268,6 @@ func (p *parser) constDecl() *ast.ConstDecl {
 	p.next()
 	k.Value = p.expr()
 	k.Span = p.span(start)
+	p.endStmt()
 	return k
 }

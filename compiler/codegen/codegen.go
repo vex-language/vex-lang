@@ -214,6 +214,11 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 		g.externConverters(s)
 	}
 	for _, e := range info.Enums {
+		if types.IsExternEnum(e) {
+			g.externEnumConverters(e)
+		}
+	}
+	for _, e := range info.Enums {
 		for _, cs := range e.Cases {
 			g.caseConstructor(cs)
 		}
@@ -260,10 +265,15 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	}
 	g.valueTypedefs()
 	g.descType()
+	g.externLayouts(info)
 	for _, s := range heapStructs(info) {
 		g.line("struct %s {", structName(s))
 		if len(s.Interfaces) > 0 {
 			g.line("    const vx_desc *vx_t;")
+		}
+		if types.IsExternUnion(s) {
+			// It holds no pointers the collector follows.
+			g.line("    %s u;", cStructName(s))
 		}
 		var fields []string
 		for _, f := range s.Fields {
@@ -276,7 +286,6 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	for _, e := range info.Enums {
 		g.enumStruct(e)
 	}
-	g.externLayouts(info)
 	g.line("")
 	for _, s := range heapStructs(info) {
 		g.line("static %s;", constructorSig(s))
@@ -369,6 +378,7 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	}
 	g.line("    return 0;")
 	g.line("}")
+	g.externConsts(info)
 	if g.lines != nil {
 		return pointBack(g.b.String(), g.lines.CFile)
 	}
@@ -863,6 +873,11 @@ func (g *gen) params(f *types.Func, define bool) []string {
 }
 
 func (g *gen) function(f *types.Func) {
+	if f.Member != nil {
+		g.enter(g.b)
+		g.unionAccessor(f)
+		return
+	}
 	if f.Decl.Variadic {
 		return
 	}
@@ -1127,7 +1142,18 @@ func (g *gen) repr(name string, t types.Type) {
 			g.line("    %s", writeLit("b", label))
 			g.line("    %s", write(f.Type, "b", "v->f_"+f.Name))
 		}
-		if len(t.Fields) == 0 {
+		// A union shows each field read from its storage.
+		for i, f := range t.Members {
+			label := f.Name + ": "
+			if i == 0 {
+				label = t.Name + "(" + label
+			} else {
+				label = ", " + label
+			}
+			g.line("    %s", writeLit("b", label))
+			g.line("    %s", write(f.Type, "b", funcName(t.Property(f.Name).Get)+"(v)"))
+		}
+		if len(t.Fields) == 0 && len(t.Members) == 0 {
 			g.line("    %s", writeLit("b", t.Name+"("))
 		}
 		g.line("    vx_repr_leave(v);")

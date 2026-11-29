@@ -1,0 +1,10 @@
+extern const LIMIT: int = 5
+extern const NOTYPE
+extern union U<T> { x: int32 }
+extern struct S { x: uint32 : 0 }
+fn main() {}
+
+// error: 1:25: extern constants take their value from C
+// error: 2:20: extern constants need a type
+// error: 3:16: extern unions can't be generic
+// error: 4:31: '0' isn't a valid bitfield width

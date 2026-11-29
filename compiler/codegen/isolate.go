@@ -69,6 +69,10 @@ func (g *gen) codec(t types.Type) string {
 			fmt.Fprintf(&rcv, "o->vx_t = &desc_%s; ", structIdent(t))
 		}
 		rcv.WriteString("vx_dec_obj(d, o);")
+		if types.IsExternUnion(t) {
+			snd.WriteString(" vx_enc_put(e, &v->u, sizeof v->u);")
+			rcv.WriteString(" vx_dec_get(d, &o->u, sizeof o->u);")
+		}
 		for _, f := range t.Fields {
 			c := g.codec(f.Type)
 			fmt.Fprintf(&snd, " snd_%s(e, v->f_%s);", c, f.Name)

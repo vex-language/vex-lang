@@ -1,0 +1,78 @@
+// C enums, unions, bitfields and constants read from C headers.
+
+extern enum Mode {
+    read = 1
+    write = 2
+    append = 8
+}
+
+extern enum Level: uint8 {
+    low
+    mid
+    high
+}
+
+extern struct Point {
+    x: int32
+    y: int32
+}
+
+extern union Value {
+    i: int
+    d: float
+    bytes: [8 of uint8]
+    p: Point
+}
+
+extern struct Packet {
+    mode: Mode = .read
+    value: Value
+    ready: bool : 1
+    kind: uint32 : 3
+    delta: int32 : 4
+    rest: uint32 : 24
+}
+
+extern const MAX_ITEMS: int
+extern const scale: float as "SCALE"
+extern const GREETING: string
+extern const VERBOSE: bool
+extern const MASK: uint32
+extern const EOF: int32
+
+extern fn mode_bits(m: Mode) -> int32
+extern fn mode_next(m: Mode) -> Mode?
+extern fn level_up(l: Level) -> Level
+extern fn value_of_double(d: float) -> Value
+extern fn value_int(v: Value) -> int
+extern fn value_point(x: int32, y: int32) -> Value
+extern fn packet_make() -> Packet
+extern fn packet_sum(p: Packet) -> int
+extern fn packet_size() -> int32
+
+fn main() {
+    // Enums cross as their C values.
+    println(mode_bits(.append), mode_next(.read), mode_next(.append), level_up(.low), Level.high.rawValue)
+
+    // Union fields share their storage.
+    let v = Value()
+    println(v)
+    v.i = 1
+    println(v.bytes[0], v.d > 0.0, value_int(v))
+    v.d = 1.5
+    println(value_of_double(1.5) == v, value_int(v) == value_of_double(1.5).i)
+    let q = value_point(3, 4)
+    println(q.p, q.copy().p.y)
+    v.bytes = [255]
+    println(v.i, v.bytes)
+
+    // Bitfields keep only their bits.
+    let p = packet_make()
+    println(p.mode, p.value.i, p.ready, p.kind, p.delta, p.rest, packet_size())
+    let mine = Packet(mode: .write, ready: true, kind: 9, delta: -1, rest: 5)
+    mine.value.i = 100
+    println(mine.kind, packet_sum(mine))
+
+    // Constants come from C when the program is built.
+    println(MAX_ITEMS, scale, GREETING, VERBOSE, MASK, EOF)
+}

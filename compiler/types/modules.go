@@ -266,6 +266,7 @@ func qualify(tree *ast.File, imports map[string]*Module) {
 // their files; the [Info] is still returned but may be incomplete.
 func CheckProgram(prog *modules.Program) (*Info, error) {
 	c := newChecker()
+	c.info.CHeaders = prog.CHeaderPaths()
 	mods := map[*modules.Module]*Module{}
 	for i, pm := range prog.Modules {
 		mods[pm] = &Module{Path: pm.Path, Name: pm.Name, Index: i, tables: newTables()}

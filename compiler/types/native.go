@@ -51,7 +51,7 @@ func (c *checker) nativeType(te ast.TypeExpr, native bool) (Type, string) {
 // Reports types in the signature of extern or export function [f] that
 // can't cross into C.
 func (c *checker) nativeTypes(f *Func) {
-	what, hint := "passed to C", "C functions take int, float, bool, string, string?, sized numbers such as int32, extern types, extern structs and fn(...) callbacks"
+	what, hint := "passed to C", "C functions take int, float, bool, string, string?, sized numbers such as int32, extern types, extern structs and enums, and fn(...) callbacks"
 	if f.Decl.Export {
 		switch name := f.Decl.Name.Name; {
 		case name == "vex_poll" || name == "vex_release":
@@ -59,7 +59,7 @@ func (c *checker) nativeTypes(f *Func) {
 		case cLibraryNames[name]:
 			c.errorAt(f.Decl.Name, "use another name, such as my_"+name, "export function '%s' would clash with the C library function of that name", name)
 		}
-		what, hint = "taken from C", "export functions take int, float, bool, string, string?, sized numbers such as int32, extern types and extern structs"
+		what, hint = "taken from C", "export functions take int, float, bool, string, string?, sized numbers such as int32, extern types, extern structs and extern enums"
 	}
 	if f.Decl.Variadic && len(f.Params) == 0 {
 		c.errorAt(f.Decl.Name, "declare the first parameter, e.g. fn "+f.Name+"(format: string, ...)", "a C function with '...' needs a parameter before it")
@@ -70,7 +70,7 @@ func (c *checker) nativeTypes(f *Func) {
 			c.callbackType(ft, at)
 			continue
 		}
-		if p.Type != Invalid && !cValue(p.Type) && !IsExternStruct(p.Type) && !runtimeValue(f, p.Type) {
+		if p.Type != Invalid && !cValue(p.Type) && !IsExternStruct(p.Type) && !IsExternEnum(p.Type) && !runtimeValue(f, p.Type) {
 			c.errorAt(at, hint, "%s can't be %s", p.Type, what)
 		}
 	}
@@ -79,7 +79,9 @@ func (c *checker) nativeTypes(f *Func) {
 	case r == Void || r == Invalid:
 	case future && f.Decl.Extern && strings.HasPrefix(f.Decl.CName, "vx_"):
 		// Runtime functions, used by the standard library, may give futures.
-	case runtimeValue(f, r), IsExternStruct(r):
+	case runtimeValue(f, r), IsExternStruct(r), IsExternEnum(r):
+	case f.Decl.Extern && IsExternEnum(optionalElem(r)):
+		// nil when C gives a value that is no case.
 	case f.Decl.Export && (r == String || Identical(r, &Optional{Elem: String})):
 		c.errorAt(f.Decl.Result, "return a handle, or let C pass in a buffer", "export functions can't return strings yet, since C would hold memory Vex manages")
 	case !cValue(r):
@@ -142,6 +144,14 @@ func (c *checker) callbackType(ft *FuncType, at ast.Node) {
 	if r := ft.Result; r != Void && r != nil && r != Invalid && (!cValue(r) || r == String || Identical(r, &Optional{Elem: String})) {
 		c.errorAt(at, hint, "a callback passed to C can't return %s", r)
 	}
+}
+
+// Returns the type inside the optional [t], or nil.
+func optionalElem(t Type) Type {
+	if o, ok := t.(*Optional); ok {
+		return o.Elem
+	}
+	return nil
 }
 
 // Matches the arguments of call [e] to the parameters of [f]. For an
