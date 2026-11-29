@@ -49,6 +49,7 @@ extern fn padded_check() -> int32
 extern fn slot_make(len: uint32) -> Slot
 extern fn slot_valid(s: Slot) -> bool
 extern fn call_mirror(x: int32, y: int32) -> Point
+extern fn point_sum_n(p: Point, scale: int16, n: int32, ...) -> int
 
 export fn vex_mirror(p: Point) -> Point => Point(x: p.y, y: p.x)
 
@@ -86,4 +87,7 @@ fn main() {
     println(padded_sum(Padded(a: -1, b: 1 << 40, c: 7)), padded_check())
     println(slot_valid(slot_make(4)), slot_make(0).buf == nil, slot_valid(Slot(len: 1)))
     println(call_mirror(3, 4))
+
+    // Struct and sized-number parameters before '...'.
+    println(point_sum_n(Point(x: 1, y: 2), 10, 3, 100, 200, 300), point_sum_n(a, 1, 0))
 }

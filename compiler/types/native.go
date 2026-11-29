@@ -163,7 +163,10 @@ func (c *checker) bindCall(e *ast.CallExpr, f *Func, callee string) []ast.Expr {
 			c.errorAt(a.Name, "remove the name", "arguments passed through '...' have no names")
 		}
 		t := c.expr(a.Value, nil)
-		if !cValue(t) {
+		switch {
+		case IsExternStruct(t):
+			c.errorAt(a.Value, "declare it as a parameter before '...'", "%s is an extern struct, so it can't be passed through '...'", t)
+		case !cValue(t):
 			c.errorAt(a.Value, "pass int, float, bool, string, string? or an extern type", "%s can't be passed to C through '...'", t)
 		}
 		args = append(args, a.Value)
