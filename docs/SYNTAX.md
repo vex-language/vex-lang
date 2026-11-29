@@ -2099,7 +2099,7 @@ let file = try open(path) catch e {
 }
 ```
 
-- `try` covers every throwing call in the expression after it: `try save(load(path))`. Nothing after a failing call runs.
+- `try` covers every throwing call in the expression after it: `try save(load(path))`, `try a() == b() && ready`. A `??` right after the first operand is outside it, so `try? parse(s) ?? 0` gives `0` when parsing fails. Nothing after a failing call runs.
 - A `catch` block that gives a value ends with an expression of the try's type, or leaves with `return`, `break`, `continue`, `throw` or `panic(...)`. Without a value it is a statement: `try save(x) catch e { println(e.message) }`.
 - A typed error passed up through a plain `throws` function becomes an `Error` whose message describes it, such as `LoadError.notFound(path: "a.txt")`. Passing it up through a function that throws a different enum is an error: catch it there.
 - A catch receives the enum when every call in the try throws the same enum, and `Error` otherwise.

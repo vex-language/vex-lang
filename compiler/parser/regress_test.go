@@ -35,3 +35,21 @@ func TestDeepNestingIsAnError(t *testing.T) {
 	}
 	body(t, "let x = "+strings.Repeat("(", 400)+"1"+strings.Repeat(")", 400))
 }
+
+func TestTryCoversTheWholeExpression(t *testing.T) {
+	cases := []struct{ src, want string }{
+		{"f(try a() == a())", "(call f (try (== (call a) (call a))))"},
+		{"f(try a() < 5 && a() > 0)", "(call f (try (&& (< (call a) 5) (> (call a) 0))))"},
+		{"f(try 0..a())", "(call f (try (.. 0 (call a))))"},
+		{"f(try? p(s) ?? 0)", "(call f (?? (try? (call p s)) 0))"},
+		{"f(try a() == b ?? c)", "(call f (try (== (call a) (?? b c))))"},
+		{"f(x && try a() || y)", "(call f (|| (&& x (try (call a))) y))"},
+		{"f(try await a() == b())", "(call f (try (== (await (call a)) (call b))))"},
+		{"f(-try a() + b())", "(call f (- (try (+ (call a) (call b)))))"},
+	}
+	for _, c := range cases {
+		if got := body(t, c.src); got != "(block "+c.want+")" {
+			t.Errorf("%s:\n got: %s\nwant: %s", c.src, got, c.want)
+		}
+	}
+}

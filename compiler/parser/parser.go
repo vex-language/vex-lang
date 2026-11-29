@@ -52,6 +52,9 @@ type parser struct {
 
 	// The current nesting, counted by [parser.enter].
 	depth int
+	// The lowest precedence of the operators the expression being parsed
+	// may still take, which bounds how far a `try` reaches.
+	tryMin int
 }
 
 // Parses [f] into a syntax tree.
@@ -2120,20 +2123,25 @@ func (p *parser) throws() *ast.Throws {
 
 // Parses `try x`, `try? x` or `try x catch e { ... }`.
 func (p *parser) tryExpr() ast.Expr {
+	outer := max(p.tryMin, 1)
 	start := p.next().Pos
 	e := &ast.TryExpr{}
 	if p.at(lexer.Question) && p.tok().Pos.Offset == p.lastEnd {
 		p.next()
 		e.Optional = true
 	}
+	// It covers the rest of the expression, as far as the operators around
+	// the try allow, but not a `??` right after the first operand, so
+	// `try? parse(s) ?? 0` gives the default when parsing fails.
 	if p.at(lexer.Await) {
 		t := p.next()
 		x := p.postfix(p.primary())
-		e.X = &ast.AwaitExpr{Span: ast.Span{Start: t.Pos, End: x.EndOffset()}, X: x}
+		e.X = p.binaryRest(&ast.AwaitExpr{Span: ast.Span{Start: t.Pos, End: x.EndOffset()}, X: x}, precedence(lexer.DotDot))
 	} else {
-		// It covers arithmetic, as in `try a() + b()`, but not `??`, so
-		// `try? parse(s) ?? 0` gives the default when parsing fails.
-		e.X = p.binary(precedence(lexer.Plus))
+		e.X = p.binary(precedence(lexer.DotDot))
+	}
+	if k, _ := p.operator(); precedence(k) >= outer && precedence(k) < precedence(lexer.QuestionQuestion) {
+		e.X = p.binaryRest(e.X, outer)
 	}
 	if p.at(lexer.Catch) {
 		ct := p.next()
@@ -2324,6 +2332,9 @@ func startsExpr(k lexer.Kind) bool {
 }
 
 // Binding power of binary operators; 0 means the token is not one.
+// Higher than the precedence of every binary operator.
+const maxPrec = 100
+
 func precedence(k lexer.Kind) int {
 	switch k {
 	case lexer.OrOr:
@@ -2371,7 +2382,13 @@ func (p *parser) expr() ast.Expr { return p.binary(1) }
 
 func (p *parser) binary(min int) ast.Expr {
 	defer p.enter()()
-	x := p.unary()
+	p.tryMin = min
+	return p.binaryRest(p.unary(), min)
+}
+
+// Parses the operators after the operand [x] that bind at least as
+// tightly as [min].
+func (p *parser) binaryRest(x ast.Expr, min int) ast.Expr {
 	for {
 		k, n := p.operator()
 		prec := precedence(k)
@@ -2458,11 +2475,13 @@ func (p *parser) unary() ast.Expr {
 	}
 	if t.Kind == lexer.Await {
 		p.next()
+		p.tryMin = maxPrec
 		x := p.unary()
 		return &ast.AwaitExpr{Span: ast.Span{Start: t.Pos, End: x.EndOffset()}, X: x}
 	}
 	if t.Kind == lexer.Minus || t.Kind == lexer.Not || t.Kind == lexer.Tilde {
 		p.next()
+		p.tryMin = maxPrec
 		x := p.unary()
 		return &ast.UnaryExpr{Span: ast.Span{Start: t.Pos, End: x.EndOffset()}, Op: t.Kind, X: x}
 	}
