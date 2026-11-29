@@ -70,6 +70,7 @@ var commands []command
 
 func init() {
 	commands = []command{
+		{"new", "[--lib] <name>", "Create a project", runNew, newHelp},
 		{"run", "[flags] [file or folder] [-- args]", "Compile and run a program", runRun,
 			"Flags, before the program:\n" + modeHelp},
 		{"build", "[file or folder] [-o out] [flags]", "Build a native executable", runBuild,
@@ -80,7 +81,7 @@ func init() {
 				"  --sysroot dir     the C library of a Linux target (see below)\n" + modeHelp +
 				"  VEX_SYSROOT_LINUX_ARM64, VEX_SYSROOT_LINUX_X64\n" +
 				"                    the sysroot of a Linux target when --sysroot isn't given\n" +
-				"\nWith --debug, the generated C is kept next to the program as <out>.c, so a\ndebugger can step through it.\n" +
+				"\nWith --debug, a debugger such as lldb or gdb shows the Vex source: set\nbreakpoints by .vx line (breakpoint set --file app.vx --line 12) and step from\nstatement to statement. The generated C is kept next to the program as\n<out>.c, for the code that comes from no statement, such as the runtime.\n" +
 				"\nRuntime errors show their source line. Stack traces, on for vex run and vex\ntest, cost time in programs made of many small calls, so a build leaves them\nout unless --traces or --debug is given.\n" + targetHelp},
 		{"emit-c", "[file or folder]", "Print the generated C code", runEmitC, ""},
 		{"check", "[file or folder]", "Check a program for errors", runCheck, ""},

@@ -167,15 +167,17 @@ type File struct {
 }
 
 // Returns the flags that set how the program is optimized and checked.
+// Debug information leaves out columns, which count in the generated C
+// while its lines point at the Vex source.
 func (o Options) modeFlags() []string {
 	out := []string{"-O3"}
 	if o.Debug {
-		out = []string{"-O0", "-g"}
+		out = []string{"-O0", "-g", "-gno-column-info"}
 	}
 	if len(o.Sanitize) > 0 {
 		out = append(out, "-fsanitize="+strings.Join(o.Sanitize, ","), "-fno-sanitize-recover=all", "-fno-omit-frame-pointer")
 		if !o.Debug {
-			out = append(out, "-g")
+			out = append(out, "-g", "-gno-column-info")
 		}
 	}
 	return out

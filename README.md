@@ -172,6 +172,8 @@ Then run `vex doctor` to check the tools Vex builds with: the C compiler, git fo
 **Usage**
 
 ```sh
+vex new myapp               # create a project: package.toml, main.vx, a test, README, .gitignore
+vex new --lib mylib         # create a package for other projects to import
 vex check hello.vx          # check for errors without building
 vex test                    # run the tests of the project in this folder
 vex run hello.vx            # compile and run
@@ -181,7 +183,7 @@ vex doc                     # write HTML API docs from /// comments to doc/
 vex doc vex:json Json       # print one declaration's signature and docs
 vex run                     # run the project in this folder (with a package.toml)
 vex run app.vx one two      # arguments after the program go to it (os.args())
-vex build --debug app.vx    # -O0 -g, keeping the generated C as app.c for a debugger
+vex build --debug app.vx    # -O0 -g for lldb or gdb, which show and stop at .vx lines
 vex build --traces app.vx   # runtime errors list the calls that led to them
 vex build --target linux-arm64 --sysroot ~/sysroots/linux-arm64 app.vx  # build for another system
 vex run --sanitize=address,undefined app.vx  # stop at memory errors and undefined behaviour
@@ -433,11 +435,14 @@ fn main() {
 }
 ```
 
-**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, C pointers get their own types, closures can be passed as callbacks, and C can call `export fn` functions. A project can build its own C and Objective-C files.
+**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, functions such as `printf` take `...`, C pointers get their own types, closures can be passed as callbacks, and C can call `export fn` functions. A project can build its own C and Objective-C files.
 
 ```swift
 extern fn getenv(name: string) -> string?
 extern fn next() -> int as "counter_next"   // from native/counter.c
+extern fn printf(format: string, ...) -> int32
+
+printf("%s has %lld items\n", "cart", 3)
 
 extern type View as "UIView"
 extern fn on_tap(view: View, handler: fn())
