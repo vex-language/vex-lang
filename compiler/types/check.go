@@ -1408,6 +1408,9 @@ func (c *checker) assign(s *ast.AssignStmt) {
 	case *ast.MemberExpr:
 		if x.Optional {
 			c.errorAt(x, "unwrap it first with if let", "can't assign through ?.")
+			c.expr(x, nil)
+			c.expr(s.Value, nil)
+			return
 		}
 		c.writing = true
 		target = c.expr(x, nil)
