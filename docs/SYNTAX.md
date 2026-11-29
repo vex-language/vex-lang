@@ -2267,6 +2267,7 @@ async fn main() {
 - `send(x)` copies `x` into the channel and never waits. Sending on a closed channel stops the program.
 - `await receive()` waits without blocking the isolate: its other tasks keep running. `receiveSync()` blocks the whole isolate, which suits workers that do nothing else.
 - `close()` lets receivers finish: messages already sent are still delivered, then each receive gives nil.
+- Cancelling a `receive()` future leaves its message in the channel for the next receive. A task's pending receives are cancelled with the task.
 - A channel is shared, not copied: every isolate that has it sees the same messages. Several workers can receive from one channel, and each message goes to one of them.
 - Ints, floats, bools, strings, lists, maps, optionals, structs and enums are copied, deeply. Objects shared or in cycles stay shared and cyclic in the copy. Functions, futures, C handles and interface values can't be copied, and using them in an isolate's closure, its result or a channel is a compile-time error.
 - The program ends when `main` and its tasks are done, even if spawned isolates are still running. Keep `main` waiting on a channel when it needs their results.

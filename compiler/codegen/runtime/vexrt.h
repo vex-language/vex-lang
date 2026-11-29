@@ -363,6 +363,7 @@ struct vx_task {
     const char *origin;       // the function that started it, for traces
     int origin_line;
     bool gen;                 // a generator's body, run by the task that asks for values
+    uint64_t id;              // unique in its isolate; the main task's is 0
     void *asan_fake;
     const void *asan_bottom;
     size_t asan_size;
@@ -5504,10 +5505,13 @@ void vx_task_main(vx_task *t) {
 
 static void vx_future_own(struct vx_future *f, vx_task *t);
 
+static VX_TLS uint64_t vx_task_ids;
+
 // Returns a task that will run [entry] with [arg] when first resumed.
 static vx_task *vx_task_make(void (*entry)(void *), void *arg) {
     vx_task *t = calloc(1, sizeof(vx_task));
     if (!t) vx_out_of_memory();
+    t->id = ++vx_task_ids;
     t->size = VX_TASK_STACK;
     if (vx_spare_len > 0) {
         t->stack = vx_spare_stacks[--vx_spare_len];
@@ -5566,6 +5570,8 @@ typedef struct vx_future {
     vx_task *waiters;
     vx_task *task;            // the task that settles it, while it runs
     void *err;
+    void *chan;               // the channel it waits on for a message, while it does
+    uint64_t owner;           // the id of the task that asked the channel
     int64_t size;
     _Alignas(16) char value[];
 } vx_future;
@@ -5629,8 +5635,51 @@ static void vx_future_fail(vx_future *f, void *err) {
     vx_future_settle(f, 2);
 }
 
-static void vx_remote_remove(vx_future *f);
+// Futures waiting for a message from another isolate. They are kept
+// alive until it arrives.
+static VX_TLS vx_future **vx_remote;
+static VX_TLS size_t vx_remote_len, vx_remote_cap;
+
+static void vx_remote_add(vx_future *f) {
+    if (vx_remote_len == vx_remote_cap) vx_remote = vx_grow(vx_remote, &vx_remote_cap, sizeof(vx_future *));
+    vx_remote[vx_remote_len++] = f;
+}
+
+// Takes [f] off the futures waiting for a message, returning whether it
+// was there.
+static bool vx_remote_remove(vx_future *f) {
+    for (size_t i = 0; i < vx_remote_len; i++) {
+        if (vx_remote[i] == f) {
+            vx_remote[i] = vx_remote[--vx_remote_len];
+            return true;
+        }
+    }
+    return false;
+}
+
+// Cancelled futures whose message is still to come. They are kept alive
+// until it arrives, but don't keep the isolate's loop running.
+static VX_TLS vx_future **vx_orphans;
+static VX_TLS size_t vx_orphans_len, vx_orphans_cap;
+
+static void vx_orphan_add(vx_future *f) {
+    if (vx_orphans_len == vx_orphans_cap) vx_orphans = vx_grow(vx_orphans, &vx_orphans_cap, sizeof(vx_future *));
+    vx_orphans[vx_orphans_len++] = f;
+}
+
+static void vx_orphan_remove(vx_future *f) {
+    for (size_t i = 0; i < vx_orphans_len; i++) {
+        if (vx_orphans[i] == f) {
+            vx_orphans[i] = vx_orphans[--vx_orphans_len];
+            return;
+        }
+    }
+}
+
 static void vx_timer_remove(vx_future *f);
+static void vx_cancel(vx_future *f);
+static bool vx_chan_unwait(void *c, vx_future *f);
+static bool vx_drain(void);
 
 // Cancels task [t] and the tasks it started: its future is cancelled now,
 // and the task stops at its next await. A waiting task wakes to stop.
@@ -5649,6 +5698,16 @@ static void vx_task_cancel(vx_task *t) {
         t->parked = NULL;
         vx_ready(t);
     }
+    // The channel receives it asked for are cancelled with it, so their
+    // messages go to other receivers.
+    for (size_t i = 0; i < vx_remote_len;) {
+        vx_future *f = vx_remote[i];
+        if (f->chan && f->owner == t->id && f->state == 0) {
+            vx_cancel(f);
+            continue;
+        }
+        i++;
+    }
     for (size_t i = 0; i < vx_tasks_len; i++) {
         if (vx_tasks[i]->parent == t) vx_task_cancel(vx_tasks[i]);
     }
@@ -5662,9 +5721,15 @@ static void vx_cancel(vx_future *f) {
         vx_task_cancel(f->task);
         return;
     }
-    vx_remote_remove(f);
     vx_timer_remove(f);
     vx_future_settle(f, 3);
+    // A message already on its way still names [f], which is kept until
+    // it arrives; a receive taken back from its channel gets none.
+    if (!vx_remote_remove(f) || (f->chan && vx_chan_unwait(f->chan, f))) return;
+    vx_orphan_add(f);
+    // A channel posts under its lock, so its message is already here, and
+    // goes back to the channel now.
+    if (f->chan) vx_drain();
 }
 
 // Finishes the running task [t], which never runs again.
@@ -5776,25 +5841,6 @@ static vx_timer vx_timer_pop(void) {
     }
     if (n > 0) vx_timers[i] = last;
     return top;
-}
-
-// Futures waiting for a message from another isolate. They are kept
-// alive until it arrives.
-static VX_TLS vx_future **vx_remote;
-static VX_TLS size_t vx_remote_len, vx_remote_cap;
-
-static void vx_remote_add(vx_future *f) {
-    if (vx_remote_len == vx_remote_cap) vx_remote = vx_grow(vx_remote, &vx_remote_cap, sizeof(vx_future *));
-    vx_remote[vx_remote_len++] = f;
-}
-
-static void vx_remote_remove(vx_future *f) {
-    for (size_t i = 0; i < vx_remote_len; i++) {
-        if (vx_remote[i] == f) {
-            vx_remote[i] = vx_remote[--vx_remote_len];
-            return;
-        }
-    }
 }
 
 // --- Generators ---
@@ -5909,6 +5955,7 @@ static void vx_gens_sweep(void) {
 static void vx_async_mark(void) {
     for (size_t i = 0; i < vx_timers_len; i++) vx_mark_range((const char *)&vx_timers[i].future, (const char *)(&vx_timers[i].future + 1));
     if (vx_remote) vx_mark_range((const char *)vx_remote, (const char *)(vx_remote + vx_remote_len));
+    if (vx_orphans) vx_mark_range((const char *)vx_orphans, (const char *)(vx_orphans + vx_orphans_len));
 }
 
 // Returns a future that completes after [ms] milliseconds.
@@ -5922,8 +5969,6 @@ static vx_future *vx_sleep(int64_t ms) {
     vx_timer_push((vx_timer){at, vx_timer_seq++, f});
     return f;
 }
-
-static bool vx_drain(void);
 
 // Runs every task that is ready, and completes the timers that are due,
 // until nothing more can run now. Returns the milliseconds until the next
@@ -6378,6 +6423,8 @@ static void vx_post(vx_inbox *to, vx_future *f, char *buf, void (*fill)(const ch
     vx_mutex_unlock(&to->mu);
 }
 
+static void vx_chan_return(void *c, char *buf);
+
 // Completes the futures of the messages that have arrived. Returns
 // whether there were any.
 static bool vx_drain(void) {
@@ -6389,19 +6436,28 @@ static bool vx_drain(void) {
     bool any = m != NULL;
     while (m) {
         vx_msg *next = m->next;
-        if (m->failed) {
-            void *err = NULL;
-            m->fill(m->buf, &err);
-            vx_future_fail(m->f, err);
-        } else {
-            if (m->buf && m->fill) {
-                m->fill(m->buf, m->f->value);
-            } else if (m->f->size > 0) {
-                memset(m->f->value, 0, (size_t)m->f->size);
+        if (m->f->state != 0) {
+            // A cancelled receive gives its message back to the channel.
+            if (m->f->chan && m->buf) {
+                vx_chan_return(m->f->chan, m->buf);
+                m->buf = NULL;
             }
-            vx_future_settle(m->f, 1);
+            vx_orphan_remove(m->f);
+        } else {
+            if (m->failed) {
+                void *err = NULL;
+                m->fill(m->buf, &err);
+                vx_future_fail(m->f, err);
+            } else {
+                if (m->buf && m->fill) {
+                    m->fill(m->buf, m->f->value);
+                } else if (m->f->size > 0) {
+                    memset(m->f->value, 0, (size_t)m->f->size);
+                }
+                vx_future_settle(m->f, 1);
+            }
+            vx_remote_remove(m->f);
         }
-        vx_remote_remove(m->f);
         free(m->buf);
         free(m);
         m = next;
@@ -6441,6 +6497,7 @@ static void vx_heap_free(void) {
     free(vx_tasks);
     free(vx_timers);
     free(vx_remote);
+    free(vx_orphans);
     free(vx_repr_set);
     if (vx_h.mixed_len > 0) free(vx_h.mixed);
     for (int i = 0; i < vx_spare_len; i++) vx_stack_free(vx_spare_stacks[i], VX_TASK_STACK);
@@ -6464,6 +6521,14 @@ static void vx_isolate_body(vx_start *s) {
     vx_dec d = {s->buf, NULL, 0, 0};
     s->entry(&d, s->parent, s->f);
     vx_loop();
+    // Messages still to come for cancelled futures name this isolate's
+    // inbox and heap, which stay until they arrive.
+    while (vx_orphans_len > 0) {
+        vx_mutex_lock(&vx_self->mu);
+        while (!vx_self->head) vx_cond_wait(&vx_self->cv, &vx_self->mu);
+        vx_mutex_unlock(&vx_self->mu);
+        vx_drain();
+    }
 }
 
 static void *vx_isolate_main(void *p) {
@@ -6597,6 +6662,51 @@ static void vx_chan_send(vx_chan *c, vx_enc *e, int line) {
     vx_mutex_unlock(&c->mu);
 }
 
+// Takes the receive of future [f] off channel [p], returning false when a
+// message is already on its way to it.
+static bool vx_chan_unwait(void *p, vx_future *f) {
+    vx_chan *c = p;
+    vx_mutex_lock(&c->mu);
+    vx_waiter *prev = NULL, *w = c->waiters;
+    while (w && w->f != f) {
+        prev = w;
+        w = w->next;
+    }
+    if (w) {
+        if (prev) {
+            prev->next = w->next;
+        } else {
+            c->waiters = w->next;
+        }
+        if (c->waiters_tail == w) c->waiters_tail = prev;
+        free(w);
+    }
+    vx_mutex_unlock(&c->mu);
+    return w != NULL;
+}
+
+// Gives the message [buf], sent to a receive that was cancelled, back to
+// channel [p] as its next message.
+static void vx_chan_return(void *p, char *buf) {
+    vx_chan *c = p;
+    vx_mutex_lock(&c->mu);
+    vx_waiter *w = c->waiters;
+    if (w) {
+        c->waiters = w->next;
+        if (!c->waiters) c->waiters_tail = NULL;
+        vx_post(w->to, w->f, buf, w->fill, false);
+        free(w);
+    } else {
+        vx_queued *q = malloc(sizeof(vx_queued));
+        if (!q) vx_out_of_memory();
+        *q = (vx_queued){c->head, buf};
+        c->head = q;
+        if (!c->tail) c->tail = q;
+        vx_cond_signal(&c->cv);
+    }
+    vx_mutex_unlock(&c->mu);
+}
+
 // Takes the oldest waiting message; the channel is locked.
 static char *vx_chan_take(vx_chan *c) {
     vx_queued *q = c->head;
@@ -6625,6 +6735,8 @@ static vx_future *vx_chan_receive(vx_chan *c, void (*fill)(const char *, void *)
         vx_waiter *w = malloc(sizeof(vx_waiter));
         if (!w) vx_out_of_memory();
         *w = (vx_waiter){NULL, vx_self, f, fill};
+        f->chan = c;
+        f->owner = vx_cur->id;
         if (c->waiters_tail) {
             c->waiters_tail->next = w;
         } else {
