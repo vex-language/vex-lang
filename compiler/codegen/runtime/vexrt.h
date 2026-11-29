@@ -1505,6 +1505,24 @@ static void vx_repr_leave(const void *p) {
 
 static const char vx_overflow_msg[] = "error: stack overflow: too many nested function calls, "
                                       "probably a function that calls itself without stopping\n";
+// Printing a struct shows the structs it holds by calling itself, so a
+// long chain of them, such as a linked list, can run out of stack.
+static const char vx_overflow_print_msg[] = "error: stack overflow while printing a value nested too deeply, "
+                                            "such as a long linked list; print its parts in a loop instead\n";
+
+// Writes the message for running out of stack to standard error.
+static void vx_overflow_report(void) {
+    fflush(stdout);
+    const char *msg = vx_repr_count > 0 ? vx_overflow_print_msg : vx_overflow_msg;
+    size_t len = vx_repr_count > 0 ? sizeof(vx_overflow_print_msg) - 1 : sizeof(vx_overflow_msg) - 1;
+#ifdef _WIN32
+    DWORD n;
+    WriteFile(GetStdHandle(STD_ERROR_HANDLE), msg, (DWORD)len, &n, NULL);
+#else
+    ssize_t n = write(STDERR_FILENO, msg, len);
+    (void)n;
+#endif
+}
 
 #ifdef _WIN32
 // The bottom of a task's stack on Windows: room for vx_on_fault, which
@@ -1523,9 +1541,7 @@ static LONG WINAPI vx_on_fault(EXCEPTION_POINTERS *e) {
     uintptr_t guard = vx_cur && vx_cur->stack ? (uintptr_t)vx_cur->stack + VX_STACK_GUARD - VX_GUARD_PAGE : 0;
     bool task_guard = code == STATUS_GUARD_PAGE_VIOLATION && guard && addr >= guard && addr < guard + VX_GUARD_PAGE;
     if (code != EXCEPTION_STACK_OVERFLOW && !task_guard) return EXCEPTION_CONTINUE_SEARCH;
-    fflush(stdout);
-    DWORD n;
-    WriteFile(GetStdHandle(STD_ERROR_HANDLE), vx_overflow_msg, sizeof(vx_overflow_msg) - 1, &n, NULL);
+    vx_overflow_report();
     _exit(1);
 }
 
@@ -1552,9 +1568,7 @@ static void vx_on_fault(int sig, siginfo_t *info, void *ctx) {
     uintptr_t addr = (uintptr_t)info->si_addr, base = (uintptr_t)vx_stack_base;
     bool task_guard = vx_cur && vx_cur->stack && addr >= (uintptr_t)vx_cur->stack && addr < (uintptr_t)vx_cur->stack + VX_STACK_GUARD;
     if (task_guard || ((!vx_cur || vx_cur == &vx_main_task) && addr < base && base - addr <= vx_stack_limit + ((size_t)1 << 20))) {
-        fflush(stdout);
-        ssize_t n = write(STDERR_FILENO, vx_overflow_msg, sizeof(vx_overflow_msg) - 1);
-        (void)n;
+        vx_overflow_report();
         _exit(1);
     }
     // Anything else is a real crash: let it happen as usual.

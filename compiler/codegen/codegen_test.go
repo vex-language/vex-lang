@@ -1222,6 +1222,28 @@ fn main() {
 	}
 }
 
+// Printing a chain of structs too long for the stack says that printing
+// ran out of stack.
+func TestPrintOverflow(t *testing.T) {
+	if strings.Contains(os.Getenv("VEX_CFLAGS"), "sanitize") {
+		t.Skip("sanitizers report stack overflows themselves")
+	}
+	out, errOut, code := run(t, `struct Node {
+    value: int
+    next: Node?
+}
+fn main() {
+    var head: Node? = nil
+    for i in 0..1000000 { head = Node(value: i, next: head) }
+    println("start")
+    println("{head}".len)
+}`, "")
+	want := "error: stack overflow while printing a value nested too deeply, such as a long linked list; print its parts in a loop instead\n"
+	if code != 1 || out != "start\n" || errOut != want {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
 func TestGarbageIsFreed(t *testing.T) {
 	exe := build(t, `struct Point {
     x: int
