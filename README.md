@@ -172,6 +172,8 @@ Then run `vex doctor` to check the tools Vex builds with: the C compiler, git fo
 **Usage**
 
 ```sh
+vex new myapp               # create a project: package.toml, main.vx, a test, README, .gitignore
+vex new --lib mylib         # create a package for other projects to import
 vex check hello.vx          # check for errors without building
 vex test                    # run the tests of the project in this folder
 vex run hello.vx            # compile and run
