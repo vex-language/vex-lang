@@ -89,3 +89,31 @@ func TestSortByModule(t *testing.T) {
 		t.Errorf("got %s", g)
 	}
 }
+
+func TestPosOfInAnyOrder(t *testing.T) {
+	f := NewFile("a.vx", "aé b\ncd")
+	for _, c := range []struct{ offset, line, col int }{{4, 1, 4}, {1, 1, 2}, {6, 2, 1}, {5, 1, 5}, {7, 2, 2}, {0, 1, 1}} {
+		if p := f.PosOf(c.offset); p.Line != c.line || p.Col != c.col {
+			t.Errorf("PosOf(%d) = %d:%d, want %d:%d", c.offset, p.Line, p.Col, c.line, c.col)
+		}
+	}
+}
+
+func TestByteOrderMarkIsNotAColumn(t *testing.T) {
+	f := NewFile("a.vx", "\uFEFFab\ncd")
+	if p := f.PosOf(4); p.Col != 2 {
+		t.Errorf("PosOf(4) = %v, want 1:2", p)
+	}
+	if got := f.Line(1); got != "ab" {
+		t.Errorf("Line(1) = %q", got)
+	}
+}
+
+func TestFormatAlignsAfterWideCharacters(t *testing.T) {
+	f := NewFile("a.vx", "let s = \"日本\" + 😀x\n")
+	d := Diagnostic{Pos: f.PosOf(strings.Index(f.Src, "😀")), Len: 2, Message: "m"}
+	got := strings.Split(Format(f, d, false), "\n")[4]
+	if want := "  | " + strings.Repeat(" ", 17) + "^^^"; got != want {
+		t.Errorf("underline:\n got %q\nwant %q", got, want)
+	}
+}
