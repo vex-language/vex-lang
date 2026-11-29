@@ -201,7 +201,7 @@ vex version
 
 **Editors**
 
-`vex lsp` is a language server: any editor that speaks the Language Server Protocol starts it and talks to it over standard input and output. It shows errors and warnings as you type, the type and `///` doc comment of a name on hover, goes to definitions (including the standard library's), finds references, renames across the project, completes locals, members after `.`, module names and `vex:` imports, shows a call's parameters, and offers quick fixes for compiler hints such as `did you mean 'count'?`. A file in a folder with a `package.toml` is checked with its whole project; any other file on its own. Point the editor at the command `vex lsp` for `.vx` files, e.g. in Neovim:
+`vex lsp` is a language server: any editor that speaks the Language Server Protocol starts it and talks to it over standard input and output. It shows errors and warnings as you type, the type and `///` doc comment of a name on hover, goes to definitions (including the standard library's), finds references, renames across the project, completes locals, members after `.`, module names and `vex:` imports, shows a call's parameters, offers quick fixes for compiler hints such as `did you mean 'count'?`, and formats documents as `vex fmt` does, so the editor can format on save. A file in a folder with a `package.toml` is checked with its whole project; any other file on its own. Point the editor at the command `vex lsp` for `.vx` files, e.g. in Neovim:
 
 ```lua
 vim.lsp.config('vex', { cmd = { 'vex', 'lsp' }, filetypes = { 'vex' } })
