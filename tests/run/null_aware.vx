@@ -112,4 +112,9 @@ fn main() {
     println(pick(nil, 3), pick(1, 2))
     let counts: [string: [int]]? = ["a": [1, 2]]
     println(counts?["a"]?[1])
+
+    // A loop that is the only element must not presize the list.
+    let found: [int?] = [nil, 7, nil, 9]
+    println([for f in found ?f])
+    println([for n in 0..3 ...[n, n]])
 }

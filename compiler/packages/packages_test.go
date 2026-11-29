@@ -175,6 +175,33 @@ func TestGetFromLocalPath(t *testing.T) {
 	}
 }
 
+// Tests that a repository path relative to the working folder works when
+// the project folder is given as ".", as `vex get ../lib` does.
+func TestGetFromRelativePath(t *testing.T) {
+	setup(t)
+	lib := newRepo(t, "lib")
+	lib.release("v1.0.0", map[string]string{"package.toml": manifestFor("lib"), "lib.vx": "pub fn f() {}\n"})
+	app := newProject(t)
+	rel, err := filepath.Rel(app, lib.bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(app); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(wd) })
+	if err := Get(".", []string{rel + "@1.0.0"}, "", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if pkgs, err := Resolve(".", io.Discard); err != nil || pkgs["lib"] == nil {
+		t.Fatalf("resolve: %v, %v", pkgs, err)
+	}
+}
+
 func TestGetFolderPackage(t *testing.T) {
 	setup(t)
 	mono := newRepo(t, "packages")

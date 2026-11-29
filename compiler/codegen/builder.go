@@ -58,7 +58,7 @@ func (g *gen) presize(body *ast.Block) string {
 	if !ok || g.info.Elements[es] == nil {
 		return "0"
 	}
-	switch g.info.Elements[es].(type) {
+	switch es.X.(type) {
 	case *ast.SpreadExpr, *ast.OptionalElem:
 		return "0"
 	}
