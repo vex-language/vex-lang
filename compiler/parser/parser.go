@@ -15,6 +15,10 @@ import (
 // The maximum number of errors reported before parsing stops.
 const maxErrors = 20
 
+// The deepest nesting of expressions, statements, types and patterns the
+// parser accepts, well below what would overflow the stack.
+const maxDepth = 1000
+
 // Unwinds the current statement or declaration after a syntax error.
 type bailout struct{}
 
@@ -45,6 +49,9 @@ type parser struct {
 	// Set while parsing a field's default value, where a block that starts
 	// with `didSet` belongs to the field.
 	inDefault bool
+
+	// The current nesting, counted by [parser.enter].
+	depth int
 }
 
 // Parses [f] into a syntax tree.
@@ -217,6 +224,17 @@ func (p *parser) errorAt(t lexer.Token, hint, format string, args ...any) {
 // Records an error of [length] characters at [pos].
 func (p *parser) errorAtPos(pos diag.Pos, length int, hint, format string, args ...any) {
 	p.errorAt(lexer.Token{Pos: pos, Text: strings.Repeat(" ", max(length, 1))}, hint, format, args...)
+}
+
+// Enters one level of nesting and returns the function that leaves it.
+// Past [maxDepth] it reports the error once and stops parsing.
+func (p *parser) enter() func() {
+	p.depth++
+	if p.depth > maxDepth {
+		p.errorAt(p.tok(), "move inner parts into separate variables or functions", "nested too deeply")
+		panic(tooMany{})
+	}
+	return func() { p.depth-- }
 }
 
 // Records an error at token [t] and abandons the current statement.
@@ -998,6 +1016,7 @@ func (p *parser) matchExpr() ast.Expr {
 
 // Parses a pattern, with `||` between alternatives.
 func (p *parser) pattern() ast.Pattern {
+	defer p.enter()()
 	first := p.primaryPattern()
 	if !p.at(lexer.OrOr) {
 		return first
@@ -1443,6 +1462,7 @@ func (p *parser) observer(f *ast.Field) *ast.FuncDecl {
 }
 
 func (p *parser) typeExpr() ast.TypeExpr {
+	defer p.enter()()
 	start := p.tok().Pos
 	te := p.baseType()
 	// After a space, ?? is the operator, as in `v as? Text ?? fallback`.
@@ -1764,6 +1784,7 @@ func (p *parser) endStmt() {
 }
 
 func (p *parser) stmt() ast.Stmt {
+	defer p.enter()()
 	t := p.tok()
 	switch t.Kind {
 	case lexer.Let, lexer.Var:
@@ -2349,6 +2370,7 @@ func (p *parser) operator() (lexer.Kind, int) {
 func (p *parser) expr() ast.Expr { return p.binary(1) }
 
 func (p *parser) binary(min int) ast.Expr {
+	defer p.enter()()
 	x := p.unary()
 	for {
 		k, n := p.operator()
@@ -2426,6 +2448,7 @@ func (p *parser) typeTest(x ast.Expr) ast.Expr {
 }
 
 func (p *parser) unary() ast.Expr {
+	defer p.enter()()
 	t := p.tok()
 	if t.Kind == lexer.Try {
 		return p.tryExpr()
