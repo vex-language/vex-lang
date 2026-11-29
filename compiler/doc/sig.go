@@ -32,7 +32,13 @@ func funcString(f *ast.FuncDecl) string {
 	case ast.Operator:
 		b.WriteString("operator " + strings.TrimPrefix(f.Name.Name, "unary ") + paramsString(f.Params))
 	default:
-		b.WriteString("fn " + f.Name.Name + typeParamsString(f.TypeParams) + paramsString(f.Params))
+		params := paramsString(f.Params)
+		if f.Variadic && len(f.Params) > 0 {
+			params = strings.TrimSuffix(params, ")") + ", ...)"
+		} else if f.Variadic {
+			params = "(...)"
+		}
+		b.WriteString("fn " + f.Name.Name + typeParamsString(f.TypeParams) + params)
 	}
 	b.WriteString(ast.ThrowsString(f.Throws))
 	if f.Result != nil {

@@ -1270,6 +1270,7 @@ fn main() throws {
 - Modules may import each other. A name that is already an import, such as a variable called `math`, is an error, so `math.max` always means the module.
 - Errors in a program of several modules are listed with the root module's first, then module by module in the order they are imported, and by position within each file.
 - `vex run` with no file runs the project in the current folder, and `vex run store` runs the one in `store/`. A single file can import too: `vex run hello.vx`.
+- `vex new myapp` creates a project in `myapp/`: `package.toml`, a `main.vx` with `main`, a test in `main_test.vx`, a README and a `.gitignore` for what `vex build` writes. `vex new --lib mylib` creates a [package](#packages) instead: `mylib.vx` with a `pub` function and `mylib_test.vx` with its test. Either refuses a folder that already holds files.
 
 ### Packages
 
@@ -1548,6 +1549,27 @@ println(["a", "bb"].map(strlen))          // a C function is a value like any ot
 - Well-known math functions such as `sqrt` and `sin` compile to the C compiler's built-ins, so they run as fast as in C.
 - Extern functions can't be generic, throw, or be methods.
 - Sized numbers convert at the call: an `int` passed as `int32` keeps its low 32 bits, as a C cast does. They can only be used in `extern fn` and `export fn` signatures and in fields of extern structs. Everywhere else, Vex has one `int` and one `float`.
+
+**Variadic C functions.** A C function that takes `...`, such as `printf` or `open`, is declared with `...` after its last parameter, as in C. The arguments after the parameters may be `int`, `float`, `bool`, `string`, `string?` and extern types, and are passed with C's default argument promotions:
+
+```swift
+extern fn printf(format: string, ...) -> int32
+extern fn open(path: string, flags: int32, ...) -> int32
+
+printf("%s has %lld items, %.1f%% left\n", "cart", 3, 12.5)
+let fd = open("log.txt", 0x41, 0o644)        // O_WRONLY | O_CREAT on Linux
+```
+
+| Vex | passed through `...` as |
+|---|---|
+| `int` | `long long`, so read it with `%lld` |
+| `float` | `double` |
+| `bool` | `int` |
+| `string`, `string?` | `const char *`, as for parameters |
+| an extern type | a pointer |
+
+- C can't check what it reads through `...`: the format or the count must match the arguments, as in C. A C function that reads an `int` gets the low 32 bits of an `int`, on every system Vex supports.
+- A function with `...` needs at least one parameter before it, and can only be called, not used as a value.
 
 **C pointer types.** `extern type` declares a type for pointers that C code owns, such as a `sqlite3 *` or a `UIView *`. Vex passes them around but never looks inside, so a `Db` can't be passed where a `View` is expected. `as "name"` gives the C name used when one is printed.
 
@@ -2503,6 +2525,23 @@ error: index 5 is out of range for a list of length 3
 - Recursion shows a repeated call once, followed by `... repeated N more times`.
 - Each async task has its own chain, which ends with the call that started it: `in a task started by main (app.vx:20)`. A generator's chain goes on with the code asking it for its next value.
 - An error thrown with `throw` and passed up out of `main` shows where it was thrown and the calls that led there, the same way.
+
+## Debugging
+
+A program built with `--debug` can be run under lldb or gdb with Vex source lines: breakpoints are set by `.vx` line, stepping goes from statement to statement, and backtraces show `file.vx:line`.
+
+```sh
+vex build --debug app.vx      # builds app, and keeps the generated C as app.c
+lldb ./app
+(lldb) breakpoint set --file app.vx --line 12
+(lldb) run
+```
+
+- Each statement's C starts with a `#line` directive naming its `.vx` file and line; the rest of the generated C, such as the runtime, keeps its own lines in the kept `app.c`.
+- A statement inside an expression, such as a branch of an `if` used as a value, shows as the line of the statement around it.
+- Functions and variables keep their C names: `fn_main`, the method `Cart.add` as `m4Cart_add`, a local `total` as `v_total`.
+- `--sanitize` adds the same line information, so sanitizer reports show `.vx` lines. `vex run --debug` and `vex test --debug` build the same way.
+- A build without `--debug` or `--sanitize` carries no debug information or `#line` directives. Line information changes no code, and stack traces record their lines themselves.
 
 ## Planned
 

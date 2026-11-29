@@ -942,6 +942,8 @@ func TestErrors(t *testing.T) {
 		{"interface field", "interface I {\n    x: int\n}", "2:5", "interfaces can't have fields", "require a getter instead, e.g. get name -> string"},
 		{"interface static without fn", "interface I {\n    static let x = 1\n}", "2:12", "expected 'fn' after 'static' in an interface, found 'let'", "write static fn name(...)"},
 		{"extern body", "extern fn f() {\n}", "1:11", "extern functions have no body", "remove the body; the function is written in C"},
+		{"variadic not last", "extern fn f(a: int, ..., b: int)", "1:26", "'...' must be the last parameter", "move '...' to the end"},
+		{"variadic not extern", "fn f(a: int, ...) {}", "1:14", "only extern functions can take '...'", "take a list instead, e.g. values: [int]"},
 		{"extern expression body", "extern fn f() -> int => 1", "1:11", "extern functions have no body", "remove the body; the function is written in C"},
 		{"extern generic", "extern fn f<T>(x: T)", "1:13", "extern functions can't be generic", "C has no generics; declare one extern fn per type"},
 		{"extern throws", "extern fn f() throws", "1:15", "extern functions can't throw", "C functions report failure through their result; check it in a Vex wrapper that throws"},
