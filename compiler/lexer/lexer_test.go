@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vex-language/vex-lang/compiler/diag"
 )
@@ -386,5 +387,21 @@ func TestScanDocs(t *testing.T) {
 		if docs[i] != want[i] {
 			t.Errorf("doc %d = %+v, want %+v", i, docs[i], want[i])
 		}
+	}
+}
+
+func TestLongLineLexesInLinearTime(t *testing.T) {
+	src := "let xs = [" + strings.Repeat("1,", 300_000) + "1]\n"
+	start := time.Now()
+	toks, err := Tokenize(diag.NewFile("a.vx", src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("lexing a %d-byte line took %v", len(src), d)
+	}
+	last := toks[len(toks)-3]
+	if last.Kind != RBracket || last.Pos.Col != len(src)-1 {
+		t.Errorf("last bracket at %v, want 1:%d", last.Pos, len(src)-1)
 	}
 }

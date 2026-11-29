@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -81,6 +82,11 @@ type File struct {
 	Module int
 
 	lineStarts []int
+
+	// The last position [PosOf] returned, so positions read in order
+	// along a long line don't recount the line from its start.
+	mu   sync.Mutex
+	last Pos
 }
 
 // Creates a [File] from its name and contents.
@@ -111,7 +117,15 @@ func (f *File) Line(n int) string {
 func (f *File) PosOf(offset int) Pos {
 	line := sort.Search(len(f.lineStarts), func(i int) bool { return f.lineStarts[i] > offset })
 	start := f.lineStarts[line-1]
-	return Pos{Offset: offset, Line: line, Col: utf8.RuneCountInString(f.Src[start:offset]) + 1}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	from, col := start, 1
+	if f.last.Line == line && f.last.Offset >= start && f.last.Offset <= offset {
+		from, col = f.last.Offset, f.last.Col
+	}
+	p := Pos{Offset: offset, Line: line, Col: col + utf8.RuneCountInString(f.Src[from:offset])}
+	f.last = p
+	return p
 }
 
 // Terminal colours used by [Format].

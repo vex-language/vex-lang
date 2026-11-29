@@ -89,3 +89,12 @@ func TestSortByModule(t *testing.T) {
 		t.Errorf("got %s", g)
 	}
 }
+
+func TestPosOfInAnyOrder(t *testing.T) {
+	f := NewFile("a.vx", "aé b\ncd")
+	for _, c := range []struct{ offset, line, col int }{{4, 1, 4}, {1, 1, 2}, {6, 2, 1}, {5, 1, 5}, {7, 2, 2}, {0, 1, 1}} {
+		if p := f.PosOf(c.offset); p.Line != c.line || p.Col != c.col {
+			t.Errorf("PosOf(%d) = %d:%d, want %d:%d", c.offset, p.Line, p.Col, c.line, c.col)
+		}
+	}
+}
