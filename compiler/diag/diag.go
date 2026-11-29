@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -143,6 +144,23 @@ func (f *File) PosOf(offset int) Pos {
 	return p
 }
 
+// Returns the number of terminal columns [r] takes: 2 for wide East Asian
+// characters and emoji, 0 for combining marks, and 1 otherwise.
+func width(r rune) int {
+	switch {
+	case unicode.Is(unicode.Mn, r), r == 0x200B, r == 0x200D, r >= 0xFE00 && r <= 0xFE0F:
+		return 0
+	case r >= 0x1100 && r <= 0x115F, r >= 0x2E80 && r <= 0x303E, r >= 0x3041 && r <= 0x33FF,
+		r >= 0x3400 && r <= 0x4DBF, r >= 0x4E00 && r <= 0x9FFF, r >= 0xA000 && r <= 0xA4CF,
+		r >= 0xAC00 && r <= 0xD7A3, r >= 0xF900 && r <= 0xFAFF, r >= 0xFE30 && r <= 0xFE4F,
+		r >= 0xFF00 && r <= 0xFF60, r >= 0xFFE0 && r <= 0xFFE6, r >= 0x1F300 && r <= 0x1F64F,
+		r >= 0x1F680 && r <= 0x1F6FF, r >= 0x1F900 && r <= 0x1F9FF, r >= 0x1FA70 && r <= 0x1FAFF,
+		r >= 0x20000 && r <= 0x3FFFD:
+		return 2
+	}
+	return 1
+}
+
 // Terminal colours used by [Format].
 type style struct{ err, warn, accent, hint, reset string }
 
@@ -187,23 +205,21 @@ func Format(f *File, d Diagnostic, color bool) string {
 	fmt.Fprintf(&b, "%s %s|%s\n", pad, s.accent, s.reset)
 	fmt.Fprintf(&b, "%s%s |%s %s\n", s.accent, num, s.reset, line)
 
-	// Mirror tabs from the source line so the underline stays aligned.
+	// Mirror tabs and wide characters from the source line so the
+	// underline stays aligned.
 	var lead strings.Builder
-	col := 1
+	col, n, chars := 1, 0, 0
 	for _, r := range line {
-		if col >= d.Pos.Col {
-			break
-		}
-		if r == '\t' {
+		switch {
+		case col < d.Pos.Col && r == '\t':
 			lead.WriteByte('\t')
-		} else {
-			lead.WriteByte(' ')
+		case col < d.Pos.Col:
+			lead.WriteString(strings.Repeat(" ", width(r)))
+		case chars < d.Len:
+			n += width(r)
+			chars++
 		}
 		col++
-	}
-	n := d.Len
-	if rest := utf8.RuneCountInString(line) - (d.Pos.Col - 1); n > rest {
-		n = rest
 	}
 	if n < 1 {
 		n = 1

@@ -108,3 +108,12 @@ func TestByteOrderMarkIsNotAColumn(t *testing.T) {
 		t.Errorf("Line(1) = %q", got)
 	}
 }
+
+func TestFormatAlignsAfterWideCharacters(t *testing.T) {
+	f := NewFile("a.vx", "let s = \"日本\" + 😀x\n")
+	d := Diagnostic{Pos: f.PosOf(strings.Index(f.Src, "😀")), Len: 2, Message: "m"}
+	got := strings.Split(Format(f, d, false), "\n")[4]
+	if want := "  | " + strings.Repeat(" ", 17) + "^^^"; got != want {
+		t.Errorf("underline:\n got %q\nwant %q", got, want)
+	}
+}
