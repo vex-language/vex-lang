@@ -213,7 +213,7 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 		s := val[1 : len(val)-1]
 		switch key {
 		case "name":
-			if !validName.MatchString(s) || lexer.IsKeyword(s) {
+			if !ValidPackageName(s) {
 				fail(vcol, len(val), "use letters, digits and _, not starting with a digit or being a keyword", "'%s' isn't a valid package name", s)
 				continue
 			}
@@ -304,4 +304,10 @@ func stripComment(line string) string {
 		}
 	}
 	return line
+}
+
+// Reports whether [s] can be a package name: letters, digits and _, not
+// starting with a digit or being a keyword.
+func ValidPackageName(s string) bool {
+	return validName.MatchString(s) && !lexer.IsKeyword(s)
 }

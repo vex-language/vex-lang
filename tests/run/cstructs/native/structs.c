@@ -47,3 +47,14 @@ bool slot_valid(Slot s) { return s.buf == &marker; }
 
 Point vex_mirror(Point p);
 Point call_mirror(int32_t x, int32_t y) { return vex_mirror((Point){x, y}); }
+
+#include <stdarg.h>
+
+int64_t point_sum_n(Point p, int16_t scale, int32_t n, ...) {
+    va_list ap;
+    va_start(ap, n);
+    int64_t sum = (int64_t)(p.x + p.y) * scale;
+    for (int32_t i = 0; i < n; i++) sum += va_arg(ap, long long);
+    va_end(ap);
+    return sum;
+}

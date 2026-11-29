@@ -505,7 +505,7 @@ func (c *checker) moduleCall(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 		if c.private(id, m, f.Decl.Pub, "function '"+name+"'") {
 			return fail()
 		}
-		c.info.Calls[e] = &Call{Kind: FuncCall, Func: f, Args: c.bind(e, paramSlots(f), id.Module+"."+name)}
+		c.info.Calls[e] = &Call{Kind: FuncCall, Func: f, Args: c.bindCall(e, f, id.Module+"."+name)}
 		return f.Result
 	case m.genFuncs[name] != nil:
 		g := m.genFuncs[name]
@@ -573,6 +573,9 @@ func (c *checker) moduleIdent(id *ast.Ident) Type {
 			return Invalid
 		}
 		c.info.Uses[id] = f
+		if c.variadicValue(id, f) {
+			return Invalid
+		}
 		return funcValue(f)
 	}
 	switch {

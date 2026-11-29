@@ -61,6 +61,9 @@ func (c *checker) nativeTypes(f *Func) {
 		}
 		what, hint = "taken from C", "export functions take int, float, bool, string, string?, sized numbers such as int32, extern types, extern structs and extern enums"
 	}
+	if f.Decl.Variadic && len(f.Params) == 0 {
+		c.errorAt(f.Decl.Name, "declare the first parameter, e.g. fn "+f.Name+"(format: string, ...)", "a C function with '...' needs a parameter before it")
+	}
 	for i, p := range f.Params {
 		at := f.Decl.Params[i].Type
 		if ft, ok := p.Type.(*FuncType); ok && f.Decl.Extern {
@@ -149,4 +152,43 @@ func optionalElem(t Type) Type {
 		return o.Elem
 	}
 	return nil
+}
+
+// Matches the arguments of call [e] to the parameters of [f]. For an
+// extern function with `...`, the arguments after its parameters follow,
+// and must be values C's default argument promotions apply to.
+func (c *checker) bindCall(e *ast.CallExpr, f *Func, callee string) []ast.Expr {
+	if !f.Decl.Variadic {
+		return c.bind(e, paramSlots(f), callee)
+	}
+	fixed := *e
+	n := min(len(f.Params), len(e.Args))
+	fixed.Args, fixed.Trailing = e.Args[:n], nil
+	args := c.bind(&fixed, paramSlots(f), callee)
+	if e.Trailing != nil {
+		c.errorAt(e.Trailing, "pass the arguments inside ( )", "%s takes '...', so it can't take a trailing block", callee)
+	}
+	for _, a := range e.Args[n:] {
+		if a.Name != nil {
+			c.errorAt(a.Name, "remove the name", "arguments passed through '...' have no names")
+		}
+		t := c.expr(a.Value, nil)
+		switch {
+		case IsExternStruct(t):
+			c.errorAt(a.Value, "declare it as a parameter before '...'", "%s is an extern struct, so it can't be passed through '...'", t)
+		case !cValue(t):
+			c.errorAt(a.Value, "pass int, float, bool, string, string? or an extern type", "%s can't be passed to C through '...'", t)
+		}
+		args = append(args, a.Value)
+	}
+	return args
+}
+
+// Reports, at [id], that extern function [f] takes `...` and so can only
+// be called, when it does.
+func (c *checker) variadicValue(id *ast.Ident, f *Func) bool {
+	if f.Decl.Variadic {
+		c.errorAt(id, "call it, or wrap it in a closure with fixed parameters", "'%s' takes '...', so it can only be called", f.Name)
+	}
+	return f.Decl.Variadic
 }
