@@ -1,0 +1,14 @@
+// The range of every int keeps its last value.
+fn main() {
+    let r = int.min..=int.max
+    println(r.contains(int.max), r.contains(int.min), r.contains(0))
+    println(r == (int.min..=int.max - 1), r == (int.min..=int.max))
+    println(r.reversed().contains(int.min), r.reversed().contains(int.max))
+    let thirds = r.step(3)
+    println(thirds.contains(int.max), thirds.contains(int.max - 1))
+    for x in thirds.reversed() {
+        println(x)
+        break
+    }
+    println(r, r.reversed())
+}

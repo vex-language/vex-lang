@@ -2411,17 +2411,20 @@ static vx_str vx_str_reversed(vx_str s) {
 
 // A range of ints: the [n] values from [first] on, [step] apart, with
 // [step] negative once reversed. [start], [end] and [incl] keep the bounds
-// as written, for printing.
-typedef struct { int64_t first, step, start, end; uint64_t n; bool incl; } vx_range;
+// as written, for printing. The whole of int has one more value than [n]
+// can count, so it has [whole] set and [n] one short.
+typedef struct { int64_t first, step, start, end; uint64_t n; bool incl, whole; } vx_range;
 
 static vx_range vx_range_new(int64_t start, int64_t end, bool incl) {
     uint64_t n;
-    // The whole of int has one more value than n can count; it gives up
-    // the last.
-    if (incl) n = start > end ? 0 : start == INT64_MIN && end == INT64_MAX ? UINT64_MAX : (uint64_t)end - (uint64_t)start + 1;
+    bool whole = incl && start == INT64_MIN && end == INT64_MAX;
+    if (incl) n = start > end ? 0 : whole ? UINT64_MAX : (uint64_t)end - (uint64_t)start + 1;
     else n = start >= end ? 0 : (uint64_t)end - (uint64_t)start;
-    return (vx_range){start, 1, start, end, n, incl};
+    return (vx_range){start, 1, start, end, n, incl, whole};
 }
+
+// Returns the position of the last value of [r], which isn't empty.
+static inline uint64_t vx_range_last(vx_range r) { return r.whole ? r.n : r.n - 1; }
 
 // Returns the value at position [k] of [r].
 static inline int64_t vx_range_at(vx_range r, uint64_t k) {
@@ -2436,7 +2439,10 @@ static int64_t vx_range_count(vx_range r, int line) {
 // Returns every [by]th value of [r], starting from its first.
 static vx_range vx_range_step(vx_range r, int64_t by, int line) {
     if (by <= 0) vx_fail(line, "a range's step must be more than 0, found %" PRId64, by);
-    if (r.n > 0) r.n = (r.n - 1) / (uint64_t)by + 1;
+    if (r.n > 0 && by > 1) {
+        r.n = vx_range_last(r) / (uint64_t)by + 1;
+        r.whole = false;
+    }
     uint64_t mag = r.step < 0 ? -(uint64_t)r.step : (uint64_t)r.step, step;
     if (__builtin_mul_overflow(mag, (uint64_t)by, &step) || step > (uint64_t)INT64_MAX) {
         // With one value left the step no longer matters.
@@ -2449,14 +2455,14 @@ static vx_range vx_range_step(vx_range r, int64_t by, int line) {
 
 // Returns [r] with its values in the opposite order.
 static vx_range vx_range_reversed(vx_range r) {
-    if (r.n > 0) r.first = vx_range_at(r, r.n - 1);
+    if (r.n > 0) r.first = vx_range_at(r, vx_range_last(r));
     r.step = -r.step;
     return r;
 }
 
 static bool vx_range_contains(vx_range r, int64_t x) {
     if (r.n == 0) return false;
-    int64_t a = r.first, b = vx_range_at(r, r.n - 1);
+    int64_t a = r.first, b = vx_range_at(r, vx_range_last(r));
     int64_t lo = a < b ? a : b, hi = a < b ? b : a;
     uint64_t step = (uint64_t)(r.step < 0 ? -r.step : r.step);
     return x >= lo && x <= hi && ((uint64_t)x - (uint64_t)lo) % step == 0;
@@ -2464,7 +2470,7 @@ static bool vx_range_contains(vx_range r, int64_t x) {
 
 // Reports whether [a] and [b] give the same values.
 static bool vx_range_eq(vx_range a, vx_range b) {
-    return a.n == b.n && (a.n == 0 || (a.first == b.first && (a.n == 1 || a.step == b.step)));
+    return a.n == b.n && a.whole == b.whole && (a.n == 0 || (a.first == b.first && (a.n == 1 || a.step == b.step)));
 }
 
 // Writes into [buf] the range [start]..[end], or ..= when [incl], with
@@ -2501,12 +2507,12 @@ static vx_str vx_range_str(vx_range r) {
     }
     for (int i = 0; i < count; i++) {
         vx_range f = forms[i];
-        if (f.n == r.n && f.first == r.first && f.step == r.step) {
+        if (f.n == r.n && f.whole == r.whole && f.first == r.first && f.step == r.step) {
             return vx_str_new(buf, vx_range_form(buf, sizeof buf, r.start, r.end, r.incl, step, kinds[i]));
         }
     }
     if (r.n == 0) return vx_str_new(buf, vx_range_form(buf, sizeof buf, r.start, r.start, false, 1, 0));
-    int64_t last = vx_range_at(r, r.n - 1);
+    int64_t last = vx_range_at(r, vx_range_last(r));
     if (r.step > 0) return vx_str_new(buf, vx_range_form(buf, sizeof buf, r.first, last, true, step, 0));
     return vx_str_new(buf, vx_range_form(buf, sizeof buf, last, r.first, true, step, 2));
 }
