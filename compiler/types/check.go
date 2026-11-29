@@ -462,6 +462,7 @@ func (c *checker) collect() {
 		}
 	}
 	c.checkStructCycles()
+	c.checkExternCycles()
 	c.checkExtensionTypes()
 	c.checkDefaults()
 	c.checkEquality()
@@ -481,6 +482,10 @@ func (c *checker) declareStruct(sd *ast.StructDecl) {
 	if prev := c.structs[s.Name]; prev != nil {
 		c.errorAt(sd.Name, "", "%s '%s' is already declared on line %d", kindName(sd), s.Name, prev.Decl.Pos().Line)
 		return
+	}
+	if sd.Extern && !declares(sd.Interfaces, "Equatable") && !declares(sd.Interfaces, "Hashable") {
+		// A C struct is plain data, so it compares by value.
+		sd.Interfaces = append(sd.Interfaces, &ast.NamedType{Span: sd.Name.Span, Name: "Equatable"})
 	}
 	c.structs[s.Name] = s
 	c.info.Structs = append(c.info.Structs, s)
@@ -529,6 +534,11 @@ func (c *checker) structMembers(s *Struct) {
 		}
 		f := &Field{Name: fd.Name.Name, Default: fd.Default, Owner: s, Decl: fd, Let: fd.Let, PrivateSet: fd.PrivateSet}
 		switch {
+		case s.Decl.Extern:
+			f.Type, f.C = c.externField(s, fd)
+			if f.C != nil && f.Default == nil {
+				f.Default = zeroValue(fd.Type, f.Type, f.C, fd.Name.Span)
+			}
 		case fd.Type != nil:
 			f.Type = c.resolveType(fd.Type)
 		case s.generic != nil:
@@ -744,6 +754,9 @@ func (c *checker) typeOf(te ast.TypeExpr) Type {
 	switch te := te.(type) {
 	case *ast.ListType:
 		return &List{Elem: c.resolveType(te.Elem)}
+	case *ast.ArrayType:
+		c.errorAt(te, fmt.Sprintf("use a list, [%s], or make it a field of an extern struct", ast.TypeString(te.Elem)), "fixed-size arrays can only be fields of an extern struct")
+		return Invalid
 	case *ast.MapType:
 		return c.mapType(te)
 	case *ast.OptionalType:
@@ -832,7 +845,7 @@ func (c *checker) typeOf(te ast.TypeExpr) Type {
 			return Bytes
 		}
 		if cNumbers[te.Name] != "" {
-			c.errorAt(te, "use int or float here; sized C numbers convert at the call", "%s is only for the signatures of extern fn and export fn", te.Name)
+			c.errorAt(te, "use int or float here; sized C numbers convert at the call", "%s is only for the signatures of extern fn and export fn, and fields of extern structs", te.Name)
 			return Invalid
 		}
 		if te.Name == "void" {

@@ -1543,6 +1543,7 @@ println(["a", "bb"].map(strlen))          // a C function is a value like any ot
 | `int8` ... `int64`, `uint8` ... `uint64` | `int8_t` ... `uint64_t`; `int` in Vex code |
 | `float32`, `float64` | `float`, `double`; `float` in Vex code |
 | an `extern type`, such as `Db` | a pointer; `Db?` may be `NULL` |
+| an `extern struct`, such as `Point` | the C struct, by value |
 | `fn(...)` | a function pointer and its `void *` context: two C parameters |
 | no result | `void` |
 
@@ -1550,7 +1551,7 @@ println(["a", "bb"].map(strlen))          // a C function is a value like any ot
 - No header is needed: the compiler writes the declaration from the Vex signature. It must match the C function, as in C itself. A C function that returns `int` must be declared without a result, or wrapped in C, since only the low 32 bits of the result are set.
 - Well-known math functions such as `sqrt` and `sin` compile to the C compiler's built-ins, so they run as fast as in C.
 - Extern functions can't be generic, throw, or be methods.
-- Sized numbers convert at the call: an `int` passed as `int32` keeps its low 32 bits, as a C cast does. They can only be used in `extern fn` and `export fn` signatures. Everywhere else, Vex has one `int` and one `float`.
+- Sized numbers convert at the call: an `int` passed as `int32` keeps its low 32 bits, as a C cast does. They can only be used in `extern fn` and `export fn` signatures and in fields of extern structs. Everywhere else, Vex has one `int` and one `float`.
 
 **Variadic C functions.** A C function that takes `...`, such as `printf` or `open`, is declared with `...` after its last parameter, as in C. The arguments after the parameters may be `int`, `float`, `bool`, `string`, `string?` and extern types, and are passed with C's default argument promotions:
 
@@ -1587,6 +1588,46 @@ if let db = db_open("app.db") {
 ```
 
 Handles can be compared with `==` and kept in fields, lists and optionals. They can't be created in Vex.
+
+**C structs.** `extern struct` declares a struct laid out as in C, so its values can be passed to and returned from C functions. Only the order and types of the fields must match the C struct; the names are Vex's own.
+
+```swift
+// C: typedef struct { int32_t x, y; } Point;
+//    typedef struct { Point origin, size; } Rect;
+//    typedef struct { uint8_t rgba[4]; float weight; } Pixel;
+extern struct Point {
+    x: int32
+    y: int32
+
+    fn length2() -> int => x * x + y * y
+}
+
+extern struct Rect {
+    origin: Point
+    size: Point
+}
+
+extern struct Pixel {
+    rgba: [4 of uint8]          // C's uint8_t rgba[4]
+    weight: float32
+}
+
+extern fn rect_inset(r: Rect, by: int32) -> Rect
+
+let r = Rect(size: Point(x: 10, y: 6))      // left-out fields are zero
+let inner = rect_inset(r, 2)
+println(inner)                  // Rect(origin: Point(x: 2, y: 2), size: Point(x: 6, y: 2))
+println(inner.size == Point(x: 6, y: 2))    // true
+let p = Pixel(rgba: [255, 128, 0, 255])
+println(p.rgba[1])              // 128
+```
+
+- Fields can be `int`, `float`, `bool`, sized numbers such as `int32`, other extern structs, extern types (`Db` or `Db?`) and fixed-size arrays, written `[4 of int32]` and nested as `[2 of [3 of int16]]`. They read as `int`, `float` and lists in Vex code, and sized numbers convert as in `extern fn` signatures.
+- Every field starts at zero, `false`, `nil` or a zeroed struct when it is left out, as C zeroes a struct, except a field of an extern type that can't be `nil`.
+- Values cross into C by copy, as C passes structs: changes C makes come back only in the struct it returns. In Vex code an extern struct is a struct like any other, shared rather than copied, with methods, `copy`, printing and its place in lists and optionals.
+- Extern structs compare their fields with `==`. Listing `Hashable` makes them map keys.
+- A list fills a fixed-size array the way a C initializer does: items past its length are left out, and missing ones are zero. An array read back from C is a new list.
+- `export fn` can take and return extern structs too. Callbacks can't yet, and `Point?` can't cross into C, since a C struct has no `nil`.
 
 **Callbacks.** A `fn(...)` parameter passes a Vex closure to C as two C parameters: a function pointer that takes a `void *` context first, then the context. Callback parameters may be `int`, `float`, `bool`, `string`, `string?` and extern types, using the C types in the table above. The result may be `int`, `float`, `bool` or an extern type.
 
