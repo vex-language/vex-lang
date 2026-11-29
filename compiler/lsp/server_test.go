@@ -17,9 +17,13 @@ import (
 type client struct {
 	t      *testing.T
 	w      *writer
-	r      *reader
 	nextID int
 	done   chan error
+
+	// The messages from the server, read as they come so that the server
+	// never waits on a write, such as diagnostics sent after the last
+	// response a test reads.
+	msgs chan *message
 
 	// The latest diagnostics published for each URI.
 	diags map[string][]Diagnostic
@@ -34,20 +38,37 @@ func start(t *testing.T) *client {
 	c := &client{
 		t:     t,
 		w:     &writer{w: fromClient},
-		r:     &reader{r: bufio.NewReader(toClient)},
 		done:  make(chan error, 1),
+		msgs:  make(chan *message, 1024),
 		diags: map[string][]Diagnostic{},
 	}
+	opts := Options{StdDir: t.TempDir(), Version: "test"}
 	go func() {
-		err := Serve(toServer, fromServer, Options{StdDir: t.TempDir(), Version: "test"})
+		err := Serve(toServer, fromServer, opts)
 		fromServer.Close()
 		c.done <- err
 	}()
+	go func() {
+		r := &reader{r: bufio.NewReader(toClient)}
+		for {
+			m, err := r.read()
+			if err != nil {
+				close(c.msgs)
+				return
+			}
+			c.msgs <- m
+		}
+	}()
 	t.Cleanup(func() {
 		fromClient.Close()
+		// Keep reading until the server stops, so it never blocks.
+		go func() {
+			for range c.msgs {
+			}
+		}()
 		select {
 		case <-c.done:
-		case <-time.After(10 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Error("the server didn't stop")
 		}
 	})
@@ -81,10 +102,17 @@ func (c *client) call(method string, params any) (json.RawMessage, *rpcError) {
 	if err := c.w.write(map[string]any{"jsonrpc": "2.0", "id": &id, "method": method, "params": params}); err != nil {
 		c.t.Fatal(err)
 	}
+	timeout := time.After(60 * time.Second)
 	for {
-		m, err := c.r.read()
-		if err != nil {
-			c.t.Fatalf("%s: %v", method, err)
+		var m *message
+		select {
+		case got, ok := <-c.msgs:
+			if !ok {
+				c.t.Fatalf("%s: the server closed the connection", method)
+			}
+			m = got
+		case <-timeout:
+			c.t.Fatalf("%s: no response", method)
 		}
 		if m.ID == nil {
 			c.notes = append(c.notes, m)

@@ -104,6 +104,9 @@ func (s *server) run() error {
 		if len(msgs) == 0 {
 			s.refreshAll()
 		}
+		if err := s.out.failed(); err != nil {
+			return fmt.Errorf("writing to the editor: %w", err)
+		}
 	}
 	if err := <-errc; err != io.EOF {
 		return err

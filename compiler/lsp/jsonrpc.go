@@ -75,6 +75,16 @@ func (r *reader) read() (*message, error) {
 type writer struct {
 	mu sync.Mutex
 	w  io.Writer
+
+	// The first write that failed, after which nothing more is written.
+	err error
+}
+
+// Returns the error of the first write that failed, or nil.
+func (w *writer) failed() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.err
 }
 
 // Writes the response to request [id]: its [result], or [err] when set.
@@ -100,9 +110,11 @@ func (w *writer) write(m any) error {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if _, err := fmt.Fprintf(w.w, "Content-Length: %d\r\n\r\n", len(body)); err != nil {
-		return err
+	if w.err != nil {
+		return w.err
 	}
-	_, err = w.w.Write(body)
+	if _, err = fmt.Fprintf(w.w, "Content-Length: %d\r\n\r\n%s", len(body), body); err != nil {
+		w.err = err
+	}
 	return err
 }
