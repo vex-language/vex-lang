@@ -47,8 +47,8 @@ func (c *checker) inferFields(s *Struct) {
 	}
 	s.inference = inferring
 	back := c.enter(s.Decl)
-	outer, fn, self, lits := c.scope, c.fn, c.self, c.lits
-	c.scope, c.fn, c.self, c.lits = &scope{vars: map[string]*Var{}}, nil, nil, nil
+	outer, fn, self, lits, owner := c.scope, c.fn, c.self, c.lits, c.defaultsOwner
+	c.scope, c.fn, c.self, c.lits, c.defaultsOwner = &scope{vars: map[string]*Var{}}, nil, nil, nil, s
 	for _, f := range s.Fields {
 		if f.Type != nil {
 			continue
@@ -61,7 +61,7 @@ func (c *checker) inferFields(s *Struct) {
 			f.Type, f.Inferred = t, true
 		}
 	}
-	c.scope, c.fn, c.self, c.lits = outer, fn, self, lits
+	c.scope, c.fn, c.self, c.lits, c.defaultsOwner = outer, fn, self, lits, owner
 	back()
 	s.inference = inferred
 }
@@ -144,7 +144,28 @@ func (c *checker) initOrder(s *Struct) {
 			continue
 		}
 		c.earlyUse(st, pending)
+		c.earlyReturn(st, pending)
 	}
+}
+
+// Reports a `return` in [st], outside closures and local functions, which
+// would end `init` before it sets the fields in [pending].
+func (c *checker) earlyReturn(st ast.Stmt, pending map[*Field]bool) {
+	var names []string
+	for _, f := range c.fn.Owner.Fields {
+		if pending[f] {
+			names = append(names, f.Name)
+		}
+	}
+	ast.Inspect(st, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit, *ast.LocalFuncStmt:
+			return false
+		case *ast.ReturnStmt:
+			c.errorAtPos(n.Pos(), len("return"), "set "+quoteList(names)+" first", "init can't return before it sets %s", quoteList(names))
+		}
+		return true
+	})
 }
 
 // Reports a use in [n] of a field in [pending], of `self`, or of a
@@ -160,8 +181,20 @@ func (c *checker) earlyUse(n ast.Node, pending map[*Field]bool) {
 		}
 		return quoteList(out)
 	}
-	ast.Inspect(n, func(n ast.Node) bool {
+	var inspect func(n ast.Node) bool
+	inspect = func(n ast.Node) bool {
 		switch n := n.(type) {
+		case *ast.AssignStmt:
+			if f := c.info.Observers[n]; f != nil {
+				c.errorAt(n.Target, "set "+names()+" first", "init can't run the didSet of '%s' before it sets every let field", f.Name)
+			}
+			// Setting a field isn't reading it.
+			for f := range pending {
+				if fieldAssigned(n, f.Name) {
+					ast.Inspect(n.Value, inspect)
+					return false
+				}
+			}
 		case *ast.Ident:
 			switch u := c.info.Uses[n].(type) {
 			case *Field:
@@ -184,10 +217,6 @@ func (c *checker) earlyUse(n ast.Node, pending map[*Field]bool) {
 			case *Property:
 				c.errorAt(n, "set "+names()+" first", "init can't use property '%s' before it sets every let field", n.Name)
 			}
-		case *ast.AssignStmt:
-			if f := c.info.Observers[n]; f != nil {
-				c.errorAt(n.Target, "set "+names()+" first", "init can't run the didSet of '%s' before it sets every let field", f.Name)
-			}
 		case *ast.MemberExpr:
 			if m := c.info.Members[n]; m != nil && m.Field != nil && pending[m.Field] {
 				c.errorAt(n.Name, "set it first in init", "'%s' is read before init sets it", m.Field.Name)
@@ -195,7 +224,8 @@ func (c *checker) earlyUse(n ast.Node, pending map[*Field]bool) {
 			}
 		}
 		return true
-	})
+	}
+	ast.Inspect(n, inspect)
 }
 
 // Reports whether the code being checked is an init block, outside any
@@ -205,11 +235,12 @@ func (c *checker) inInit() bool {
 }
 
 // Checks an assignment to field [f], named at [n]: a let field changes
-// only in init, and a private(set) one only in its struct's methods.
-func (c *checker) fieldWrite(n ast.Node, f *Field) {
+// only in init, and only on self, and a private(set) one only in its
+// struct's methods. [onSelf] tells whether the field belongs to self.
+func (c *checker) fieldWrite(n ast.Node, f *Field, onSelf bool) {
 	switch {
 	case f.Let:
-		if c.inInit() && c.fn.Owner == f.Owner {
+		if onSelf && c.inInit() && c.fn.Owner == f.Owner {
 			return
 		}
 		c.errorAt(n, fmt.Sprintf("set it when creating the %s, or make a changed copy with copy(%s: ...)", f.Owner, f.Name),

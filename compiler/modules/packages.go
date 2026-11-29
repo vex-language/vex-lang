@@ -11,9 +11,16 @@ type Options struct {
 	// Loads the root module's tests, as [LoadTests] does.
 	Tests bool
 
+	// The system to build for; the zero value means the host.
+	Target Target
+
 	// The packages the project's `package:` imports name, by their key in
 	// the project file.
 	Packages map[string]*Package
+
+	// The text of files to use instead of what is on disk, by absolute
+	// path, such as the unsaved files open in an editor.
+	Overlay map[string]string
 
 	// The start of absolute paths, which [Package.Dir] is made relative
 	// to when loading from disk.

@@ -40,6 +40,24 @@ struct Box<T> {
     fn zip<U>(other: Box<U>) -> string => "({item}, {other.item})"
     fn both<U>(f: fn(T) -> U) -> [U] => [f(item), apply(f)]
     fn apply<U>(f: fn(T) -> U) -> U => f(item)
+
+    static fn of(x: T) -> Box<T> => Box(item: x)
+    static fn none() -> [T] => []
+    static async fn load(x: T) -> Box<T> => Box(item: x)
+}
+
+extension Box {
+    static fn pair(a: T, b: T) -> [Box<T>] => [Box(item: a), Box(item: b)]
+}
+
+// Static methods of a generic struct, with type arguments written or
+// worked out from the arguments.
+async fn statics() {
+    let none: [string] = Box.none()
+    let of = Box<int>.of
+    println(Box<int>.of(3), Box.of("s"), none, Box<float>.none(), of(9))
+    println(Box.pair(a: 1, b: 2), Box<string>.pair(a: "x", b: "y"))
+    println(await Box.load(true), await Box<int>.load(4))
 }
 
 struct Tools {
@@ -64,7 +82,7 @@ fn twice<T>(x: T, f: fn(T) -> T) -> T => f(f(x))
 
 fn double(x: int) -> int => x * 2
 
-fn main() {
+async fn main() {
     // Generic enums.
     println(parse("abc").valueOr(0), parse("").valueOr(-1))
     let r = Result.ok(5)
@@ -93,4 +111,5 @@ fn main() {
     println(f([4, 5]), g(["z"]), g([]), twice(3, double))
     let pick: [fn([string]) -> string?] = [first, first<string>]
     println(pick.map(fn(p: fn([string]) -> string?) -> string => p(["q"]) ?? "-"))
+    await statics()
 }

@@ -59,4 +59,6 @@ fn main() {
     println(["a": m])
     println(m.toString())
     println(Point(x: 1, y: 2), [Point(x: 3, y: 4)])
+    // Quoted strings escape control characters.
+    println(["a\u{0}b", "\u{1}\u{7f}\r\t\n\u{1b}", "\"\\é"])
 }

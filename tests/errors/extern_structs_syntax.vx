@@ -1,0 +1,8 @@
+extern struct Box<T> { x: int32 }
+extern struct Named { x: int32 } as "named_t"
+extern struct Empty { xs: [0 of int32] }
+fn main() {}
+
+// error: 1:19: extern structs can't be generic
+// error: 2:34: extern structs have no C name
+// error: 3:28: '0' isn't a valid array length

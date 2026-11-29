@@ -94,10 +94,27 @@ static const char *const *vx_files = vx_main_src;
 static const char *vx_test_name;   // the test this process runs, or NULL
 static int *vx_test_marked;        // set once the test is reported as failed
 
+// Set while the text printed last didn't end its line. A test's child
+// points it into the memory it shares with the parent, so the result line
+// starts on a line of its own.
+static int vx_out_open_here;
+static int *vx_out_open = &vx_out_open_here;
+
+// Records whether the text printed last left its line [open]. Isolates
+// print too, so the flag is atomic.
+static void vx_set_open(int open) { __atomic_store_n(vx_out_open, open, __ATOMIC_RELAXED); }
+
+// Ends the line printed last, if it is still open.
+static void vx_end_line(void) {
+    if (__atomic_load_n(vx_out_open, __ATOMIC_RELAXED)) fputc('\n', stdout);
+    vx_set_open(0);
+}
+
 // Reports the running test as failed, printing its name the first time.
 static void vx_test_mark(void) {
     if (!vx_test_name || *vx_test_marked) return;
     *vx_test_marked = 1;
+    vx_end_line();
     printf("\u2717 %s\n", vx_test_name);
     fflush(stdout);
 }
@@ -3133,7 +3150,8 @@ static vx_str vx_float_str(double v) {
 static vx_str vx_bool_str(bool v) { return v ? VX_LIT("true") : VX_LIT("false"); }
 
 // Writes [s] in quotes with escapes into [buf], which holds at least
-// `2 * s.len + 2` bytes, and returns the length written.
+// `6 * s.len + 2` bytes, and returns the length written. Other control
+// characters are written as `\u{...}`.
 static int64_t vx_quote_into(char *buf, vx_str s) {
     int64_t n = 0;
     buf[n++] = '"';
@@ -3145,7 +3163,15 @@ static int64_t vx_quote_into(char *buf, vx_str s) {
         case '\n': buf[n++] = '\\'; buf[n++] = 'n'; break;
         case '\t': buf[n++] = '\\'; buf[n++] = 't'; break;
         case '\r': buf[n++] = '\\'; buf[n++] = 'r'; break;
-        default: buf[n++] = c;
+        default:
+            if ((unsigned char)c < 0x20 || c == 0x7f) {
+                static const char hex[] = "0123456789abcdef";
+                buf[n++] = '\\'; buf[n++] = 'u'; buf[n++] = '{';
+                if ((unsigned char)c >= 0x10) buf[n++] = hex[(unsigned char)c >> 4];
+                buf[n++] = hex[c & 0xf]; buf[n++] = '}';
+            } else {
+                buf[n++] = c;
+            }
         }
     }
     buf[n++] = '"';
@@ -3154,7 +3180,7 @@ static int64_t vx_quote_into(char *buf, vx_str s) {
 
 // Returns [s] in quotes with escapes, as shown inside lists and structs.
 static vx_str vx_str_quote(vx_str s) {
-    char *buf = vx_alloc_atomic((size_t)s.len * 2 + 3);
+    char *buf = vx_alloc_atomic((size_t)s.len * 6 + 3);
     return (vx_str){buf, vx_quote_into(buf, s)};
 }
 
@@ -3206,7 +3232,7 @@ static void vx_buf_float(vx_buf *b, double v) {
 }
 
 static void vx_buf_quote(vx_buf *b, vx_str s) {
-    b->len += vx_quote_into(vx_buf_reserve(b, s.len * 2 + 2), s);
+    b->len += vx_quote_into(vx_buf_reserve(b, s.len * 6 + 2), s);
 }
 
 // Returns the text of [b] as a string.
@@ -3547,16 +3573,23 @@ static int64_t vx_shr(int64_t a, int64_t b, int line) {
 
 static void vx_write(vx_str s) {
     fwrite(s.ptr, 1, (size_t)s.len, stdout);
+    if (s.len > 0) vx_set_open(s.ptr[s.len - 1] != '\n');
     VX_CHECK_OUT();
 }
 
 // Prints [n] strings separated by spaces, then a newline if [newline] is set.
 static void vx_print(bool newline, int n, const vx_str *parts) {
     for (int i = 0; i < n; i++) {
-        if (i > 0) fputc(' ', stdout);
+        if (i > 0) {
+            fputc(' ', stdout);
+            vx_set_open(1);
+        }
         vx_write(parts[i]);
     }
-    if (newline) fputc('\n', stdout);
+    if (newline) {
+        fputc('\n', stdout);
+        vx_set_open(0);
+    }
     VX_CHECK_OUT();
 }
 
@@ -3808,7 +3841,13 @@ static int64_t vx_fs_size(const char *path) {
 }
 
 static bool vx_fs_remove(const char *path) {
-    if (remove(path) != 0) { vx_errno = errno; return false; }
+#ifdef _WIN32
+    // The C library's remove takes only files there.
+    int r = vx_fs_is_dir(path) ? _rmdir(path) : remove(path);
+#else
+    int r = remove(path);
+#endif
+    if (r != 0) { vx_errno = errno; return false; }
     return true;
 }
 
@@ -6707,8 +6746,9 @@ static int vx_test_run(int n, const char *const names[], void (*const fns[])(voi
     if (child) {
         int i = atoi(child);
         HANDLE h = (HANDLE)(uintptr_t)strtoull(strchr(child, ':') + 1, NULL, 10);
-        vx_test_marked = MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(int));
+        vx_test_marked = MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, 2 * sizeof(int));
         if (!vx_test_marked || i < 0 || i >= n) return 1;
+        vx_out_open = vx_test_marked + 1;
         vx_test_name = names[i];
         fns[i]();
         vx_loop();
@@ -6716,18 +6756,19 @@ static int vx_test_run(int n, const char *const names[], void (*const fns[])(voi
         _exit(*vx_test_marked ? 1 : 0);
     }
     SECURITY_ATTRIBUTES inherit = {.nLength = sizeof inherit, .bInheritHandle = TRUE};
-    HANDLE shared = CreateFileMappingW(INVALID_HANDLE_VALUE, &inherit, PAGE_READWRITE, 0, sizeof(int), NULL);
-    vx_test_marked = shared ? MapViewOfFile(shared, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(int)) : NULL;
+    HANDLE shared = CreateFileMappingW(INVALID_HANDLE_VALUE, &inherit, PAGE_READWRITE, 0, 2 * sizeof(int), NULL);
+    vx_test_marked = shared ? MapViewOfFile(shared, FILE_MAP_ALL_ACCESS, 0, 0, 2 * sizeof(int)) : NULL;
     if (!vx_test_marked) vx_out_of_memory();
 #else
-    vx_test_marked = mmap(NULL, sizeof(int), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
+    vx_test_marked = mmap(NULL, 2 * sizeof(int), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
     if (vx_test_marked == MAP_FAILED) vx_out_of_memory();
 #endif
+    vx_out_open = vx_test_marked + 1;
     int ran = 0, failed = 0;
     for (int i = 0; i < n; i++) {
         if (!strstr(names[i], filter)) continue;
         ran++;
-        *vx_test_marked = 0;
+        vx_test_marked[0] = vx_test_marked[1] = 0;
         fflush(stdout);
         fflush(stderr);
 #ifdef _WIN32
@@ -6736,6 +6777,7 @@ static int vx_test_run(int n, const char *const names[], void (*const fns[])(voi
             fprintf(stderr, "error: can't start the test: Windows error %lu\n", GetLastError());
             return 1;
         }
+        vx_end_line();
         if (code == 0 && !*vx_test_marked) {
             printf("\u2713 %s\n", names[i]);
             continue;
@@ -6764,6 +6806,7 @@ static int vx_test_run(int n, const char *const names[], void (*const fns[])(voi
         }
         int status = 0;
         while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        vx_end_line();
         if (WIFEXITED(status) && WEXITSTATUS(status) == 0 && !*vx_test_marked) {
             printf("\u2713 %s\n", names[i]);
             continue;

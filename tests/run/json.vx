@@ -113,9 +113,19 @@ fn untyped() throws {
     println(any, m.kind, m.payload, all, json.encode(m))
 }
 
+// A top-level null reads as nil when an optional is wanted.
+fn topNull() throws {
+    let a = try json.decode<string?>("null")
+    let b: int? = try json.decode("null")
+    let c = try json.fromJson<[int]?>(json.parse("null"))
+    let d: int? = try json.decode("5")
+    println(a, b, c, d)
+}
+
 fn main() throws {
     try untyped()
     try typed()
     try custom()
     try dynamic()
+    try topNull()
 }

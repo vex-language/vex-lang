@@ -106,7 +106,6 @@ fn repeated<T>(value: T, times: int) -> Iterable<T> {
     }
 }
 
-
 struct Box<T> {
     items: [T]
 

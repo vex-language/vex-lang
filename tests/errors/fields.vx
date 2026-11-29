@@ -82,6 +82,30 @@ struct Ledger {
     static fn empty() -> Ledger => Ledger()
 }
 
+struct Partial {
+    let low: int
+    let names: [string]
+
+    init {
+        while false { names = [] }
+        guard low < 100 else { return }
+        let f = fn() -> int { return 1 }
+        names = ["ok"]
+        if low > 5 { return }
+    }
+}
+
+struct Tree {
+    let id: int
+    parent: Tree? = nil
+
+    init {
+        if let p = parent {
+            p.id = 999
+        }
+    }
+}
+
 struct Through: Sized {
     let tags: [string]
     hits: int = 0 {
@@ -95,7 +119,7 @@ struct Through: Sized {
         println(shout)
         level = 1
         let f = count
-        hits = 2
+        let later = fn() { hits = 2 }
         println(size())
         tags = []
         println(shout, f())
@@ -140,11 +164,13 @@ struct Shared {
 // error: 73:13: init can't throw
 // error: 75:17: the error can't pass up: init can't throw
 // error: 80:5: struct 'Ledger' contains itself through field 'next', so it could never be created
-// error: 95:17: init can't use property 'shout' before it sets every let field
-// error: 96:9: init can't use property 'level' before it sets every let field
-// error: 97:17: init can't use method 'count' before it sets every let field
-// error: 98:9: init can't run the didSet of 'hits' before it sets every let field
-// error: 99:17: init can't call method 'size' before it sets every let field
-// error: 119:20: static value 'a' can't use field 'n'
-// error: 120:20: static value 'b' can't use property 'twice'
-// error: 121:20: static value 'c' can't call method 'bump'
+// error: 91:32: init can't return before it sets 'names'
+// error: 104:15: can't change 'id': it's a let field of Tree
+// error: 119:17: init can't use property 'shout' before it sets every let field
+// error: 120:9: init can't use property 'level' before it sets every let field
+// error: 121:17: init can't use method 'count' before it sets every let field
+// error: 122:28: init can't run the didSet of 'hits' before it sets every let field
+// error: 123:17: init can't call method 'size' before it sets every let field
+// error: 143:20: static value 'a' can't use field 'n'
+// error: 144:20: static value 'b' can't use property 'twice'
+// error: 145:20: static value 'c' can't call method 'bump'

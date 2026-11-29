@@ -1,0 +1,6 @@
+[package]
+name = "cstructs"
+
+# C structs passed and returned by value.
+[c]
+sources = ["native/structs.c"]

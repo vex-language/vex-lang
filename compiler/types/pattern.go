@@ -261,7 +261,8 @@ func (c *checker) casePattern(p *ast.CasePattern, t Type, b *binder) {
 			c.pattern(a.Pattern, cs.Fields[i].Type, b, false, false)
 		}
 	case *Struct:
-		if p.Name.Name != t.Name && p.Name.Name != t.Base {
+		_, aliased := c.aliasedNominal(c.mod, p.Name.Name)
+		if p.Name.Name != t.Name && p.Name.Name != t.Base && aliased != Type(t) {
 			c.errorAt(p.Name, "", "a %s pattern can't match a value of type %s", p.Name.Name, t)
 			fail()
 			return
@@ -272,6 +273,11 @@ func (c *checker) casePattern(p *ast.CasePattern, t Type, b *binder) {
 				c.errorAt(a.Pattern, fmt.Sprintf("name the field: %s(x: 0, :y)", p.Name.Name), "a struct pattern names its fields")
 				fail()
 				return
+			}
+		}
+		for _, a := range p.Args {
+			if f := t.Field(a.Name.Name); f != nil {
+				c.fieldPrivate(a.Name, f)
 			}
 		}
 		fields := make([]slotField, len(t.Fields))
