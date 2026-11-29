@@ -6916,7 +6916,7 @@ static int64_t vx_test_child(int i, HANDLE marked, int64_t secs) {
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-    return late ? -2 : code;
+    return late ? -2 : (int64_t)code;
 }
 #else
 // Waits for the test in child process [pid] to end, storing how in
