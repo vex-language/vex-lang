@@ -1400,6 +1400,24 @@ func TestOutputBeforeErrorIsKept(t *testing.T) {
 	}
 }
 
+func TestAsyncMainThatCanNeverFinish(t *testing.T) {
+	src := `async fn first(c: StreamController<int>) -> int {
+    for await v in c.stream { return v }
+    return -1
+}
+
+async fn main() {
+    let c = StreamController<int>()
+    println("got {await first(c)}")
+}
+`
+	out, errOut, code := run(t, src, "")
+	want := "error: main waits for a future that can never complete, since nothing is left to run\n --> main.vx:6\n"
+	if code != 1 || out != "" || errOut != want {
+		t.Errorf("exit %d, output %q, stderr %q", code, out, errOut)
+	}
+}
+
 func TestStackTraces(t *testing.T) {
 	cases := []struct{ name, src, out, want string }{
 		{"calls", `struct Store {
