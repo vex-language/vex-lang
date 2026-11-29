@@ -142,3 +142,14 @@ func TestRunFileWithoutExtension(t *testing.T) {
 		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
+
+func TestTestEndsOpenLines(t *testing.T) {
+	needCC(t)
+	path := writeFile(t, "fn main() {}\ntest \"prints\" {\n    print(\"no newline\")\n}\ntest \"fails\" {\n    print(\"partial\")\n    expect(false)\n}\n")
+	_, out, _ := runCLI("test", path)
+	for _, want := range []string{"no newline\n\u2713 prints\n", "partial\n\u2717 fails\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
