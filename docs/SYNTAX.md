@@ -445,9 +445,9 @@ let hours = 0..24                          // hours: Range
 println(hours.len, hours.start, hours.end) // 24 0 24
 if hours.contains(now) { open() }
 
-for i in (0..10).step(2) { }               // 0 2 4 6 8
-for i in (1..=5).reversed() { }            // 5 4 3 2 1
-for i in (0..=10).reversed().step(3) { }   // 10 7 4 1
+for i in (0..10).step(2) {}                // 0 2 4 6 8
+for i in (1..=5).reversed() {}             // 5 4 3 2 1
+for i in (0..=10).reversed().step(3) {}    // 10 7 4 1
 let evens = (0..10).step(2).toList()       // [0, 2, 4, 6, 8]
 ```
 
@@ -532,7 +532,7 @@ struct CountdownIterator: Iterator<int> {
     }
 }
 
-for x in Countdown(from: 3) { }     // 3 2 1
+for x in Countdown(from: 3) {}      // 3 2 1
 ```
 
 **Generators.** A function that returns `Iterable<T>` and uses `yield` is a generator, as in Python and C#. Its body runs lazily, a step for each value read, and pauses at each `yield`:
@@ -546,7 +546,7 @@ fn evens(limit: int) -> Iterable<int> {
     }
 }
 
-for x in evens(limit: 10) { }       // 0 2 4 6 8
+for x in evens(limit: 10) {}        // 0 2 4 6 8
 ```
 
 - Calling a generator gives its Iterable at once; nothing runs until it is read. Each loop over it, or each `iterator()`, runs the body again from the start, so a generator can be looped many times.
@@ -572,7 +572,7 @@ let firstSquares = naturals()
     .take(3)
     .toList()                       // [0, 4, 16]
 
-for (i, x) in evens(limit: 6).enumerated() { }   // (0, 0) (1, 2) (2, 4)
+for (i, x) in evens(limit: 6).enumerated() {}    // (0, 0) (1, 2) (2, 4)
 ```
 
 - `for i, x in items` gives the position as well, as for lists.
@@ -1227,12 +1227,12 @@ pub struct Cart {
 
     pub fn add(item: Item) { items.push(item) }
     pub static fn empty() -> Cart => Cart(owner: "nobody")
-    fn audit() { }                      // private
+    fn audit() {}                       // private
 }
 
 pub enum Kind { tool, paper }          // cases are public with the enum
 pub interface Shape { fn area() -> int }
-fn helper() { }                         // private to models
+fn helper() {}                          // private to models
 ```
 
 - `pub` goes on functions, structs, enums, interfaces, fields and methods. Enum cases and interface methods are public whenever their enum or interface is, and so is a method a struct writes for one of its interfaces.
@@ -1272,6 +1272,7 @@ fn main() throws {
 - Modules may import each other. A name that is already an import, such as a variable called `math`, is an error, so `math.max` always means the module.
 - Errors in a program of several modules are listed with the root module's first, then module by module in the order they are imported, and by position within each file.
 - `vex run` with no file runs the project in the current folder, and `vex run store` runs the one in `store/`. A single file can import too: `vex run hello.vx`. Outside a project, any file runs, with or without `.vx`: `vex run script`.
+- `vex new myapp` creates a project in `myapp/`: `package.toml`, a `main.vx` with `main`, a test in `main_test.vx`, a README and a `.gitignore` for what `vex build` writes. `vex new --lib mylib` creates a [package](#packages) instead: `mylib.vx` with a `pub` function and `mylib_test.vx` with its test. Either refuses a folder that already holds files.
 
 ### Packages
 
@@ -1550,6 +1551,27 @@ println(["a", "bb"].map(strlen))          // a C function is a value like any ot
 - Extern functions can't be generic, throw, or be methods.
 - Sized numbers convert at the call: an `int` passed as `int32` keeps its low 32 bits, as a C cast does. They can only be used in `extern fn` and `export fn` signatures. Everywhere else, Vex has one `int` and one `float`.
 
+**Variadic C functions.** A C function that takes `...`, such as `printf` or `open`, is declared with `...` after its last parameter, as in C. The arguments after the parameters may be `int`, `float`, `bool`, `string`, `string?` and extern types, and are passed with C's default argument promotions:
+
+```swift
+extern fn printf(format: string, ...) -> int32
+extern fn open(path: string, flags: int32, ...) -> int32
+
+printf("%s has %lld items, %.1f%% left\n", "cart", 3, 12.5)
+let fd = open("log.txt", 0x41, 0o644)        // O_WRONLY | O_CREAT on Linux
+```
+
+| Vex | passed through `...` as |
+|---|---|
+| `int` | `long long`, so read it with `%lld` |
+| `float` | `double` |
+| `bool` | `int` |
+| `string`, `string?` | `const char *`, as for parameters |
+| an extern type | a pointer |
+
+- C can't check what it reads through `...`: the format or the count must match the arguments, as in C. A C function that reads an `int` gets the low 32 bits of an `int`, on every system Vex supports.
+- A function with `...` needs at least one parameter before it, and can only be called, not used as a value.
+
 **C pointer types.** `extern type` declares a type for pointers that C code owns, such as a `sqlite3 *` or a `UIView *`. Vex passes them around but never looks inside, so a `Db` can't be passed where a `View` is expected. `as "name"` gives the C name used when one is printed.
 
 ```swift
@@ -1642,7 +1664,9 @@ let separator = match os.target {
 
 - Every branch is still type-checked, so mistakes in code for other systems show up on yours. Only the C for the branch taken is generated, so a branch may call a C function that exists on one system only.
 - This works for any condition made of constants: `const verbose = false` turns `if verbose { ... }` into nothing.
-- The program is built for the system the compiler runs on.
+- The program is built for the system the compiler runs on, unless `vex build --target` names another: `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64` or `windows-x64`. The constants, the branches compiled and the `[c.<target>]` sections of `package.toml` all follow the target, so `vex build --target linux-arm64` on a Mac compiles the `.linux` branches and gives `os.arch == .arm64`.
+- A Linux target other than the host is built as a static program with musl, by clang and lld, from a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_X64`): a folder with musl's `usr/include` and `usr/lib` (`crt1.o`, `libc.a`), compiler-rt's builtins (`libclang_rt.builtins.a`, found in `usr/lib`, where Alpine's `compiler-rt` package puts it, or as GCC's `libgcc.a`) and, for `vex:crypto`, OpenSSL's headers and static `libcrypto.a`. Alpine's `musl-dev`, `compiler-rt`, `openssl-dev` and `openssl-libs-static` packages for the target unpacked into one folder make one; `tools/sysroot.sh` in the repository does that. On a Mac, Apple's clang compiles for Linux, and lld comes from `brew install lld`.
+- A Mac builds for either Mac processor with the Command Line Tools alone; Mac programs can't be built on other systems. A Windows program from another system needs `CC` set to the clang of LLVM-MinGW. `linux-armv7` is rejected for now: async functions and generators need a stack switch for 32-bit ARM.
 
 ## Closures
 
@@ -2464,6 +2488,23 @@ error: index 5 is out of range for a list of length 3
 - Recursion shows a repeated call once, followed by `... repeated N more times`.
 - Each async task has its own chain, which ends with the call that started it: `in a task started by main (app.vx:20)`. A generator's chain goes on with the code asking it for its next value.
 - An error thrown with `throw` and passed up out of `main` shows where it was thrown and the calls that led there, the same way.
+
+## Debugging
+
+A program built with `--debug` can be run under lldb or gdb with Vex source lines: breakpoints are set by `.vx` line, stepping goes from statement to statement, and backtraces show `file.vx:line`.
+
+```sh
+vex build --debug app.vx      # builds app, and keeps the generated C as app.c
+lldb ./app
+(lldb) breakpoint set --file app.vx --line 12
+(lldb) run
+```
+
+- Each statement's C starts with a `#line` directive naming its `.vx` file and line; the rest of the generated C, such as the runtime, keeps its own lines in the kept `app.c`.
+- A statement inside an expression, such as a branch of an `if` used as a value, shows as the line of the statement around it.
+- Functions and variables keep their C names: `fn_main`, the method `Cart.add` as `m4Cart_add`, a local `total` as `v_total`.
+- `--sanitize` adds the same line information, so sanitizer reports show `.vx` lines. `vex run --debug` and `vex test --debug` build the same way.
+- A build without `--debug` or `--sanitize` carries no debug information or `#line` directives. Line information changes no code, and stack traces record their lines themselves.
 
 ## Planned
 

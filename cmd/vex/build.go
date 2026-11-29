@@ -24,17 +24,18 @@ import (
 // folder, reporting any problems to [stderr]. Returns the exit code to
 // use when it fails.
 func load(target string, stderr io.Writer) (*modules.Program, *types.Info, int) {
-	return loadWith(false, target, stderr)
+	return loadWith(modules.Options{}, target, stderr)
 }
 
 // Loads and checks the program at [target] like [load], with its tests
-// when [tests] is set.
-func loadWith(tests bool, target string, stderr io.Writer) (*modules.Program, *types.Info, int) {
+// and for the system [opts] choose.
+func loadWith(opts modules.Options, target string, stderr io.Writer) (*modules.Program, *types.Info, int) {
 	pkgs, err := packages.Resolve(target, stderr)
 	if err != nil {
 		return nil, nil, report(nil, err, stderr)
 	}
-	prog, err := modules.LoadWith(target, modules.Options{Tests: tests, Packages: pkgs})
+	opts.Packages = pkgs
+	prog, err := modules.LoadWith(target, opts)
 	if prog != nil {
 		warn(prog.Warnings(), stderr)
 	}
@@ -52,20 +53,48 @@ func loadWith(tests bool, target string, stderr io.Writer) (*modules.Program, *t
 
 // Translates the program at [target] to C, with stack traces when
 // [traces] is set. Returns the exit code to use when it fails.
-func translate(target string, traces bool, stderr io.Writer) (string, *modules.Program, int) {
-	return translateWith(false, target, traces, stderr)
+func translate(target string, traces bool, stderr io.Writer) (string, int) {
+	prog, info, code := load(target, stderr)
+	if code != exitOK {
+		return "", code
+	}
+	return generate(prog, info, codegen.Options{Traces: traces}), exitOK
 }
 
-func translateWith(tests bool, target string, traces bool, stderr io.Writer) (string, *modules.Program, int) {
-	prog, info, code := loadWith(tests, target, stderr)
-	if code != exitOK {
-		return "", nil, code
-	}
+// Returns the C code of the checked program [prog].
+func generate(prog *modules.Program, info *types.Info, opts codegen.Options) string {
 	name := prog.Root.Files[0].Name
 	if prog.Name == "" {
 		name = filepath.Base(name)
 	}
-	return codegen.GenerateWith(info, name, codegen.Options{Traces: traces}), prog, exitOK
+	return codegen.GenerateWith(info, name, opts)
+}
+
+// Returns the code generation options for [prog] built with [opts], with
+// stack traces when [traces] is set. C built with debug information gets
+// `#line` directives, so debuggers show the Vex source.
+func genOptions(prog *modules.Program, info *types.Info, traces bool, opts cc.Options) codegen.Options {
+	out := codegen.Options{Traces: traces}
+	if !opts.Debug && len(opts.Sanitize) == 0 {
+		return out
+	}
+	// The C compiler reads a temporary main.c unless the C is kept.
+	out.CFile = "main.c"
+	if opts.KeepC != "" {
+		out.CFile = opts.KeepC
+	}
+	files := info.Files
+	if len(files) == 0 {
+		files = prog.Root.Files[:1]
+	}
+	for _, f := range files {
+		path := f.Name
+		if abs, err := filepath.Abs(path); err == nil && !strings.HasPrefix(path, "vex:") {
+			path = abs
+		}
+		out.Paths = append(out.Paths, path)
+	}
+	return out
 }
 
 // Returns the program named on the command line, or the current folder.
@@ -81,7 +110,7 @@ func runEmitC(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Usage: vex emit-c [file or folder]")
 		return exitUsage
 	}
-	src, _, code := translate(target(args), true, stderr)
+	src, code := translate(target(args), true, stderr)
 	if code != exitOK {
 		return code
 	}
@@ -123,9 +152,11 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	out := fs.String("o", "", "output file")
 	traces := fs.Bool("traces", false, "list the calls that led to a runtime error")
+	targetName := fs.String("target", "", "the system to build for, such as linux-arm64")
+	sysroot := fs.String("sysroot", "", "the folder with the C library of a Linux target")
 	mode := addModeFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--traces] [--debug] [--sanitize=list]")
+		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--target os-arch] [--sysroot dir] [--traces] [--debug] [--sanitize=list]")
 	}
 	// Accept the flag after the file name too: vex build app.vx -o app.
 	var files []string
@@ -144,7 +175,16 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	path := target(files)
-	src, prog, code := translate(path, *traces || *mode.debug, stderr)
+	sys := cc.Host()
+	if *targetName != "" {
+		t, err := cc.ParseTarget(*targetName)
+		if err != nil {
+			fmt.Fprintf(stderr, "vex: %v\n", err)
+			return exitUsage
+		}
+		sys = t
+	}
+	prog, info, code := loadWith(modules.Options{Target: sys}, path, stderr)
 	if code != exitOK {
 		return code
 	}
@@ -157,6 +197,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		*out = name
 	}
 	opts := prog.CCOptions()
+	opts.Sysroot = *sysroot
 	if !mode.apply(&opts, stderr) {
 		return exitUsage
 	}
@@ -171,14 +212,14 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		}
 		*out = filepath.Join(*out, name)
 	}
-	*out = cc.Executable(*out)
+	*out = sys.Executable(*out)
 	if msg := checkOutput(*out, sources); msg != "" {
 		fmt.Fprintf(stderr, "vex: %s\n", msg)
 		return exitUsage
 	}
 	if opts.Debug {
 		keep := *out
-		if runtime.GOOS == "windows" {
+		if sys.OS == "windows" {
 			keep = strings.TrimSuffix(keep, filepath.Ext(keep))
 		}
 		opts.KeepC = keep + ".c"
@@ -186,13 +227,22 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "vex: %s\n", msg)
 			return exitUsage
 		}
-		src = keptCHeader + src
+	}
+	src := generate(prog, info, genOptions(prog, info, *traces || *mode.debug, opts))
+	if opts.KeepC != "" {
+		// At the end, so the line numbers of #line directives that point
+		// back at the file stay right.
+		src += keptCMarker
 	}
 	if err := cc.CompileWith(src, *out, opts); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
 	}
-	fmt.Fprintf(stdout, "Built %s\n", *out)
+	if sys != cc.Host() {
+		fmt.Fprintf(stdout, "Built %s for %s\n", *out, sys)
+	} else {
+		fmt.Fprintf(stdout, "Built %s\n", *out)
+	}
 	if opts.KeepC != "" {
 		fmt.Fprintf(stdout, "Kept the C code in %s\n", opts.KeepC)
 	}
@@ -226,7 +276,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	}
 	stop := catchStop()
 	defer stop.release()
-	src, prog, code := translate(target(program), true, stderr)
+	prog, info, code := load(target(program), stderr)
 	if code != exitOK {
 		return code
 	}
@@ -241,6 +291,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	if !mode.apply(&opts, stderr) {
 		return exitUsage
 	}
+	src := generate(prog, info, genOptions(prog, info, true, opts))
 	if err := cc.CompileWith(src, exe, opts); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
@@ -254,8 +305,14 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 // Runs the program [exe] with [args] and returns its exit code, reporting
 // a crash.
 func execute(exe string, args []string, stdout, stderr io.Writer) int {
+	return executeWith(exe, args, os.Stdin, stdout, stderr)
+}
+
+// Runs the program [exe] like [execute], reading from [stdin], or from no
+// input when it is nil.
+func executeWith(exe string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cmd := exec.Command(exe, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	if err := runForwarding(cmd); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
@@ -306,9 +363,9 @@ func windowsCrash(code uint32) string {
 	return fmt.Sprintf("exception 0x%08X", code)
 }
 
-// The first line of the C code a debug build keeps, which marks the file
+// The last line of the C code a debug build keeps, which marks the file
 // as one later debug builds may replace.
-const keptCHeader = "// Generated by vex build --debug; replaced by each debug build.\n"
+const keptCMarker = "// Generated by vex build --debug; replaced by each debug build.\n"
 
 // Reports whether the folder [dir] holds `.vx` files of [prog] other than
 // those of its project folder.
@@ -360,8 +417,12 @@ func checkKeptC(path string, sources []string) string {
 		return ""
 	}
 	defer f.Close()
-	head := make([]byte, len(keptCHeader))
-	if _, err := io.ReadFull(f, head); err != nil || string(head) != keptCHeader {
+	tail := make([]byte, len(keptCMarker))
+	info, err := f.Stat()
+	if err != nil || info.Size() < int64(len(tail)) {
+		return fmt.Sprintf("keeping the C would replace %s, which an earlier debug build didn't write; choose another name with -o", path)
+	}
+	if _, err := f.ReadAt(tail, info.Size()-int64(len(tail))); err != nil || string(tail) != keptCMarker {
 		return fmt.Sprintf("keeping the C would replace %s, which an earlier debug build didn't write; choose another name with -o", path)
 	}
 	return ""
@@ -399,7 +460,7 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	}
 	stop := catchStop()
 	defer stop.release()
-	src, prog, code := translateWith(true, target(files), true, stderr)
+	prog, info, code := loadWith(modules.Options{Tests: true}, target(files), stderr)
 	if code != exitOK {
 		return code
 	}
@@ -414,6 +475,7 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	if !mode.apply(&opts, stderr) {
 		return exitUsage
 	}
+	src := generate(prog, info, genOptions(prog, info, true, opts))
 	if err := cc.CompileWith(src, exe, opts); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError

@@ -292,6 +292,9 @@ func build(n Node) *tree {
 			if n.CName != "" {
 				label += " as " + n.CName
 			}
+			if n.Variadic {
+				label += " ..."
+			}
 		}
 		if n.Export {
 			label = "export " + label

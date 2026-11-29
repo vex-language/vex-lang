@@ -1,0 +1,6 @@
+[package]
+name = "cvariadic"
+
+# C functions that take '...'.
+[c]
+sources = ["native/varargs.c"]
