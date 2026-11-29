@@ -1506,6 +1506,9 @@ func (p *parser) baseType() ast.TypeExpr {
 			nt.Module, nt.Name = t.Text, p.next().Text
 		}
 		if p.at(lexer.Lt) {
+			if p.tok().Pos.Offset != p.lastEnd {
+				p.errorAt(p.tok(), "write "+nt.Name+"<...> without a space", "type arguments go right after the type's name")
+			}
 			nt.Args = p.typeArgs()
 		}
 		nt.Span = p.span(t.Pos)
@@ -1683,7 +1686,7 @@ func (p *parser) typeArgsAhead() bool {
 				return false
 			}
 		case lexer.Ident, lexer.LBracket, lexer.RBracket, lexer.Colon, lexer.Comma, lexer.Question,
-			lexer.Fn, lexer.LParen, lexer.RParen, lexer.Arrow, lexer.Throws, lexer.Dot:
+			lexer.Fn, lexer.Async, lexer.LParen, lexer.RParen, lexer.Arrow, lexer.Throws, lexer.Dot:
 		default:
 			return false
 		}

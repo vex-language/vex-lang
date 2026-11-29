@@ -53,3 +53,23 @@ func TestTryCoversTheWholeExpression(t *testing.T) {
 		}
 	}
 }
+
+func TestAsyncFnInTypeArguments(t *testing.T) {
+	src := "struct S {\n  cb: Box<async fn()>\n  k: int\n}\nfn main() {\n  let f = mk<async fn()>(async fn() {})\n}"
+	if _, errs := parse(t, src); errs != nil {
+		t.Errorf("unexpected errors: %v", errs)
+	}
+}
+
+func TestSpaceBeforeTypeArguments(t *testing.T) {
+	for _, src := range []string{
+		"struct S {\n  a: Box <int>\n  b: int\n}",
+		"fn f(a: Box <int>) {}",
+		"fn f() -> Box <int> {\n}",
+	} {
+		_, errs := parse(t, src)
+		if len(errs) != 1 || errs[0].Message != "type arguments go right after the type's name" {
+			t.Errorf("%q: got %v", src, errs)
+		}
+	}
+}

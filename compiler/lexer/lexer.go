@@ -215,7 +215,8 @@ func (l *lexer) lineBreak(at int) {
 }
 
 // Reports whether the last token, a `>`, closes type arguments that touch
-// the name before them, as in `first<int>`.
+// the name before them, as in `first<int>`, or that follow a type's name
+// after `:` or `->`.
 func (l *lexer) closesTypeArgs() bool {
 	depth := 0
 	for i := len(l.toks) - 1; i > 0; i-- {
@@ -226,9 +227,14 @@ func (l *lexer) closesTypeArgs() bool {
 			depth--
 			if depth == 0 {
 				prev := l.toks[i-1]
-				return prev.Kind == Ident && prev.End == t.Pos.Offset
+				if prev.Kind != Ident {
+					return false
+				}
+				// A type after `:` or `->` may have a space before `<`,
+				// which the parser reports.
+				return prev.End == t.Pos.Offset || i > 1 && (l.toks[i-2].Kind == Colon || l.toks[i-2].Kind == Arrow)
 			}
-		case Ident, LBracket, RBracket, Colon, Comma, Question, Fn, LParen, RParen, Arrow, Dot, Throws, LBrace, RBrace:
+		case Ident, LBracket, RBracket, Colon, Comma, Question, Fn, Async, LParen, RParen, Arrow, Dot, Throws, LBrace, RBrace:
 		default:
 			return false
 		}

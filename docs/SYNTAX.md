@@ -871,7 +871,7 @@ struct Index<K: Hashable & Comparable, V> { ... }
 
 - Generic code is checked once, with `T` standing for any type that meets its constraints, so `a > b` on a plain `T` is an error that names the missing constraint.
 - Each use with new types compiles to its own copy, specialised for those types. Generic code runs as fast as code written for one type.
-- Type arguments in a call touch the name and the `(`: `first<int>(xs)`. With spaces, `<` and `>` are comparisons.
+- Type arguments touch the name, in types too: `Box<int>`, and in a call they touch the `(` as well: `first<int>(xs)`. In an expression, `<` and `>` with spaces are comparisons.
 
 **Generic enums.** The type arguments come from the case's values or from the expected type; write them out only when neither says, as in `Option<int>.none`:
 
