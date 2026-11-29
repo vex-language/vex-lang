@@ -76,6 +76,10 @@ pub struct Duration: Hashable {
         if us == 0 {
             return "0s"
         }
+        // The one duration whose size doesn't fit in an int.
+        if us == int.min {
+            return "-2562047788h0m54.775808s"
+        }
         let sign = if us < 0 { "-" } else { "" }
         let u = if us < 0 { -us } else { us }
         if u < microsPerMilli {
