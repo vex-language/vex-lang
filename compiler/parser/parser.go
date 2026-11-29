@@ -1664,12 +1664,17 @@ func (p *parser) splitGtEq() {
 	p.toks = append(p.toks[:p.p], append([]lexer.Token{gt, eq}, p.toks[p.p+1:]...)...)
 }
 
+// The most tokens [parser.typeArgsAhead] looks through.
+const maxTypeArgsTokens = 256
+
 func (p *parser) typeArgsAhead() bool {
 	if p.tok().Pos.Offset != p.lastEnd {
 		return false
 	}
 	depth, braces := 0, 0
-	for i := 0; ; i++ {
+	// Real type arguments are far shorter; the limit keeps long runs of
+	// comparisons such as `[a<b, c<d, ...]` linear.
+	for i := 0; i < maxTypeArgsTokens; i++ {
 		t := p.peek(i)
 		switch t.Kind {
 		// Braces only open a record type's named fields, as in
@@ -1704,6 +1709,7 @@ func (p *parser) typeArgsAhead() bool {
 			return false
 		}
 	}
+	return false
 }
 
 // --- Statements ---

@@ -3,6 +3,7 @@ package parser
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
 )
@@ -123,5 +124,14 @@ func TestLowParserQuirks(t *testing.T) {
 	f, errs := parse(t, "struct S {\n  operator = \"+\"\n}")
 	if errs != nil || len(f.Decls[0].(*ast.StructDecl).Fields) != 1 {
 		t.Errorf("field named operator: %v", errs)
+	}
+}
+
+func TestManyComparisonsParseInLinearTime(t *testing.T) {
+	src := "let xs = [" + strings.Repeat("a<b, ", 40_000) + "a<b]"
+	start := time.Now()
+	body(t, src)
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("parsing 40,000 comparisons took %v", d)
 	}
 }
