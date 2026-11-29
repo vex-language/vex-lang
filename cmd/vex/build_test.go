@@ -128,3 +128,17 @@ func TestRunDecodesFieldDefaultCalls(t *testing.T) {
 		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
+
+func TestRunFileWithoutExtension(t *testing.T) {
+	needCC(t)
+	dir := t.TempDir()
+	writeProject(t, dir, map[string]string{"script": "import \"vex:os\"\nfn main() { println(os.args()) }\n"})
+	wd, _ := os.Getwd()
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(wd)
+	if code, out, errOut := runCLI("run", "script", "a"); code != exitOK || out != "[\"a\"]\n" {
+		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}

@@ -201,7 +201,8 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 
 func runRun(args []string, stdout, stderr io.Writer) int {
 	// Flags come first; then the program, when the next argument names a
-	// .vx file or a folder; the rest, after an optional --, go to it.
+	// .vx file or a folder, or any file outside a project; the rest, after
+	// an optional --, go to it.
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	mode := addModeFlags(fs)
@@ -214,7 +215,9 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	}
 	var program []string
 	if len(args) > 0 && args[0] != "--" {
-		if info, err := os.Stat(args[0]); strings.HasSuffix(args[0], ".vx") || err == nil && info.IsDir() {
+		info, err := os.Stat(args[0])
+		_, project := os.Stat(modules.ProjectFile)
+		if strings.HasSuffix(args[0], ".vx") || err == nil && (info.IsDir() || project != nil) {
 			program, args = args[:1], args[1:]
 		}
 	}
