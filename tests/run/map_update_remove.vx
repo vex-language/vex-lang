@@ -1,0 +1,7 @@
+// update never adds a key, even when its block removes the key.
+fn main() {
+    var m = ["a": 1, "b": 2]
+    println(m.update("a") { m.remove("a"); return it + 10 }, m)
+    println(m.update("b") { it + 1 }, m)
+    println(m.update("z") { it + 1 }, m)
+}

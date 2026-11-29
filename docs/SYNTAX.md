@@ -391,7 +391,7 @@ for e in stock.entries { println(e.key, e.value) }
 |---|---|
 | `.isEmpty` | Whether the map has no entries |
 | `.getOrPut(key) { value }` | The value of `key`; when it is missing, runs the block, stores its result under `key` and returns it |
-| `.update(key) { old in new }` | Replaces the value of `key` with what the block returns and gives the new value, an optional. A missing key is left missing, the block doesn't run, and the result is `nil` |
+| `.update(key) { old in new }` | Replaces the value of `key` with what the block returns and gives the new value, an optional. A missing key is left missing, the block doesn't run, and the result is `nil`; so is a key the block removes |
 | `.filter { k, v in ... }` | A new map of the entries the function accepts |
 | `.mapValues { v in ... }` | A new map with the same keys, in the same order, and what the function returns as values. The function can't return an optional |
 | `.entries` | The entries as a list of `({K key, V value})` records, in order |
