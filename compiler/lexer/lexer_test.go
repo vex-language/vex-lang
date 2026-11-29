@@ -295,6 +295,8 @@ func TestErrors(t *testing.T) {
 		{"hash comment", "# hi", "1:1", `unexpected character '#'`, "comments start with //"},
 		{"curly quotes", "“hi”", "1:1", `unexpected character '“'`, `use straight quotes: "text"`},
 		{"unicode name", "let ñ = 1", "1:5", `unexpected character 'ñ'`, "names may use only ASCII letters, digits and _"},
+		{"non-breaking space", "let\u00a0x = 1", "1:4", "unexpected non-breaking space (U+00A0)", "use a plain space"},
+		{"minus sign", "a \u2212 b", "1:3", "unexpected minus sign '−' (U+2212)", "use the ASCII -"},
 		{"letters in number", "12abc", "1:1", `invalid number "12abc"`, ""},
 		{"empty hex", "0x", "1:1", "0x has no digits", ""},
 		{"bad binary digit", "0b102", "1:1", `invalid number "0b102"`, ""},

@@ -678,7 +678,34 @@ func (l *lexer) nonASCII() {
 		// Already reported by [lexer.invalidUTF8].
 		return
 	}
+	if la, ok := lookAlikes[r]; ok {
+		l.errorAt(start, 1, la.hint, "unexpected %s (U+%04X)", la.name, r)
+		return
+	}
 	l.errorAt(start, 1, hint, "unexpected character %q", r)
+}
+
+// A character that looks like ASCII or is invisible, named in errors.
+type lookAlike struct{ name, hint string }
+
+var lookAlikes = map[rune]lookAlike{
+	0x00A0: {"non-breaking space", "use a plain space"},
+	0x2007: {"figure space", "use a plain space"},
+	0x202F: {"narrow non-breaking space", "use a plain space"},
+	0x3000: {"ideographic space", "use a plain space"},
+	0x200B: {"zero-width space", "remove it"},
+	0x200C: {"zero-width non-joiner", "remove it"},
+	0x200D: {"zero-width joiner", "remove it"},
+	0x2060: {"word joiner", "remove it"},
+	0xFEFF: {"zero-width no-break space", "remove it"},
+	0x2212: {"minus sign '−'", "use the ASCII -"},
+	0x2013: {"en dash '–'", "use the ASCII -"},
+	0x2014: {"em dash '—'", "use the ASCII -"},
+	0x00D7: {"multiplication sign '×'", "use * to multiply"},
+	0x00F7: {"division sign '÷'", "use / to divide"},
+	0xFF1B: {"fullwidth semicolon '；'", "use the ASCII ;"},
+	0xFF08: {"fullwidth parenthesis '（'", "use the ASCII ("},
+	0xFF09: {"fullwidth parenthesis '）'", "use the ASCII )"},
 }
 
 // Reports each byte of the source that isn't valid UTF-8, inside strings
