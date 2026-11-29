@@ -544,7 +544,7 @@ func (c *checker) binary(e *ast.BinaryExpr, want Type) Type {
 	op := strings.Trim(e.Op.String(), "'")
 	switch e.Op {
 	case lexer.QuestionQuestion:
-		return c.coalesce(e)
+		return c.coalesce(e, want)
 	case lexer.Eq, lexer.NotEq:
 		if isNil(e.X) || isNil(e.Y) {
 			return c.nilComparison(e)

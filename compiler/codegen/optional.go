@@ -198,6 +198,9 @@ func (g *gen) coalesce(e *ast.BinaryExpr) string {
 	} else {
 		fallback = g.expr(e.Y)
 	}
+	if _, ok := g.info.Types[e].(*types.Interface); ok {
+		value, fallback = "(void *)"+value, "(void *)("+fallback+")"
+	}
 	return fmt.Sprintf("({ %s %s ? %s : %s; })", x, present(o, tmp), value, fallback)
 }
 

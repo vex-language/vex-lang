@@ -132,6 +132,9 @@ func (c *checker) tryExpr(e *ast.TryExpr, want Type, stmt bool) Type {
 			}
 		}
 		body := e.Catch.Body
+		if i := wantedIface(want); i != nil && !stmt && assignableType(i, t) {
+			t = i
+		}
 		if stmt || t == Void || t == Invalid {
 			c.stmts(body.Stmts)
 		} else {

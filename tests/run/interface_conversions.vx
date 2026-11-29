@@ -36,6 +36,24 @@ fn optionals() {
     println(u?.area(), all.map { it?.area() })
 }
 
+fn make(ok: bool) throws -> Circle {
+    if !ok {
+        throw Error("no")
+    }
+    return Circle(r: 3)
+}
+
+fn expected() {
+    let missing: Circle? = nil
+    let a: Shape = missing ?? Square(side: 2)
+    let found: Circle? = Circle(r: 1)
+    let b: Shape? = found ?? Square(side: 2)
+    let x: Shape = try make(false) catch { Square(side: 4) }
+    let y: Shape = try make(true) catch { Square(side: 4) }
+    println(a.area(), b?.area(), x.area(), y.area())
+}
+
 fn main() {
     optionals()
+    expected()
 }
