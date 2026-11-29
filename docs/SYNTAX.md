@@ -2043,6 +2043,7 @@ for Point(:x, :y) in points {
 - `let`, `var` and `for` patterns must match every value; use `match` or `if case` for ones that can fail.
 - Names bound by `match` and `if case` can't be changed; `var` patterns make changeable variables.
 - `...rest` copies the remaining elements into a new list.
+- A pattern can't use a qualified name such as `Light.red` or `C.pi`: write the case alone, as in `red`, or compare in a `when`, as in `x when x == C.pi`.
 
 ## Errors
 

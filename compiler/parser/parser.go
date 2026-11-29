@@ -1043,6 +1043,15 @@ func (p *parser) primaryPattern() ast.Pattern {
 			return &ast.WildcardPattern{Span: p.span(t.Pos)}
 		}
 		name := &ast.Ident{Span: ast.Span{Start: t.Pos, End: t.End}, Name: t.Text}
+		if p.at(lexer.Dot) && p.peek(1).Kind == lexer.Ident {
+			// Reported once; the last name stands in so parsing goes on.
+			p.errorAt(t, "write a case without its type, as in red, or compare with when, as in x when x == C.pi", "patterns can't use qualified names such as %s.%s", t.Text, p.peek(1).Text)
+			for p.at(lexer.Dot) && p.peek(1).Kind == lexer.Ident {
+				p.next()
+				last := p.next()
+				name = &ast.Ident{Span: ast.Span{Start: last.Pos, End: last.End}, Name: last.Text}
+			}
+		}
 		if p.at(lexer.Colon) {
 			p.next()
 			return &ast.TypedPattern{Name: name, Type: p.typeExpr(), Span: p.span(t.Pos)}

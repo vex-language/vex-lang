@@ -93,3 +93,11 @@ func TestPrefixIncrementIsAnError(t *testing.T) {
 	wantError(t, "fn main() {\n let y = ++x\n}", "Vex has no ++ operator", "write x += 1")
 	wantError(t, "fn main() {\n --x\n}", "Vex has no -- operator", "write x -= 1")
 }
+
+func TestQualifiedNamePatternIsOneError(t *testing.T) {
+	src := "fn main() {\n match l {\n  Light.red => 1\n  models.Acct(:owner) => 2\n  _ => 3\n }\n}"
+	_, errs := parse(t, src)
+	if len(errs) != 2 || errs[0].Message != "patterns can't use qualified names such as Light.red" || errs[1].Message != "patterns can't use qualified names such as models.Acct" {
+		t.Errorf("got %v", errs)
+	}
+}
