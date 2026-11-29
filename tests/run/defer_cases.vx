@@ -55,11 +55,28 @@ fn nestedDefer() {
     println("nestedDefer body")
 }
 
+// The deferred block is written at both returns, each copy with its own
+// loop labels.
+fn labelledInDefer(n: int) -> int {
+    defer {
+        outer: for i in 0..3 {
+            for j in 0..3 {
+                if j == 1 { continue outer }
+                if i == 2 { break outer }
+                println("labelled {n} {i} {j}")
+            }
+        }
+    }
+    if n > 0 { return 1 }
+    return 0
+}
+
 fn main() {
     println(pick(Shape.circle))
     loopMatch()
     closures()
     nestedDefer()
+    println(labelledInDefer(1), labelledInDefer(0))
 }
 
 fn each(xs: [int], body: fn(int)) {
