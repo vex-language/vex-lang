@@ -261,7 +261,8 @@ func (c *checker) casePattern(p *ast.CasePattern, t Type, b *binder) {
 			c.pattern(a.Pattern, cs.Fields[i].Type, b, false, false)
 		}
 	case *Struct:
-		if p.Name.Name != t.Name && p.Name.Name != t.Base {
+		_, aliased := c.aliasedNominal(c.mod, p.Name.Name)
+		if p.Name.Name != t.Name && p.Name.Name != t.Base && aliased != Type(t) {
 			c.errorAt(p.Name, "", "a %s pattern can't match a value of type %s", p.Name.Name, t)
 			fail()
 			return
