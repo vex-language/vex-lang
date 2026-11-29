@@ -29,3 +29,9 @@ fn main() {
     println("{a:>4} and {b + 1}", xs?[0], xs[1..=2])
     println(e as? int ?? 0, f is bool)
 }
+
+extern struct Flags {
+    ready: bool : 1
+    kind: uint32 : 3
+    m: [String: Int] = [k: 1]
+}
