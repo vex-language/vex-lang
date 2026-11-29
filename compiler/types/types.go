@@ -964,6 +964,13 @@ type Info struct {
 	// order. A closure nested in another also lists what its inner
 	// closures need, so it can pass them on.
 	Captures map[*ast.FuncLit][]*Var
+
+	// What checking the bodies of generic functions and types once, with
+	// their type parameters, learned about their names and expressions:
+	// [Types], [Uses], [Defs], [Calls], [Members], [CaseValues],
+	// [PatternCases] and [PatternStructs]. Code is generated from the
+	// instances instead; tools that look at the source use these.
+	Templates *Info
 }
 
 // Reports whether [f] is a stream function: an async function whose

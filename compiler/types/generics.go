@@ -183,6 +183,8 @@ func (c *checker) scratch(keepErrors bool, f func()) {
 		c.locals = c.locals[:locals]
 		if !keepErrors {
 			i.Warnings = saved.Warnings
+		} else {
+			c.keepTemplate()
 		}
 		i.Types, i.Uses, i.Defs, i.Calls, i.Members = saved.Types, saved.Uses, saved.Defs, saved.Calls, saved.Members
 		i.Selves, i.Captures, i.CaseValues, i.Wraps, i.Converts = saved.Selves, saved.Captures, saved.CaseValues, saved.Wraps, saved.Converts
