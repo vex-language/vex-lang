@@ -116,11 +116,18 @@ Memory is managed by a garbage collector built into the runtime, with Go-like sp
 
 **Install the SDK**
 
-Download the archive for your system from the [releases](https://github.com/vex-language/vex-lang/releases) page. It holds `vex`, the standard library, the documentation and, on Windows and Linux, the C toolchain, so nothing else is needed to build programs. Unpack it anywhere and add its `bin` folder to your `PATH`:
+With a package manager:
+
+```sh
+brew install vex-language/tap/vex     # macOS and Linux
+winget install VexLanguage.Vex        # Windows, once winget-pkgs accepts it
+```
+
+Or download the archive for your system from the [releases](https://github.com/vex-language/vex-lang/releases) page. It holds `vex`, the standard library, the documentation and, on Windows and Linux, the C toolchain, so nothing else is needed to build programs. Unpack it anywhere and add its `bin` folder to your `PATH`:
 
 | System | Archive | Notes |
 |---|---|---|
-| Windows (x64) | `vex-sdk-<version>-windows-x64.zip` | Includes [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw); no Visual Studio is needed. Releases are also offered to winget as `VexLanguage.Vex` |
+| Windows (x64) | `vex-sdk-<version>-windows-x64.zip` | Includes [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw); no Visual Studio is needed. |
 | Linux (x64) | `vex-sdk-<version>-linux-x64.tar.xz` | Includes clang with a musl sysroot and OpenSSL: programs are static executables that run on any x86-64 Linux |
 | macOS (Apple silicon) | `vex-sdk-<version>-macos-arm64.tar.xz` | Needs the Xcode Command Line Tools: `xcode-select --install` |
 | macOS (Intel) | `vex-sdk-<version>-macos-x64.tar.xz` | The same |

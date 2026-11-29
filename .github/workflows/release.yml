@@ -184,6 +184,48 @@ jobs:
             --title "Vex ${GITHUB_REF_NAME#v}" --generate-notes dist/* \
           || gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber dist/*
 
+  homebrew:
+    name: homebrew
+    needs: release
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    env:
+      HOMEBREW_TAP_KEY: ${{ secrets.HOMEBREW_TAP_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/sdk
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-release
+          path: dist
+      - name: Update the formula in vex-language/homebrew-tap
+        run: |
+          if [ -z "$HOMEBREW_TAP_KEY" ]; then
+            echo "::notice::HOMEBREW_TAP_KEY isn't set; the Homebrew formula wasn't updated"
+            exit 0
+          fi
+          version=${GITHUB_REF_NAME#v}
+          sum() { awk -v f="vex-sdk-$version-$1" '$2 == f { print $1 }' dist/SHA256SUMS; }
+          mkdir -p ~/.ssh
+          echo "$HOMEBREW_TAP_KEY" > ~/.ssh/tap_key
+          chmod 600 ~/.ssh/tap_key
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/tap_key -o StrictHostKeyChecking=accept-new"
+          git clone --depth 1 git@github.com:vex-language/homebrew-tap.git tap
+          sed -e "s/{{VERSION}}/$version/g" \
+            -e "s/{{SHA256_MACOS_ARM64}}/$(sum macos-arm64.tar.xz)/" \
+            -e "s/{{SHA256_MACOS_X64}}/$(sum macos-x64.tar.xz)/" \
+            -e "s/{{SHA256_LINUX_X64}}/$(sum linux-x64.tar.xz)/" \
+            tools/sdk/homebrew/vex.rb > tap/Formula/vex.rb
+          cd tap
+          if git diff --quiet; then
+            echo "The formula is already at $version"
+            exit 0
+          fi
+          git -c user.name=irshadio -c user.email=irshad.kp@icloud.com commit -qam "Update vex to $version"
+          git push origin HEAD:main
+          rm ~/.ssh/tap_key
+
   winget:
     name: winget
     needs: release
