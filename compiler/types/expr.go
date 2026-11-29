@@ -918,7 +918,7 @@ func (c *checker) member(e *ast.MemberExpr) Type {
 				return c.tearOff(e, sig, nil, called, want)
 			}
 		case name == "new":
-			return c.tearOff(e, fieldsSig(s.Fields, s), nil, func(x ast.Expr) ast.Expr { return x }, want)
+			return c.tearOff(e, fieldsSig(ctorFields(s), s), nil, func(x ast.Expr) ast.Expr { return x }, want)
 		default:
 			c.errorAt(e.Name, "", "%s has no static method '%s'", s.Name, name)
 		}
@@ -930,7 +930,9 @@ func (c *checker) member(e *ast.MemberExpr) Type {
 	if g := c.genStructRef(e.X); g != nil && name == "new" {
 		var names []string
 		for _, f := range c.structTemplate(g).Fields {
-			names = append(names, f.Name)
+			if !f.ByInit {
+				names = append(names, f.Name)
+			}
 		}
 		return c.genericTearOff(e, names, want, written(e.X)+".new", func(x ast.Expr) ast.Expr { return x })
 	}
