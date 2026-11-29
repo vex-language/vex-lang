@@ -47,6 +47,13 @@ fn isDefault(l: Light) -> bool => match l {
     _ => false
 }
 
+// A constant case counts toward covering every case.
+fn lightName(l: Light) -> string => match l {
+    defaultLight => "default"
+    yellow => "yellow"
+    green => "green"
+}
+
 enum Shape: Equatable { circle(r: int), dot }
 extension type Email(value: string): Equatable
 
@@ -93,6 +100,7 @@ fn main() {
     println(Light.all, Light.all.len)
     println(describe(200), describe(404), describe(1))
     println(isDefault(.red), isDefault(.green))
+    println(lightName(.red), lightName(.green))
     println(note)
     var mine = primes.copy()
     mine.push(11)
