@@ -28,6 +28,13 @@ struct Circle {
     fn area() -> float => pi * radius * radius
 }
 
+// Field defaults reach static constants by their bare names.
+struct Dial {
+    static const start = 3
+    value: int = start
+    twice = start * 2
+}
+
 const origin = (x: 0, y: 0)
 const defaultLight = Light.red
 const primes = [2, 3, 5, 7]
@@ -101,6 +108,7 @@ fn main() {
     println(describe(200), describe(404), describe(1))
     println(isDefault(.red), isDefault(.green))
     println(lightName(.red), lightName(.green))
+    println(Dial())
     println(note)
     var mine = primes.copy()
     mine.push(11)

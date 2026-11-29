@@ -47,8 +47,8 @@ func (c *checker) inferFields(s *Struct) {
 	}
 	s.inference = inferring
 	back := c.enter(s.Decl)
-	outer, fn, self, lits := c.scope, c.fn, c.self, c.lits
-	c.scope, c.fn, c.self, c.lits = &scope{vars: map[string]*Var{}}, nil, nil, nil
+	outer, fn, self, lits, owner := c.scope, c.fn, c.self, c.lits, c.defaultsOwner
+	c.scope, c.fn, c.self, c.lits, c.defaultsOwner = &scope{vars: map[string]*Var{}}, nil, nil, nil, s
 	for _, f := range s.Fields {
 		if f.Type != nil {
 			continue
@@ -61,7 +61,7 @@ func (c *checker) inferFields(s *Struct) {
 			f.Type, f.Inferred = t, true
 		}
 	}
-	c.scope, c.fn, c.self, c.lits = outer, fn, self, lits
+	c.scope, c.fn, c.self, c.lits, c.defaultsOwner = outer, fn, self, lits, owner
 	back()
 	s.inference = inferred
 }

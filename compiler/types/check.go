@@ -132,6 +132,9 @@ type checker struct {
 
 	// The constant whose value is being checked, or nil.
 	constOwner *Const
+
+	// The struct whose field defaults are being checked, or nil.
+	defaultsOwner *Struct
 }
 
 // Checks [file] and returns what was learned about it.
@@ -912,11 +915,13 @@ func (c *checker) checkDefaults() {
 			continue
 		}
 		back := c.enter(s.Decl)
+		c.defaultsOwner = s
 		for _, f := range s.Fields {
 			if f.Default != nil && !f.Inferred {
 				c.assignable(f.Type, c.expr(f.Default, f.Type), f.Default, "default of '"+f.Name+"'")
 			}
 		}
+		c.defaultsOwner = nil
 		back()
 	}
 	for _, f := range c.info.Funcs {
