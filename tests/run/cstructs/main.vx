@@ -1,0 +1,89 @@
+// C structs passed to and returned from C by value, with nested structs,
+// fixed-size arrays and handles.
+
+extern type Buffer
+
+/// A point, as C's `Point`.
+extern struct Point {
+    x: int32
+    y: int32
+
+    fn length2() -> int => x * x + y * y
+}
+
+extern struct Rect {
+    origin: Point
+    size: Point
+}
+
+extern struct Pixel {
+    rgba: [4 of uint8]
+    weight: float32
+    on: bool
+}
+
+extern struct Shape {
+    pts: [3 of Point]
+    grid: [2 of [3 of int16]]
+    scale: float
+}
+
+extern struct Padded {
+    a: int8
+    b: int
+    c: int8
+}
+
+extern struct Slot {
+    buf: Buffer?
+    len: uint32
+}
+
+extern fn point_add(a: Point, b: Point) -> Point
+extern fn rect_area(r: Rect) -> int
+extern fn rect_inset(r: Rect, by: int32) -> Rect
+extern fn pixel_invert(p: Pixel) -> Pixel
+extern fn shape_scale(s: Shape, k: int32) -> Shape
+extern fn padded_sum(p: Padded) -> int
+extern fn padded_check() -> int32
+extern fn slot_make(len: uint32) -> Slot
+extern fn slot_valid(s: Slot) -> bool
+extern fn call_mirror(x: int32, y: int32) -> Point
+
+export fn vex_mirror(p: Point) -> Point => Point(x: p.y, y: p.x)
+
+fn main() {
+    // Creating, printing and comparing.
+    let a = Point(x: 1, y: 2)
+    let b = point_add(a, Point(x: 10, y: 20))
+    println(Point(), a, b, b.length2())
+    println(a == Point(x: 1, y: 2), a == b, [a, b].contains(Point(x: 11, y: 22)))
+    let maybe: Point? = nil
+    println(maybe ?? a, Rect())
+
+    // Values cross by copy: C's changes come back as a new struct.
+    let r = Rect(origin: Point(x: 0, y: 0), size: Point(x: 10, y: 6))
+    let inner = rect_inset(r, 2)
+    println(rect_area(r), inner, rect_area(inner), r.origin.x)
+    r.size.y = 100
+    println(rect_area(r))
+
+    // Fixed-size arrays read and write as lists.
+    let p = Pixel(rgba: [10, 20, 300, 255], weight: 1.5, on: true)
+    let q = pixel_invert(p)
+    println(q, q.rgba[0], q.rgba.len)
+    p.rgba = [1]
+    println(pixel_invert(p).rgba)
+    p.rgba = [1, 2, 3, 4, 5, 6]
+    println(pixel_invert(p).rgba)
+
+    let s = Shape(pts: [Point(x: 1, y: 1), Point(x: 2, y: 3)], grid: [[1, 2, 3], [4, 5, 6]], scale: 0.5)
+    let big = shape_scale(s, 3)
+    println(big.pts, big.grid, big.scale)
+    println(Shape().grid)
+
+    // C padding and alignment, handles and exports.
+    println(padded_sum(Padded(a: -1, b: 1 << 40, c: 7)), padded_check())
+    println(slot_valid(slot_make(4)), slot_make(0).buf == nil, slot_valid(Slot(len: 1)))
+    println(call_mirror(3, 4))
+}

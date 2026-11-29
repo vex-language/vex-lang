@@ -199,6 +199,10 @@ type StructDecl struct {
 	// whose one field is its whole value.
 	Extension bool
 
+	// Set for `extern struct`, whose fields are laid out as in C, so its
+	// values can be passed to and returned from C functions.
+	Extern bool
+
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
 }
@@ -393,6 +397,13 @@ type ListType struct {
 	Elem TypeExpr
 }
 
+// A C fixed-size array, for fields of an extern struct: `[4 of int32]`.
+type ArrayType struct {
+	Span
+	Len  int
+	Elem TypeExpr
+}
+
 // A map type: `[string: int]`.
 type MapType struct {
 	Span
@@ -445,6 +456,7 @@ type OptionalType struct {
 }
 
 func (*ListType) typeNode()     {}
+func (*ArrayType) typeNode()    {}
 func (*RecordType) typeNode()   {}
 func (*MapType) typeNode()      {}
 func (*OptionalType) typeNode() {}

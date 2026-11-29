@@ -1,0 +1,13 @@
+Point(x: 0, y: 0) Point(x: 1, y: 2) Point(x: 11, y: 22) 605
+true false true
+Point(x: 1, y: 2) Rect(origin: Point(x: 0, y: 0), size: Point(x: 0, y: 0))
+60 Rect(origin: Point(x: 2, y: 2), size: Point(x: 6, y: 2)) 12 0
+1000
+Pixel(rgba: [245, 235, 211, 255], weight: 3.0, on: false) 245 4
+[254, 255, 255, 0]
+[254, 253, 252, 4]
+[Point(x: 3, y: 3), Point(x: 6, y: 9), Point(x: 0, y: 0)] [[3, 6, 9], [12, 15, 18]] 1.5
+[[0, 0, 0], [0, 0, 0]]
+1099511627782 1
+true true false
+Point(x: 4, y: 3)

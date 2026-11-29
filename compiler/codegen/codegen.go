@@ -187,6 +187,9 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	for _, s := range heapStructs(info) {
 		g.constructor(s)
 	}
+	for _, s := range externStructs(info) {
+		g.externConverters(s)
+	}
 	for _, e := range info.Enums {
 		for _, cs := range e.Cases {
 			g.caseConstructor(cs)
@@ -250,6 +253,7 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	for _, e := range info.Enums {
 		g.enumStruct(e)
 	}
+	g.externLayouts(info)
 	g.line("")
 	for _, s := range heapStructs(info) {
 		g.line("static %s;", constructorSig(s))

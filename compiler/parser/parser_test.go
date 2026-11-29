@@ -501,6 +501,7 @@ extern type Db
 pub extern type View as "UIView"
 extern fn on_tap(v: View, handler: fn(int)) -> int32
 export fn vex_frame(t: float) -> int => 0
+pub extern struct Pixel: Hashable { rgba: [4 of uint8]; grid: [2 of [0x3 of int16]] }
 `
 	f, errs := parse(t, src)
 	if errs != nil {
@@ -515,6 +516,7 @@ export fn vex_frame(t: float) -> int => 0
 		"pub extern type View as UIView",
 		"(extern fn on_tap param v: View param handler: fn(int) -> int32)",
 		"(export fn vex_frame param t: float -> int (=> 0))",
+		"(pub extern struct Pixel: Hashable field rgba: [4 of uint8] field grid: [2 of [3 of int16]])",
 	}
 	for i, d := range f.Decls {
 		if got := ast.Sexpr(d); got != want[i] {
@@ -943,8 +945,10 @@ func TestErrors(t *testing.T) {
 		{"extern expression body", "extern fn f() -> int => 1", "1:11", "extern functions have no body", "remove the body; the function is written in C"},
 		{"extern generic", "extern fn f<T>(x: T)", "1:13", "extern functions can't be generic", "C has no generics; declare one extern fn per type"},
 		{"extern throws", "extern fn f() throws", "1:15", "extern functions can't throw", "C functions report failure through their result; check it in a Vex wrapper that throws"},
-		{"extern without fn", "extern struct S {}", "1:8", "expected 'fn' after 'extern', found 'struct'", "write extern fn name(...)"},
+		{"extern without fn", "extern var x = 1", "1:8", "expected 'fn' after 'extern', found 'var'", "write extern fn name(...)"},
 		{"extern type generic", "extern type Db<T>", "1:15", "extern types can't be generic", "declare one extern type per C type"},
+		{"extern struct generic", "extern struct P<T> {}", "1:17", "extern structs can't be generic", "C has no generics; declare one extern struct per type"},
+		{"array length", "extern struct P { xs: [0 of int8] }", "1:24", "'0' isn't a valid array length", "write a whole number of at least 1, e.g. [4 of int32]"},
 		{"extern type body", "extern type Db {}", "1:16", "extern types have no body", "C structs are reached through extern fn calls on the handle"},
 		{"export generic", "export fn f<T>(x: T) {}", "1:13", "export functions can't be generic", "C has no generics; export one fn per type"},
 		{"export throws", "export fn f() throws {}", "1:15", "export functions can't throw", "catch errors inside and return a status instead"},
