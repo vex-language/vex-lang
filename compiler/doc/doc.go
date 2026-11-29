@@ -307,6 +307,9 @@ func (b *builder) decl(d ast.Decl) *Decl {
 		}
 		x := b.new(Struct, d.Name.Name, d, d.Doc)
 		x.Signature = "struct " + d.Name.Name + typeParamsString(d.TypeParams) + interfacesString(d.Interfaces)
+		if d.Extern {
+			x.Signature = "extern " + x.Signature
+		}
 		x.Params = typeParamNames(d.TypeParams)
 		if d.Extension && len(d.Fields) == 1 {
 			f := d.Fields[0]

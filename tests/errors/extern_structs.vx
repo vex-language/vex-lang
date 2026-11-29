@@ -1,0 +1,34 @@
+extern type Db
+struct Plain { x: int }
+extern struct Bad {
+    name: string
+    p: Plain
+    db: Db
+    q: Bad2?
+    n = 1
+    xs: [int32]
+}
+extern struct Bad2 { x: int8 }
+extern struct Loop { next: [2 of Loop] }
+extern fn f(b: Bad2?)
+extern fn g(cb: fn(Bad2))
+fn h(a: [4 of int]) {}
+fn main() {
+    let d = Bad2(x: 1)
+    let e: Bad2 = Bad2()
+    println(d == e, Bad2(x: 1.5))
+    printf("%d", d)
+}
+extern fn printf(format: string, ...) -> int32
+
+// error: 4:11: string can't be a field of extern struct Bad
+// error: 5:8: Plain isn't an extern struct, so C doesn't know its layout
+// error: 7:8: Bad2? can't be nil, since a C struct is always there
+// error: 8:5: fields of an extern struct need a type, since C lays them out by type
+// error: 9:9: lists can't be fields of an extern struct, since C structs have a fixed size
+// error: 12:15: extern struct 'Loop' contains itself, so C could never lay it out
+// error: 13:16: Bad2? can't be passed to C
+// error: 14:17: C can't pass Bad2 to a callback
+// error: 15:9: fixed-size arrays can only be fields of an extern struct
+// error: 19:29: argument 'x': expected int, found float
+// error: 20:18: Bad2 is an extern struct, so it can't be passed through '...'

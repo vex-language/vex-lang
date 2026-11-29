@@ -89,6 +89,7 @@ func init() {
 			"Flags:\n  -filter text      run only the tests whose names contain text\n" + modeHelp},
 		{"get", "[flags] [repo[@version]]...", "Add dependencies and lock their versions", runGet, getHelp},
 		{"repl", "", "Type lines of Vex and see their results", runRepl, replHelp},
+		{"fmt", "[--check] [paths | -]", "Format source files", runFmt, fmtHelp},
 		{"doc", "[path] [name]", "Show or write the API documentation", runDoc, docHelp},
 		{"doctor", "[-v]", "Check the tools Vex builds with", runDoctor, doctorHelp},
 		{"lsp", "", "Run the language server for editors", runLSP, lspHelp},

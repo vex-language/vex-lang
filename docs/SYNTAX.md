@@ -445,9 +445,9 @@ let hours = 0..24                          // hours: Range
 println(hours.len, hours.start, hours.end) // 24 0 24
 if hours.contains(now) { open() }
 
-for i in (0..10).step(2) { }               // 0 2 4 6 8
-for i in (1..=5).reversed() { }            // 5 4 3 2 1
-for i in (0..=10).reversed().step(3) { }   // 10 7 4 1
+for i in (0..10).step(2) {}                // 0 2 4 6 8
+for i in (1..=5).reversed() {}             // 5 4 3 2 1
+for i in (0..=10).reversed().step(3) {}    // 10 7 4 1
 let evens = (0..10).step(2).toList()       // [0, 2, 4, 6, 8]
 ```
 
@@ -532,7 +532,7 @@ struct CountdownIterator: Iterator<int> {
     }
 }
 
-for x in Countdown(from: 3) { }     // 3 2 1
+for x in Countdown(from: 3) {}      // 3 2 1
 ```
 
 **Generators.** A function that returns `Iterable<T>` and uses `yield` is a generator, as in Python and C#. Its body runs lazily, a step for each value read, and pauses at each `yield`:
@@ -546,7 +546,7 @@ fn evens(limit: int) -> Iterable<int> {
     }
 }
 
-for x in evens(limit: 10) { }       // 0 2 4 6 8
+for x in evens(limit: 10) {}        // 0 2 4 6 8
 ```
 
 - Calling a generator gives its Iterable at once; nothing runs until it is read. Each loop over it, or each `iterator()`, runs the body again from the start, so a generator can be looped many times.
@@ -572,7 +572,7 @@ let firstSquares = naturals()
     .take(3)
     .toList()                       // [0, 4, 16]
 
-for (i, x) in evens(limit: 6).enumerated() { }   // (0, 0) (1, 2) (2, 4)
+for (i, x) in evens(limit: 6).enumerated() {}    // (0, 0) (1, 2) (2, 4)
 ```
 
 - `for i, x in items` gives the position as well, as for lists.
@@ -671,7 +671,8 @@ struct Range {
 let r = Range(low: 2, high: 9)   // r.size is 7
 ```
 
-- A `let` field without a default that `init` sets in one of its own top-level statements isn't a parameter of the constructor. Until `init` has set all of these, it can't read them, use `self` or call methods.
+- A `let` field without a default that `init` sets in one of its own top-level statements isn't a parameter of the constructor. Until `init` has set all of these, it can't read them, use `self`, call methods or `return`.
+- `init` sets `let` fields of the struct being created only, not those of another instance.
 - `init` takes no parameters, can't be called, and can't throw. For creation that can fail, write a `static fn` that throws.
 
 **Copies.** Every struct has `copy`, which makes a new struct with some fields changed, as in Kotlin. The others are copied as they are, and `init` runs on the copy.
@@ -726,11 +727,11 @@ struct Counter {
 counter.count += 1           // runs didSet
 ```
 
-- It runs for every assignment, `x.count = ...` and `count = ...` in methods alike, but not when the struct is created.
-- Assigning the field inside its own `didSet` doesn't run it again.
+- It runs for every assignment, `x.count = ...` and `count = ...` in methods alike, but not when the struct is created: assignments in `init` to the struct's own fields don't run it.
+- Assigning the field inside its own `didSet` doesn't run it again. Assigning the same field of another instance does, as does a closure made in `didSet` that runs later.
 - Changing what a field refers to, such as pushing to a list field, isn't an assignment and doesn't run it.
 
-**Printing.** A struct or enum shows as its name and fields, such as `User(name: "Ann", age: 30)`. A `toString()` method replaces that, as in Dart and Kotlin, wherever the value is shown: `println`, `str`, interpolation, and inside lists, maps, optionals and other structs.
+**Printing.** A struct or enum shows as its name and fields, such as `User(name: "Ann", age: 30)`. A `toString()` method replaces that, as in Dart and Kotlin, wherever the value is shown: `println`, `str`, interpolation, and inside lists, maps, optionals and other structs. Strings inside these show in quotes, written with the escapes of a string literal: a list holding a tab and a NUL character prints as `["\t", "\u{0}"]`.
 
 ```swift
 struct Money {
@@ -845,10 +846,12 @@ fn first<T>(xs: [T]) -> T? {
 struct Box<T> {
     value: T
     fn get() -> T => value
+    static fn of(x: T) -> Box<T> => Box(value: x)
 }
 
 let n = first([3, 1, 2])          // T is int
 let b = Box(value: "hi")          // Box<string>
+let c = Box.of(2)                 // static method: Box<int>, or Box<int>.of(2)
 let s = Stack<string>()           // written out: nothing to infer from
 let e: [int] = empty()            // T from the type it is stored in
 let x = first<int>([])
@@ -1227,12 +1230,12 @@ pub struct Cart {
 
     pub fn add(item: Item) { items.push(item) }
     pub static fn empty() -> Cart => Cart(owner: "nobody")
-    fn audit() { }                      // private
+    fn audit() {}                       // private
 }
 
 pub enum Kind { tool, paper }          // cases are public with the enum
 pub interface Shape { fn area() -> int }
-fn helper() { }                         // private to models
+fn helper() {}                          // private to models
 ```
 
 - `pub` goes on functions, structs, enums, interfaces, fields and methods. Enum cases and interface methods are public whenever their enum or interface is, and so is a method a struct writes for one of its interfaces.
@@ -1540,6 +1543,7 @@ println(["a", "bb"].map(strlen))          // a C function is a value like any ot
 | `int8` ... `int64`, `uint8` ... `uint64` | `int8_t` ... `uint64_t`; `int` in Vex code |
 | `float32`, `float64` | `float`, `double`; `float` in Vex code |
 | an `extern type`, such as `Db` | a pointer; `Db?` may be `NULL` |
+| an `extern struct`, such as `Point` | the C struct, by value |
 | `fn(...)` | a function pointer and its `void *` context: two C parameters |
 | no result | `void` |
 
@@ -1547,7 +1551,7 @@ println(["a", "bb"].map(strlen))          // a C function is a value like any ot
 - No header is needed: the compiler writes the declaration from the Vex signature. It must match the C function, as in C itself. A C function that returns `int` must be declared without a result, or wrapped in C, since only the low 32 bits of the result are set.
 - Well-known math functions such as `sqrt` and `sin` compile to the C compiler's built-ins, so they run as fast as in C.
 - Extern functions can't be generic, throw, or be methods.
-- Sized numbers convert at the call: an `int` passed as `int32` keeps its low 32 bits, as a C cast does. They can only be used in `extern fn` and `export fn` signatures. Everywhere else, Vex has one `int` and one `float`.
+- Sized numbers convert at the call: an `int` passed as `int32` keeps its low 32 bits, as a C cast does. They can only be used in `extern fn` and `export fn` signatures and in fields of extern structs. Everywhere else, Vex has one `int` and one `float`.
 
 **Variadic C functions.** A C function that takes `...`, such as `printf` or `open`, is declared with `...` after its last parameter, as in C. The arguments after the parameters may be `int`, `float`, `bool`, `string`, `string?` and extern types, and are passed with C's default argument promotions:
 
@@ -1584,6 +1588,46 @@ if let db = db_open("app.db") {
 ```
 
 Handles can be compared with `==` and kept in fields, lists and optionals. They can't be created in Vex.
+
+**C structs.** `extern struct` declares a struct laid out as in C, so its values can be passed to and returned from C functions. Only the order and types of the fields must match the C struct; the names are Vex's own.
+
+```swift
+// C: typedef struct { int32_t x, y; } Point;
+//    typedef struct { Point origin, size; } Rect;
+//    typedef struct { uint8_t rgba[4]; float weight; } Pixel;
+extern struct Point {
+    x: int32
+    y: int32
+
+    fn length2() -> int => x * x + y * y
+}
+
+extern struct Rect {
+    origin: Point
+    size: Point
+}
+
+extern struct Pixel {
+    rgba: [4 of uint8]          // C's uint8_t rgba[4]
+    weight: float32
+}
+
+extern fn rect_inset(r: Rect, by: int32) -> Rect
+
+let r = Rect(size: Point(x: 10, y: 6))      // left-out fields are zero
+let inner = rect_inset(r, 2)
+println(inner)                  // Rect(origin: Point(x: 2, y: 2), size: Point(x: 6, y: 2))
+println(inner.size == Point(x: 6, y: 2))    // true
+let p = Pixel(rgba: [255, 128, 0, 255])
+println(p.rgba[1])              // 128
+```
+
+- Fields can be `int`, `float`, `bool`, sized numbers such as `int32`, other extern structs, extern types (`Db` or `Db?`) and fixed-size arrays, written `[4 of int32]` and nested as `[2 of [3 of int16]]`. They read as `int`, `float` and lists in Vex code, and sized numbers convert as in `extern fn` signatures.
+- Every field starts at zero, `false`, `nil` or a zeroed struct when it is left out, as C zeroes a struct, except a field of an extern type that can't be `nil`.
+- Values cross into C by copy, as C passes structs: changes C makes come back only in the struct it returns. In Vex code an extern struct is a struct like any other, shared rather than copied, with methods, `copy`, printing and its place in lists and optionals.
+- Extern structs compare their fields with `==`. Listing `Hashable` makes them map keys.
+- A list fills a fixed-size array the way a C initializer does: items past its length are left out, and missing ones are zero. An array read back from C is a new list.
+- `export fn` can take and return extern structs too. Callbacks can't yet, and `Point?` can't cross into C, since a C struct has no `nil`.
 
 **Callbacks.** A `fn(...)` parameter passes a Vex closure to C as two C parameters: a function pointer that takes a `void *` context first, then the context. Callback parameters may be `int`, `float`, `bool`, `string`, `string?` and extern types, using the C types in the table above. The result may be `int`, `float`, `bool` or an extern type.
 

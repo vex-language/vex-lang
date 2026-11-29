@@ -179,6 +179,9 @@ vex test                    # run the tests of the project in this folder
 vex run hello.vx            # compile and run
 vex build hello.vx -o hello # build a standalone native binary
 vex emit-c hello.vx         # print the generated C
+vex fmt                     # format the .vx files in this folder and below
+vex fmt --check .           # list unformatted files and exit 1 (for CI)
+cat a.vx | vex fmt -        # format standard input to standard output
 vex doc                     # write HTML API docs from /// comments to doc/
 vex doc vex:json Json       # print one declaration's signature and docs
 vex run                     # run the project in this folder (with a package.toml)
@@ -459,7 +462,7 @@ fn main() {
 }
 ```
 
-**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, functions such as `printf` take `...`, C pointers get their own types, closures can be passed as callbacks, and C can call `export fn` functions. A project can build its own C and Objective-C files.
+**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, functions such as `printf` take `...`, C pointers get their own types, C structs pass by value, closures can be passed as callbacks, and C can call `export fn` functions. A project can build its own C and Objective-C files.
 
 ```swift
 extern fn getenv(name: string) -> string?
@@ -471,6 +474,9 @@ printf("%s has %lld items\n", "cart", 3)
 extern type View as "UIView"
 extern fn on_tap(view: View, handler: fn())
 extern fn set_alpha(view: View, alpha: float32)
+
+extern struct Point { x: int32; y: int32 }   // laid out as in C
+extern fn point_add(a: Point, b: Point) -> Point
 
 on_tap(button, fn() => println("tapped"))
 export fn vex_frame(t: float) -> int => render(t)
