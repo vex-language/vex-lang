@@ -5985,12 +5985,20 @@ static vx_future *vx_sleep(int64_t ms) {
     return f;
 }
 
+// Reports whether the running code is outside async code: on the main
+// task, or in generators that code there asked for values.
+static bool vx_outside_tasks(void) {
+    vx_task *t = vx_cur;
+    while (t->gen) t = t->caller;
+    return t == &vx_main_task;
+}
+
 // Runs every task that is ready, and completes the timers that are due,
 // until nothing more can run now. Returns the milliseconds until the next
 // timer, or -1 when nothing is pending. Platform code with its own run
 // loop calls it as vex_poll.
 static int64_t vx_poll(void) {
-    if (vx_cur != &vx_main_task) return 0;
+    if (!vx_outside_tasks()) return 0;
     for (;;) {
         vx_drain();
         int64_t now = vx_time_ns();
@@ -6020,7 +6028,7 @@ static void vx_loop(void) {
 // Runs tasks and timers until [f] is settled, for `run` in code that isn't
 // async, and returns its error, or NULL.
 static void *vx_run(vx_future *f, int line) {
-    if (vx_cur != &vx_main_task) vx_fail(line, "run can't be used inside async code; use await");
+    if (!vx_outside_tasks()) vx_fail(line, "run can't be used inside async code; use await");
     while (f->state == 0) {
         if (vx_poll() < 0 && f->state == 0) vx_fail(line, "run: the future can never complete, since nothing is left to run");
         if (f->state == 0) vx_idle();
