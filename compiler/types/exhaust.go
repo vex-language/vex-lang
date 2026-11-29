@@ -60,6 +60,9 @@ func (c *checker) lower(p ast.Pattern, t Type) *spat {
 			if k.Value != nil {
 				return &spat{kind: sOpaque, key: valueKey(k.Value)}
 			}
+			if cs, ok := c.constValue(k).(*Case); ok {
+				return &spat{kind: sCtor, key: cs.Name}
+			}
 			return &spat{kind: sOpaque, key: "const " + k.String()}
 		}
 	case *ast.CasePattern:

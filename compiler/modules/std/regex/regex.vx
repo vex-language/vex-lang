@@ -192,9 +192,9 @@ pub struct Regex {
                     j += 1
                 }
                 let ref = cs[(i + 1)..j].join("")
-                let number = int.parse(ref)
-                if j < cs.len && number != nil && (number ?? 0) <= groupCount {
-                    out.push(m.groupAt(number ?? 0) ?? "")
+                let number = int.parse(ref) ?? -1
+                if j < cs.len && number >= 0 && number <= groupCount {
+                    out.push(m.groupAt(number) ?? "")
                     i = j + 1
                 } else if j < cs.len && names.contains(ref) {
                     out.push(m.group(ref) ?? "")

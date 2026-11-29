@@ -141,7 +141,7 @@ func (c *checker) callbackType(ft *FuncType, at ast.Node) {
 			return
 		}
 	}
-	if r := ft.Result; r != Void && r != nil && (!cValue(r) || r == String || Identical(r, &Optional{Elem: String})) {
+	if r := ft.Result; r != Void && r != nil && r != Invalid && (!cValue(r) || r == String || Identical(r, &Optional{Elem: String})) {
 		c.errorAt(at, hint, "a callback passed to C can't return %s", r)
 	}
 }

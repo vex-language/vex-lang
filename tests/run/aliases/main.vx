@@ -85,6 +85,10 @@ fn main() {
     let a = Pt(x: 1, y: 2)
     let b = shapes.P(x: 3, y: 4)
     println(a.x + b.y + Pt.origin().x)
+    match a {
+        Pt(x: 1, :y) => println("pt {y}")
+        _ => println("other")
+    }
     let level: Lv = .high
     println(level, Lv.low, shapes.L.mid, level > Lv.mid)
     match level {

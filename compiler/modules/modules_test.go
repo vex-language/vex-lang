@@ -407,3 +407,33 @@ func TestCryptoCOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectForAnotherTarget(t *testing.T) {
+	fsys := fstest.MapFS{
+		"app/package.toml": {Data: []byte("[package]\nname = \"app\"\n\n[c.linux]\nsources = [\"linux.c\"]\n\n[c.macos]\nsources = [\"missing.c\"]\n")},
+		"app/main.vx":      {Data: []byte("import \"vex:os\"\n\nfn main() {}\n")},
+		"app/linux.c":      {Data: []byte("")},
+	}
+	arm := Target{OS: "linux", Arch: "arm64"}
+	prog, err := loadFS(fsys, "app", "app", true, Options{Target: arm})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prog.Target != arm || fmt.Sprint(prog.CSources) != "[linux.c]" || prog.CCOptions().Target != arm {
+		t.Errorf("target %v, C sources %q", prog.Target, prog.CSources)
+	}
+	found := false
+	for _, m := range prog.Modules {
+		for _, f := range m.Files {
+			if strings.HasSuffix(f.Name, "target.vx") {
+				found = true
+				if !strings.Contains(f.Src, "Target.linux") || !strings.Contains(f.Src, "Arch.arm64") {
+					t.Errorf("%s:\n%s", f.Name, f.Src)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Error("vex:os has no target.vx")
+	}
+}

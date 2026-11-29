@@ -24,12 +24,24 @@ pub fn args() -> [string] {
     return out
 }
 
+/// Returns [s] with its NUL characters written as `\0`, for messages.
+fn shown(s: string) -> string => s.replace("\u{0}", "\\0")
+
 /// Returns the environment variable [name], or nil if it isn't set.
-pub fn env(name: string) -> string? => cGetEnv(name)
+pub fn env(name: string) -> string? {
+    if name.contains("\u{0}") {
+        return nil
+    }
+    return cGetEnv(name)
+}
 
 /// Sets the environment variable [name] to [value], for this program and
-/// the programs it starts.
+/// the programs it starts. Stops the program if either holds a NUL
+/// character, which C can't pass on.
 pub fn setEnv(name: string, value: string) {
+    if name.contains("\u{0}") || value.contains("\u{0}") {
+        panic("can't set the environment variable {shown(name)}: it contains a NUL character")
+    }
     cSetEnv(name, value)
 }
 
@@ -46,10 +58,19 @@ pub fn cwd() throws -> string {
     return dir
 }
 
+/// Throws when [command] holds a NUL character, where the shell would
+/// stop reading it.
+fn check(command: string) throws {
+    if command.contains("\u{0}") {
+        throw Error("can't run '{shown(command)}': the command contains a NUL character")
+    }
+}
+
 /// Runs [command] with the shell, letting it print to the terminal, and
 /// returns its exit status. The command is passed to the shell as written,
 /// so never build it from text a user typed.
 pub fn run(command: string) throws -> int {
+    try check(command)
     let status = cRun(command)
     if status < 0 {
         throw Error("can't run '{command}': {cError()}")
@@ -60,6 +81,7 @@ pub fn run(command: string) throws -> int {
 /// Runs [command] with the shell and returns what it printed. Throws if it
 /// can't start or exits with a status other than 0.
 pub fn output(command: string) throws -> string {
+    try check(command)
     guard let text = cOutput(command) else {
         throw Error("can't run '{command}': {cError()}")
     }

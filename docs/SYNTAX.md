@@ -445,9 +445,9 @@ let hours = 0..24                          // hours: Range
 println(hours.len, hours.start, hours.end) // 24 0 24
 if hours.contains(now) { open() }
 
-for i in (0..10).step(2) { }               // 0 2 4 6 8
-for i in (1..=5).reversed() { }            // 5 4 3 2 1
-for i in (0..=10).reversed().step(3) { }   // 10 7 4 1
+for i in (0..10).step(2) {}                // 0 2 4 6 8
+for i in (1..=5).reversed() {}             // 5 4 3 2 1
+for i in (0..=10).reversed().step(3) {}    // 10 7 4 1
 let evens = (0..10).step(2).toList()       // [0, 2, 4, 6, 8]
 ```
 
@@ -532,7 +532,7 @@ struct CountdownIterator: Iterator<int> {
     }
 }
 
-for x in Countdown(from: 3) { }     // 3 2 1
+for x in Countdown(from: 3) {}      // 3 2 1
 ```
 
 **Generators.** A function that returns `Iterable<T>` and uses `yield` is a generator, as in Python and C#. Its body runs lazily, a step for each value read, and pauses at each `yield`:
@@ -546,7 +546,7 @@ fn evens(limit: int) -> Iterable<int> {
     }
 }
 
-for x in evens(limit: 10) { }       // 0 2 4 6 8
+for x in evens(limit: 10) {}        // 0 2 4 6 8
 ```
 
 - Calling a generator gives its Iterable at once; nothing runs until it is read. Each loop over it, or each `iterator()`, runs the body again from the start, so a generator can be looped many times.
@@ -572,7 +572,7 @@ let firstSquares = naturals()
     .take(3)
     .toList()                       // [0, 4, 16]
 
-for (i, x) in evens(limit: 6).enumerated() { }   // (0, 0) (1, 2) (2, 4)
+for (i, x) in evens(limit: 6).enumerated() {}    // (0, 0) (1, 2) (2, 4)
 ```
 
 - `for i, x in items` gives the position as well, as for lists.
@@ -671,7 +671,8 @@ struct Range {
 let r = Range(low: 2, high: 9)   // r.size is 7
 ```
 
-- A `let` field without a default that `init` sets in one of its own top-level statements isn't a parameter of the constructor. Until `init` has set all of these, it can't read them, use `self` or call methods.
+- A `let` field without a default that `init` sets in one of its own top-level statements isn't a parameter of the constructor. Until `init` has set all of these, it can't read them, use `self`, call methods or `return`.
+- `init` sets `let` fields of the struct being created only, not those of another instance.
 - `init` takes no parameters, can't be called, and can't throw. For creation that can fail, write a `static fn` that throws.
 
 **Copies.** Every struct has `copy`, which makes a new struct with some fields changed, as in Kotlin. The others are copied as they are, and `init` runs on the copy.
@@ -726,11 +727,11 @@ struct Counter {
 counter.count += 1           // runs didSet
 ```
 
-- It runs for every assignment, `x.count = ...` and `count = ...` in methods alike, but not when the struct is created.
-- Assigning the field inside its own `didSet` doesn't run it again.
+- It runs for every assignment, `x.count = ...` and `count = ...` in methods alike, but not when the struct is created: assignments in `init` to the struct's own fields don't run it.
+- Assigning the field inside its own `didSet` doesn't run it again. Assigning the same field of another instance does, as does a closure made in `didSet` that runs later.
 - Changing what a field refers to, such as pushing to a list field, isn't an assignment and doesn't run it.
 
-**Printing.** A struct or enum shows as its name and fields, such as `User(name: "Ann", age: 30)`. A `toString()` method replaces that, as in Dart and Kotlin, wherever the value is shown: `println`, `str`, interpolation, and inside lists, maps, optionals and other structs.
+**Printing.** A struct or enum shows as its name and fields, such as `User(name: "Ann", age: 30)`. A `toString()` method replaces that, as in Dart and Kotlin, wherever the value is shown: `println`, `str`, interpolation, and inside lists, maps, optionals and other structs. Strings inside these show in quotes, written with the escapes of a string literal: a list holding a tab and a NUL character prints as `["\t", "\u{0}"]`.
 
 ```swift
 struct Money {
@@ -845,10 +846,12 @@ fn first<T>(xs: [T]) -> T? {
 struct Box<T> {
     value: T
     fn get() -> T => value
+    static fn of(x: T) -> Box<T> => Box(value: x)
 }
 
 let n = first([3, 1, 2])          // T is int
 let b = Box(value: "hi")          // Box<string>
+let c = Box.of(2)                 // static method: Box<int>, or Box<int>.of(2)
 let s = Stack<string>()           // written out: nothing to infer from
 let e: [int] = empty()            // T from the type it is stored in
 let x = first<int>([])
@@ -1227,12 +1230,12 @@ pub struct Cart {
 
     pub fn add(item: Item) { items.push(item) }
     pub static fn empty() -> Cart => Cart(owner: "nobody")
-    fn audit() { }                      // private
+    fn audit() {}                       // private
 }
 
 pub enum Kind { tool, paper }          // cases are public with the enum
 pub interface Shape { fn area() -> int }
-fn helper() { }                         // private to models
+fn helper() {}                          // private to models
 ```
 
 - `pub` goes on functions, structs, enums, interfaces, fields and methods. Enum cases and interface methods are public whenever their enum or interface is, and so is a method a struct writes for one of its interfaces.
@@ -1254,6 +1257,8 @@ fn helper() { }                         // private to models
 
 On Windows, `os.run` and `os.output` run the command with `cmd` instead of `sh`, and `os.output` gives its lines ending in `\n`. Arguments, environment variables, file names and console output are UTF-8 there too, and files are read and written byte for byte. Setting an environment variable to `""` with `os.setEnv` keeps it, empty, for the program and the commands it runs.
 
+A path, command or environment variable name holding a NUL character (`\u{0}`) never reaches the system, which would read it only up to the NUL: the `vex:fs` functions and `os.run` and `os.output` throw, `fs.exists` and `fs.isDir` give `false`, `os.env` gives `nil`, and `os.setEnv` stops the program.
+
 ```swift
 import "vex:fs"
 import "vex:os"
@@ -1269,7 +1274,7 @@ fn main() throws {
 `vex run app.vx a b` passes `a` and `b` to the program; write `vex run -- a b` to run the project in the current folder with arguments.
 - Modules may import each other. A name that is already an import, such as a variable called `math`, is an error, so `math.max` always means the module.
 - Errors in a program of several modules are listed with the root module's first, then module by module in the order they are imported, and by position within each file.
-- `vex run` with no file runs the project in the current folder, and `vex run store` runs the one in `store/`. A single file can import too: `vex run hello.vx`.
+- `vex run` with no file runs the project in the current folder, and `vex run store` runs the one in `store/`. A single file can import too: `vex run hello.vx`. Outside a project, any file runs, with or without `.vx`: `vex run script`.
 - `vex new myapp` creates a project in `myapp/`: `package.toml`, a `main.vx` with `main`, a test in `main_test.vx`, a README and a `.gitignore` for what `vex build` writes. `vex new --lib mylib` creates a [package](#packages) instead: `mylib.vx` with a `pub` function and `mylib_test.vx` with its test. Either refuses a folder that already holds files.
 
 ### Packages
@@ -1386,8 +1391,8 @@ fn main() throws {
 - `fromUnix(seconds, utc:)` and `fromUnixMicros(micros, utc:)` make one from a count since 1970-01-01 UTC, shown in local time unless `utc: true`. `unix`, `unixMillis` and `unixMicros` read it back.
 - The fields are `year`, `month` (1 to 12), `day`, `hour`, `minute`, `second`, `millisecond`, `microsecond` and `weekday` (1 for Monday to 7 for Sunday, as in ISO 8601), with `isUtc` and `offset`, the time zone's offset from UTC as a `Duration`. `toUtc()` and `toLocal()` show the same moment the other way.
 - `+` and `add(d)` move a moment later by a `Duration`, and `subtract(d)` moves it earlier. `a - b` of two moments gives the `Duration` between them. Moments compare with `==`, `<` and the rest by the instant, whichever way they are shown, and can be map keys.
-- `toIso()`, which printing uses, writes `2024-03-15T09:30:00Z` in UTC and `2024-03-15T15:00:00+05:30` in local time, with milliseconds or microseconds when there are any. Years outside 0 to 9999 get a sign and six digits, `+012345`.
-- `datetime.parse(text)` reads `YYYY-MM-DD`, optionally followed by `T` or a space and `HH:MM`, `HH:MM:SS` or `HH:MM:SS.fraction`, then optionally `Z` or an offset such as `+05:30`, `+0530` or `+05`. With `Z` or an offset it gives the moment shown in UTC; without one the time is local, and a date alone is local midnight. Text that isn't a valid date throws an `Error` saying what is wrong: `'2023-02-29' isn't an ISO 8601 date: the day must be from 1 to 28, found 29`. Leap seconds aren't read.
+- `toIso()`, which printing uses, writes `2024-03-15T09:30:00Z` in UTC and `2024-03-15T15:00:00+05:30` in local time, with milliseconds or microseconds when there are any, and seconds in the offset when it has them, as old local mean times do: `-04:56:02`. Years outside 0 to 9999 get a sign and six digits, `+012345`.
+- `datetime.parse(text)` reads `YYYY-MM-DD`, optionally followed by `T` or a space and `HH:MM`, `HH:MM:SS` or `HH:MM:SS.fraction`, then optionally `Z` or an offset such as `+05:30`, `+0530`, `+05` or `-04:56:02`. With `Z` or an offset it gives the moment shown in UTC; without one the time is local, and a date alone is local midnight. Text that isn't a valid date throws an `Error` saying what is wrong: `'2023-02-29' isn't an ISO 8601 date: the day must be from 1 to 28, found 29`. Leap seconds aren't read.
 - A `Duration` is made with `Duration.days(n)`, `hours`, `minutes`, `seconds`, `millis` and `micros`, or, in a file that imports `vex:datetime`, as `n.days`, `n.hours`, `n.minutes`, `n.seconds`, `n.millis` and `n.micros`. `inDays`, `inHours`, `inMinutes`, `inSeconds`, `inMillis` and `inMicros` give it back in whole units, rounded toward zero. It has `+`, `-`, unary `-`, `* n` and `/ n`, comparisons, `abs()` and `isNegative`, and prints as Go writes durations: `1h30m0s`, `2.5s`, `750ms`.
 - The local time zone comes from the system, or from the `TZ` environment variable, which is read again each time it is needed.
 - `vex:time` stays the module for measuring and waiting: `time.nanos()` for how long code takes and `time.sleep(ms)`, which takes `d.inMillis` for a `Duration`.
@@ -1758,7 +1763,9 @@ let separator = match os.target {
 
 - Every branch is still type-checked, so mistakes in code for other systems show up on yours. Only the C for the branch taken is generated, so a branch may call a C function that exists on one system only.
 - This works for any condition made of constants: `const verbose = false` turns `if verbose { ... }` into nothing.
-- The program is built for the system the compiler runs on.
+- The program is built for the system the compiler runs on, unless `vex build --target` names another: `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64` or `windows-x64`. The constants, the branches compiled and the `[c.<target>]` sections of `package.toml` all follow the target, so `vex build --target linux-arm64` on a Mac compiles the `.linux` branches and gives `os.arch == .arm64`.
+- A Linux target other than the host is built as a static program with musl, by clang and lld, from a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_X64`): a folder with musl's `usr/include` and `usr/lib` (`crt1.o`, `libc.a`), compiler-rt's builtins (`libclang_rt.builtins.a`, found in `usr/lib`, where Alpine's `compiler-rt` package puts it, or as GCC's `libgcc.a`) and, for `vex:crypto`, OpenSSL's headers and static `libcrypto.a`. Alpine's `musl-dev`, `compiler-rt`, `openssl-dev` and `openssl-libs-static` packages for the target unpacked into one folder make one; `tools/sysroot.sh` in the repository does that. On a Mac, Apple's clang compiles for Linux, and lld comes from `brew install lld`.
+- A Mac builds for either Mac processor with the Command Line Tools alone; Mac programs can't be built on other systems. A Windows program from another system needs `CC` set to the clang of LLVM-MinGW. `linux-armv7` is rejected for now: async functions and generators need a stack switch for 32-bit ARM.
 
 ## Closures
 
@@ -2459,7 +2466,7 @@ $ vex doc vex:json Json        # the standard library too
 - `vex doc` documents the `pub` declarations of the project's modules; the standard library is documented with `vex doc vex:name`. A root module without any `pub` declaration, such as a program of one file, has all its declarations documented.
 - Signatures are shown without bodies, and constants with their values: `fn add(a: int, b: int = 1) -> int`, `const limit = 10`.
 - `[Name]` refers to a declaration of the module, `[Type.member]` to a member, and `[module.Name]` to a declaration of another module of the project. Inside a type, `[member]` refers to its own members, and in a function `[param]` to a parameter. A reference that names nothing is shown as code, with a warning.
-- The pages are plain HTML and CSS, without scripts or anything loaded from elsewhere, and follow the system's light or dark appearance.
+- The pages are plain HTML and CSS, without scripts or anything loaded from elsewhere, and follow the system's light or dark appearance. Links keep only relative, `http`, `https` and `mailto` addresses; any other, such as `javascript:`, leaves just the link's text.
 
 ## Built-ins
 

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -23,17 +24,18 @@ import (
 // folder, reporting any problems to [stderr]. Returns the exit code to
 // use when it fails.
 func load(target string, stderr io.Writer) (*modules.Program, *types.Info, int) {
-	return loadWith(false, target, stderr)
+	return loadWith(modules.Options{}, target, stderr)
 }
 
 // Loads and checks the program at [target] like [load], with its tests
-// when [tests] is set.
-func loadWith(tests bool, target string, stderr io.Writer) (*modules.Program, *types.Info, int) {
+// and for the system [opts] choose.
+func loadWith(opts modules.Options, target string, stderr io.Writer) (*modules.Program, *types.Info, int) {
 	pkgs, err := packages.Resolve(target, stderr)
 	if err != nil {
 		return nil, nil, report(nil, err, stderr)
 	}
-	prog, err := modules.LoadWith(target, modules.Options{Tests: tests, Packages: pkgs})
+	opts.Packages = pkgs
+	prog, err := modules.LoadWith(target, opts)
 	if prog != nil {
 		warn(prog.Warnings(), stderr)
 	}
@@ -150,9 +152,11 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	out := fs.String("o", "", "output file")
 	traces := fs.Bool("traces", false, "list the calls that led to a runtime error")
+	targetName := fs.String("target", "", "the system to build for, such as linux-arm64")
+	sysroot := fs.String("sysroot", "", "the folder with the C library of a Linux target")
 	mode := addModeFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--traces] [--debug] [--sanitize=list]")
+		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--target os-arch] [--sysroot dir] [--traces] [--debug] [--sanitize=list]")
 	}
 	// Accept the flag after the file name too: vex build app.vx -o app.
 	var files []string
@@ -171,7 +175,16 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	path := target(files)
-	prog, info, code := load(path, stderr)
+	sys := cc.Host()
+	if *targetName != "" {
+		t, err := cc.ParseTarget(*targetName)
+		if err != nil {
+			fmt.Fprintf(stderr, "vex: %v\n", err)
+			return exitUsage
+		}
+		sys = t
+	}
+	prog, info, code := loadWith(modules.Options{Target: sys}, path, stderr)
 	if code != exitOK {
 		return code
 	}
@@ -179,40 +192,57 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	if name == "" {
 		name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	}
-	if *out == "" {
+	named := *out != ""
+	if !named {
 		*out = name
 	}
-	// An output naming a folder, such as the project's own folder, puts
-	// the program inside it.
-	if info, err := os.Stat(*out); err == nil && info.IsDir() {
-		*out = filepath.Join(*out, name)
-	}
-	*out = cc.Executable(*out)
-	if same(*out, path) {
-		fmt.Fprintf(stderr, "vex: building would replace the source file %s; choose another name with -o\n", path)
+	opts := prog.CCOptions()
+	opts.Sysroot = *sysroot
+	if !mode.apply(&opts, stderr) {
 		return exitUsage
 	}
-	opts := prog.CCOptions()
-	if !mode.apply(&opts, stderr) {
+	sources := append(slices.Clip(prog.Sources), opts.Sources...)
+	// An output naming a folder, such as the project's own folder, puts
+	// the program inside it. A folder that merely shares the program's
+	// name, or holds its modules, is an error.
+	if info, err := os.Stat(*out); err == nil && info.IsDir() {
+		if !named && !same(*out, prog.Dir) || moduleFolder(*out, prog) {
+			fmt.Fprintf(stderr, "vex: %s is a folder; choose another name with -o\n", *out)
+			return exitUsage
+		}
+		*out = filepath.Join(*out, name)
+	}
+	*out = sys.Executable(*out)
+	if msg := checkOutput(*out, sources); msg != "" {
+		fmt.Fprintf(stderr, "vex: %s\n", msg)
 		return exitUsage
 	}
 	if opts.Debug {
 		keep := *out
-		if runtime.GOOS == "windows" {
+		if sys.OS == "windows" {
 			keep = strings.TrimSuffix(keep, filepath.Ext(keep))
 		}
 		opts.KeepC = keep + ".c"
-		if same(opts.KeepC, path) {
-			fmt.Fprintf(stderr, "vex: keeping the C would replace %s; choose another name with -o\n", path)
+		if msg := checkKeptC(opts.KeepC, sources); msg != "" {
+			fmt.Fprintf(stderr, "vex: %s\n", msg)
 			return exitUsage
 		}
 	}
 	src := generate(prog, info, genOptions(prog, info, *traces || *mode.debug, opts))
+	if opts.KeepC != "" {
+		// At the end, so the line numbers of #line directives that point
+		// back at the file stay right.
+		src += keptCMarker
+	}
 	if err := cc.CompileWith(src, *out, opts); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
 	}
-	fmt.Fprintf(stdout, "Built %s\n", *out)
+	if sys != cc.Host() {
+		fmt.Fprintf(stdout, "Built %s for %s\n", *out, sys)
+	} else {
+		fmt.Fprintf(stdout, "Built %s\n", *out)
+	}
 	if opts.KeepC != "" {
 		fmt.Fprintf(stdout, "Kept the C code in %s\n", opts.KeepC)
 	}
@@ -221,7 +251,8 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 
 func runRun(args []string, stdout, stderr io.Writer) int {
 	// Flags come first; then the program, when the next argument names a
-	// .vx file or a folder; the rest, after an optional --, go to it.
+	// .vx file or a folder, or any file outside a project; the rest, after
+	// an optional --, go to it.
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	mode := addModeFlags(fs)
@@ -234,13 +265,17 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	}
 	var program []string
 	if len(args) > 0 && args[0] != "--" {
-		if info, err := os.Stat(args[0]); strings.HasSuffix(args[0], ".vx") || err == nil && info.IsDir() {
+		info, err := os.Stat(args[0])
+		_, project := os.Stat(modules.ProjectFile)
+		if strings.HasSuffix(args[0], ".vx") || err == nil && (info.IsDir() || project != nil) {
 			program, args = args[:1], args[1:]
 		}
 	}
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
+	stop := catchStop()
+	defer stop.release()
 	prog, info, code := load(target(program), stderr)
 	if code != exitOK {
 		return code
@@ -261,6 +296,9 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
 	}
+	if code, ok := stop.stopped(); ok {
+		return code
+	}
 	return execute(exe, args, stdout, stderr)
 }
 
@@ -275,7 +313,7 @@ func execute(exe string, args []string, stdout, stderr io.Writer) int {
 func executeWith(exe string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cmd := exec.Command(exe, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
-	if err := cmd.Run(); err != nil {
+	if err := runForwarding(cmd); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
@@ -325,6 +363,71 @@ func windowsCrash(code uint32) string {
 	return fmt.Sprintf("exception 0x%08X", code)
 }
 
+// The last line of the C code a debug build keeps, which marks the file
+// as one later debug builds may replace.
+const keptCMarker = "// Generated by vex build --debug; replaced by each debug build.\n"
+
+// Reports whether the folder [dir] holds `.vx` files of [prog] other than
+// those of its project folder.
+func moduleFolder(dir string, prog *modules.Program) bool {
+	for _, s := range prog.Sources {
+		if filepath.Ext(s) == ".vx" && same(filepath.Dir(s), dir) && !same(dir, prog.Dir) {
+			return true
+		}
+	}
+	return false
+}
+
+// Returns why the program can't be written to [out], or "" when it can.
+// [sources] are the program's own files, which it must not replace.
+func checkOutput(out string, sources []string) string {
+	if info, err := os.Stat(out); err == nil && info.IsDir() {
+		return fmt.Sprintf("%s is a folder; choose another name with -o", out)
+	}
+	for _, s := range sources {
+		if same(out, s) {
+			return fmt.Sprintf("building would replace the source file %s; choose another name with -o", out)
+		}
+	}
+	dir := filepath.Dir(out)
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return fmt.Sprintf("can't write %s: there is no folder %s", out, dir)
+	}
+	f, err := os.CreateTemp(dir, ".vex-")
+	if err != nil {
+		return fmt.Sprintf("can't write %s: the folder %s isn't writable", out, dir)
+	}
+	f.Close()
+	os.Remove(f.Name())
+	return ""
+}
+
+// Returns why a debug build can't keep its C code in [path], or "" when
+// it can: the file must not be one of the program's [sources], and an
+// existing file must have been written by an earlier debug build.
+func checkKeptC(path string, sources []string) string {
+	for _, s := range sources {
+		if same(path, s) {
+			return fmt.Sprintf("keeping the C would replace the source file %s; choose another name with -o", path)
+		}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	tail := make([]byte, len(keptCMarker))
+	info, err := f.Stat()
+	if err != nil || info.Size() < int64(len(tail)) {
+		return fmt.Sprintf("keeping the C would replace %s, which an earlier debug build didn't write; choose another name with -o", path)
+	}
+	if _, err := f.ReadAt(tail, info.Size()-int64(len(tail))); err != nil || string(tail) != keptCMarker {
+		return fmt.Sprintf("keeping the C would replace %s, which an earlier debug build didn't write; choose another name with -o", path)
+	}
+	return ""
+}
+
 // Reports whether [a] and [b] name the same existing file.
 func same(a, b string) bool {
 	x, err1 := os.Stat(a)
@@ -355,7 +458,9 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return exitUsage
 	}
-	prog, info, code := loadWith(true, target(files), stderr)
+	stop := catchStop()
+	defer stop.release()
+	prog, info, code := loadWith(modules.Options{Tests: true}, target(files), stderr)
 	if code != exitOK {
 		return code
 	}
@@ -374,6 +479,9 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	if err := cc.CompileWith(src, exe, opts); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
+	}
+	if code, ok := stop.stopped(); ok {
+		return code
 	}
 	return execute(exe, []string{*filter}, stdout, stderr)
 }

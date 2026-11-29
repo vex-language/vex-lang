@@ -179,17 +179,47 @@ vex test                    # run the tests of the project in this folder
 vex run hello.vx            # compile and run
 vex build hello.vx -o hello # build a standalone native binary
 vex emit-c hello.vx         # print the generated C
+vex fmt                     # format the .vx files in this folder and below
+vex fmt --check .           # list unformatted files and exit 1 (for CI)
+cat a.vx | vex fmt -        # format standard input to standard output
 vex doc                     # write HTML API docs from /// comments to doc/
 vex doc vex:json Json       # print one declaration's signature and docs
 vex run                     # run the project in this folder (with a package.toml)
 vex run app.vx one two      # arguments after the program go to it (os.args())
 vex build --debug app.vx    # -O0 -g for lldb or gdb, which show and stop at .vx lines
 vex build --traces app.vx   # runtime errors list the calls that led to them
+vex build --target linux-arm64 --sysroot ~/sysroots/linux-arm64 app.vx  # build for another system
 vex run --sanitize=address,undefined app.vx  # stop at memory errors and undefined behaviour
 vex get https://github.com/ann/charts  # add a package from git and lock it in package.lock
 vex repl                    # type lines of Vex and see their results
 vex doctor                  # check the C compiler, git, Xcode and Android tools
+vex lsp                     # the language server that editors start
 vex version
+```
+
+**Cross builds.** `--target` builds for another system: `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64` or `windows-x64`, and `os.target` and `os.arch` follow it. A Mac builds for either Mac processor with nothing more. A Linux target from any other system gives a static musl program and needs clang, lld and a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_X64` for x64): musl's headers and static libraries, compiler-rt's builtins and, for `vex:crypto`, OpenSSL's static libcrypto. `tools/sysroot.sh linux-arm64 <dir>` makes one from Alpine's packages. A Windows program from another system needs `CC` set to the clang of [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw). `linux-armv7` isn't supported yet. `vex help build` has the details.
+
+**Editors**
+
+`vex lsp` is a language server: any editor that speaks the Language Server Protocol starts it and talks to it over standard input and output. It shows errors and warnings as you type, the type and `///` doc comment of a name on hover, goes to definitions (including the standard library's), finds references, renames across the project, completes locals, members after `.`, module names and `vex:` imports, shows a call's parameters, and offers quick fixes for compiler hints such as `did you mean 'count'?`. A file in a folder with a `package.toml` is checked with its whole project; any other file on its own. Point the editor at the command `vex lsp` for `.vx` files, e.g. in Neovim:
+
+```lua
+vim.lsp.config('vex', { cmd = { 'vex', 'lsp' }, filetypes = { 'vex' } })
+vim.lsp.enable('vex')
+```
+
+or in Helix's `languages.toml`:
+
+```toml
+[language-server.vex]
+command = "vex"
+args = ["lsp"]
+
+[[language]]
+name = "vex"
+scope = "source.vex"
+file-types = ["vx"]
+language-servers = ["vex"]
 ```
 
 **Hello, world**

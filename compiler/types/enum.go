@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -117,6 +118,9 @@ func (c *checker) rawValues(e *Enum) {
 		}
 	}
 	next := int64(0)
+	// Set when the case before took the largest int, so the next one
+	// numbered automatically would overflow.
+	full := false
 	seen := map[any]*Case{}
 	for _, cs := range e.Cases {
 		v := cs.Decl.Value
@@ -137,6 +141,9 @@ func (c *checker) rawValues(e *Enum) {
 			continue
 		}
 		switch {
+		case v == nil && e.Raw == Int && full:
+			c.errorAt(cs.Decl.Name, "give it a raw value", "the raw value of '%s' would be past the largest int", cs.Name)
+			continue
 		case v == nil && e.Raw == Int:
 			cs.Raw = next
 		case v == nil:
@@ -148,7 +155,7 @@ func (c *checker) rawValues(e *Enum) {
 			}
 		}
 		if n, ok := cs.Raw.(int64); ok {
-			next = n + 1
+			next, full = n+1, n == math.MaxInt64
 		}
 		if prev := seen[cs.Raw]; prev != nil {
 			at := ast.Node(cs.Decl.Name)

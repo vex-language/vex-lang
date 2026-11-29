@@ -1,0 +1,10 @@
+import "models"
+
+fn main() {
+    match models.Account(owner: "x") {
+        Account(owner: "y", :secret) => println(secret)
+        Account(:owner) => println(owner)
+    }
+}
+
+// error: 5:30: field 'secret' of models.Account is private to models

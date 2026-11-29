@@ -1,0 +1,157 @@
+package cc
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestParseTarget(t *testing.T) {
+	for _, want := range Targets {
+		if got, err := ParseTarget(want.String()); err != nil || got != want {
+			t.Errorf("ParseTarget(%q) = %v, %v", want, got, err)
+		}
+	}
+	if _, err := ParseTarget("linux-armv7"); err == nil || !strings.Contains(err.Error(), "isn't supported yet") {
+		t.Errorf("linux-armv7: got %v", err)
+	}
+	if _, err := ParseTarget("plan9-x64"); err == nil || !strings.Contains(err.Error(), `unknown target "plan9-x64"; use linux-x64, linux-arm64`) {
+		t.Errorf("unknown: got %v", err)
+	}
+}
+
+func TestTargetNames(t *testing.T) {
+	arm := Target{"linux", "arm64"}
+	if got := arm.SysrootVar(); got != "VEX_SYSROOT_LINUX_ARM64" {
+		t.Errorf("SysrootVar() = %q", got)
+	}
+	if got := arm.triple(); got != "aarch64-unknown-linux-musl" {
+		t.Errorf("triple() = %q", got)
+	}
+	win := Target{"windows", "x64"}
+	if got := win.Executable("app"); got != "app.exe" {
+		t.Errorf("Executable(app) for Windows = %q", got)
+	}
+	if got := arm.Executable("app.exe"); got != "app.exe" {
+		t.Errorf("Executable(app.exe) for Linux = %q", got)
+	}
+}
+
+func TestHostNeedsNoCrossArgs(t *testing.T) {
+	args, err := crossFor([]string{"clang"}, Host(), "")
+	if err != nil || args.front != nil || args.back != nil {
+		t.Errorf("crossFor(host) = %+v, %v", args, err)
+	}
+}
+
+func TestMacTargetsNeedAMac(t *testing.T) {
+	other := Target{"macos", "x64"}
+	if Host() == other {
+		other.Arch = "arm64"
+	}
+	args, err := crossFor([]string{"clang"}, other, "")
+	if Host().OS == "macos" {
+		if err != nil || strings.Join(args.front, " ") != "-arch "+other.cpu() {
+			t.Errorf("crossFor(%s) = %+v, %v", other, args, err)
+		}
+	} else if err == nil || !strings.Contains(err.Error(), "needs a Mac") {
+		t.Errorf("crossFor(%s) = %v", other, err)
+	}
+}
+
+// Makes a musl sysroot with compiler-rt's builtins where Alpine's package
+// puts them, and returns its folder and the builtins.
+func fakeSysroot(t *testing.T) (dir, builtins string) {
+	dir = t.TempDir()
+	builtins = filepath.Join(dir, "usr", "lib", "llvm22", "lib", "clang", "22", "lib", "linux", "libclang_rt.builtins-aarch64.a")
+	for _, f := range []string{"usr/lib/crt1.o", "usr/lib/crti.o", "usr/lib/crtn.o", "usr/lib/libc.a"} {
+		path := filepath.Join(dir, filepath.FromSlash(f))
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.MkdirAll(filepath.Dir(builtins), 0o755)
+	if err := os.WriteFile(builtins, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir, builtins
+}
+
+func TestLinuxCrossArgs(t *testing.T) {
+	arm := Target{"linux", "arm64"}
+	if Host() == arm {
+		arm = Target{"linux", "x64"}
+	}
+	// A compiler that can't be run has no builtins of its own.
+	missing := []string{filepath.Join(t.TempDir(), "no-clang")}
+	t.Setenv(arm.SysrootVar(), "")
+	if _, err := crossFor(missing, arm, ""); err == nil || !strings.Contains(err.Error(), "--sysroot or $"+arm.SysrootVar()) {
+		t.Errorf("no sysroot: got %v", err)
+	}
+	if _, err := crossFor(missing, arm, t.TempDir()); err == nil || !strings.Contains(err.Error(), "has no musl C library") {
+		t.Errorf("empty sysroot: got %v", err)
+	}
+
+	dir, builtins := fakeSysroot(t)
+	if arm.Arch == "x64" {
+		os.Remove(builtins)
+		builtins = filepath.Join(dir, "usr", "lib", "libgcc.a")
+		os.WriteFile(builtins, nil, 0o644)
+	}
+	t.Setenv(arm.SysrootVar(), dir)
+	args, err := crossFor(missing, arm, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib := filepath.Join(dir, "usr", "lib")
+	for _, want := range []string{"--target=" + arm.triple(), "--sysroot=" + dir, "-static", "-nostdlib", filepath.Join(lib, "crt1.o")} {
+		if !slices.Contains(args.front, want) {
+			t.Errorf("front %q lacks %q", args.front, want)
+		}
+	}
+	if want := []string{"-Wl,--start-group", "-lc", builtins, "-Wl,--end-group", filepath.Join(lib, "crtn.o")}; !slices.Equal(args.back, want) {
+		t.Errorf("back = %q, want %q", args.back, want)
+	}
+
+	os.Remove(builtins)
+	if _, err := crossFor(missing, arm, dir); err == nil || !strings.Contains(err.Error(), "no compiler-rt builtins") {
+		t.Errorf("no builtins: got %v", err)
+	}
+}
+
+func TestCrossBuildsRejectSanitizers(t *testing.T) {
+	if _, err := Command(); err != nil {
+		t.Skip(err)
+	}
+	dir, _ := fakeSysroot(t)
+	err := CompileWith("int main(void) { return 0; }", filepath.Join(t.TempDir(), "out"), Options{
+		Target: Target{"linux", "arm64"}, Sysroot: dir, Sanitize: []string{"address"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "sanitizers can't be built") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestCrossFailure(t *testing.T) {
+	arm := Target{"linux", "arm64"}
+	linux := crossArgs{sysroot: "/sr"}
+	tests := []struct {
+		target Target
+		output string
+		want   string
+	}{
+		{arm, "gcc: error: unrecognized command-line option '--target=aarch64-unknown-linux-musl'", "needs clang"},
+		{arm, "clang: error: invalid linker name in argument '-fuse-ld=lld'", "needs the lld linker"},
+		{arm, "ld.lld: error: unable to find library -lcrypto", "static libcrypto for linux-arm64 in the sysroot /sr"},
+		{Target{"windows", "x64"}, "fatal error: 'ctype.h' file not found", "the clang of LLVM-MinGW"},
+		{arm, "ld.lld: error: undefined symbol: vx_missing", ""},
+	}
+	for _, tt := range tests {
+		if got := crossFailure(tt.target, linux, tt.output); tt.want == "" && got != "" || !strings.Contains(got, tt.want) {
+			t.Errorf("crossFailure(%q) = %q, want %q", tt.output, got, tt.want)
+		}
+	}
+}
