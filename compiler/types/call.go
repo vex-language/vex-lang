@@ -127,7 +127,7 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 		if m := owner.Method(name); m != nil {
 			if !m.Static && c.self == nil {
 				c.checkArgs(e)
-				c.errorAt(id, "static methods have no instance to call it on", "static method %s can't call method '%s'", c.fn.Name, name)
+				c.errorAt(id, "static methods have no instance to call it on", "%s can't call method '%s'", c.staticCode(), name)
 				return Invalid
 			}
 			if c.methodPrivate(id, m) {
@@ -170,11 +170,11 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 			return t
 		}
 	}
-	if c.fn != nil && c.fn.Enum != nil {
-		if m := c.fn.Enum.Method(name); m != nil {
+	if en := c.ownEnum(); en != nil {
+		if m := en.Method(name); m != nil {
 			if !m.Static && c.self == nil {
 				c.checkArgs(e)
-				c.errorAt(id, "static methods have no instance to call it on", "static method %s can't call method '%s'", c.fn.Name, name)
+				c.errorAt(id, "static methods have no instance to call it on", "%s can't call method '%s'", c.staticCode(), name)
 				return Invalid
 			}
 			c.info.Uses[id] = m

@@ -35,6 +35,18 @@ enum Level {
     low
     high
     static var changes = 0
+    static let all: [Level] = both()
+
+    static fn both() -> [Level] => [Level.low, Level.high]
+}
+
+struct Registry {
+    static var ids: [int] = make()
+    static let size = ids.len + base()
+    static let make = fresh
+
+    static fn fresh() -> [int] => [1, 2]
+    static fn base() -> int => 10
 }
 
 fn main() {
@@ -73,4 +85,7 @@ fn main() {
     state.Theme.current = state.Theme(name: "dark")
     println(state.Theme.current.name)
 
+    // Static values that call sibling static functions by name.
+    let make = Registry.make
+    println(Registry.ids, Registry.size, make(), Level.all)
 }

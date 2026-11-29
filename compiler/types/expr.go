@@ -201,7 +201,7 @@ func (c *checker) ident(id *ast.Ident) Type {
 		if f := owner.Field(id.Name); f != nil {
 			if c.self == nil {
 				c.errorAt(id, "static methods have no instance; pass the value in as a parameter",
-					"static method %s can't use field '%s'", c.fn.Name, id.Name)
+					"%s can't use field '%s'", c.staticCode(), id.Name)
 				return Invalid
 			}
 			if c.fieldPrivate(id, f) {
@@ -217,7 +217,7 @@ func (c *checker) ident(id *ast.Ident) Type {
 			}
 			if c.self == nil {
 				c.errorAt(id, "static methods have no instance; pass the value in as a parameter",
-					"static method %s can't use property '%s'", c.fn.Name, id.Name)
+					"%s can't use property '%s'", c.staticCode(), id.Name)
 				return Invalid
 			}
 			c.info.Uses[id] = p
@@ -347,12 +347,36 @@ func funcValue(f *Func) *FuncType {
 	return ft
 }
 
-// Returns the struct whose method is being checked, or nil.
+// Returns the struct whose method or static value is being checked, or
+// nil.
 func (c *checker) ownStruct() *Struct {
-	if c.fn == nil {
-		return nil
+	switch {
+	case c.fn != nil:
+		return c.fn.Owner
+	case c.constOwner != nil:
+		return c.constOwner.Owner
 	}
-	return c.fn.Owner
+	return nil
+}
+
+// Returns the enum whose method or static value is being checked, or nil.
+func (c *checker) ownEnum() *Enum {
+	switch {
+	case c.fn != nil:
+		return c.fn.Enum
+	case c.constOwner != nil:
+		return c.constOwner.Enum
+	}
+	return nil
+}
+
+// Names the static method or static value being checked, which has no
+// instance, for errors.
+func (c *checker) staticCode() string {
+	if c.fn != nil {
+		return "static method " + c.fn.Name
+	}
+	return "static value '" + c.constOwner.Name + "'"
 }
 
 // Returns every name usable as a value here, for suggestions.

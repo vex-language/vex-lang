@@ -113,6 +113,16 @@ extension Sized {
     fn size() -> int => tags.len
 }
 
+struct Shared {
+    n: int
+    get twice -> int => n * 2
+    static let a = n
+    static let b = twice
+    static let c = bump()
+
+    fn bump() -> int => n + 1
+}
+
 // error: 7:9: field 'name' is a let field, so it can't provide the setter Named requires
 // error: 11:9: can't change 'name': it's a let field of User
 // error: 24:17: 'size' is read before init sets it
@@ -135,3 +145,6 @@ extension Sized {
 // error: 97:17: init can't use method 'count' before it sets every let field
 // error: 98:9: init can't run the didSet of 'hits' before it sets every let field
 // error: 99:17: init can't call method 'size' before it sets every let field
+// error: 119:20: static value 'a' can't use field 'n'
+// error: 120:20: static value 'b' can't use property 'twice'
+// error: 121:20: static value 'c' can't call method 'bump'
