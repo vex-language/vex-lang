@@ -267,8 +267,14 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 // Runs the program [exe] with [args] and returns its exit code, reporting
 // a crash.
 func execute(exe string, args []string, stdout, stderr io.Writer) int {
+	return executeWith(exe, args, os.Stdin, stdout, stderr)
+}
+
+// Runs the program [exe] like [execute], reading from [stdin], or from no
+// input when it is nil.
+func executeWith(exe string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cmd := exec.Command(exe, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	if err := cmd.Run(); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
