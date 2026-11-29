@@ -5,10 +5,12 @@ package doc
 import (
 	"fmt"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
 	"github.com/vex-language/vex-lang/compiler/modules"
+	"github.com/vex-language/vex-lang/compiler/types"
 )
 
 // A documented module.
@@ -223,13 +225,18 @@ func baseName(t string) string {
 //
 // A root module without any `pub` declaration, such as a program of one
 // file, has all its declarations documented; otherwise only `pub` ones.
-func FromProgram(prog *modules.Program) []*Module {
+func FromProgram(prog *modules.Program) []*Module { return FromProgramWith(prog, nil) }
+
+// Returns the documentation of [prog] like [FromProgram], with the types
+// in [info], from checking it, shown for variables whose type is
+// inferred. [info] may be nil.
+func FromProgramWith(prog *modules.Program, info *types.Info) []*Module {
 	var out []*Module
 	for _, m := range prog.Modules {
 		if m.Std() {
 			continue
 		}
-		dm := FromModule(m, m.Root && !hasPub(m))
+		dm := FromModuleWith(m, m.Root && !hasPub(m), info)
 		if m.Root {
 			dm.Name = rootName(prog)
 		}
@@ -295,9 +302,13 @@ func hasPub(m *modules.Module) bool {
 
 // Returns the documentation of [m]: its `pub` declarations and members,
 // or every declaration when [all] is set.
-func FromModule(m *modules.Module, all bool) *Module {
+func FromModule(m *modules.Module, all bool) *Module { return FromModuleWith(m, all, nil) }
+
+// Returns the documentation of [m] like [FromModule], with the types in
+// [info], which may be nil.
+func FromModuleWith(m *modules.Module, all bool, info *types.Info) *Module {
 	dm := &Module{Name: m.Name, Path: m.Path}
-	b := &builder{mod: dm, all: all}
+	b := &builder{mod: dm, all: all, info: info}
 	for i, tree := range m.Trees {
 		if dm.Doc == "" {
 			dm.Doc = tree.Doc
@@ -317,6 +328,21 @@ type builder struct {
 	mod  *Module
 	file string
 	all  bool
+	info *types.Info
+}
+
+// Returns the type the checker found for [e], or "" when it is unknown.
+func (b *builder) typeOf(e ast.Expr) string {
+	if b.info == nil {
+		return ""
+	}
+	t := b.info.Types[e]
+	if t == nil || t == types.Invalid {
+		return ""
+	}
+	// The module's own types are written without its name, as in source.
+	own := regexp.MustCompile(`(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(b.mod.Name) + `\.`)
+	return own.ReplaceAllString(t.String(), "$1")
 }
 
 func (b *builder) new(kind Kind, name string, n ast.Node, doc string) *Decl {
@@ -471,7 +497,7 @@ func (b *builder) constant(k *ast.ConstDecl, static bool) *Decl {
 		kind = Variable
 	}
 	x := b.new(kind, k.Name.Name, k, k.Doc)
-	x.Signature = constString(k, static)
+	x.Signature = constString(k, static, b.typeOf)
 	return x
 }
 

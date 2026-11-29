@@ -7,6 +7,7 @@ import (
 	"testing/fstest"
 
 	"github.com/vex-language/vex-lang/compiler/modules"
+	"github.com/vex-language/vex-lang/compiler/types"
 )
 
 // Returns the documentation of a program made of the files in [files],
@@ -287,5 +288,30 @@ func TestPageNamesDiffer(t *testing.T) {
 	}
 	if got := mods[1].Page(); got == "index.html" {
 		t.Errorf("the module index has the index page")
+	}
+}
+
+func TestInferredVariableTypes(t *testing.T) {
+	files := map[string]string{
+		"package.toml": "[package]\nname = \"app\"\n",
+		"main.vx":      "import \"geo\"\n\nfn main() {}\n",
+		"geo/geo.vx":   "pub struct P {}\nfn two() -> int => 2\npub let one = two()\npub let xs = [P()]\npub let n = 3\n",
+	}
+	fsys := fstest.MapFS{}
+	for name, src := range files {
+		fsys["app/"+name] = &fstest.MapFile{Data: []byte(src)}
+	}
+	prog, err := modules.LoadFS(fsys, "app", "app", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := types.CheckProgram(prog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	geo := FromProgramWith(prog, info)[1]
+	want := "struct P\nlet one: int\nlet xs: [P]\nlet n: int\n"
+	if got := signatures(geo.Decls); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
