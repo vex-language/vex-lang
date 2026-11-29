@@ -3,6 +3,7 @@ package cc
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -113,12 +114,7 @@ func Bundled(exe string) string {
 
 // Returns the file name of the program [name]: on Windows it ends in
 // .exe, which is added when missing.
-func Executable(name string) string {
-	if runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(name), ".exe") {
-		return name + ".exe"
-	}
-	return name
-}
+func Executable(name string) string { return Host().Executable(name) }
 
 // C code a program brings along: source files and built objects to
 // compile and link with it, libraries to link, and extra flags.
@@ -147,6 +143,21 @@ type Options struct {
 	// Where to keep the generated C, so a debugger can show it; empty to
 	// write it to a temporary file.
 	KeepC string
+
+	// The system to build for; the zero value means the host.
+	Target Target
+
+	// The folder with the C library of a Linux target, used instead of
+	// the one its environment variable names.
+	Sysroot string
+}
+
+// Returns the system [o] builds for.
+func (o Options) target() Target {
+	if o.Target == (Target{}) {
+		return Host()
+	}
+	return o.Target
 }
 
 // A C file kept in memory, such as a source file of the standard library.
@@ -181,8 +192,13 @@ func CompileWith(src, out string, opts Options) error {
 		return err
 	}
 	command := compiler.Command
-	if len(opts.Sanitize) > 0 && compiler.Origin == FromSDK && runtime.GOOS == "linux" {
-		return errors.New("sanitizers can't be built into the static programs of the SDK's toolchain; install clang and set CC=clang to use them")
+	target := opts.target()
+	cross, err := crossFor(command, target, opts.Sysroot)
+	if err != nil {
+		return err
+	}
+	if len(opts.Sanitize) > 0 && (cross.front != nil || compiler.Origin == FromSDK && runtime.GOOS == "linux") {
+		return errors.New("sanitizers can't be built into static programs or programs for another system; install clang and set CC=clang to use them")
 	}
 	dir, err := os.MkdirTemp("", "vex-build-")
 	if err != nil {
@@ -197,7 +213,8 @@ func CompileWith(src, out string, opts Options) error {
 		return err
 	}
 	args := append(command[1:len(command):len(command)], flags...)
-	if runtime.GOOS == "windows" {
+	args = append(args, cross.front...)
+	if target.OS == "windows" {
 		// The runtime uses Win32 threads, so programs don't need the
 		// pthreads DLL. The main thread gets 8 MB of stack, as on macOS
 		// and Linux.
@@ -220,7 +237,7 @@ func CompileWith(src, out string, opts Options) error {
 		case ".c":
 			args = append(args, path)
 		case ".swift":
-			obj, err := compileSwift(path)
+			obj, err := compileSwift(path, target)
 			if err != nil {
 				return err
 			}
@@ -241,7 +258,7 @@ func CompileWith(src, out string, opts Options) error {
 	for _, l := range opts.Libs {
 		args = append(args, "-l"+l)
 	}
-	if len(opts.Frameworks) > 0 && runtime.GOOS != "darwin" {
+	if len(opts.Frameworks) > 0 && target.OS != "macos" {
 		return fmt.Errorf("frameworks in package.toml (%s) can only be linked on macOS", strings.Join(opts.Frameworks, ", "))
 	}
 	for _, f := range opts.Frameworks {
@@ -249,15 +266,21 @@ func CompileWith(src, out string, opts Options) error {
 	}
 	args = append(args, opts.LinkArgs...)
 	args = append(args, "-lm")
-	if runtime.GOOS == "windows" {
+	if target.OS == "windows" {
 		// BCryptGenRandom, for random seeds.
 		args = append(args, "-lbcrypt")
 	}
+	args = append(args, cross.back...)
 	cmd := exec.Command(command[0], args...)
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Run(); err != nil {
 		var exit *exec.ExitError
+		if errors.As(err, &exit) && cross.front != nil {
+			if msg := crossFailure(target, cross, output.String()); msg != "" {
+				return fmt.Errorf("%s\n%s", msg, strings.TrimSpace(output.String()))
+			}
+		}
 		if errors.As(err, &exit) && slices.Contains(opts.LinkArgs, "-lcrypto") && missingLibcrypto(output.String()) {
 			return fmt.Errorf("vex:crypto needs the libcrypto library of OpenSSL 3; install it, such as with apt install libssl-dev or dnf install openssl-devel\n%s", strings.TrimSpace(output.String()))
 		}
@@ -282,19 +305,61 @@ func missingLibcrypto(output string) bool {
 		strings.Contains(output, "-lcrypto") || strings.Contains(output, "library 'crypto' not found")
 }
 
+// Returns what to tell about a build for [target] whose C compiler
+// printed [output], or "" when it failed for reasons any build can have.
+func crossFailure(target Target, cross crossArgs, output string) string {
+	switch {
+	case strings.Contains(output, "unrecognized command-line option") || strings.Contains(output, "unrecognized command line option"):
+		return fmt.Sprintf("building for %s needs clang; install it and set CC=clang", target)
+	case strings.Contains(output, "invalid linker name"):
+		return fmt.Sprintf("building for %s needs the lld linker; install it, such as with brew install lld or apt install lld", target)
+	case target.OS == "windows" && strings.Contains(output, "file not found"):
+		return fmt.Sprintf("building for %s on another system needs the clang of LLVM-MinGW; set CC to it", target)
+	case cross.sysroot != "" && (strings.Contains(output, "openssl/") && strings.Contains(output, "not found") || strings.Contains(output, "-lcrypto")):
+		return fmt.Sprintf("vex:crypto needs OpenSSL 3's headers and static libcrypto for %s in the sysroot %s", target, cross.sysroot)
+	}
+	return ""
+}
+
 // Compiles the Swift file at [path] into an object file next to it, whose
 // path it returns. The object names the Swift libraries it needs, so the
-// linker adds them.
-func compileSwift(path string) (string, error) {
+// linker adds them. For a Mac other than the host, [target] picks the
+// processor.
+func compileSwift(path string, target Target) (string, error) {
 	swiftc, err := exec.LookPath("swiftc")
 	if err != nil {
 		return "", errors.New("vex:crypto uses CryptoKit, which needs swiftc from the Xcode Command Line Tools; install them with xcode-select --install")
 	}
 	obj := strings.TrimSuffix(path, ".swift") + ".o"
 	name := strings.TrimSuffix(filepath.Base(path), ".swift")
-	cmd := exec.Command(swiftc, "-parse-as-library", "-emit-object", "-O", "-module-name", "vx_"+name, "-o", obj, path)
+	args := []string{"-parse-as-library", "-emit-object", "-O", "-module-name", "vx_" + name, "-o", obj, path}
+	if target.Arch != Host().Arch {
+		triple, err := swiftTriple(swiftc)
+		if err != nil {
+			return "", err
+		}
+		_, rest, _ := strings.Cut(triple, "-")
+		args = append(args, "-target", target.cpu()+"-"+rest)
+	}
+	cmd := exec.Command(swiftc, args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("swiftc failed on %s; this is a bug in vex\n%s", filepath.Base(path), strings.TrimSpace(string(out)))
 	}
 	return obj, nil
+}
+
+// Returns the target triple [swiftc] builds for by default, such as
+// arm64-apple-macosx26.0.
+func swiftTriple(swiftc string) (string, error) {
+	out, err := exec.Command(swiftc, "-print-target-info").Output()
+	if err != nil {
+		return "", fmt.Errorf("running swiftc: %w", err)
+	}
+	var info struct {
+		Target struct{ Triple string }
+	}
+	if err := json.Unmarshal(out, &info); err != nil || info.Target.Triple == "" {
+		return "", errors.New("swiftc didn't print its target")
+	}
+	return info.Target.Triple, nil
 }

@@ -23,17 +23,18 @@ import (
 // folder, reporting any problems to [stderr]. Returns the exit code to
 // use when it fails.
 func load(target string, stderr io.Writer) (*modules.Program, *types.Info, int) {
-	return loadWith(false, target, stderr)
+	return loadWith(modules.Options{}, target, stderr)
 }
 
 // Loads and checks the program at [target] like [load], with its tests
-// when [tests] is set.
-func loadWith(tests bool, target string, stderr io.Writer) (*modules.Program, *types.Info, int) {
+// and for the system [opts] choose.
+func loadWith(opts modules.Options, target string, stderr io.Writer) (*modules.Program, *types.Info, int) {
 	pkgs, err := packages.Resolve(target, stderr)
 	if err != nil {
 		return nil, nil, report(nil, err, stderr)
 	}
-	prog, err := modules.LoadWith(target, modules.Options{Tests: tests, Packages: pkgs})
+	opts.Packages = pkgs
+	prog, err := modules.LoadWith(target, opts)
 	if prog != nil {
 		warn(prog.Warnings(), stderr)
 	}
@@ -52,11 +53,13 @@ func loadWith(tests bool, target string, stderr io.Writer) (*modules.Program, *t
 // Translates the program at [target] to C, with stack traces when
 // [traces] is set. Returns the exit code to use when it fails.
 func translate(target string, traces bool, stderr io.Writer) (string, *modules.Program, int) {
-	return translateWith(false, target, traces, stderr)
+	return translateWith(modules.Options{}, target, traces, stderr)
 }
 
-func translateWith(tests bool, target string, traces bool, stderr io.Writer) (string, *modules.Program, int) {
-	prog, info, code := loadWith(tests, target, stderr)
+// Translates the program at [target] like [translate], with the choices
+// in [opts].
+func translateWith(opts modules.Options, target string, traces bool, stderr io.Writer) (string, *modules.Program, int) {
+	prog, info, code := loadWith(opts, target, stderr)
 	if code != exitOK {
 		return "", nil, code
 	}
@@ -122,9 +125,11 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	out := fs.String("o", "", "output file")
 	traces := fs.Bool("traces", false, "list the calls that led to a runtime error")
+	targetName := fs.String("target", "", "the system to build for, such as linux-arm64")
+	sysroot := fs.String("sysroot", "", "the folder with the C library of a Linux target")
 	mode := addModeFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--traces] [--debug] [--sanitize=list]")
+		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--target os-arch] [--sysroot dir] [--traces] [--debug] [--sanitize=list]")
 	}
 	// Accept the flag after the file name too: vex build app.vx -o app.
 	var files []string
@@ -143,7 +148,16 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	path := target(files)
-	src, prog, code := translate(path, *traces || *mode.debug, stderr)
+	sys := cc.Host()
+	if *targetName != "" {
+		t, err := cc.ParseTarget(*targetName)
+		if err != nil {
+			fmt.Fprintf(stderr, "vex: %v\n", err)
+			return exitUsage
+		}
+		sys = t
+	}
+	src, prog, code := translateWith(modules.Options{Target: sys}, path, *traces || *mode.debug, stderr)
 	if code != exitOK {
 		return code
 	}
@@ -159,18 +173,19 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	if info, err := os.Stat(*out); err == nil && info.IsDir() {
 		*out = filepath.Join(*out, name)
 	}
-	*out = cc.Executable(*out)
+	*out = sys.Executable(*out)
 	if same(*out, path) {
 		fmt.Fprintf(stderr, "vex: building would replace the source file %s; choose another name with -o\n", path)
 		return exitUsage
 	}
 	opts := prog.CCOptions()
+	opts.Sysroot = *sysroot
 	if !mode.apply(&opts, stderr) {
 		return exitUsage
 	}
 	if opts.Debug {
 		keep := *out
-		if runtime.GOOS == "windows" {
+		if sys.OS == "windows" {
 			keep = strings.TrimSuffix(keep, filepath.Ext(keep))
 		}
 		opts.KeepC = keep + ".c"
@@ -183,7 +198,11 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
 	}
-	fmt.Fprintf(stdout, "Built %s\n", *out)
+	if sys != cc.Host() {
+		fmt.Fprintf(stdout, "Built %s for %s\n", *out, sys)
+	} else {
+		fmt.Fprintf(stdout, "Built %s\n", *out)
+	}
 	if opts.KeepC != "" {
 		fmt.Fprintf(stdout, "Kept the C code in %s\n", opts.KeepC)
 	}
@@ -319,7 +338,7 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return exitUsage
 	}
-	src, prog, code := translateWith(true, target(files), true, stderr)
+	src, prog, code := translateWith(modules.Options{Tests: true}, target(files), true, stderr)
 	if code != exitOK {
 		return code
 	}
