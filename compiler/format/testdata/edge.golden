@@ -1,0 +1,36 @@
+struct Pair<T> {
+    first: T
+    second: T
+    /* A comment
+	   over lines. */
+    static fn of(a: T, b: T) -> Pair<T> => Pair<T>(first: a, second: b)
+
+    // Before the brace.
+}
+enum Op { add, stop }
+fn find(xs: [int], want: int) -> int? {
+    outer: for x in xs {
+        for y in xs {
+            if x * y == want { break outer }
+        }
+    }
+    guard let first = xs.first else { return nil }
+    let ops: [Op] = [
+        .add,
+        .stop
+    ]
+    let p = Pair<int>.of(1, 2)
+    let q = Pair<int>(first: 1, second: 2)
+    let label = "{xs.map { it * 2 }} and {p.first:04}"
+    let total = xs
+        // Comment inside a chain.
+        .filter { it > 0 }
+        .count
+    let f = fn(x: int) -> int => x * 2
+    if let n = xs.first, n > 0 && total > 0 {
+        println(label, q, ops, f(n))
+    } else if total == 0 {
+        println("none")
+    }
+    return first
+}
