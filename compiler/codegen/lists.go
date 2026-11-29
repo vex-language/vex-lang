@@ -9,8 +9,12 @@ import (
 )
 
 // Returns C code telling whether [a] goes before [b], two values of [t],
-// by the `<` of [t].
+// by the `<` of [t]. Floats are ordered with NaN after every number, so
+// sorting, `min` and `max` don't depend on where a NaN is.
 func (g *gen) less(t types.Type, a, b string) string {
+	if t == types.Float {
+		return fmt.Sprintf("vx_float_before(%s, %s)", a, b)
+	}
 	switch s := t.(type) {
 	case *types.Struct:
 		if f := s.Operator("<"); f != nil {

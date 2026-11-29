@@ -2150,6 +2150,10 @@ static void vx_list_clear(vx_list *l) {
     l->len = 0;
 }
 
+// Reports whether [a] goes before [b] in the order that puts NaN after
+// every number.
+static inline bool vx_float_before(double a, double b) { return a < b || (isnan(b) && !isnan(a)); }
+
 // Reports whether the element at [a] goes before the one at [b].
 typedef bool (*vx_less_fn)(void *ctx, const void *a, const void *b);
 

@@ -297,6 +297,7 @@ let letters = words.reduce(0, fn(n, w) => n + w.len)
 | `.join(separator)` | The elements as text, as `str` shows them, with the separator between; it may be left out |
 
 - An index out of range stops the program, for `insert`, `remove` and `slice` as for `xs[i]`.
+- `sort()`, `sorted()`, `min()` and `max()` put a float NaN after every number, so the result doesn't depend on where the NaN starts.
 - Changing the list from inside the function passed to `sort(by:)` or `removeWhere`, even setting one element, stops the program; the function sees the list as it was before the call. `filter`, `map`, `find` and the others visit the elements there were at the start, as a `for` loop does.
 
 **Converting lists.** A list can be used where a list of another element type is expected when every element converts on its own: a `[Circle]` as a `[Shape]` when `Circle` implements `Shape`, or an `[int]` as an `[int?]`. The list is copied with each element converted, so the copy and the original change separately; otherwise a `Square` pushed onto the `[Shape]` would land in the `[Circle]`. `cast<T>()` makes the same copy where no type is written:
