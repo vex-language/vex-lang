@@ -2,12 +2,12 @@ fn a() throws -> int => 1
 fn b() throws -> bool => true
 fn p(s: string) throws -> int { throw Error("bad") }
 fn main() throws {
-  let ok = try a() == a()
-  println(ok)
-  println(try a() < 5 && a() > 0)
-  if try b() && b() { println("yes") }
-  for i in try 0..a() + 1 { println(i) }
-  println(try? p("x") ?? 7)
-  println(false && try b() || true)
-  println(try a() + a() * 2)
+    let ok = try a() == a()
+    println(ok)
+    println(try a() < 5 && a() > 0)
+    if try b() && b() { println("yes") }
+    for i in try 0..a() + 1 { println(i) }
+    println(try? p("x") ?? 7)
+    println(false && try b() || true)
+    println(try a() + a() * 2)
 }
