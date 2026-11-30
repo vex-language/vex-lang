@@ -16,6 +16,8 @@ jobs:
             cc: clang
           - os: ubuntu-latest
             cc: gcc
+          - os: ubuntu-24.04-arm
+            cc: clang
     runs-on: ${{ matrix.os }}
     env:
       CC: ${{ matrix.cc }}
@@ -25,9 +27,9 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install OpenSSL headers for vex:crypto
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev ${{ matrix.cc }}
       - name: Set up the linux-arm64 cross build
-        if: matrix.cc == 'clang'
+        if: matrix.cc == 'clang' && runner.arch == 'X64'
         run: |
           sudo apt-get update -q && sudo apt-get install -y lld qemu-user
           tools/sysroot.sh linux-arm64 "$RUNNER_TEMP/sysroot-linux-arm64"
