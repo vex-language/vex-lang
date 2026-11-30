@@ -38,4 +38,22 @@ gpio() {
 	echo "gpio-sim: /dev/$chip" >&2
 }
 
+# An I2C bus from i2c-stub with a chip at 0x50 whose registers keep what
+# is written to them.
+i2c() {
+	load i2c-dev && load i2c-stub chip_addr=0x50 || { echo "i2c-stub isn't available; I2C tests skip" >&2; return; }
+	udevadm settle 2>/dev/null || sleep 1
+	for d in /sys/class/i2c-dev/i2c-*; do
+		if grep -q "SMBus stub" "$d/name" 2>/dev/null; then
+			bus=/dev/$(basename "$d")
+			chmod 666 "$bus"
+			echo "VEX_I2C_STUB_BUS=$bus"
+			echo "i2c-stub: $bus" >&2
+			return
+		fi
+	done
+	echo "i2c-stub loaded but its bus wasn't found; I2C tests skip" >&2
+}
+
 gpio
+i2c

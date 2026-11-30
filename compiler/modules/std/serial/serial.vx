@@ -1,0 +1,236 @@
+/// Serial ports, such as USB adapters, Arduinos and GPS modules, on Linux
+/// and macOS.
+///
+/// Reading waits without blocking the program: other tasks keep running
+/// until bytes arrive. Writing waits the same way while the port's buffer
+/// is full. On Windows programs still build, and opening a port throws an
+/// Error saying that serial ports need Linux or macOS.
+
+import "vex:fs"
+import "vex:os"
+
+extern fn cError() -> string as "vxh_serial_error"
+extern fn cOpen(path: string, baud: int, dataBits: int, parity: int, stopBits: int, flow: int) -> int as "vxh_serial_open"
+extern fn cOpenPty() -> int as "vxh_serial_open_pty"
+extern fn cPeer(fd: int) -> string? as "vxh_serial_peer"
+extern fn cRead(fd: int, buf: Bytes) -> int as "vxh_serial_read"
+extern fn cWrite(fd: int, data: Bytes) -> int as "vxh_serial_write"
+extern fn cDrain(fd: int) -> int as "vxh_serial_drain"
+extern fn cClose(fd: int) as "vxh_serial_close"
+extern fn cWait(fd: int, write: bool) -> Future<void> as "vx_fd_wait"
+
+/// The parity bit sent after each character.
+pub enum Parity: int {
+    /// No parity bit, the usual choice.
+    none = 0
+    /// A bit that makes the count of ones even.
+    even
+    /// A bit that makes the count of ones odd.
+    odd
+}
+
+/// How the two ends of a port pause each other when one can't keep up.
+pub enum FlowControl: int {
+    /// No flow control, the usual choice.
+    none = 0
+    /// The RTS and CTS lines.
+    hardware
+    /// The XON and XOFF characters.
+    software
+}
+
+/// An open serial port.
+pub struct Port {
+    fd: int
+    pending = Bytes()
+    /// The path of the port, such as `/dev/ttyUSB0`.
+    pub let path: string
+    /// The speed in bits a second.
+    pub let baud: int
+
+    /// Opens the port at [path], such as `/dev/ttyUSB0`, `/dev/ttyACM0` or
+    /// on macOS `/dev/cu.usbserial-1410`, in raw mode: bytes pass through
+    /// unchanged. [dataBits] is 5 to 8 and [stopBits] 1 or 2.
+    pub static fn open(path: string, baud: int = 9600, dataBits: int = 8, parity: Parity = .none, stopBits: int = 1, flowControl: FlowControl = .none) throws -> Port {
+        if path.contains("\u{0}") {
+            throw Error("can't use the path {path.replace("\u{0}", "\\0")}: it contains a NUL character")
+        }
+        if baud < 1 {
+            throw Error("the speed must be above 0 baud, not {baud}")
+        }
+        if dataBits < 5 || dataBits > 8 {
+            throw Error("a character is 5 to 8 data bits, not {dataBits}")
+        }
+        if stopBits != 1 && stopBits != 2 {
+            throw Error("there are 1 or 2 stop bits, not {stopBits}")
+        }
+        let fd = cOpen(path, baud, dataBits, parity.rawValue, stopBits, flowControl.rawValue)
+        if fd < 0 {
+            throw Error("can't open {path}: {cError()}")
+        }
+        return Port(fd: fd, path: path, baud: baud)
+    }
+
+    /// Returns the bytes that have arrived, waiting until there is at
+    /// least one, and at most [max] of them. Returns empty bytes once the
+    /// other end has gone, such as a USB adapter unplugged.
+    pub async fn read(max: int = 4096) throws -> Bytes {
+        if max < 1 {
+            throw Error("read needs a max of 1 or more, not {max}")
+        }
+        if pending.len > 0 {
+            let n = if pending.len < max { pending.len } else { max }
+            let out = pending[0..n]
+            pending = pending[n..]
+            return out
+        }
+        let buf = Bytes(count: max)
+        while true {
+            try checkOpen()
+            let n = cRead(fd, buf)
+            if n > 0 {
+                return buf[0..n]
+            }
+            if n == -2 {
+                return Bytes()
+            }
+            if n < 0 {
+                throw Error("can't read {path}: {cError()}")
+            }
+            await cWait(fd, false)
+        }
+    }
+
+    /// Returns the next line of text, without its `\n` or `\r\n`, waiting
+    /// for it; nil once the other end has gone and no text is left.
+    pub async fn readLine() throws -> string? {
+        while true {
+            for i, b in pending {
+                if b == 0x0a {
+                    var end = i
+                    if end > 0 && pending[end - 1] == 0x0d {
+                        end -= 1
+                    }
+                    let line = pending[0..end]
+                    pending = pending[i + 1..]
+                    return line.decodeUtf8() ?? ""
+                }
+            }
+            let held = pending
+            pending = Bytes()
+            let more = try await read()
+            if more.isEmpty {
+                if held.isEmpty {
+                    return nil
+                }
+                return held.decodeUtf8() ?? ""
+            }
+            held.append(more)
+            pending = held
+        }
+    }
+
+    /// Returns a stream of the bytes as they arrive, in pieces as the port
+    /// delivers them. It ends when the port is closed, the other end goes
+    /// or reading fails.
+    pub async fn incoming() -> Stream<Bytes> {
+        while fd >= 0 {
+            let data = try? await read()
+            guard let d = data else {
+                return
+            }
+            if d.isEmpty {
+                return
+            }
+            yield d
+        }
+    }
+
+    /// Sends [data], waiting while the port can't take more.
+    pub async fn write(data: Bytes) throws {
+        var rest = data
+        while rest.len > 0 {
+            try checkOpen()
+            let n = cWrite(fd, rest)
+            if n < 0 {
+                throw Error("can't write {path}: {cError()}")
+            }
+            if n == rest.len {
+                return
+            }
+            if n > 0 {
+                rest = rest[n..]
+            }
+            await cWait(fd, true)
+        }
+    }
+
+    /// Sends the UTF-8 bytes of [text].
+    pub async fn writeString(text: string) throws {
+        try await write(text.toBytes())
+    }
+
+    /// Waits until everything written has left the port. It blocks the
+    /// program while it waits.
+    pub fn drain() throws {
+        try checkOpen()
+        if cDrain(fd) < 0 {
+            throw Error("can't drain {path}: {cError()}")
+        }
+    }
+
+    /// Gives the port back, ending its stream.
+    pub fn close() {
+        cClose(fd)
+        fd = -1
+    }
+
+    fn checkOpen() throws {
+        if fd < 0 {
+            throw Error("{path} is closed")
+        }
+    }
+}
+
+/// A pseudo-terminal: a pair of connected ports, for testing serial code
+/// without hardware or for programs that pretend to be a device.
+pub struct PseudoTerminal {
+    /// The controlling side, which this program reads and writes.
+    pub let port: Port
+    /// The path of the other side, such as `/dev/pts/3`, which another
+    /// program, or [Port.open], opens as if it were a serial port.
+    pub let path: string
+}
+
+/// Opens a new pseudo-terminal.
+pub fn openPseudoTerminal() throws -> PseudoTerminal {
+    let fd = cOpenPty()
+    if fd < 0 {
+        throw Error("can't open a pseudo-terminal: {cError()}")
+    }
+    guard let peer = cPeer(fd) else {
+        let reason = cError()
+        cClose(fd)
+        throw Error("can't open a pseudo-terminal: {reason}")
+    }
+    return PseudoTerminal(port: Port(fd: fd, path: "pseudo-terminal", baud: 115200), path: peer)
+}
+
+/// Returns the paths of the serial ports the system shows, sorted: USB
+/// adapters and boards (`/dev/ttyUSB*`, `/dev/ttyACM*`), the Raspberry
+/// Pi's own (`/dev/serial0`, `/dev/ttyAMA*`) and on macOS `/dev/cu.*`.
+pub fn ports() -> [string] {
+    let names = try? fs.list("/dev")
+    var out: [string] = []
+    for name in names ?? [] {
+        let wanted = if os.target == .macos {
+            name.startsWith("cu.")
+        } else {
+            name.startsWith("ttyUSB") || name.startsWith("ttyACM") || name.startsWith("ttyAMA") || name.startsWith("serial")
+        }
+        if wanted {
+            out.push("/dev/{name}")
+        }
+    }
+    return out
+}

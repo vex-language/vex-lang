@@ -1,0 +1,33 @@
+// needs: VEX_I2C_STUB_BUS
+// A bus of the kernel's i2c-stub module, set up by tools/devsim.sh with a
+// chip at 0x50 whose registers keep what is written to them. The stub
+// does only SMBus transfers.
+import "vex:i2c"
+import "vex:os"
+
+let busPath = os.env("VEX_I2C_STUB_BUS") ?? ""
+
+/// Prints the error [f] throws, with the bus's path as BUS.
+fn fails(f: fn() throws) {
+    try f() catch e { println(e.message.replace(busPath, "BUS")) }
+}
+
+fn main() throws {
+    let bus = try i2c.Bus.openPath(busPath)
+    println(try bus.scan())
+    let chip = try bus.device(0x50)
+    try chip.writeRegister(0x10, 0xab)
+    println(try chip.readRegister(0x10))
+    try chip.writeRegister16(0x20, 0x1234)
+    println(try chip.readRegister16(0x20), try chip.readRegister(0x20), try chip.readRegister(0x21))
+    try chip.writeRegisters(0x30, Bytes([1, 2, 3, 4, 5]))
+    println(try chip.readRegisters(0x30, 5))
+    println(try chip.readRegisters(0x32, 2))
+    fails { try chip.writeRegister(0x10, 256) }
+    fails { let _ = try chip.readRegisters(0, 33) }
+    fails { let _ = try bus.device(0x78) }
+    fails { try chip.write(Bytes([0x10])) }
+    fails { let _ = try bus.device(0x51).readRegister(0) }
+    bus.close()
+    fails { let _ = try chip.readRegister(0x10) }
+}
