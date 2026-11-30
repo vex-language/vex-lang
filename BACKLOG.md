@@ -253,9 +253,9 @@ Goal: editor support and a debugger on par with Flutter's. Tools that inspect ru
 
 ### Editor plugins
 
-- [ ] **V-510** VS Code extension: highlighting, snippets, the language server, formatting on save, run and debug buttons, tasks for `vex build`, `run` and `test`, and a test explorer (L)
+- [x] **V-510** VS Code extension: highlighting, snippets, the language server, formatting on save, run and debug buttons, tasks for `vex build`, `run` and `test`, and a test explorer (L)
 - [ ] **V-511** JetBrains plugin for IntelliJ IDEA, Android Studio, CLion and the other JetBrains IDEs: highlighting, live templates, the language server, run configurations, the debugger and a test runner (XL)
-- [ ] **V-512** Snippets shared by both plugins: `struct`, `enum`, `interface`, `match`, `test`, `async fn` and the like (S)
+- [x] **V-512** Snippets shared by both plugins: `struct`, `enum`, `interface`, `match`, `test`, `async fn` and the like (S)
 - [ ] **V-513** Device picker in both plugins: choose the Mac, a simulator, an emulator or a phone, then run and hot reload from the editor (M)
 - [ ] **V-514** Publish the plugins to the VS Code Marketplace, Open VSX and the JetBrains Marketplace (S)
 
