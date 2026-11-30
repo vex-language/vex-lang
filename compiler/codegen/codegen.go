@@ -1891,8 +1891,13 @@ func (g *gen) funcLit(e *ast.FuncLit) string {
 
 // Writes `fnv_NAME`, which lets the top-level function [f] be called
 // through a function value, or with [throwing] `fntv_NAME`, which takes
-// the error slot of a throwing function value that [f] never fills.
+// the error slot of a throwing function value that [f] never fills, or,
+// when [f] throws an enum, fills with an [Error].
 func (g *gen) fnValueWrapper(f *types.Func, throwing bool) {
+	if throwing && f.Throws != nil {
+		g.errorValueWrapper(f)
+		return
+	}
 	params := []string{"void *env_"}
 	var args []string
 	for i, p := range f.Params {
@@ -1915,6 +1920,33 @@ func (g *gen) fnValueWrapper(f *types.Func, throwing bool) {
 		call = "return " + call
 	}
 	fmt.Fprintf(&g.lams, "\nstatic %s {\n    %s;\n}\n", sig, call)
+}
+
+// Writes `fntv_NAME` for the top-level function [f], which throws an
+// enum: called through a plain throwing function value, it turns the enum
+// into an [Error].
+func (g *gen) errorValueWrapper(f *types.Func) {
+	params := []string{"void *env_"}
+	var args []string
+	for i, p := range f.Params {
+		params = append(params, decl(p.Type, fmt.Sprintf("a%d", i)))
+		args = append(args, fmt.Sprintf("a%d", i))
+	}
+	params = append(params, "void **vx_err")
+	args = append(args, "vx_err")
+	sig := decl(f.Result, "fntv_"+funcName(f)+"("+strings.Join(params, ", ")+")")
+	fmt.Fprintf(&g.lamDecls, "static %s;\n", sig)
+	conv := fmt.Sprintf("new_%s(%s)", structName(g.info.Error), errorMessage(g.info, f.Throws, "*vx_err"))
+	if g.traces {
+		conv = fmt.Sprintf("vx_rethrow(*vx_err, %s)", conv)
+	}
+	call := funcName(f) + "(" + strings.Join(args, ", ") + ")"
+	fix := fmt.Sprintf("if (*vx_err != NULL) *vx_err = %s;", conv)
+	if f.Result == types.Void {
+		fmt.Fprintf(&g.lams, "\nstatic %s {\n    %s;\n    %s\n}\n", sig, call, fix)
+		return
+	}
+	fmt.Fprintf(&g.lams, "\nstatic %s {\n    %s = %s;\n    %s\n    return r;\n}\n", sig, decl(f.Result, "r"), call, fix)
 }
 
 // --- Expressions ---

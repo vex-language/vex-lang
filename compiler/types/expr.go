@@ -208,7 +208,7 @@ func (c *checker) ident(id *ast.Ident) Type {
 		if f := owner.Field(id.Name); f != nil {
 			if c.self == nil {
 				c.errorAt(id, "static methods have no instance; pass the value in as a parameter",
-					"static method %s can't use field '%s'", c.fn.Name, id.Name)
+					"%s can't use field '%s'", c.staticCode(), id.Name)
 				return Invalid
 			}
 			if c.fieldPrivate(id, f) {
@@ -224,7 +224,7 @@ func (c *checker) ident(id *ast.Ident) Type {
 			}
 			if c.self == nil {
 				c.errorAt(id, "static methods have no instance; pass the value in as a parameter",
-					"static method %s can't use property '%s'", c.fn.Name, id.Name)
+					"%s can't use property '%s'", c.staticCode(), id.Name)
 				return Invalid
 			}
 			c.info.Uses[id] = p
@@ -325,14 +325,18 @@ func (c *checker) ident(id *ast.Ident) Type {
 	return Invalid
 }
 
-// Returns the type of function [f] used as a value.
 // Returns the type of [e], whose own type is [t], where [want] is expected.
 // A function that doesn't throw can be used where a throwing one is
-// expected: `apply(twice)` with `apply(f: fn(int) throws -> int)`.
+// expected: `apply(twice)` with `apply(f: fn(int) throws -> int)`. One
+// that throws an enum can be used where a plain `throws` one is expected;
+// its errors become [Error]s.
 func (c *checker) throwingRef(e ast.Expr, t, want Type) Type {
 	ft, ok := t.(*FuncType)
 	wf, wok := want.(*FuncType)
-	if !ok || !wok || ft.Throws != nil || wf.Throws == nil {
+	if !ok || !wok || wf.Throws == nil {
+		return t
+	}
+	if _, typed := ft.Throws.(*Enum); ft.Throws != nil && (!typed || wf.Throws != Type(c.info.Error)) {
 		return t
 	}
 	id, ok := e.(*ast.Ident)
@@ -342,7 +346,7 @@ func (c *checker) throwingRef(e ast.Expr, t, want Type) Type {
 	if _, ok := c.info.Uses[id].(*Func); !ok {
 		return t
 	}
-	if !Identical(ft, &FuncType{Params: wf.Params, Result: wf.Result}) {
+	if !Identical(ft, &FuncType{Params: wf.Params, Result: wf.Result, Throws: ft.Throws}) {
 		return t
 	}
 	c.info.ThrowingRefs[e] = true
@@ -357,12 +361,36 @@ func funcValue(f *Func) *FuncType {
 	return ft
 }
 
-// Returns the struct whose method is being checked, or nil.
+// Returns the struct whose method or static value is being checked, or
+// nil.
 func (c *checker) ownStruct() *Struct {
-	if c.fn == nil {
-		return nil
+	switch {
+	case c.fn != nil:
+		return c.fn.Owner
+	case c.constOwner != nil:
+		return c.constOwner.Owner
 	}
-	return c.fn.Owner
+	return nil
+}
+
+// Returns the enum whose method or static value is being checked, or nil.
+func (c *checker) ownEnum() *Enum {
+	switch {
+	case c.fn != nil:
+		return c.fn.Enum
+	case c.constOwner != nil:
+		return c.constOwner.Enum
+	}
+	return nil
+}
+
+// Names the static method or static value being checked, which has no
+// instance, for errors.
+func (c *checker) staticCode() string {
+	if c.fn != nil {
+		return "static method " + c.fn.Name
+	}
+	return "static value '" + c.constOwner.Name + "'"
 }
 
 // Returns every name usable as a value here, for suggestions.
@@ -530,7 +558,7 @@ func (c *checker) binary(e *ast.BinaryExpr, want Type) Type {
 	op := strings.Trim(e.Op.String(), "'")
 	switch e.Op {
 	case lexer.QuestionQuestion:
-		return c.coalesce(e)
+		return c.coalesce(e, want)
 	case lexer.Eq, lexer.NotEq:
 		if isNil(e.X) || isNil(e.Y) {
 			return c.nilComparison(e)
@@ -940,7 +968,7 @@ func (c *checker) member(e *ast.MemberExpr) Type {
 				return c.tearOff(e, sig, nil, called, want)
 			}
 		case name == "new":
-			return c.tearOff(e, fieldsSig(s.Fields, s), nil, func(x ast.Expr) ast.Expr { return x }, want)
+			return c.tearOff(e, fieldsSig(ctorFields(s), s), nil, func(x ast.Expr) ast.Expr { return x }, want)
 		default:
 			c.errorAt(e.Name, "", "%s has no static method '%s'", s.Name, name)
 		}
@@ -949,10 +977,20 @@ func (c *checker) member(e *ast.MemberExpr) Type {
 	if t := basicRef(e.X); t != nil {
 		return c.basicStatic(e, t, writing, want)
 	}
+	if tp := c.typeParamRef(e.X); tp != nil {
+		if _, sig := c.staticRequirement(e.Name, tp); sig != nil {
+			if ts := c.funcSig(e.Name, sig); ts != nil {
+				return c.tearOff(e, ts, nil, called, want)
+			}
+		}
+		return Invalid
+	}
 	if g := c.genStructRef(e.X); g != nil && name == "new" {
 		var names []string
 		for _, f := range c.structTemplate(g).Fields {
-			names = append(names, f.Name)
+			if !f.ByInit {
+				names = append(names, f.Name)
+			}
 		}
 		return c.genericTearOff(e, names, want, written(e.X)+".new", func(x ast.Expr) ast.Expr { return x })
 	}

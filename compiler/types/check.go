@@ -133,8 +133,25 @@ type checker struct {
 	// The constant whose value is being checked, or nil.
 	constOwner *Const
 
+	// The extension member generic code chose at each place, so that its
+	// instances choose the same one.
+	genericRecvs map[recvSite]*recvFunc
+
+	// The type each catch receives, for instances of generic code whose
+	// calls don't throw.
+	catchTargets map[recvSite]Type
+
+	// The closures that tear-offs stand for.
+	tearLits map[*ast.FuncLit]bool
+
 	// The struct whose field defaults are being checked, or nil.
 	defaultsOwner *Struct
+}
+
+// A place in the source, such as where an extension member is used.
+type recvSite struct {
+	file   *diag.File
+	offset int
 }
 
 // Checks [file] and returns what was learned about it.

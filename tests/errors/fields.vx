@@ -106,6 +106,47 @@ struct Tree {
     }
 }
 
+struct Through: Sized {
+    let tags: [string]
+    hits: int = 0 {
+        didSet { println(tags) }
+    }
+
+    get shout -> string => "{tags.len}"
+    set level(value: int) { hits = value }
+
+    init {
+        println(shout)
+        level = 1
+        let f = count
+        let later = fn() { hits = 2 }
+        println(size())
+        tags = []
+        println(shout, f())
+        hits = 3
+    }
+
+    fn count() -> int => tags.len
+}
+
+interface Sized {
+    get tags -> [string]
+}
+
+extension Sized {
+    fn size() -> int => tags.len
+}
+
+struct Shared {
+    n: int
+    get twice -> int => n * 2
+    static let a = n
+    static let b = twice
+    static let c = bump()
+
+    fn bump() -> int => n + 1
+}
+
 // error: 7:9: field 'name' is a let field, so it can't provide the setter Named requires
 // error: 11:9: can't change 'name': it's a let field of User
 // error: 24:17: 'size' is read before init sets it
@@ -125,3 +166,11 @@ struct Tree {
 // error: 80:5: struct 'Ledger' contains itself through field 'next', so it could never be created
 // error: 91:32: init can't return before it sets 'names'
 // error: 104:15: can't change 'id': it's a let field of Tree
+// error: 119:17: init can't use property 'shout' before it sets every let field
+// error: 120:9: init can't use property 'level' before it sets every let field
+// error: 121:17: init can't use method 'count' before it sets every let field
+// error: 122:28: init can't run the didSet of 'hits' before it sets every let field
+// error: 123:17: init can't call method 'size' before it sets every let field
+// error: 143:20: static value 'a' can't use field 'n'
+// error: 144:20: static value 'b' can't use property 'twice'
+// error: 145:20: static value 'c' can't call method 'bump'

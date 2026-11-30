@@ -133,7 +133,7 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 	if name == "Pointer" && c.lookupVar(name) == nil && c.funcs[name] == nil && c.builtinPointer() {
 		return c.newPointer(e, want)
 	}
-	if len(e.TypeArgs) > 0 && c.genFuncs[name] == nil && c.genStructs[name] == nil && c.genIfaces[name] == nil {
+	if len(e.TypeArgs) > 0 && c.genFuncs[name] == nil && c.genStructs[name] == nil && c.genIfaces[name] == nil && (c.aliases[name] == nil || len(c.aliases[name].params) == 0) {
 		c.errorAt(e.TypeArgs[0], "remove the <...>", "'%s' is not generic, so it takes no type arguments", name)
 	}
 	if v := c.lookupVar(name); v != nil {
@@ -153,7 +153,7 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 		if m := owner.Method(name); m != nil {
 			if !m.Static && c.self == nil {
 				c.checkArgs(e)
-				c.errorAt(id, "static methods have no instance to call it on", "static method %s can't call method '%s'", c.fn.Name, name)
+				c.errorAt(id, "static methods have no instance to call it on", "%s can't call method '%s'", c.staticCode(), name)
 				return Invalid
 			}
 			if c.methodPrivate(id, m) {
@@ -189,6 +189,16 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 			return c.ifaceCall(e, m, nil)
 		}
 	}
+	if c.fn != nil && c.fn.Recv != nil && c.self != nil {
+		// In an extension of a generic interface, a requirement is called
+		// on self.
+		if _, ok := c.self.Type.(*Interface); ok {
+			if _, m := ifaceMethod(c.self.Type, name); m != nil {
+				e.Fn = selfAccess(id)
+				return c.call(e, want)
+			}
+		}
+	}
 	if c.self != nil {
 		if t, ok := c.extCall(e, nil, id, c.self.Type, name); ok {
 			c.info.Uses[id] = c.info.Calls[e].Func
@@ -196,11 +206,11 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 			return t
 		}
 	}
-	if c.fn != nil && c.fn.Enum != nil {
-		if m := c.fn.Enum.Method(name); m != nil {
+	if en := c.ownEnum(); en != nil {
+		if m := en.Method(name); m != nil {
 			if !m.Static && c.self == nil {
 				c.checkArgs(e)
-				c.errorAt(id, "static methods have no instance to call it on", "static method %s can't call method '%s'", c.fn.Name, name)
+				c.errorAt(id, "static methods have no instance to call it on", "%s can't call method '%s'", c.staticCode(), name)
 				return Invalid
 			}
 			c.info.Uses[id] = m

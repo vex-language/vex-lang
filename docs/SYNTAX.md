@@ -942,6 +942,7 @@ fn largest<T: Shape>(items: [T]) -> T? { ... }
 
 - A struct can be used wherever an interface it implements is expected: in a `[Shape]`, a `Shape` parameter or a `Shape?`. Without a written type, values must have the same type, so write `let shapes: [Shape] = [...]` for a mixed list.
 - Methods with a body are defaults. A struct that leaves one out gets it, and a default calls the struct's own versions of the other methods.
+- A method that doesn't throw can meet a requirement that does, as in Swift: `fn load() -> int` implements `fn load() throws -> int`. Callers through the interface still write `try`.
 - Calls on an interface value go through a table of the struct's methods, which is as fast as Go's interfaces. In generic code like `largest<T: Shape>`, each type gets its own copy and calls go straight to its methods.
 - Interface values print as the value inside them. They can't be compared with `==`, but `===` tells whether two hold the same object.
 
@@ -1155,7 +1156,7 @@ Inside an extension, the value is `self`, and its members can be used without `s
   }
   ```
 
-- An extension for one type, such as `[int]`, is chosen before one for all lists.
+- An extension for one type, such as `[int]`, is chosen before one for all lists. Generic code is checked once, so inside `fn f<T>(xs: [T])` a call `xs.m()` uses the extension for all lists, even when `T` is `int`.
 - Extensions can't add fields, and can't change what a type already has: a member with the same name as an existing one is an error. A method an extension adds can meet an interface the struct already lists after `:`.
 - An extension works in its own module. In other modules, its `pub` members work in files that import the extension's module; `pub extension` makes every member public.
 - Interfaces are extended with methods only. A generic interface is named without type arguments, and its members use its own parameters, as for `extension Iterable` in [Iterables](#iterables-and-generators).
@@ -2264,7 +2265,7 @@ let file = try open(path) catch e {
 
 - `try` covers every throwing call in the expression after it: `try save(load(path))`, `try a() == b() && ready`. A `??` right after the first operand is outside it, so `try? parse(s) ?? 0` gives `0` when parsing fails. Nothing after a failing call runs.
 - A `catch` block that gives a value ends with an expression of the try's type, or leaves with `return`, `break`, `continue`, `throw` or `panic(...)`. Without a value it is a statement: `try save(x) catch e { println(e.message) }`.
-- A typed error passed up through a plain `throws` function becomes an `Error` whose message describes it, such as `LoadError.notFound(path: "a.txt")`. Passing it up through a function that throws a different enum is an error: catch it there.
+- A typed error passed up through a plain `throws` function becomes an `Error` whose message describes it, such as `LoadError.notFound(path: "a.txt")`. The same happens when a function that throws an enum is passed where a plain `throws` function is expected: `run(open)` with `run(f: fn() throws -> int)`. Passing it up through a function that throws a different enum is an error: catch it there.
 - A catch receives the enum when every call in the try throws the same enum, and `Error` otherwise.
 - Closures and function types can throw too: `fn(int) throws -> int`. A closure passed where a throwing function is expected may throw. Async ones are written `async fn(int) throws -> int`.
 - `fn main() throws` lets errors reach the top: the program prints `error: <message>` and exits with code 1.

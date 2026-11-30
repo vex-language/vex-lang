@@ -1,0 +1,31 @@
+// Literal patterns matching optional values.
+
+struct Pair {
+    n: int?
+    s: string?
+}
+
+fn describe(x: int?) -> string => match x {
+    31 => "thirty-one"
+    _ => "other"
+}
+
+fn main() {
+    let ages = ["ann": 31, "bob": 40]
+    println(match ages["ann"] { 31 => "thirty-one", _ => "other" })
+    println(describe(ages["bob"]), describe(ages["cy"]), describe(31))
+
+    let names = ["a": "x"]
+    println(match names["a"] { "x" => "ex", _ => "other" })
+    println(match names["b"] { "x" => "ex", _ => "missing" })
+
+    let flags = ["on": true]
+    println(match flags["on"] { true => "yes", _ => "no or unset" })
+
+    let p = Pair(n: 2, s: "hi")
+    println(match p { Pair(n: 2, s: "hi") => "both", _ => "other" })
+    println(match Pair(n: nil, s: "hi") { Pair(n: 2) => "two", _ => "other" })
+
+    let r: (int?, float?) = (nil, 1.5)
+    println(match r { (_, 1.5) => "record", _ => "other" })
+}

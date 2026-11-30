@@ -1,0 +1,59 @@
+// Values converting to an interface they implement.
+
+interface Shape {
+    fn area() -> int
+}
+
+struct Circle: Shape {
+    r: int
+    fn area() -> int => r * r
+}
+
+struct Square: Shape {
+    side: int
+    fn area() -> int => side * side
+}
+
+enum Dot: Shape {
+    one
+    fn area() -> int => 1
+}
+
+fn area(s: Shape?) -> int => s?.area() ?? -1
+
+fn find(n: int) -> Circle? => if n > 0 { Circle(r: n) } else { nil }
+
+fn optionals() {
+    let c: Circle? = Circle(r: 2)
+    let s: Shape? = c
+    let none: Circle? = nil
+    let t: Shape? = none
+    println(s?.area(), t?.area())
+    println(area(find(3)), area(find(0)))
+    let d: Dot? = Dot.one
+    let u: Shape? = d
+    let all: [Shape?] = [c, none, d]
+    println(u?.area(), all.map { it?.area() })
+}
+
+fn make(ok: bool) throws -> Circle {
+    if !ok {
+        throw Error("no")
+    }
+    return Circle(r: 3)
+}
+
+fn expected() {
+    let missing: Circle? = nil
+    let a: Shape = missing ?? Square(side: 2)
+    let found: Circle? = Circle(r: 1)
+    let b: Shape? = found ?? Square(side: 2)
+    let x: Shape = try make(false) catch { Square(side: 4) }
+    let y: Shape = try make(true) catch { Square(side: 4) }
+    println(a.area(), b?.area(), x.area(), y.area())
+}
+
+fn main() {
+    optionals()
+    expected()
+}
