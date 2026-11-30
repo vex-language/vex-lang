@@ -128,7 +128,8 @@ Or download the archive for your system from the [releases](https://github.com/v
 | System | Archive | Notes |
 |---|---|---|
 | Windows (x64) | `vex-sdk-<version>-windows-x64.zip` | Includes [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw); no Visual Studio is needed. |
-| Linux (x64) | `vex-sdk-<version>-linux-x64.tar.xz` | Includes clang with a musl sysroot and OpenSSL: programs are static executables that run on any x86-64 Linux |
+| Linux (x64) | `vex-sdk-<version>-linux-x64.tar.xz` | Includes clang with a musl sysroot and OpenSSL: programs are static executables that run on any x86-64 Linux, and `--target linux-arm64` works out of the box |
+| Linux (arm64) | `vex-sdk-<version>-linux-arm64.tar.xz` | The same for 64-bit ARM, such as a Raspberry Pi 4 or 5 with a 64-bit OS or a Graviton server; builds for linux-x64 too |
 | macOS (Apple silicon) | `vex-sdk-<version>-macos-arm64.tar.xz` | Needs the Xcode Command Line Tools: `xcode-select --install` |
 | macOS (Intel) | `vex-sdk-<version>-macos-x64.tar.xz` | The same |
 
@@ -197,7 +198,7 @@ vex lsp                     # the language server that editors start
 vex version
 ```
 
-**Cross builds.** `--target` builds for another system: `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64` or `windows-x64`, and `os.target` and `os.arch` follow it. A Mac builds for either Mac processor with nothing more. A Linux target from any other system gives a static musl program and needs clang, lld and a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_X64` for x64): musl's headers and static libraries, compiler-rt's builtins and, for `vex:crypto`, OpenSSL's static libcrypto. `tools/sysroot.sh linux-arm64 <dir>` makes one from Alpine's packages. A Windows program from another system needs `CC` set to the clang of [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw). `linux-armv7` isn't supported yet. `vex help build` has the details.
+**Cross builds.** `--target` builds for another system: `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64` or `windows-x64`, and `os.target` and `os.arch` follow it. A Mac builds for either Mac processor with nothing more. A Linux target from any other system gives a static musl program and needs clang, lld and a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_X64` for x64): musl's headers and static libraries, compiler-rt's builtins and, for `vex:crypto`, OpenSSL's static libcrypto. The Linux SDKs bundle the sysroot for the other Linux processor, so they need neither; `tools/sysroot.sh linux-arm64 <dir>` makes one from Alpine's packages for other compilers. A Windows program from another system needs `CC` set to the clang of [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw). `linux-armv7` isn't supported yet. `vex help build` has the details.
 
 **Editors**
 
