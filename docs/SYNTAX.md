@@ -2645,6 +2645,8 @@ lldb ./app
 - `--sanitize` adds the same line information, so sanitizer reports show `.vx` lines. `vex run --debug` and `vex test --debug` build the same way.
 - A build without `--debug` or `--sanitize` carries no debug information or `#line` directives. Line information changes no code, and stack traces record their lines themselves.
 
+`vex dap` is a debug adapter for editors that speak the Debug Adapter Protocol, such as VS Code and Neovim's nvim-dap. It builds the program with `--debug`, runs it under lldb, and shows it in Vex terms: functions by their Vex names (`Cart.add`, `closure in main`), variables as `println` shows them inside a list (strings quoted), structs and lists expandable into their fields and elements, and only the locals whose declarations have run. Stepping in goes into Vex functions and closures, never into the runtime. See `vex help dap` for the launch arguments and editor setup.
+
 ## Planned
 
 ### Mobile UI (v0.3+)
