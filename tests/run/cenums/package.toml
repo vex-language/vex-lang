@@ -1,0 +1,7 @@
+[package]
+name = "cenums"
+
+# C enums, unions, bitfields and constants read from C headers.
+[c]
+sources = ["native/cenums.c"]
+headers = ["native/cenums.h"]

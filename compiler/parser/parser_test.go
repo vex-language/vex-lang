@@ -39,7 +39,7 @@ func TestExpressions(t *testing.T) {
 		{"f(!done && -x > 0)", "(call f (&& (! done) (> (- x) 0)))"},
 		{"f(a % 2 == 0)", "(call f (== (% a 2) 0))"},
 		{"f(a === b && c !== d)", "(call f (&& (=== a b) (!== c d)))"},
-		{"f(--x)", "(call f (- (- x)))"},
+		{"f(- -x)", "(call f (- (- x)))"},
 		{"f(1_000, 2.5e-3, true, false)", "(call f 1000 2.5e-3 true false)"},
 		{`f("hi")`, `(call f "hi")`},
 		{`f("Hi {name}!")`, `(call f (interp "Hi " name "!"))`},
@@ -502,6 +502,11 @@ pub extern type View as "UIView"
 extern fn on_tap(v: View, handler: fn(int)) -> int32
 export fn vex_frame(t: float) -> int => 0
 pub extern struct Pixel: Hashable { rgba: [4 of uint8]; grid: [2 of [0x3 of int16]] }
+extern enum Mode: uint8 { read = 1; write }
+pub extern union Value { i: int; d: float }
+extern struct Flags { ready: bool : 1; kind: uint32 : 3 }
+extern const BUFSIZ: int
+pub extern const scale: float as "SCALE"
 `
 	f, errs := parse(t, src)
 	if errs != nil {
@@ -517,6 +522,11 @@ pub extern struct Pixel: Hashable { rgba: [4 of uint8]; grid: [2 of [0x3 of int1
 		"(extern fn on_tap param v: View param handler: fn(int) -> int32)",
 		"(export fn vex_frame param t: float -> int (=> 0))",
 		"(pub extern struct Pixel: Hashable field rgba: [4 of uint8] field grid: [2 of [3 of int16]])",
+		"(extern enum Mode: uint8 (case read (raw 1)) case write)",
+		"(pub extern union Value field i: int field d: float)",
+		"(extern struct Flags field ready: bool : 1 field kind: uint32 : 3)",
+		"extern const BUFSIZ: int",
+		"pub extern const scale: float as SCALE",
 	}
 	for i, d := range f.Decls {
 		if got := ast.Sexpr(d); got != want[i] {

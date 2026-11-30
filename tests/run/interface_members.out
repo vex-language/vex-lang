@@ -3,6 +3,7 @@
 ["[red]", "[blue]"]
 true false
 ["#1", "#2", "#3"]
+[Color.blue, nil]
 true circle 300.0 big=true
 circle 3.0 big=false
 shape 400.0 big=true

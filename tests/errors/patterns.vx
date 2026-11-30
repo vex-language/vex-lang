@@ -65,6 +65,17 @@ fn main() {
     }
 }
 
+interface Holder {}
+
+struct Box<T>: Holder {
+    v: T
+}
+
+fn unbox(x: Holder) -> int => match x {
+    Box(:v) => 1
+    _ => 0
+}
+
 // error: 14:13: match doesn't handle every Point value
 // error: 17:13: match doesn't handle 'circle'
 // error: 21:13: match doesn't handle '(_, false)'
@@ -80,3 +91,4 @@ fn main() {
 // error: 55:9: a range matches int or float values, found string
 // error: 58:31: when condition must be bool, found int
 // error: 64:9: case 'circle' is already handled on line 62
+// error: 75:5: a struct pattern can't name the generic struct Box when matching Holder

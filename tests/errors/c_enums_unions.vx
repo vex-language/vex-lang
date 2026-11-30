@@ -1,0 +1,32 @@
+extern enum Bad: float { a }
+extern enum Carry { a(n: int) }
+extern enum Mode { read = 1, write }
+struct Plain { x: int : 3 }
+extern struct Bits {
+    wide: uint8 : 9
+    real: float32 : 2
+    ok: uint16 : 4
+}
+extern union U {
+    i: int32 = 5
+    let j: int32
+    s: string
+}
+extern const NAMES: [string]
+extern fn f(m: Mode?)
+fn main() {
+    let u = U(i: 1)
+    println(Mode.write.rawValue)
+}
+
+// error: 1:18: the cases of an extern enum are C integers, not float
+// error: 2:21: cases of an extern enum can't carry values
+// error: 4:16: bitfields are only for fields of extern structs
+// error: 6:11: uint8 has only 8 bits, so it can't hold a 9-bit field
+// error: 7:11: a bitfield must be an integer or bool, not float32
+// error: 11:16: fields of an extern union start at zero
+// error: 12:9: fields of an extern union share their storage, so they can't be let or private(set)
+// error: 13:8: string can't be a field of extern union U
+// error: 15:21: an extern constant can't be [string]
+// error: 16:16: Mode? can't be passed to C
+// error: 18:15: U is a union, so it is created with all its fields zero

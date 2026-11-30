@@ -82,6 +82,10 @@ type Program struct {
 	// Apple frameworks to link, such as Foundation or UIKit.
 	CFrameworks []string
 
+	// C headers whose constants `extern const` reads, from the project
+	// file; paths are relative to [Dir] or the C compiler's include path.
+	CHeaders []string
+
 	// The system the program is built for.
 	Target Target
 
@@ -91,6 +95,21 @@ type Program struct {
 	// are left out.
 	Testing bool
 	Tests   []*ast.FuncDecl
+}
+
+// Returns the C headers of the project file as the generated C includes
+// them: a header inside the project by its full path, others as written.
+func (p *Program) CHeaderPaths() []string {
+	var out []string
+	for _, h := range p.CHeaders {
+		if full := filepath.Join(p.Dir, filepath.FromSlash(h)); p.Dir != "" {
+			if _, err := os.Stat(full); err == nil {
+				h = filepath.ToSlash(full)
+			}
+		}
+		out = append(out, h)
+	}
+	return out
 }
 
 // Returns the C code of the project file, with paths made absolute, for
@@ -169,15 +188,23 @@ func LoadWith(target string, opts Options) (*Program, error) {
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Stat(abs)
-	if err != nil {
-		return nil, err
+	isDir := false
+	if _, ok := opts.Overlay[abs]; !ok {
+		info, err := os.Stat(abs)
+		if err != nil {
+			return nil, err
+		}
+		isDir = info.IsDir()
 	}
-	fsys := os.DirFS(filepath.VolumeName(abs) + string(filepath.Separator))
-	rel := filepath.ToSlash(strings.TrimPrefix(abs, filepath.VolumeName(abs)+string(filepath.Separator)))
-	opts.volume = filepath.ToSlash(filepath.VolumeName(abs) + string(filepath.Separator))
-	prog, err := loadFS(fsys, rel, target, info.IsDir(), opts)
-	if prog != nil && info.IsDir() {
+	volume := filepath.VolumeName(abs) + string(filepath.Separator)
+	var fsys fs.FS = os.DirFS(volume)
+	if len(opts.Overlay) > 0 {
+		fsys = newOverlay(fsys, volume, opts.Overlay)
+	}
+	rel := filepath.ToSlash(strings.TrimPrefix(abs, volume))
+	opts.volume = filepath.ToSlash(volume)
+	prog, err := loadFS(fsys, rel, target, isDir, opts)
+	if prog != nil && isDir {
 		prog.Dir = abs
 	}
 	return prog, err
@@ -217,7 +244,9 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 		}
 		l.prog.Name = proj.Name
 		l.prog.CSources, l.prog.CLibs, l.prog.CFlags, l.prog.CFrameworks = proj.CSources, proj.CLibs, proj.CFlags, proj.CFrameworks
+		l.prog.CHeaders = proj.CHeaders
 		if t := proj.CTargets[l.prog.Target.OS]; t != nil {
+			l.prog.CHeaders = append(slices.Clip(l.prog.CHeaders), t.CHeaders...)
 			l.prog.CSources = append(slices.Clip(l.prog.CSources), t.CSources...)
 			l.prog.CLibs = append(slices.Clip(l.prog.CLibs), t.CLibs...)
 			l.prog.CFlags = append(slices.Clip(l.prog.CFlags), t.CFlags...)

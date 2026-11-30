@@ -59,8 +59,8 @@ func (c *checker) declareGenericIfaceExt(d *ast.ExtensionDecl, nt *ast.NamedType
 }
 
 // Returns the types an extension member can be found through for a value
-// of type [t]: [t] itself and, for a struct, enum or interface, the
-// interfaces it implements or extends.
+// of type [t]: [t] itself and, for a struct, enum, interface or type
+// parameter, the interfaces it implements, extends or must implement.
 func (c *checker) recvForms(t Type) []Type {
 	out := []Type{t}
 	var ifaces []*Interface
@@ -72,6 +72,8 @@ func (c *checker) recvForms(t Type) []Type {
 	case *Interface:
 		c.ifaceMembers(t)
 		ifaces = t.Supers
+	case *TypeParam:
+		ifaces = t.Ifaces
 	}
 	for _, i := range ifaces {
 		for _, j := range i.All() {

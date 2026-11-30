@@ -53,6 +53,18 @@ func fieldsSig(fields []*Field, result Type) *tearSig {
 	return s
 }
 
+// Returns the fields of [s] its constructor takes: all but the let fields
+// its init block sets.
+func ctorFields(s *Struct) []*Field {
+	var out []*Field
+	for _, f := range s.Fields {
+		if !f.ByInit {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 // Checks `e`, a member used as a value: it stands for a closure that calls
 // [callee] with its parameters. With a receiver type [recv], the closure
 // calls the member on the value [e.X] had when the tear-off was made.
@@ -66,6 +78,10 @@ func (c *checker) tearOff(e *ast.MemberExpr, sig *tearSig, recv Type, callee fun
 	}
 	id := func(name string) *ast.Ident { return &ast.Ident{Span: at, Name: name} }
 	lit := &ast.FuncLit{Span: e.Span}
+	if c.tearLits == nil {
+		c.tearLits = map[*ast.FuncLit]bool{}
+	}
+	c.tearLits[lit] = true
 	call := &ast.CallExpr{Span: e.Span}
 	x := e.X
 	if recv != nil {

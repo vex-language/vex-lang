@@ -93,6 +93,7 @@ func init() {
 		{"fmt", "[--check] [paths | -]", "Format source files", runFmt, fmtHelp},
 		{"doc", "[path] [name]", "Show or write the API documentation", runDoc, docHelp},
 		{"doctor", "[-v]", "Check the tools Vex builds with", runDoctor, doctorHelp},
+		{"lsp", "", "Run the language server for editors", runLSP, lspHelp},
 		{"ast", "<file>", "Print the syntax tree of a source file", runAST, ""},
 		{"tokens", "<file>", "Print the tokens of a source file", runTokens, ""},
 		{"version", "", "Print the Vex version", runVersion, ""},

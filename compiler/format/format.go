@@ -81,6 +81,9 @@ const (
 	typeClose
 	prefixColon
 
+	// The `:` before the width of a bitfield, `flags: uint32 : 3`.
+	bitsColon
+
 	// The operator an `operator` declaration defines, and the `(` after it.
 	opName
 )
@@ -210,6 +213,22 @@ func (p *printer) prevToken(i int) *elem {
 	return nil
 }
 
+// Reports whether the `:` at element [i] comes before the width of a
+// bitfield: `name: type : 3`.
+func (p *printer) bitfieldWidth(i int) bool {
+	next := p.nextToken(i)
+	if next == nil || !next.is(lexer.Int) {
+		return false
+	}
+	var before []*elem
+	for j := i - 1; j >= 0 && len(before) < 2; j-- {
+		if p.elems[j].kind == token {
+			before = append(before, p.elems[j])
+		}
+	}
+	return len(before) == 2 && before[0].is(lexer.Ident) && before[1].is(lexer.Colon)
+}
+
 // Returns the token after element [i], skipping comments, or nil.
 func (p *printer) nextToken(i int) *elem {
 	for j := i + 1; j < len(p.elems); j++ {
@@ -302,6 +321,9 @@ func (p *printer) classify() {
 		case lexer.Colon:
 			if prev.is(lexer.LParen) || prev.is(lexer.Comma) {
 				e.role = prefixColon
+			}
+			if p.bitfieldWidth(i) {
+				e.role = bitsColon
 			}
 		case lexer.LBrace:
 			e.tight = prev.is(lexer.LParen) || prev.is(lexer.Comma)
@@ -412,7 +434,7 @@ func space(a, b *elem) bool {
 		return false
 	case b.role == opName:
 		return true
-	case b.role == prefixColon:
+	case b.role == prefixColon, b.role == bitsColon, a.role == bitsColon:
 		return true
 
 	// These depend on the spaces around them, so they keep the source's.

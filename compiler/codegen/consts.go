@@ -136,6 +136,11 @@ func (g *gen) constsStruct(info *types.Info) {
 		g.line("%s", f)
 	}
 	g.line("} vx_k;")
+	for _, k := range info.Consts {
+		if k.Decl.Extern {
+			g.line("static %s;", decl(k.Type, "vx_c"+constField(k)+"(void)"))
+		}
+	}
 	var ks []*types.Const
 	for _, k := range info.Consts {
 		if global(k) {
@@ -165,6 +170,42 @@ func (g *gen) rootParts(name string, ks []*types.Const) {
 	g.line("#define %s_len %d", name, len(parts))
 }
 
+// Writes the functions giving the values of the extern constants, after
+// the C headers that define them. They come last, so the headers' macros
+// can't change the code above.
+func (g *gen) externConsts(info *types.Info) {
+	var ks []*types.Const
+	for _, k := range info.Consts {
+		if k.Decl.Extern {
+			ks = append(ks, k)
+		}
+	}
+	if len(ks) == 0 {
+		return
+	}
+	g.line("")
+	for _, h := range info.CHeaders {
+		g.line("#include \"%s\"", h)
+	}
+	for _, k := range ks {
+		name := k.Decl.CName
+		if name == "" {
+			name = k.Name
+		}
+		value := "(" + name + ")"
+		switch {
+		case k.CType != "":
+			value = fromC(k.Type, "("+k.CType+")"+value)
+		case k.Type == types.Bool:
+			value = "(bool)" + value
+		default:
+			value = fromC(k.Type, value)
+		}
+		g.line("")
+		g.line("static %s { return %s; }", decl(k.Type, "vx_c"+constField(k)+"(void)"), value)
+	}
+}
+
 // Returns the function that builds the constants kept in globals, each
 // after the ones it uses, or "" when there are none. Their lists and maps
 // are frozen, and the globals stay reachable for the collector.
@@ -187,7 +228,11 @@ func (g *gen) constsInit(info *types.Info) string {
 	for _, k := range info.Consts {
 		if global(k) {
 			g.file = info.FileOf[k.Decl]
-			g.line("vx_k.%s = %s;", constField(k), g.expr(k.Decl.Value))
+			value := "vx_c" + constField(k) + "()"
+			if !k.Decl.Extern {
+				value = g.expr(k.Decl.Value)
+			}
+			g.line("vx_k.%s = %s;", constField(k), value)
 		}
 	}
 	g.constMode = false

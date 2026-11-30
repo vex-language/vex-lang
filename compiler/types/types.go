@@ -265,6 +265,10 @@ type Struct struct {
 	// The `init` block, or nil.
 	Init *Func
 
+	// The fields of an extern union, which share its storage and are read
+	// and written through getters and setters. A union has no [Fields].
+	Members []*Field
+
 	// Where working out the types of fields declared without one stands.
 	inference inferState
 
@@ -388,6 +392,9 @@ type Enum struct {
 	// The type of the cases' raw values, [Int] or [String], or nil when the
 	// enum has none.
 	Raw Type
+
+	// For an extern enum, the C type of its raw values, such as `int32_t`.
+	CRaw string
 
 	generic *genericEnum
 
@@ -529,6 +536,10 @@ type Func struct {
 
 	// The module of the extension that declares this member, or nil.
 	Ext *Module
+
+	// The field of an extern union that this getter or setter reads or
+	// writes; nil for other functions.
+	Member *Field
 
 	// The built-in type an extension adds this member to, such as
 	// `string`; it is passed as `self`.
@@ -832,6 +843,9 @@ type Info struct {
 	// The modules of the program, the root first.
 	Modules []*Module
 
+	// The C headers the generated C includes for extern constants.
+	CHeaders []string
+
 	// The source files, and the file of each declaration and of each
 	// default value; empty for a program of one file.
 	Files  []*diag.File
@@ -875,7 +889,8 @@ type Info struct {
 	Converts map[ast.Expr]Type
 
 	// Names of functions that don't throw, used as values where a
-	// throwing function is expected.
+	// throwing function is expected, and of functions that throw an enum,
+	// used where a plain `throws` function is expected.
 	ThrowingRefs map[ast.Expr]bool
 
 	// The elements of collection literals with a body and of builder
@@ -973,6 +988,13 @@ type Info struct {
 	// order. A closure nested in another also lists what its inner
 	// closures need, so it can pass them on.
 	Captures map[*ast.FuncLit][]*Var
+
+	// What checking the bodies of generic functions and types once, with
+	// their type parameters, learned about their names and expressions:
+	// [Types], [Uses], [Defs], [Calls], [Members], [CaseValues],
+	// [PatternCases] and [PatternStructs]. Code is generated from the
+	// instances instead; tools that look at the source use these.
+	Templates *Info
 }
 
 // Reports whether [f] is a stream function: an async function whose

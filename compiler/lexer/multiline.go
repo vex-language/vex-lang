@@ -131,7 +131,7 @@ func (l *lexer) multilineBody(tokStart int, first bool, m *multiline, lineStart 
 				kind = StringHead
 			}
 			l.emit(kind, tokStart, l.pos, b.String())
-			l.interp = append(l.interp, interpolation{start: m.start, multi: m})
+			l.interp = append(l.interp, interpolation{start: m.start, multi: m, open: l.pos - 1})
 			return
 		case c == '\\' && !m.raw:
 			// A backslash at the end of a line joins it to the next one.

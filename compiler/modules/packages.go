@@ -18,6 +18,10 @@ type Options struct {
 	// the project file.
 	Packages map[string]*Package
 
+	// The text of files to use instead of what is on disk, by absolute
+	// path, such as the unsaved files open in an editor.
+	Overlay map[string]string
+
 	// The start of absolute paths, which [Package.Dir] is made relative
 	// to when loading from disk.
 	volume string

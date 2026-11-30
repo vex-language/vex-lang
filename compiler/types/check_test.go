@@ -755,3 +755,20 @@ func TestGenericErrorsReportedOnce(t *testing.T) {
 		t.Fatalf("got %v, want main can't be generic", errs)
 	}
 }
+
+func TestTemplatesKeepGenericBodies(t *testing.T) {
+	info, errs := check(t, "fn largest<T: Comparable>(xs: [T]) -> T {\n    var best = xs[0]\n    for x in xs {\n        if x > best { best = x }\n    }\n    return best\n}\n\nfn main() {\n    println(largest([1, 2]))\n}\n")
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if info.Templates == nil {
+		t.Fatal("no templates")
+	}
+	found := map[string]string{}
+	for id, v := range info.Templates.Defs {
+		found[id.Name] = v.Type.String()
+	}
+	if found["best"] != "T" || found["x"] != "T" {
+		t.Errorf("template locals: %v", found)
+	}
+}

@@ -234,6 +234,36 @@ func (c *checker) visibleRecvs(name string) []*recvFunc {
 // Returns the extension member [name] of kind [kind] for a value of type
 // [recv], with the type arguments its extension takes for it, or nil.
 func (c *checker) findRecv(recv Type, name string, kind ast.Accessor, at ast.Node) (*recvFunc, *binding) {
+	site := recvSite{c.file, at.Pos().Offset}
+	if hasTypeParam(recv) {
+		r, b := c.matchRecv(recv, name, kind, at)
+		if r != nil {
+			if c.genericRecvs == nil {
+				c.genericRecvs = map[recvSite]*recvFunc{}
+			}
+			c.genericRecvs[site] = r
+		}
+		return r, b
+	}
+	if r := c.genericRecvs[site]; r != nil && r.gen != nil {
+		// Generic code is checked once: an instance uses what the
+		// generic code chose, even if a more specific extension fits.
+		tmpl := c.funcTemplate(r.gen)
+		for _, t := range c.recvForms(recv) {
+			b := &binding{params: r.gen.params, types: map[*TypeParam]Type{}}
+			b.unify(tmpl.Recv, t)
+			if Identical(c.substType(tmpl.Recv, b.types), t) {
+				c.useRecv(r)
+				return r, b
+			}
+		}
+	}
+	return c.matchRecv(recv, name, kind, at)
+}
+
+// Returns the extension member [name] of kind [kind] that fits [recv]
+// best, as [checker.findRecv] does.
+func (c *checker) matchRecv(recv Type, name string, kind ast.Accessor, at ast.Node) (*recvFunc, *binding) {
 	var found []*recvFunc
 	var binds []*binding
 	for _, r := range c.visibleRecvs(name) {

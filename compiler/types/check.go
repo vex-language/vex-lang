@@ -133,8 +133,25 @@ type checker struct {
 	// The constant whose value is being checked, or nil.
 	constOwner *Const
 
+	// The extension member generic code chose at each place, so that its
+	// instances choose the same one.
+	genericRecvs map[recvSite]*recvFunc
+
+	// The type each catch receives, for instances of generic code whose
+	// calls don't throw.
+	catchTargets map[recvSite]Type
+
+	// The closures that tear-offs stand for.
+	tearLits map[*ast.FuncLit]bool
+
 	// The struct whose field defaults are being checked, or nil.
 	defaultsOwner *Struct
+}
+
+// A place in the source, such as where an extension member is used.
+type recvSite struct {
+	file   *diag.File
+	offset int
 }
 
 // Checks [file] and returns what was learned about it.
@@ -532,8 +549,14 @@ func (c *checker) structMembers(s *Struct) {
 			c.errorAt(fd.Name, "", "field '%s' is already declared on line %d", fd.Name.Name, prev.Decl.Pos().Line)
 			continue
 		}
+		if fd.Bits > 0 && !s.Decl.Extern {
+			c.errorAt(fd.Name, "declare the struct with extern struct", "bitfields are only for fields of extern structs")
+		}
 		f := &Field{Name: fd.Name.Name, Default: fd.Default, Owner: s, Decl: fd, Let: fd.Let, PrivateSet: fd.PrivateSet}
 		switch {
+		case s.Decl.Union:
+			c.unionMember(s, fd)
+			continue
 		case s.Decl.Extern:
 			f.Type, f.C = c.externField(s, fd)
 			if f.C != nil && f.Default == nil {
@@ -1105,7 +1128,7 @@ func dedupe(errs diag.List) diag.List {
 }
 
 func (c *checker) funcBody(f *Func) {
-	if f.Decl.Extern {
+	if f.Decl.Extern || f.Member != nil {
 		return
 	}
 	defer c.enter(f.Decl)()

@@ -27,6 +27,9 @@ type interpolation struct {
 
 	// The multi-line string the interpolation is in, or nil.
 	multi *multiline
+
+	// The byte offset of the interpolation's `{`.
+	open int
 }
 
 // Splits source text into tokens.
@@ -72,6 +75,10 @@ func Scan(f *diag.File) ([]Token, []Doc, error) {
 }
 
 func (l *lexer) run() {
+	l.pos = len(diag.ByteOrderMark(l.src))
+	if !utf8.ValidString(l.src) {
+		l.invalidUTF8()
+	}
 	for l.pos < len(l.src) && len(l.errs) < maxErrors {
 		start := l.pos
 		c := l.src[l.pos]
@@ -79,6 +86,14 @@ func (l *lexer) run() {
 		case c == ' ' || c == '\t' || c == '\r':
 			l.pos++
 		case c == '\n':
+			if n := len(l.interp); n > 0 && l.interp[n-1].multi != nil {
+				// The rest of the line is text of the multi-line string.
+				top := l.interp[n-1]
+				l.interp = l.interp[:n-1]
+				l.errorAt(top.open, 1, "close it with } on the same line", "unterminated string interpolation")
+				l.multilineBody(l.pos, false, top.multi, false)
+				break
+			}
 			if len(l.interp) > 0 {
 				l.unterminatedInterpolation()
 			}
@@ -200,7 +215,8 @@ func (l *lexer) lineBreak(at int) {
 }
 
 // Reports whether the last token, a `>`, closes type arguments that touch
-// the name before them, as in `first<int>`.
+// the name before them, as in `first<int>`, or that follow a type's name
+// after `:` or `->`.
 func (l *lexer) closesTypeArgs() bool {
 	depth := 0
 	for i := len(l.toks) - 1; i > 0; i-- {
@@ -211,9 +227,14 @@ func (l *lexer) closesTypeArgs() bool {
 			depth--
 			if depth == 0 {
 				prev := l.toks[i-1]
-				return prev.Kind == Ident && prev.End == t.Pos.Offset
+				if prev.Kind != Ident {
+					return false
+				}
+				// A type after `:` or `->` may have a space before `<`,
+				// which the parser reports.
+				return prev.End == t.Pos.Offset || i > 1 && (l.toks[i-2].Kind == Colon || l.toks[i-2].Kind == Arrow)
 			}
-		case Ident, LBracket, RBracket, Colon, Comma, Question, Fn, LParen, RParen, Arrow, Dot, Throws, LBrace, RBrace:
+		case Ident, LBracket, RBracket, Colon, Comma, Question, Fn, Async, LParen, RParen, Arrow, Dot, Throws, LBrace, RBrace:
 		default:
 			return false
 		}
@@ -235,11 +256,10 @@ func (l *lexer) nextLineStartsWithDot(from int) bool {
 				i++
 			}
 		case strings.HasPrefix(l.src[i:], "/*"):
-			end := strings.Index(l.src[i+2:], "*/")
-			if end < 0 {
+			i = blockCommentEnd(l.src, i)
+			if i < 0 {
 				return false
 			}
-			i += end + 4
 		default:
 			if strings.HasPrefix(l.src[i:], "?.") || strings.HasPrefix(l.src[i:], "??") {
 				return true
@@ -248,6 +268,28 @@ func (l *lexer) nextLineStartsWithDot(from int) bool {
 		}
 	}
 	return false
+}
+
+// Returns the offset just after the `/* */` comment that starts at [i],
+// which may nest, or -1 when it is never closed.
+func blockCommentEnd(src string, i int) int {
+	depth := 0
+	for i < len(src) {
+		switch {
+		case strings.HasPrefix(src[i:], "/*"):
+			depth++
+			i += 2
+		case strings.HasPrefix(src[i:], "*/"):
+			depth--
+			i += 2
+			if depth == 0 {
+				return i
+			}
+		default:
+			i++
+		}
+	}
+	return -1
 }
 
 func (l *lexer) skipLineComment() {
@@ -271,7 +313,7 @@ func (l *lexer) skipLineComment() {
 
 // Reports whether only spaces come before offset [at] on its line.
 func (l *lexer) aloneOnLine(at int) bool {
-	for i := at - 1; i >= 0 && l.src[i] != '\n'; i-- {
+	for i := at - 1; i >= len(diag.ByteOrderMark(l.src)) && l.src[i] != '\n'; i-- {
 		if c := l.src[i]; c != ' ' && c != '\t' {
 			return false
 		}
@@ -472,6 +514,7 @@ func (l *lexer) stringBody(tokStart, strStart int, first bool) {
 func (l *lexer) formatSpec() {
 	start := l.pos
 	l.pos++
+	reported := false
 	for l.pos < len(l.src) {
 		switch l.src[l.pos] {
 		case '}':
@@ -482,7 +525,15 @@ func (l *lexer) formatSpec() {
 			l.errorAt(start, utf8.RuneCountInString(l.src[start:l.pos]), "end the spec with }, as in {price:.2}", "unterminated format spec")
 			return
 		case '{':
-			l.errorAt(l.pos, 1, "write the width and precision as numbers, as in {x:8.2}", "a format spec can't contain an interpolation")
+			if !reported {
+				hint := "write the width and precision as numbers, as in {x:8.2}"
+				if strings.ContainsAny(l.src[start:l.pos], " \t") {
+					// More likely code, such as a type pattern, than a spec.
+					hint = "put the expression in ( ) when its : doesn't start a format spec"
+				}
+				l.errorAt(l.pos, 1, hint, "a format spec can't contain an interpolation")
+				reported = true
+			}
 			end := strings.IndexAny(l.src[l.pos:], "}\n\"")
 			if end < 0 {
 				l.pos = len(l.src)
@@ -624,10 +675,49 @@ func (l *lexer) nonASCII() {
 		hint = "names may use only ASCII letters, digits and _"
 	}
 	if r == utf8.RuneError && size == 1 {
-		l.errorAt(start, 1, "", "invalid UTF-8 in source")
+		// Already reported by [lexer.invalidUTF8].
+		return
+	}
+	if la, ok := lookAlikes[r]; ok {
+		l.errorAt(start, 1, la.hint, "unexpected %s (U+%04X)", la.name, r)
 		return
 	}
 	l.errorAt(start, 1, hint, "unexpected character %q", r)
+}
+
+// A character that looks like ASCII or is invisible, named in errors.
+type lookAlike struct{ name, hint string }
+
+var lookAlikes = map[rune]lookAlike{
+	0x00A0: {"non-breaking space", "use a plain space"},
+	0x2007: {"figure space", "use a plain space"},
+	0x202F: {"narrow non-breaking space", "use a plain space"},
+	0x3000: {"ideographic space", "use a plain space"},
+	0x200B: {"zero-width space", "remove it"},
+	0x200C: {"zero-width non-joiner", "remove it"},
+	0x200D: {"zero-width joiner", "remove it"},
+	0x2060: {"word joiner", "remove it"},
+	0xFEFF: {"zero-width no-break space", "remove it"},
+	0x2212: {"minus sign '−'", "use the ASCII -"},
+	0x2013: {"en dash '–'", "use the ASCII -"},
+	0x2014: {"em dash '—'", "use the ASCII -"},
+	0x00D7: {"multiplication sign '×'", "use * to multiply"},
+	0x00F7: {"division sign '÷'", "use / to divide"},
+	0xFF1B: {"fullwidth semicolon '；'", "use the ASCII ;"},
+	0xFF08: {"fullwidth parenthesis '（'", "use the ASCII ("},
+	0xFF09: {"fullwidth parenthesis '）'", "use the ASCII )"},
+}
+
+// Reports each byte of the source that isn't valid UTF-8, inside strings
+// and comments too.
+func (l *lexer) invalidUTF8() {
+	for i := 0; i < len(l.src) && len(l.errs) < maxErrors; {
+		r, size := utf8.DecodeRuneInString(l.src[i:])
+		if r == utf8.RuneError && size == 1 {
+			l.errorAt(i, 1, "save the file as UTF-8", "invalid UTF-8 in source")
+		}
+		i += size
+	}
 }
 
 func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' }

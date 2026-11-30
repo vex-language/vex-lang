@@ -214,6 +214,11 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 		g.externConverters(s)
 	}
 	for _, e := range info.Enums {
+		if types.IsExternEnum(e) {
+			g.externEnumConverters(e)
+		}
+	}
+	for _, e := range info.Enums {
 		for _, cs := range e.Cases {
 			g.caseConstructor(cs)
 		}
@@ -260,10 +265,15 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	}
 	g.valueTypedefs()
 	g.descType()
+	g.externLayouts(info)
 	for _, s := range heapStructs(info) {
 		g.line("struct %s {", structName(s))
 		if len(s.Interfaces) > 0 {
 			g.line("    const vx_desc *vx_t;")
+		}
+		if types.IsExternUnion(s) {
+			// It holds no pointers the collector follows.
+			g.line("    %s u;", cStructName(s))
 		}
 		var fields []string
 		for _, f := range s.Fields {
@@ -276,7 +286,6 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	for _, e := range info.Enums {
 		g.enumStruct(e)
 	}
-	g.externLayouts(info)
 	g.line("")
 	for _, s := range heapStructs(info) {
 		g.line("static %s;", constructorSig(s))
@@ -371,6 +380,7 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	}
 	g.line("    return 0;")
 	g.line("}")
+	g.externConsts(info)
 	if g.lines != nil {
 		return pointBack(g.b.String(), g.lines.CFile)
 	}
@@ -865,6 +875,11 @@ func (g *gen) params(f *types.Func, define bool) []string {
 }
 
 func (g *gen) function(f *types.Func) {
+	if f.Member != nil {
+		g.enter(g.b)
+		g.unionAccessor(f)
+		return
+	}
 	if f.Decl.Variadic {
 		return
 	}
@@ -1129,7 +1144,18 @@ func (g *gen) repr(name string, t types.Type) {
 			g.line("    %s", writeLit("b", label))
 			g.line("    %s", write(f.Type, "b", "v->f_"+f.Name))
 		}
-		if len(t.Fields) == 0 {
+		// A union shows each field read from its storage.
+		for i, f := range t.Members {
+			label := f.Name + ": "
+			if i == 0 {
+				label = t.Name + "(" + label
+			} else {
+				label = ", " + label
+			}
+			g.line("    %s", writeLit("b", label))
+			g.line("    %s", write(f.Type, "b", funcName(t.Property(f.Name).Get)+"(v)"))
+		}
+		if len(t.Fields) == 0 && len(t.Members) == 0 {
 			g.line("    %s", writeLit("b", t.Name+"("))
 		}
 		g.line("    vx_repr_leave(v);")
@@ -1853,8 +1879,13 @@ func (g *gen) funcLit(e *ast.FuncLit) string {
 
 // Writes `fnv_NAME`, which lets the top-level function [f] be called
 // through a function value, or with [throwing] `fntv_NAME`, which takes
-// the error slot of a throwing function value that [f] never fills.
+// the error slot of a throwing function value that [f] never fills, or,
+// when [f] throws an enum, fills with an [Error].
 func (g *gen) fnValueWrapper(f *types.Func, throwing bool) {
+	if throwing && f.Throws != nil {
+		g.errorValueWrapper(f)
+		return
+	}
 	params := []string{"void *env_"}
 	var args []string
 	for i, p := range f.Params {
@@ -1877,6 +1908,33 @@ func (g *gen) fnValueWrapper(f *types.Func, throwing bool) {
 		call = "return " + call
 	}
 	fmt.Fprintf(&g.lams, "\nstatic %s {\n    %s;\n}\n", sig, call)
+}
+
+// Writes `fntv_NAME` for the top-level function [f], which throws an
+// enum: called through a plain throwing function value, it turns the enum
+// into an [Error].
+func (g *gen) errorValueWrapper(f *types.Func) {
+	params := []string{"void *env_"}
+	var args []string
+	for i, p := range f.Params {
+		params = append(params, decl(p.Type, fmt.Sprintf("a%d", i)))
+		args = append(args, fmt.Sprintf("a%d", i))
+	}
+	params = append(params, "void **vx_err")
+	args = append(args, "vx_err")
+	sig := decl(f.Result, "fntv_"+funcName(f)+"("+strings.Join(params, ", ")+")")
+	fmt.Fprintf(&g.lamDecls, "static %s;\n", sig)
+	conv := fmt.Sprintf("new_%s(%s)", structName(g.info.Error), errorMessage(g.info, f.Throws, "*vx_err"))
+	if g.traces {
+		conv = fmt.Sprintf("vx_rethrow(*vx_err, %s)", conv)
+	}
+	call := funcName(f) + "(" + strings.Join(args, ", ") + ")"
+	fix := fmt.Sprintf("if (*vx_err != NULL) *vx_err = %s;", conv)
+	if f.Result == types.Void {
+		fmt.Fprintf(&g.lams, "\nstatic %s {\n    %s;\n    %s\n}\n", sig, call, fix)
+		return
+	}
+	fmt.Fprintf(&g.lams, "\nstatic %s {\n    %s = %s;\n    %s\n    return r;\n}\n", sig, decl(f.Result, "r"), call, fix)
 }
 
 // --- Expressions ---
