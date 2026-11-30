@@ -63,6 +63,8 @@ fn read<T: Parse>(texts: [string]) -> [T] {
     return out
 }
 
+fn parser<T: Parse>() -> fn(string) -> T? => T.parse
+
 fn allSame<T: Same>(xs: [T]) -> bool {
     for x in xs {
         if !x.same(other: xs[0]) {
@@ -83,6 +85,8 @@ fn requirements() {
     println(cs.map { it.label() })
     println(allSame([Point(x: 1, y: 1), Point(x: 1, y: 1)]), allSame([Point(x: 1, y: 1), Point(x: 2, y: 1)]))
     println(strings(Nums(xs: [1, 2, 3])))
+    let parse: fn(string) -> Color? = parser()
+    println(["blue", "x"].map(parse))
 }
 
 interface Shape {

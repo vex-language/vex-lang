@@ -52,6 +52,12 @@ struct Sq: Shape {
 
 fn top() -> Self {}
 
+fn tear<T: Same>() {
+    let a = T.same
+    let b = T.nope
+    println(a, b)
+}
+
 fn main() {}
 
 // error: 3:15: a static requirement can't have a default
@@ -69,3 +75,5 @@ fn main() {}
 // error: 45:8: 'big' is already added to Shape on line 39
 // error: 50:8: 'big' is already added to every Shape by an extension
 // error: 53:13: Self can only be used in the requirements of an interface and in the methods of a struct or enum
+// error: 56:15: 'same' isn't a static requirement of Same
+// error: 57:15: T has no static requirement 'nope'

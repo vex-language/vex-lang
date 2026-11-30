@@ -1,0 +1,46 @@
+// A method that never throws can meet a throwing requirement.
+
+enum Bad {
+    no
+}
+
+interface Loader {
+    fn load() throws -> int
+    fn twice() throws -> int => try load() * 2
+}
+
+interface Strict {
+    fn read() throws(Bad) -> int
+}
+
+struct Fixed: Loader, Strict {
+    fn load() -> int => 1
+    fn read() -> int => 2
+}
+
+struct Broken: Loader, Strict {
+    fn load() throws -> int { throw Error("broken") }
+    fn read() throws(Bad) -> int { throw .no }
+}
+
+enum Constant: Loader {
+    five
+    fn load() -> int => 5
+}
+
+fn loaded<T: Loader>(x: T) throws -> int => try x.load()
+
+fn read<T: Strict>(x: T) -> int => try x.read() catch e {
+    match e {
+        no => -1
+    }
+}
+
+fn main() {
+    let all: [Loader] = [Fixed(), Broken(), Constant.five]
+    for x in all {
+        println(try x.load() catch { -1 }, try x.twice() catch { -2 })
+    }
+    println(Fixed().load(), try loaded(Fixed()) catch { 0 }, try loaded(Broken()) catch { 0 })
+    println(read(Fixed()), read(Broken()))
+}

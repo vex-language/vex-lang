@@ -33,6 +33,7 @@ fn main() {
     let g: Shape = .circle
     let h = [1].map
     let i: fn() -> string = [1].second
+    let j: fn(int) -> Box<string> = Box.new
 }
 // error: 7:49: method 'greet' can't be used as a value here
 // error: 13:36: method 'empty' can't be used as a value here
@@ -44,3 +45,4 @@ fn main() {
 // error: 33:21: case 'circle' carries values, so it must be called
 // error: 34:17: 'map' can't be used as a value
 // error: 35:29: expected fn() -> string, found fn() -> int
+// error: 36:37: expected fn(int) -> Box<string>, found fn(int) -> Box<int>
