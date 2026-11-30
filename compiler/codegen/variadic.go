@@ -32,6 +32,10 @@ func (g *gen) variadicCall(f *types.Func, args []ast.Expr, cs []string) string {
 			cargs = append(cargs, g.variadicTrampoline(f, i, ft), "vx_keep_fn("+name+")")
 			continue
 		}
+		if bytes := bytesArgs(t, name); bytes != nil {
+			cargs = append(cargs, bytes...)
+			continue
+		}
 		arg := toC(t, name)
 		if f.CParams[i] != "" {
 			arg = "(" + f.CParams[i] + ")" + arg
@@ -76,6 +80,10 @@ func (g *gen) variadicDecl(f *types.Func) string {
 	for i, p := range f.Params {
 		if ft, ok := p.Type.(*types.FuncType); ok {
 			cparams = append(cparams, callbackPtr(ft), "void *")
+			continue
+		}
+		if bytesArgs(p.Type, "") != nil {
+			cparams = append(cparams, "uint8_t *", "int64_t")
 			continue
 		}
 		cparams = append(cparams, externType(p.Type, f.CParams[i]))

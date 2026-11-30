@@ -51,7 +51,7 @@ func (c *checker) nativeType(te ast.TypeExpr, native bool) (Type, string) {
 // Reports types in the signature of extern or export function [f] that
 // can't cross into C.
 func (c *checker) nativeTypes(f *Func) {
-	what, hint := "passed to C", "C functions take int, float, bool, string, string?, sized numbers such as int32, extern types, extern structs and enums, and fn(...) callbacks"
+	what, hint := "passed to C", "C functions take int, float, bool, string, string?, sized numbers such as int32, extern types, extern structs and enums, pointers, Bytes and fn(...) callbacks"
 	if f.Decl.Export {
 		switch name := f.Decl.Name.Name; {
 		case name == "vex_poll" || name == "vex_release":
@@ -59,7 +59,7 @@ func (c *checker) nativeTypes(f *Func) {
 		case cLibraryNames[name]:
 			c.errorAt(f.Decl.Name, "use another name, such as my_"+name, "export function '%s' would clash with the C library function of that name", name)
 		}
-		what, hint = "taken from C", "export functions take int, float, bool, string, string?, sized numbers such as int32, extern types, extern structs and extern enums"
+		what, hint = "taken from C", "export functions take int, float, bool, string, string?, sized numbers such as int32, extern types, extern structs and extern enums, and pointers"
 	}
 	if f.Decl.Variadic && len(f.Params) == 0 {
 		c.errorAt(f.Decl.Name, "declare the first parameter, e.g. fn "+f.Name+"(format: string, ...)", "a C function with '...' needs a parameter before it")
@@ -70,7 +70,7 @@ func (c *checker) nativeTypes(f *Func) {
 			c.callbackType(ft, at)
 			continue
 		}
-		if p.Type != Invalid && !cValue(p.Type) && !IsExternStruct(p.Type) && !IsExternEnum(p.Type) && !runtimeValue(f, p.Type) {
+		if p.Type != Invalid && !cValue(p.Type) && !IsExternStruct(p.Type) && !IsExternEnum(p.Type) && !runtimeValue(f, p.Type) && !(f.Decl.Extern && bytesParam(p.Type)) {
 			c.errorAt(at, hint, "%s can't be %s", p.Type, what)
 		}
 	}
@@ -113,14 +113,26 @@ func runtimeValue(f *Func, t Type) bool {
 	return t == Bytes && f.Decl.Extern && strings.HasPrefix(f.Decl.CName, "vx_")
 }
 
+// Reports whether [t] is Bytes or Bytes?, which an extern function takes
+// as two C parameters: a pointer to the bytes and their count.
+func bytesParam(t Type) bool {
+	if o, ok := t.(*Optional); ok {
+		t = o.Elem
+	}
+	return t == Bytes
+}
+
 // Reports whether values of [t] can be passed to and from C.
 func cValue(t Type) bool {
 	switch t := t.(type) {
-	case *Handle:
+	case *Handle, *Pointer:
 		return true
 	case *Optional:
-		_, h := t.Elem.(*Handle)
-		return h || t.Elem == String
+		switch t.Elem.(type) {
+		case *Handle, *Pointer:
+			return true
+		}
+		return t.Elem == String
 	}
 	switch t {
 	case Int, Float, Bool, String, Invalid:
@@ -131,7 +143,7 @@ func cValue(t Type) bool {
 
 // Reports what callback type [ft], at [at], uses that C can't call with.
 func (c *checker) callbackType(ft *FuncType, at ast.Node) {
-	const hint = "callbacks take int, float, bool, string, string? and extern types, and return int, float, bool or an extern type"
+	const hint = "callbacks take int, float, bool, string, string?, extern types and pointers, and return int, float, bool, an extern type or a pointer"
 	if ft.Throws != nil {
 		c.errorAt(at, "catch errors inside the callback", "callbacks passed to C can't throw")
 	}
@@ -177,7 +189,7 @@ func (c *checker) bindCall(e *ast.CallExpr, f *Func, callee string) []ast.Expr {
 		case IsExternStruct(t):
 			c.errorAt(a.Value, "declare it as a parameter before '...'", "%s is an extern struct, so it can't be passed through '...'", t)
 		case !cValue(t):
-			c.errorAt(a.Value, "pass int, float, bool, string, string? or an extern type", "%s can't be passed to C through '...'", t)
+			c.errorAt(a.Value, "pass int, float, bool, string, string?, an extern type or a pointer", "%s can't be passed to C through '...'", t)
 		}
 		args = append(args, a.Value)
 	}

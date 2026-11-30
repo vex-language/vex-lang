@@ -1,0 +1,26 @@
+extern fn f(p: Pointer<string>)
+extern fn g() -> Bytes
+extern fn h(cb: fn(Bytes))
+export fn k(b: Bytes) {}
+fn main() {
+    let a: Pointer = Pointer<int32>(count: 1)
+    let b = Pointer(count: 2)
+    let c = Pointer<int32>(4)
+    let d = Pointer<int32, int8>(count: 1)
+    let e = Pointer<int32>(count: 1)
+    println(e.copyString())
+    println(e.nope())
+    let s: string = e[0]
+}
+
+// error: 1:24: a Pointer can't hold string
+// error: 2:18: Bytes can't be returned from C
+// error: 3:17: C can't pass Bytes to a callback
+// error: 4:16: Bytes can't be taken from C
+// error: 6:12: Pointer needs a type argument
+// error: 7:13: can't tell what the pointer holds
+// error: 8:13: Pointer<T>(...) takes one argument, count
+// error: 9:13: Pointer takes 1 type argument, found 2
+// error: 11:15: 'copyString' needs a pointer to bytes
+// error: 12:15: Pointer<int32> has no method 'nope'
+// error: 13:21: expected string, found int

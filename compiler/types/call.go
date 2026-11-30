@@ -130,6 +130,9 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 	if name == "StreamController" && c.lookupVar(name) == nil && c.structs[name] == nil && c.genStructs[name] == nil && c.funcs[name] == nil && c.enums[name] == nil {
 		return c.newController(e, want)
 	}
+	if name == "Pointer" && c.lookupVar(name) == nil && c.funcs[name] == nil && c.builtinPointer() {
+		return c.newPointer(e, want)
+	}
 	if len(e.TypeArgs) > 0 && c.genFuncs[name] == nil && c.genStructs[name] == nil && c.genIfaces[name] == nil && (c.aliases[name] == nil || len(c.aliases[name].params) == 0) {
 		c.errorAt(e.TypeArgs[0], "remove the <...>", "'%s' is not generic, so it takes no type arguments", name)
 	}
@@ -542,6 +545,9 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		}
 		c.checkArgs(e)
 		if c.recvUnavailable(m.Name, recv, name) {
+			return Invalid
+		}
+		if p, ok := recv.(*Pointer); ok && c.pointerMemberError(m.Name, p, name) {
 			return Invalid
 		}
 		if hint := mapMethodHint(recv, name); hint != "" {
@@ -1011,6 +1017,9 @@ func (c *checker) reduceCall(e *ast.CallExpr, m *ast.MemberExpr, l *List) Type {
 
 // Returns the signature of the built-in method [name] of [recv], or nil.
 func builtinMember(recv Type, name string) *memberSig {
+	if p, ok := recv.(*Pointer); ok {
+		return pointerMember(p, name)
+	}
 	if l, ok := recv.(*List); ok {
 		switch name {
 		case "push":
@@ -1163,6 +1172,9 @@ func builtinMember(recv Type, name string) *memberSig {
 }
 
 func builtinMemberNames(recv Type) []string {
+	if p, ok := recv.(*Pointer); ok {
+		return pointerMemberNames(p)
+	}
 	if _, ok := recv.(*List); ok {
 		return []string{"len", "first", "last", "isEmpty", "push", "pop", "insert", "remove", "removeWhere", "clear",
 			"contains", "indexOf", "find", "any", "all", "filter", "map", "flatMap", "reduce",

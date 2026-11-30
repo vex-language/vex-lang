@@ -1642,6 +1642,53 @@ static vx_str vx_str_from_c(const char *p) {
     return p ? vx_str_new(p, (int64_t)strlen(p)) : VX_LIT("");
 }
 
+// --- C memory ---
+
+// Returns a Vex string reading the C string [p] where it is, without a
+// copy; NULL gives "". C must keep the bytes unchanged while it is used.
+static vx_str vx_str_borrow(const char *p) {
+    return p ? (vx_str){p, (int64_t)strlen(p)} : VX_LIT("");
+}
+
+// Returns [s] NUL-terminated for a call into C: its own bytes when a NUL
+// follows them inside the same object, as it does for literals and most
+// strings the runtime makes, and otherwise a copy. The collector never
+// moves objects, and the pointer on the stack keeps the string alive.
+static inline const char *vx_cstr_borrow(vx_str s) {
+    if (__builtin_constant_p(s.ptr[s.len]) && s.ptr[s.len] == 0) return s.ptr;
+    uintptr_t p = (uintptr_t)s.ptr, end = p + (uintptr_t)s.len;
+    if (s.len > 0 && p >= vx_h.lo && p < vx_h.hi) {
+        vx_page *pg = vx_page_of(p);
+        uintptr_t limit = 0;
+        if (pg && pg->size) {
+            size_t j = (size_t)(((uint64_t)(p - (uintptr_t)pg->start) * pg->recip) >> 32);
+            if (j < pg->count) limit = (uintptr_t)pg->start + (j + 1) * pg->size;
+        } else if (!pg) {
+            vx_large *l = vx_large_of(p);
+            if (l) limit = (uintptr_t)(l + 1) + l->size;
+        }
+        if (end < limit && *(const char *)end == 0) return s.ptr;
+    }
+    return vx_cstr(s);
+}
+
+// Returns zeroed C memory for [n] elements of [size] bytes, for
+// `Pointer<T>(count: n)`, stopping at [line] when there is none.
+static void *vx_ptr_alloc(int64_t n, size_t size, int line) {
+    if (n < 0) vx_fail(line, "Pointer(count:) needs a count of 0 or more, found %" PRId64, n);
+    void *p = calloc(n > 0 ? (size_t)n : 1, size);
+    if (!p) vx_fail(line, "out of memory allocating %" PRId64 " elements", n);
+    return p;
+}
+
+static vx_list *vx_bytes_new(int64_t n, const void *items);
+
+// Returns new Bytes holding a copy of the [n] bytes at [p].
+static vx_list *vx_ptr_bytes(const void *p, int64_t n, int line) {
+    if (n < 0) vx_fail(line, "copyBytes needs a count of 0 or more, found %" PRId64, n);
+    return vx_bytes_new(n, n > 0 ? p : NULL);
+}
+
 // Nanoseconds from a fixed point in the past, for measuring time.
 static int64_t vx_time_ns(void) {
 #ifdef _WIN32
