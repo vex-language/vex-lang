@@ -88,6 +88,11 @@ func TestExamples(t *testing.T) {
 		// Projects that use Objective-C and Apple frameworks.
 		paths = append(paths, projects("run_darwin/*")...)
 	}
+	if runtime.GOOS != "windows" {
+		// Programs that call POSIX functions, such as pipe.
+		unix, _ := filepath.Glob("run_unix/*.vx")
+		paths = append(paths, unix...)
+	}
 	for _, path := range paths {
 		name := strings.TrimSuffix(filepath.Base(path), ".vx")
 		base := strings.TrimSuffix(path, ".vx")

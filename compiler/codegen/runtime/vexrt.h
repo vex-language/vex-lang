@@ -35,6 +35,7 @@
 #include <process.h>
 #include <shellapi.h>
 #else
+#include <poll.h>
 #include <pthread.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -6148,10 +6149,71 @@ static void vx_gens_sweep(void) {
     }
 }
 
+// Futures waiting for a file descriptor to be ready, such as the line of
+// a GPIO pin or a serial port. Windows has none.
+typedef struct {
+    int fd;
+    short events;
+    vx_future *future;
+} vx_fd_waiter;
+
+static VX_TLS vx_fd_waiter *vx_fd_waiters;
+static VX_TLS size_t vx_fd_waiters_len, vx_fd_waiters_cap;
+
 static void vx_async_mark(void) {
     for (size_t i = 0; i < vx_timers_len; i++) vx_mark_range((const char *)&vx_timers[i].future, (const char *)(&vx_timers[i].future + 1));
     if (vx_remote) vx_mark_range((const char *)vx_remote, (const char *)(vx_remote + vx_remote_len));
+    for (size_t i = 0; i < vx_fd_waiters_len; i++) vx_mark_range((const char *)&vx_fd_waiters[i].future, (const char *)(&vx_fd_waiters[i].future + 1));
 }
+
+// Returns a future that completes once [fd] can be read, or written when
+// [write] is set, while other tasks keep running. It must be awaited at
+// once: a future that no task waits for when the loop polls is dropped,
+// which is how a cancelled reader stops waiting. On Windows it completes
+// at once.
+static vx_future *vx_fd_wait(int64_t fd, bool write) {
+    vx_future *f = vx_future_new(0, 0);
+#ifdef _WIN32
+    (void)fd;
+    (void)write;
+    vx_future_settle(f, 1);
+#else
+    if (vx_fd_waiters_len == vx_fd_waiters_cap) vx_fd_waiters = vx_grow(vx_fd_waiters, &vx_fd_waiters_cap, sizeof(vx_fd_waiter));
+    vx_fd_waiters[vx_fd_waiters_len++] = (vx_fd_waiter){(int)fd, write ? POLLOUT : POLLIN, f};
+#endif
+    return f;
+}
+
+#ifndef _WIN32
+// Waits up to [ms] milliseconds, or without end for -1, until one of the
+// descriptors being waited for is ready, and completes the futures of
+// those that are. An error or hang-up counts as ready, so the reader sees
+// it.
+static void vx_fd_poll(int ms) {
+    size_t n = 0;
+    for (size_t i = 0; i < vx_fd_waiters_len; i++) {
+        vx_future *f = vx_fd_waiters[i].future;
+        if (f->state == 0 && f->waiters) vx_fd_waiters[n++] = vx_fd_waiters[i];
+    }
+    vx_fd_waiters_len = n;
+    if (n == 0) return;
+    struct pollfd *fds = malloc(n * sizeof(struct pollfd));
+    if (!fds) vx_out_of_memory();
+    for (size_t i = 0; i < n; i++) fds[i] = (struct pollfd){vx_fd_waiters[i].fd, vx_fd_waiters[i].events, 0};
+    if (poll(fds, (nfds_t)n, ms) > 0) {
+        size_t kept = 0;
+        for (size_t i = 0; i < n; i++) {
+            if (fds[i].revents) {
+                vx_future_settle(vx_fd_waiters[i].future, 1);
+            } else {
+                vx_fd_waiters[kept++] = vx_fd_waiters[i];
+            }
+        }
+        vx_fd_waiters_len = kept;
+    }
+    free(fds);
+}
+#endif
 
 // Returns a future that completes after [ms] milliseconds.
 static vx_future *vx_sleep(int64_t ms) {
@@ -6177,14 +6239,18 @@ static int64_t vx_poll(void) {
         vx_drain();
         int64_t now = vx_time_ns();
         while (vx_timers_len > 0 && vx_timers[0].at <= now) vx_future_settle(vx_timer_pop().future, 1);
+#ifndef _WIN32
+        if (!vx_ready_head && vx_fd_waiters_len > 0) vx_fd_poll(0);
+#endif
         if (!vx_ready_head) break;
         vx_task *t = vx_ready_head;
         vx_ready_head = t->next;
         if (!vx_ready_head) vx_ready_tail = NULL;
         vx_resume(t);
     }
-    // While only other isolates can wake it, ask to be polled again soon.
-    if (vx_timers_len == 0) return vx_remote_len > 0 ? 10 : -1;
+    // While only other isolates or files can wake it, ask to be polled
+    // again soon.
+    if (vx_timers_len == 0) return vx_remote_len > 0 || vx_fd_waiters_len > 0 ? 10 : -1;
     int64_t wait = vx_timers[0].at - vx_time_ns();
     return wait <= 0 ? 0 : wait / 1000000 + (wait % 1000000 != 0);
 }
@@ -6654,6 +6720,24 @@ static bool vx_drain(void) {
 // Waits until the next timer is due or a message arrives, after vx_poll
 // found nothing to run.
 static void vx_idle(void) {
+#ifndef _WIN32
+    if (vx_fd_waiters_len > 0) {
+        // poll can't see messages from other isolates, so it wakes every
+        // 10 ms while one may come.
+        int64_t ms = -1;
+        if (vx_timers_len > 0) {
+            int64_t wait = vx_timers[0].at - vx_time_ns();
+            ms = wait <= 0 ? 0 : wait / 1000000 + (wait % 1000000 != 0);
+            if (ms > 86400000) ms = 86400000;
+        }
+        if (vx_remote_len > 0 && (ms < 0 || ms > 10)) ms = 10;
+        vx_mutex_lock(&vx_self->mu);
+        bool pending = vx_self->head != NULL;
+        vx_mutex_unlock(&vx_self->mu);
+        vx_fd_poll(pending ? 0 : (int)ms);
+        return;
+    }
+#endif
     vx_mutex_lock(&vx_self->mu);
     if (!vx_self->head) {
         if (vx_timers_len > 0) {
@@ -6683,6 +6767,7 @@ static void vx_heap_free(void) {
     free(vx_tasks);
     free(vx_timers);
     free(vx_remote);
+    free(vx_fd_waiters);
     free(vx_repr_set);
     if (vx_h.mixed_len > 0) free(vx_h.mixed);
     for (int i = 0; i < vx_spare_len; i++) vx_stack_free(vx_spare_stacks[i], VX_TASK_STACK);
