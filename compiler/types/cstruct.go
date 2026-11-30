@@ -40,7 +40,7 @@ func IsExternEnum(t Type) bool {
 	return ok && e.Decl != nil && e.Decl.Extern
 }
 
-const externFieldHint = "extern struct fields are numbers such as int32, bool, extern structs, unions and enums, extern types and fixed-size arrays such as [4 of int32]"
+const externFieldHint = "extern struct fields are numbers such as int32, bool, extern structs, unions and enums, extern types, pointers and fixed-size arrays such as [4 of int32]"
 
 // Returns the Vex type and C layout of field [fd] of extern struct [s].
 func (c *checker) externField(s *Struct, fd *ast.Field) (Type, *CLayout) {
@@ -96,10 +96,11 @@ func (c *checker) externValue(s *Struct, te ast.TypeExpr) (Type, *CLayout) {
 		return t, &CLayout{}
 	}
 	switch t := t.(type) {
-	case *Handle:
+	case *Handle, *Pointer:
 		return t, &CLayout{}
 	case *Optional:
-		if _, ok := t.Elem.(*Handle); ok {
+		switch t.Elem.(type) {
+		case *Handle, *Pointer:
 			return t, &CLayout{}
 		}
 		if IsExternStruct(t.Elem) {
@@ -120,7 +121,7 @@ func (c *checker) externValue(s *Struct, te ast.TypeExpr) (Type, *CLayout) {
 
 // Returns the value a field of type [t] and layout [l], written [te],
 // starts with when it is left out: zero, false, nil or a zeroed struct,
-// as C zeroes it. Handles that can't be nil have none.
+// as C zeroes it. Handles and pointers that can't be nil have none.
 func zeroValue(te ast.TypeExpr, t Type, l *CLayout, at ast.Span) ast.Expr {
 	switch {
 	case l.Len > 0:

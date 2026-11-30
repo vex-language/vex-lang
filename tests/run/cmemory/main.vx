@@ -1,0 +1,99 @@
+// C memory: typed pointers to C buffers, Bytes passed as a pointer and a
+// length, and C strings read with or without a copy.
+
+extern fn squares(n: int32) -> Pointer<int32>
+extern fn nothing() -> Pointer<int32>?
+extern fn total(p: Pointer<int32>, n: int32) -> int
+extern fn scale(p: Pointer<float32>, n: int32, by: float32)
+extern fn release(p: Pointer<int32>)
+extern fn checksum(data: Bytes) -> int
+extern fn fill(data: Bytes, byte: int32)
+extern fn length_or_minus(data: Bytes?) -> int
+extern fn version() -> Pointer<int8>
+extern fn shout(s: string) -> Pointer<uint8>
+extern fn seen_before(s: string) -> int32
+extern fn packet_data() -> Pointer<uint8>
+extern fn strlen(s: string) -> int
+
+extern struct Span {
+    data: Pointer<int32>
+    len: int32
+    spare: Pointer<int32>?
+}
+
+extern fn span_make(n: int32) -> Span
+extern fn span_total(s: Span) -> int
+
+struct Buffer {
+    data: Pointer<int32>
+    len: int
+}
+
+fn main() {
+    // Typed reads and writes through a pointer C allocated.
+    let p = squares(5)
+    println(p[0], p[1], p[4], total(p, 5))
+    p[2] = 40
+    p[3] += 1
+    println(p[2], p[3], total(p, 5))
+    let tail = p.offset(3)
+    println(tail[0], tail[1], tail == p.offset(by: 3), tail == p)
+    let b = Buffer(data: p, len: 5)
+    println(b.data[b.len - 1], "{p}".startsWith("<Pointer<int32> 0x"))
+    release(p)
+
+    // NULL is nil.
+    println(nothing() == nil, nothing()?[0])
+    if let q = nothing() {
+        println("unexpected", q[0])
+    }
+
+    // Memory Vex allocates for C, zeroed, freed by hand.
+    let floats = Pointer<float32>(count: 3)
+    floats[0] = 1.5
+    floats[1] = 2.25
+    floats[2] = 0.1
+    scale(floats, 3, 2.0)
+    println(floats[0], floats[1], floats[2] > 0.19 && floats[2] < 0.21)
+    floats.free()
+    let wide: Pointer<int> = Pointer(count: 2)
+    wide[1] = 9000000000
+    println(wide[0], wide[1])
+    wide.free()
+    let small = Pointer<uint8>(count: 1)
+    small[0] = 300
+    println(small[0])
+    small.free()
+
+    // Bytes go to C as a pointer and a length, without a copy, so C can
+    // fill them in place.
+    let data = Bytes([1, 2, 3])
+    println(checksum(data), checksum(Bytes()))
+    let out = Bytes(count: 4)
+    fill(out, 7)
+    println(out)
+    let none: Bytes? = nil
+    println(length_or_minus(none), length_or_minus(data))
+
+    // C strings: copied, borrowed in place, or adopted by copying and
+    // freeing.
+    let v = version()
+    println(v.copyString(), v.borrowString().len, v.offset(7).copyString())
+    let loud = shout("quiet please")
+    let text = loud.copyString()
+    loud.free()
+    println(text)
+
+    // A string with a NUL after its bytes reaches C without a copy.
+    println(seen_before(text), seen_before(text))
+    println(strlen(text[0..5]), strlen(text[6..]))
+    println(packet_data().copyBytes(4), packet_data().copyBytes(0))
+
+    // Pointers as fields of C structs.
+    let span = span_make(4)
+    span.data[0] = 100
+    println(span.len, span.spare == nil, span_total(span))
+    span.spare = span.data
+    println(span_total(span))
+    span.data.free()
+}

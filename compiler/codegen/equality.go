@@ -25,7 +25,7 @@ func (g *gen) eq(t types.Type, a, b string) string {
 		if t.Simple() {
 			return fmt.Sprintf("((%s)->tag == (%s)->tag)", a, b)
 		}
-	case *types.Handle:
+	case *types.Handle, *types.Pointer:
 		return fmt.Sprintf("(%s == %s)", a, b)
 	case *types.Struct:
 		if f := t.Operator("=="); f != nil {

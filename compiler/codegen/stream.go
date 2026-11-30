@@ -1,6 +1,7 @@
 package codegen
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
@@ -79,15 +80,16 @@ func (g *gen) forAwait(s *ast.ForStmt) {
 	g.ind++
 	v := g.declare(elem)
 	g.line("%s;", decl(elem.Type, v))
-	g.line("if (!vx_stream_next(%s, &%s, %d)) { %s break; }", st, v, g.lineOf(s), g.unwindIf("vx_cur->cancelled", "vx_stream_stop("+st+"); "))
+	leave := fmt.Sprintf("vx_stream_stop(%s);", st)
+	g.line("if (!vx_stream_next(%s, &%s, %d)) { %s break; }", st, v, g.lineOf(s), g.unwindIf("vx_cur->cancelled", leave+" "))
 	if s.Pattern != nil {
 		g.letBind(s.Pattern, g.varName(elem))
 	}
 	g.ind--
-	g.loopOf(s.Body).stop = "vx_stream_stop(" + st + ");"
+	g.loopOf(s.Body).leave = leave
 	g.body(s.Body)
 	g.line("}")
-	g.line("vx_stream_stop(%s);", st)
+	g.line("%s", leave)
 	g.ind--
 	g.line("}")
 }

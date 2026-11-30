@@ -822,7 +822,8 @@ func comparable(t Type) bool {
 		}
 		return true
 	}
-	if _, ok := t.(*Handle); ok {
+	switch t.(type) {
+	case *Handle, *Pointer:
 		return true
 	}
 	return t == Int || t == Float || t == Bool || t == String || t == Range || t == Bytes
@@ -887,6 +888,8 @@ func (c *checker) indexOf(e *ast.IndexExpr, x Type) Type {
 	}
 	switch x := x.(type) {
 	case *List:
+		return x.Elem
+	case *Pointer:
 		return x.Elem
 	}
 	if x == Bytes {

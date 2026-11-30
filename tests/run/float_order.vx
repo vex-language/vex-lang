@@ -1,0 +1,9 @@
+// Sorting, min and max put NaN after every number, wherever it starts.
+fn main() {
+    let nan = float.nan
+    println([3.0, nan, 1.0].sorted(), [nan, 3.0, 1.0].sorted(), [1.0, 3.0, nan].sorted())
+    println([3.0, nan, 1.0].min(), [nan, 3.0, 1.0].min(), [nan, 3.0, 1.0].max(), [3.0, 1.0].max())
+    var xs = [nan, -0.5, nan, 2.0, -1.0]
+    xs.sort()
+    println(xs)
+}

@@ -581,6 +581,8 @@ func ctype(t types.Type) string {
 		return "vx_map *"
 	case *types.Interface, *types.Handle:
 		return "void *"
+	case *types.Pointer:
+		return t.CElem() + " *"
 	case *types.Future:
 		return "vx_future *"
 	case *types.Channel:
@@ -675,6 +677,8 @@ func mangle(t types.Type) string {
 	case *types.Handle:
 		id := modTag(t.Module) + t.Name
 		return fmt.Sprintf("H%d%s", len(id), id)
+	case *types.Pointer:
+		return "P_" + t.Name
 	case *types.Channel:
 		return "K_" + mangle(t.Elem)
 	case *types.Stream:
@@ -1006,6 +1010,8 @@ func repr(t types.Type, x string) string {
 		return "VX_LIT(" + cQuote("<"+t.String()+">") + ")"
 	case *types.Handle:
 		return "vx_handle_str(" + cQuote(t.CName) + ", " + x + ")"
+	case *types.Pointer:
+		return "vx_handle_str(" + cQuote(t.String()) + ", (void *)" + x + ")"
 	case *types.Future, *types.Channel, *types.Stream:
 		return "VX_LIT(" + cQuote("<"+t.String()+">") + ")"
 	}
@@ -1544,25 +1550,42 @@ func (g *gen) forStmt(s *ast.ForStmt) {
 		return
 	}
 	elem := g.info.Defs[s.Elem]
-	list, n, i := g.temp(), g.temp(), g.temp()
+	list, n, i, data, capacity := g.temp(), g.temp(), g.temp(), g.temp(), g.temp()
 	g.line("{")
 	g.ind++
 	g.line("vx_list *%s = %s;", list, g.expr(s.Iter))
-	g.line("int64_t %s = %s->len;", n, list)
-	g.line("for (int64_t %s = 0; %s < %s && %s < %s->len; %s++) {", i, i, n, i, list, i)
+	g.line("%s", shareList(list, ctype(elem.Type), n, data, capacity))
+	g.line("for (int64_t %s = 0; %s < %s; %s++) {", i, i, n, i)
 	g.ind++
 	if s.Index != nil {
 		g.line("int64_t %s = %s;", g.declare(g.info.Defs[s.Index]), i)
 	}
-	g.line("%s = ((%s*)%s->data)[%s];", decl(elem.Type, g.declare(elem)), ctype(elem.Type), list, i)
+	g.line("%s = %s[%s];", decl(elem.Type, g.declare(elem)), data, i)
 	if s.Pattern != nil {
 		g.letBind(s.Pattern, g.varName(elem))
 	}
 	g.ind--
+	leave := doneList(list, data, capacity)
+	g.loopOf(s.Body).leave = leave
 	g.body(s.Body)
 	g.line("}")
+	g.line("%s", leave)
 	g.ind--
 	g.line("}")
+}
+
+// Returns C code that starts reading the list [list] of [elem] elements:
+// it sets [n] to the length and [data] to the elements, and marks the
+// list so that a change gives it new storage, keeping what [data] points
+// to as it is. [capacity] keeps what [doneList] needs.
+func shareList(list, elem, n, data, capacity string) string {
+	return fmt.Sprintf("int64_t %s = %s->len; %s *%s = (%s *)%s->data; int64_t %s = vx_list_share(%s);",
+		n, list, elem, data, elem, list, capacity, list)
+}
+
+// Returns C code that ends the read [shareList] started.
+func doneList(list, data, capacity string) string {
+	return fmt.Sprintf("vx_list_done(%s, %s, %s);", list, data, capacity)
 }
 
 // The binary operator applied by each compound assignment.
@@ -1611,6 +1634,14 @@ func (g *gen) assign(s *ast.AssignStmt) {
 			target = fmt.Sprintf("(*(%s*)vx_map_set(vx_map_mut(%s, %d), &%s))", ctype(t), m, g.lineOf(x), k)
 			break
 		}
+		if p, ok := g.info.Types[x.X].(*types.Pointer); ok {
+			ptr, idx := g.temp(), g.temp()
+			setup = append(setup,
+				fmt.Sprintf("%s = %s;", decl(p, ptr), g.expr(x.X)),
+				fmt.Sprintf("int64_t %s = %s;", idx, g.expr(x.Index)))
+			target, inHeap = fmt.Sprintf("%s[%s]", ptr, idx), false
+			break
+		}
 		list, idx := g.temp(), g.temp()
 		setup = append(setup,
 			fmt.Sprintf("vx_list *%s = %s;", list, g.expr(x.X)),
@@ -1626,7 +1657,7 @@ func (g *gen) assign(s *ast.AssignStmt) {
 			target = fmt.Sprintf("(((%s *)%s->data)[%s])", ctype(t), list, idx)
 			break
 		}
-		target = fmt.Sprintf("(*VX_AT(%s, vx_list_mut(%s, %d), %s, %d))", ctype(t), list, g.lineOf(x), idx, g.lineOf(x))
+		target = fmt.Sprintf("(*VX_AT(%s, vx_list_set(%s, %d), %s, %d))", ctype(t), list, g.lineOf(x), idx, g.lineOf(x))
 	case *ast.MemberExpr:
 		if k := g.info.Members[x].Const; k != nil {
 			target, inHeap = g.constRef(k), false
@@ -2231,6 +2262,11 @@ func (g *gen) value(e ast.Expr) string {
 				return fmt.Sprintf("((int64_t)*VX_BYTE(%s, %s, %d))", cs[0], cs[1], g.lineOf(e))
 			})
 		}
+		if p, ok := g.info.Types[e.X].(*types.Pointer); ok {
+			return g.ordered([]ast.Expr{e.X, e.Index}, func(cs []string) string {
+				return pointerAt(p, cs[0], cs[1])
+			})
+		}
 		if g.rng != nil && g.rng.inBounds(e.X, e.Index) {
 			return g.ordered([]ast.Expr{e.X, e.Index}, func(cs []string) string {
 				return fmt.Sprintf("(((%s *)%s->data)[%s])", ctype(t), cs[0], cs[1])
@@ -2478,10 +2514,9 @@ func formatted(s *ast.FormatSpec, t types.Type, x string) string {
 		if t == types.Int && s.Precision < 0 {
 			base := map[byte]int{0: 10, 'x': 16, 'X': 16, 'b': 2, 'o': 8}[s.Type]
 			code = fmt.Sprintf("vx_fmt_int(%s, %d, %s, %d)", x, base, fl, s.Width)
+		} else if t == types.Int {
+			code = fmt.Sprintf("vx_fmt_int_fixed(%s, %d, %s, %d)", x, s.Precision, fl, s.Width)
 		} else {
-			if t == types.Int {
-				x = "(double)(" + x + ")"
-			}
 			code = fmt.Sprintf("vx_fmt_float(%s, %d, %s, %d)", x, s.Precision, fl, s.Width)
 		}
 		if s.Zero {
@@ -2587,6 +2622,9 @@ func (g *gen) callCode(e *ast.CallExpr) string {
 			return "vx_chan_new()"
 		case "Set":
 			return g.newSetCall(e, c)
+		case "Pointer":
+			p := g.info.Types[e].(*types.Pointer)
+			return fmt.Sprintf("((%s)vx_ptr_alloc(%s, sizeof(%s), %d))", ctype(p), g.expr(c.Args[0]), p.CElem(), line)
 		case "StreamController":
 			elem := g.info.Types[e].(*types.Stream).Elem
 			return "vx_stream_new(" + valueSize(elem) + ", " + layoutOf(elem) + ")"
@@ -2707,6 +2745,9 @@ func (g *gen) memberBuiltin(e *ast.CallExpr, c *types.Call, line int) string {
 		if recv == types.Bytes {
 			return bytesMember(c, cs, g.info.Types[e], line)
 		}
+		if p, ok := recv.(*types.Pointer); ok {
+			return pointerMember(c, p, cs, line)
+		}
 		if recv == types.Range {
 			switch c.Builtin {
 			case "contains":
@@ -2744,7 +2785,8 @@ func (g *gen) memberBuiltin(e *ast.CallExpr, c *types.Call, line int) string {
 			case "push":
 				return push(l.Elem, fmt.Sprintf("vx_list_mut(%s, %d)", cs[0], line), cs[1])
 			case "pop":
-				return fmt.Sprintf("(*(%s*)vx_list_pop(vx_list_mut(%s, %d), %d))", elem, cs[0], line, line)
+				x := g.temp()
+				return fmt.Sprintf("({ %s; vx_list_pop(vx_list_mut(%s, %d), %d, &%s); %s; })", decl(l.Elem, x), cs[0], line, line, x, x)
 			case "copy":
 				return "vx_list_copy(" + cs[0] + ")"
 			case "cast":
@@ -2764,16 +2806,17 @@ func (g *gen) memberBuiltin(e *ast.CallExpr, c *types.Call, line int) string {
 					resultElem = l.Elem
 				}
 				// Like a for loop, it visits the elements there were at the
-				// start, and stops early if some are removed.
+				// start.
 				n := g.temp()
 				capacity := "0"
 				if c.Builtin == "map" {
 					capacity = n
 				}
-				return fmt.Sprintf("({ vx_list *%s = %s; vx_fn %s = %s; int64_t %s = %s->len; vx_list *%s = %s; "+
-					"for (int64_t %s = 0; %s < %s && %s < %s->len; %s++) { %s = ((%s*)%s->data)[%s]; %s } %s; })",
-					list, cs[0], f, cs[1], n, list, out, newList(resultElem, "0", capacity, "NULL"),
-					i, i, n, i, list, i, decl(l.Elem, x), elem, list, i, body, out)
+				data, old := g.temp(), g.temp()
+				return fmt.Sprintf("({ vx_list *%s = %s; vx_fn %s = %s; %s vx_list *%s = %s; "+
+					"for (int64_t %s = 0; %s < %s; %s++) { %s = %s[%s]; %s } %s %s; })",
+					list, cs[0], f, cs[1], shareList(list, elem, n, data, old), out, newList(resultElem, "0", capacity, "NULL"),
+					i, i, n, i, decl(l.Elem, x), data, i, body, doneList(list, data, old), out)
 			case "contains":
 				list, v, i, found := g.temp(), g.temp(), g.temp(), g.temp()
 				item := fmt.Sprintf("((%s*)%s->data)[%s]", elem, list, i)

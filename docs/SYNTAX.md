@@ -252,7 +252,7 @@ return if s case circle(r) { 3.14 * r * r } else { 0.0 }
 - Only the branch taken runs.
 - The `if` ends at its last `}`, so in `1 + if ok { 2 } else { 3 } * 4` the `* 4` applies to the value of the whole `if`.
 
-A loop over a list visits the items it had when the loop started: items pushed inside the loop aren't visited, and the loop ends early if items are removed.
+A loop over a list visits the items it had when the loop started, as in Go: items pushed, inserted or removed inside the loop don't change what it visits. A value assigned in place with `xs[i] = v` is seen when the loop reaches it, unless the loop has already changed the list's length or order.
 
 Conditions don't need parentheses, and lines don't need a `;` at the end. The compiler warns about both, as it does about other habits from C-style languages, but still builds the program.
 
@@ -297,7 +297,8 @@ let letters = words.reduce(0, fn(n, w) => n + w.len)
 | `.join(separator)` | The elements as text, as `str` shows them, with the separator between; it may be left out |
 
 - An index out of range stops the program, for `insert`, `remove` and `slice` as for `xs[i]`.
-- Changing the list from inside the function passed to `sort(by:)` or `removeWhere` stops the program. `filter`, `map`, `find` and the others visit the elements there were at the start, as a `for` loop does.
+- `sort()`, `sorted()`, `min()` and `max()` put a float NaN after every number, so the result doesn't depend on where the NaN starts.
+- Changing the list from inside the function passed to `sort(by:)` or `removeWhere`, even setting one element, stops the program; the function sees the list as it was before the call. `filter`, `map`, `find` and the others visit the elements there were at the start, as a `for` loop does.
 
 **Converting lists.** A list can be used where a list of another element type is expected when every element converts on its own: a `[Circle]` as a `[Shape]` when `Circle` implements `Shape`, or an `[int]` as an `[int?]`. The list is copied with each element converted, so the copy and the original change separately; otherwise a `Square` pushed onto the `[Shape]` would land in the `[Circle]`. `cast<T>()` makes the same copy where no type is written:
 
@@ -390,7 +391,7 @@ for e in stock.entries { println(e.key, e.value) }
 |---|---|
 | `.isEmpty` | Whether the map has no entries |
 | `.getOrPut(key) { value }` | The value of `key`; when it is missing, runs the block, stores its result under `key` and returns it |
-| `.update(key) { old in new }` | Replaces the value of `key` with what the block returns and gives the new value, an optional. A missing key is left missing, the block doesn't run, and the result is `nil` |
+| `.update(key) { old in new }` | Replaces the value of `key` with what the block returns and gives the new value, an optional. A missing key is left missing, the block doesn't run, and the result is `nil`; so is a key the block removes |
 | `.filter { k, v in ... }` | A new map of the entries the function accepts |
 | `.mapValues { v in ... }` | A new map with the same keys, in the same order, and what the function returns as values. The function can't return an optional |
 | `.entries` | The entries as a list of `({K key, V value})` records, in order |
@@ -1542,11 +1543,13 @@ println(["a", "bb"].map(strlen))          // a C function is a value like any ot
 | `int` | `int64_t` (`long` on 64-bit systems, not `int`) |
 | `float` | `double` |
 | `bool` | `bool` |
-| `string` | `const char *`: a NUL-terminated copy, valid during the call |
+| `string` | `const char *`, NUL-terminated and valid during the call: the string's own bytes when a NUL follows them, otherwise a copy. C must not change them |
 | `string?` | `const char *` that may be `NULL` (`nil`) |
 | `int8` ... `int64`, `uint8` ... `uint64` | `int8_t` ... `uint64_t`; `int` in Vex code |
 | `float32`, `float64` | `float`, `double`; `float` in Vex code |
 | an `extern type`, such as `Db` | a pointer; `Db?` may be `NULL` |
+| `Pointer<int32>` and the like | `int32_t *`; `Pointer<int32>?` may be `NULL` (see C memory below) |
+| `Bytes`, `Bytes?` | a pointer to the bytes and their count, `uint8_t *` and `int64_t`: two C parameters, without a copy |
 | an `extern struct` or `extern union`, such as `Point` | the C struct or union, by value |
 | an `extern enum`, such as `Mode` | its raw value, an `int32_t` unless it names another C integer |
 | `fn(...)` | a function pointer and its `void *` context: two C parameters |
@@ -1558,7 +1561,7 @@ println(["a", "bb"].map(strlen))          // a C function is a value like any ot
 - Extern functions can't be generic, throw, or be methods.
 - Sized numbers convert at the call: an `int` passed as `int32` keeps its low 32 bits, as a C cast does. They can only be used in `extern fn` and `export fn` signatures and in fields of extern structs. Everywhere else, Vex has one `int` and one `float`.
 
-**Variadic C functions.** A C function that takes `...`, such as `printf` or `open`, is declared with `...` after its last parameter, as in C. The arguments after the parameters may be `int`, `float`, `bool`, `string`, `string?` and extern types, and are passed with C's default argument promotions:
+**Variadic C functions.** A C function that takes `...`, such as `printf` or `open`, is declared with `...` after its last parameter, as in C. The arguments after the parameters may be `int`, `float`, `bool`, `string`, `string?`, extern types and pointers, and are passed with C's default argument promotions:
 
 ```swift
 extern fn printf(format: string, ...) -> int32
@@ -1574,7 +1577,7 @@ let fd = open("log.txt", 0x41, 0o644)        // O_WRONLY | O_CREAT on Linux
 | `float` | `double` |
 | `bool` | `int` |
 | `string`, `string?` | `const char *`, as for parameters |
-| an extern type | a pointer |
+| an extern type, a `Pointer<T>` | a pointer |
 
 - C can't check what it reads through `...`: the format or the count must match the arguments, as in C. A C function that reads an `int` gets the low 32 bits of an `int`, on every system Vex supports.
 - A function with `...` needs at least one parameter before it, and can only be called, not used as a value.
@@ -1627,8 +1630,8 @@ let p = Pixel(rgba: [255, 128, 0, 255])
 println(p.rgba[1])              // 128
 ```
 
-- Fields can be `int`, `float`, `bool`, sized numbers such as `int32`, other extern structs, extern types (`Db` or `Db?`) and fixed-size arrays, written `[4 of int32]` and nested as `[2 of [3 of int16]]`. They read as `int`, `float` and lists in Vex code, and sized numbers convert as in `extern fn` signatures.
-- Every field starts at zero, `false`, `nil` or a zeroed struct when it is left out, as C zeroes a struct, except a field of an extern type that can't be `nil`.
+- Fields can be `int`, `float`, `bool`, sized numbers such as `int32`, other extern structs, extern types (`Db` or `Db?`), pointers (`Pointer<int32>` or `Pointer<int32>?`) and fixed-size arrays, written `[4 of int32]` and nested as `[2 of [3 of int16]]`. They read as `int`, `float` and lists in Vex code, and sized numbers convert as in `extern fn` signatures.
+- Every field starts at zero, `false`, `nil` or a zeroed struct when it is left out, as C zeroes a struct, except a field of an extern type or pointer that can't be `nil`.
 - Values cross into C by copy, as C passes structs: changes C makes come back only in the struct it returns. In Vex code an extern struct is a struct like any other, shared rather than copied, with methods, `copy`, printing and its place in lists and optionals.
 - Extern structs compare their fields with `==`. Listing `Hashable` makes them map keys.
 - A list fills a fixed-size array the way a C initializer does: items past its length are left out, and missing ones are zero. An array read back from C is a new list.
@@ -1687,7 +1690,41 @@ The C standard headers are always included; others are listed in the project fil
 headers = ["native/config.h", "sqlite3.h"]
 ```
 
-**Callbacks.** A `fn(...)` parameter passes a Vex closure to C as two C parameters: a function pointer that takes a `void *` context first, then the context. Callback parameters may be `int`, `float`, `bool`, `string`, `string?` and extern types, using the C types in the table above. The result may be `int`, `float`, `bool` or an extern type.
+**C memory.** `Pointer<T>` points at memory C owns, such as a buffer a C library returns, holding numbers of one C type: `T` is a sized number such as `int32` or `uint8`, or `int` or `float`. Elements read and write as `int` or `float`, converting as a C cast does, and a NULL pointer comes back as `nil` for a `Pointer<T>?`.
+
+```swift
+extern fn squares(n: int32) -> Pointer<int32>      // C: int32_t *squares(int32_t n);
+extern fn total(p: Pointer<int32>, n: int32) -> int
+extern fn checksum(data: Bytes) -> int             // C: int64_t checksum(const uint8_t *data, int64_t len);
+
+let p = squares(5)
+p[2] = 40
+println(p[4], p.offset(3)[0], total(p, 5))        // offset(n) moves n elements on
+
+let out = Pointer<float32>(count: 3)               // zeroed C memory, freed by hand
+out[0] = 1.5
+out.free()
+
+println(checksum(Bytes([1, 2, 3])))               // Bytes go as a pointer and a length
+```
+
+| Member | Gives |
+|---|---|
+| `p[i]`, `p[i] = x` | Element `i`, as `int` or `float` |
+| `p.offset(n)` | A pointer `n` elements further on (or back, for a negative `n`) |
+| `Pointer<T>(count: n)` | `n` zeroed elements from `calloc`, which `p.free()` gives back |
+| `p.free()` | Gives the memory back with C's `free` |
+| `p.copyString()` | For `Pointer<int8>` and `Pointer<uint8>`: a copy of the NUL-terminated C string there; NULL gives `""` |
+| `p.borrowString()` | The same string read where it is, without a copy |
+| `p.copyBytes(n)` | For `Pointer<int8>` and `Pointer<uint8>`: `Bytes` holding a copy of `n` bytes |
+
+- Pointers are unsafe: Vex can't tell how far C memory reaches or how long it lives, so an index past the end or a pointer used after its memory is freed does what it does in C. Keep them inside small wrappers that know the sizes.
+- `Bytes` passed to C are the bytes themselves, so C can fill them in place, as `read` does. The collector never moves objects and the call keeps them alive, so nothing is copied; C must not keep the pointer after the call returns, and the `Bytes` must not grow or shrink during it.
+- A string passed to C points at the string's own bytes whenever a NUL follows them, as it does for literals in optimized builds and for most strings the program makes; otherwise it is copied. C must treat it as `const char *`.
+- A string a C function returns as `string` is copied. To adopt a string C allocated with `malloc`, return a `Pointer<uint8>`, take `copyString()` and `free()` the pointer. `borrowString()` makes no copy, so C must keep those bytes unchanged for as long as the string is used: use it for constant strings, such as a library's version.
+- Pointers can be compared with `==`, kept in fields (of extern structs too), lists and optionals, and passed through `...`. They can't be sent to other isolates.
+
+**Callbacks.** A `fn(...)` parameter passes a Vex closure to C as two C parameters: a function pointer that takes a `void *` context first, then the context. Callback parameters may be `int`, `float`, `bool`, `string`, `string?`, extern types and pointers, using the C types in the table above. The result may be `int`, `float`, `bool`, an extern type or a pointer.
 
 ```swift
 // C: void on_tap(void *view, void (*cb)(void *ctx, int64_t count), void *ctx);

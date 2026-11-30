@@ -24,7 +24,7 @@ func externType(t types.Type, sized string) string {
 		return sized
 	}
 	switch t := t.(type) {
-	case *types.Handle:
+	case *types.Handle, *types.Pointer:
 		return "void *"
 	case *types.Struct:
 		if types.IsExternStruct(t) {
@@ -35,7 +35,8 @@ func externType(t types.Type, sized string) string {
 			return t.CRaw
 		}
 	case *types.Optional:
-		if _, ok := t.Elem.(*types.Handle); ok {
+		switch t.Elem.(type) {
+		case *types.Handle, *types.Pointer:
 			return "void *"
 		}
 		if types.IsExternEnum(t.Elem) {
@@ -64,13 +65,17 @@ func externType(t types.Type, sized string) string {
 func toC(t types.Type, x string) string {
 	switch t := t.(type) {
 	case *types.Optional:
-		if _, ok := t.Elem.(*types.Handle); ok || t.Elem == types.Bytes {
+		switch t.Elem.(type) {
+		case *types.Handle, *types.Pointer:
+			return fmt.Sprintf("(%s.has ? (void *)%s.v : NULL)", x, x)
+		}
+		if t.Elem == types.Bytes {
 			return fmt.Sprintf("(%s.has ? %s.v : NULL)", x, x)
 		}
-		return fmt.Sprintf("(%s.has ? vx_cstr(%s.v) : NULL)", x, x)
+		return fmt.Sprintf("(%s.has ? vx_cstr_borrow(%s.v) : NULL)", x, x)
 	}
 	if t == types.String {
-		return "vx_cstr(" + x + ")"
+		return "vx_cstr_borrow(" + x + ")"
 	}
 	if types.IsExternStruct(t) {
 		return "vx_to_c_" + structIdent(t.(*types.Struct)) + "(" + x + ")"
@@ -104,6 +109,20 @@ func fromC(t types.Type, x string) string {
 		return "vx_from_c_" + structIdent(t.(*types.Struct)) + "(" + x + ")"
 	}
 	return x
+}
+
+// Returns the two C arguments that pass [x], of type Bytes or Bytes?, to
+// C without a copy: a pointer to its bytes and their count. Returns nil
+// for other types. The collector never moves the bytes, and the pointer
+// keeps them alive during the call.
+func bytesArgs(t types.Type, x string) []string {
+	if o, ok := t.(*types.Optional); ok && o.Elem == types.Bytes {
+		return []string{fmt.Sprintf("(%s.has ? (uint8_t *)%s.v->data : NULL)", x, x), fmt.Sprintf("(%s.has ? %s.v->len : 0)", x, x)}
+	}
+	if t == types.Bytes {
+		return []string{"(uint8_t *)" + x + "->data", x + "->len"}
+	}
+	return nil
 }
 
 // Returns the C function pointer type that C code calls the callback of
@@ -159,6 +178,12 @@ func (g *gen) externFunction(f *types.Func) {
 		if ft, ok := p.Type.(*types.FuncType); ok {
 			cparams = append(cparams, callbackPtr(ft), "void *")
 			args = append(args, g.trampoline(f, i, ft), "vx_keep_fn("+name+")")
+			floats = false
+			continue
+		}
+		if bytes := bytesArgs(p.Type, name); bytes != nil && !strings.HasPrefix(cname, "vx_") {
+			cparams = append(cparams, "uint8_t *", "int64_t")
+			args = append(args, bytes...)
 			floats = false
 			continue
 		}

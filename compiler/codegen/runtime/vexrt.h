@@ -475,6 +475,14 @@ static void vx_out_of_memory(void) {
     exit(1);
 }
 
+// Returns the size in bytes of [n] elements of [esz] bytes, stopping with
+// out of memory when no allocation could hold them.
+static inline size_t vx_size_of(int64_t n, int64_t esz) {
+    uint64_t size;
+    if (n < 0 || __builtin_mul_overflow((uint64_t)n, (uint64_t)esz, &size) || size > (uint64_t)PTRDIFF_MAX) vx_out_of_memory();
+    return (size_t)size;
+}
+
 static void *vx_grow(void *p, size_t *cap, size_t esz) {
     *cap = *cap ? *cap * 2 : 256;
     p = realloc(p, *cap * esz);
@@ -1188,6 +1196,7 @@ static void vx_collect_now(void) {
 }
 
 static void *vx_alloc_large(size_t n, uint64_t mask, size_t esz) {
+    if (n > (size_t)PTRDIFF_MAX) vx_out_of_memory();
     size_t total = sizeof(vx_large) + n;
     vx_large *l = total >= VX_LARGE_OS ? (vx_large *)vx_os_alloc(total, 16) : calloc(1, total);
     if (!l) vx_out_of_memory();
@@ -1526,6 +1535,32 @@ static const char vx_overflow_msg[] = "error: stack overflow: too many nested fu
                                       "probably a function that calls itself without stopping\n";
 static const char vx_task_overflow_msg[] = "error: stack overflow: too many nested function calls for a task's "
                                            VX_TASK_STACK_TEXT " stack, probably a function that calls itself without stopping\n";
+// Printing a struct shows the structs it holds by calling itself, so a
+// long chain of them, such as a linked list, can run out of stack.
+static const char vx_overflow_print_msg[] = "error: stack overflow while printing a value nested too deeply, "
+                                            "such as a long linked list; print its parts in a loop instead\n";
+
+// Writes the message for running out of stack to standard error, naming
+// the task's stack when [in_task] is set.
+static void vx_overflow_report(bool in_task) {
+    fflush(stdout);
+    const char *msg = vx_overflow_msg;
+    size_t len = sizeof(vx_overflow_msg) - 1;
+    if (vx_repr_count > 0) {
+        msg = vx_overflow_print_msg;
+        len = sizeof(vx_overflow_print_msg) - 1;
+    } else if (in_task) {
+        msg = vx_task_overflow_msg;
+        len = sizeof(vx_task_overflow_msg) - 1;
+    }
+#ifdef _WIN32
+    DWORD n;
+    WriteFile(GetStdHandle(STD_ERROR_HANDLE), msg, (DWORD)len, &n, NULL);
+#else
+    ssize_t n = write(STDERR_FILENO, msg, len);
+    (void)n;
+#endif
+}
 
 #ifdef _WIN32
 // The bottom of a task's stack on Windows: room for vx_on_fault, which
@@ -1544,13 +1579,7 @@ static LONG WINAPI vx_on_fault(EXCEPTION_POINTERS *e) {
     uintptr_t guard = vx_cur && vx_cur->stack ? (uintptr_t)vx_cur->stack + VX_STACK_GUARD - VX_GUARD_PAGE : 0;
     bool task_guard = code == STATUS_GUARD_PAGE_VIOLATION && guard && addr >= guard && addr < guard + VX_GUARD_PAGE;
     if (code != EXCEPTION_STACK_OVERFLOW && !task_guard) return EXCEPTION_CONTINUE_SEARCH;
-    fflush(stdout);
-    DWORD n;
-    if (vx_cur && vx_cur->stack) {
-        WriteFile(GetStdHandle(STD_ERROR_HANDLE), vx_task_overflow_msg, sizeof(vx_task_overflow_msg) - 1, &n, NULL);
-    } else {
-        WriteFile(GetStdHandle(STD_ERROR_HANDLE), vx_overflow_msg, sizeof(vx_overflow_msg) - 1, &n, NULL);
-    }
+    vx_overflow_report(vx_cur && vx_cur->stack);
     _exit(1);
 }
 
@@ -1577,10 +1606,7 @@ static void vx_on_fault(int sig, siginfo_t *info, void *ctx) {
     uintptr_t addr = (uintptr_t)info->si_addr, base = (uintptr_t)vx_stack_base;
     bool task_guard = vx_cur && vx_cur->stack && addr >= (uintptr_t)vx_cur->stack && addr < (uintptr_t)vx_cur->stack + VX_STACK_GUARD;
     if (task_guard || ((!vx_cur || vx_cur == &vx_main_task) && addr < base && base - addr <= vx_stack_limit + ((size_t)1 << 20))) {
-        fflush(stdout);
-        ssize_t n = task_guard ? write(STDERR_FILENO, vx_task_overflow_msg, sizeof(vx_task_overflow_msg) - 1)
-                               : write(STDERR_FILENO, vx_overflow_msg, sizeof(vx_overflow_msg) - 1);
-        (void)n;
+        vx_overflow_report(task_guard);
         _exit(1);
     }
     // Anything else is a real crash: let it happen as usual.
@@ -1658,6 +1684,53 @@ static vx_str vx_str_new(const char *p, int64_t n) {
 // Returns a Vex string holding a copy of the C string [p]; NULL gives "".
 static vx_str vx_str_from_c(const char *p) {
     return p ? vx_str_new(p, (int64_t)strlen(p)) : VX_LIT("");
+}
+
+// --- C memory ---
+
+// Returns a Vex string reading the C string [p] where it is, without a
+// copy; NULL gives "". C must keep the bytes unchanged while it is used.
+static vx_str vx_str_borrow(const char *p) {
+    return p ? (vx_str){p, (int64_t)strlen(p)} : VX_LIT("");
+}
+
+// Returns [s] NUL-terminated for a call into C: its own bytes when a NUL
+// follows them inside the same object, as it does for literals and most
+// strings the runtime makes, and otherwise a copy. The collector never
+// moves objects, and the pointer on the stack keeps the string alive.
+static inline const char *vx_cstr_borrow(vx_str s) {
+    if (__builtin_constant_p(s.ptr[s.len]) && s.ptr[s.len] == 0) return s.ptr;
+    uintptr_t p = (uintptr_t)s.ptr, end = p + (uintptr_t)s.len;
+    if (s.len > 0 && p >= vx_h.lo && p < vx_h.hi) {
+        vx_page *pg = vx_page_of(p);
+        uintptr_t limit = 0;
+        if (pg && pg->size) {
+            size_t j = (size_t)(((uint64_t)(p - (uintptr_t)pg->start) * pg->recip) >> 32);
+            if (j < pg->count) limit = (uintptr_t)pg->start + (j + 1) * pg->size;
+        } else if (!pg) {
+            vx_large *l = vx_large_of(p);
+            if (l) limit = (uintptr_t)(l + 1) + l->size;
+        }
+        if (end < limit && *(const char *)end == 0) return s.ptr;
+    }
+    return vx_cstr(s);
+}
+
+// Returns zeroed C memory for [n] elements of [size] bytes, for
+// `Pointer<T>(count: n)`, stopping at [line] when there is none.
+static void *vx_ptr_alloc(int64_t n, size_t size, int line) {
+    if (n < 0) vx_fail(line, "Pointer(count:) needs a count of 0 or more, found %" PRId64, n);
+    void *p = calloc(n > 0 ? (size_t)n : 1, size);
+    if (!p) vx_fail(line, "out of memory allocating %" PRId64 " elements", n);
+    return p;
+}
+
+static vx_list *vx_bytes_new(int64_t n, const void *items);
+
+// Returns new Bytes holding a copy of the [n] bytes at [p].
+static vx_list *vx_ptr_bytes(const void *p, int64_t n, int line) {
+    if (n < 0) vx_fail(line, "copyBytes needs a count of 0 or more, found %" PRId64, n);
+    return vx_bytes_new(n, n > 0 ? p : NULL);
 }
 
 // Nanoseconds from a fixed point in the past, for measuring time.
@@ -1874,9 +1947,40 @@ static int64_t vx_uni_case(char *out, int32_t cp, int kind) {
     return vx_utf8_put(out, m);
 }
 
+// Returns the Cased and Case_Ignorable flags of [cp].
+static int vx_uni_casing_of(int32_t cp) {
+    int64_t lo = 0, hi = VX_LEN(vx_uni_casing);
+    while (lo < hi) {
+        int64_t mid = (lo + hi) / 2;
+        if (vx_uni_casing[mid][0] <= (uint32_t)cp) lo = mid + 1; else hi = mid;
+    }
+    return lo > 0 && (uint32_t)cp <= vx_uni_casing[lo - 1][1] ? (int)vx_uni_casing[lo - 1][2] : 0;
+}
+
+// Reports whether a cased character comes before byte [i] of [s], when
+// [back], or from byte [i] on, with only case-ignorable ones between.
+static bool vx_cased_near(vx_str s, int64_t i, bool back) {
+    while (back ? i > 0 : i < s.len) {
+        int64_t at = i;
+        if (back) {
+            at = i - 1;
+            while (at > 0 && i - at < 4 && ((unsigned char)s.ptr[at] & 0xC0) == 0x80) at--;
+        }
+        int64_t w = vx_utf8_width(s, at);
+        if (back && at + w != i) return false;
+        int32_t cp = vx_utf8_decode(s, at, w);
+        int f = cp < 0 ? 0 : vx_uni_casing_of(cp);
+        if (f & VX_UNI_CASED) return true;
+        if (!(f & VX_UNI_CASE_IGNORABLE)) return false;
+        i = back ? at : at + w;
+    }
+    return false;
+}
+
 // Maps the characters of [s] from byte [from] up to [to] to the case
 // [kind], writing them to [out], if not NULL; returns their byte length.
-// Bytes that aren't valid UTF-8 stay as they are.
+// Bytes that aren't valid UTF-8 stay as they are. A capital sigma ending
+// a word becomes the final sigma in lower case.
 static int64_t vx_str_case_into(char *out, vx_str s, int64_t from, int64_t to, int kind) {
     int64_t n = 0;
     for (int64_t i = from; i < to;) {
@@ -1892,6 +1996,8 @@ static int64_t vx_str_case_into(char *out, vx_str s, int64_t from, int64_t to, i
         if (cp < 0) {
             if (out) memcpy(out + n, s.ptr + i, (size_t)w);
             n += w;
+        } else if (cp == 0x3A3 && kind == VX_CASE_LOWER && vx_cased_near(s, i, true) && !vx_cased_near(s, i + w, false)) {
+            n += vx_utf8_put(out ? out + n : NULL, 0x3C2);
         } else {
             n += vx_uni_case(out ? out + n : NULL, cp, kind);
         }
@@ -1906,11 +2012,11 @@ static vx_str vx_str_case(vx_str s, int first, int rest) {
     int64_t w = s.len > 0 ? vx_utf8_width(s, 0) : 0;
     vx_str tail = {s.ptr + w, s.len - w};
     int64_t a = vx_str_case_into(NULL, s, 0, w, first);
-    int64_t b = rest < 0 ? tail.len : vx_str_case_into(NULL, tail, 0, tail.len, rest);
+    int64_t b = rest < 0 ? tail.len : vx_str_case_into(NULL, s, w, s.len, rest);
     char *buf = vx_alloc_atomic((size_t)(a + b) + 1);
     vx_str_case_into(buf, s, 0, w, first);
     if (rest < 0) memcpy(buf + a, tail.ptr, (size_t)tail.len);
-    else vx_str_case_into(buf + a, tail, 0, tail.len, rest);
+    else vx_str_case_into(buf + a, s, w, s.len, rest);
     buf[a + b] = 0;
     return (vx_str){buf, a + b};
 }
@@ -2007,9 +2113,9 @@ static vx_list *vx_list_make(int64_t esz, int64_t n, int64_t cap, const void *it
     l->esz = esz;
     l->len = n;
     l->cap = cap < 4 ? 4 : cap;
-    size_t size = (size_t)(l->cap * esz);
+    size_t size = vx_size_of(l->cap, esz);
     l->data = vx_alloc_t(size, mask, (size_t)esz);
-    if (n > 0) memcpy(l->data, items, (size_t)(n * esz));
+    if (n > 0) memcpy(l->data, items, (size_t)n * (size_t)esz);
     vx_remember(l);
     vx_remember(l->data);
     return l;
@@ -2073,30 +2179,86 @@ static void *vx_list_at(vx_list *l, int64_t i, int line) {
     return l->data + i * l->esz;
 }
 
+// A list's capacity also tells whether it can be changed in place. A
+// negative capacity sends every change down a slow path: a constant list
+// can't change, a list being sorted or filtered by removeWhere can't
+// change until that ends, and a list that loops are reading gets a fresh
+// copy of its elements before its first change, so the loops keep
+// visiting the elements it had when they started.
+#define VX_CAP_FROZEN -1
+#define VX_CAP_SORTING -2
+#define VX_CAP_REMOVING -3
+// A shared list of capacity c holds VX_CAP_SHARED - c.
+#define VX_CAP_SHARED -4
+
+// Stops the program at [line] for a change to [l], whose capacity says it
+// can't change now.
+__attribute__((noreturn, cold))
+static void vx_list_stuck(vx_list *l, int line) {
+    if (l->cap == VX_CAP_SORTING) vx_fail(line, "the list changed while it was being sorted");
+    if (l->cap == VX_CAP_REMOVING) vx_fail(line, "the list changed while removeWhere was running");
+    vx_fail(line, "can't change a constant list; change a copy made with .copy()");
+}
+
+// Prepares [l], whose capacity is negative, for a change at [line]: gives
+// a shared list its own copy of its elements, or stops the program.
+__attribute__((noinline))
+static void vx_list_unshare_for_change(vx_list *l, int line) {
+    if (l->cap > VX_CAP_SHARED) vx_list_stuck(l, line);
+    int64_t cap = VX_CAP_SHARED - l->cap;
+    size_t size = vx_size_of(cap, l->esz);
+    char *data = vx_alloc_t(size, vx_mask_of(l->data, (size_t)l->esz), (size_t)l->esz);
+    memcpy(data, l->data, (size_t)l->len * (size_t)l->esz);
+    l->data = data;
+    l->cap = cap;
+    vx_remember(l);
+    vx_remember(data);
+}
+
+// Marks [l] as read by a loop, which then reads its elements from the
+// data it has now. Returns the capacity to give back to [vx_list_done].
+static inline int64_t vx_list_share(vx_list *l) {
+    int64_t cap = l->cap;
+    if (cap >= 0) l->cap = VX_CAP_SHARED - cap;
+    return cap;
+}
+
+// Ends the loop over [l] that [vx_list_share] started, when the data it
+// read was [data] and the list's capacity was [cap].
+static inline void vx_list_done(vx_list *l, const void *data, int64_t cap) {
+    if (cap >= 0 && l->data == data) l->cap = cap;
+}
+
 static void vx_list_push(vx_list *l, const void *item) {
     if (l->len >= l->cap) {
-        if (l->cap < 0) vx_fail(0, "can't change a constant list");
-        l->cap *= 2;
-        l->data = vx_realloc(l->data, (size_t)(l->cap * l->esz), (size_t)l->esz);
-        vx_remember(l);
+        if (l->cap < 0) vx_list_unshare_for_change(l, 0);
+        if (l->len >= l->cap) {
+            l->cap *= 2;
+            l->data = vx_realloc(l->data, vx_size_of(l->cap, l->esz), (size_t)l->esz);
+            vx_remember(l);
+        }
     }
     memcpy(l->data + l->len * l->esz, item, (size_t)l->esz);
     l->len++;
     vx_remember(l->data);
 }
 
-// Removes the last element and returns a pointer to it, valid until the
-// next push.
-// Marks [l] as part of a constant: changing it is then an error. A frozen
-// list has a negative capacity.
+// Marks [l] as part of a constant: changing it is then an error.
 static vx_list *vx_list_freeze(vx_list *l) {
-    l->cap = -1;
+    l->cap = VX_CAP_FROZEN;
     return l;
 }
 
-// Returns [l], failing at [line] if it is part of a constant.
+// Returns [l], ready to change its length or order at [line].
 static inline vx_list *vx_list_mut(vx_list *l, int line) {
-    if (__builtin_expect(l->cap < 0, 0)) vx_fail(line, "can't change a constant list; change a copy made with .copy()");
+    if (__builtin_expect(l->cap < 0, 0)) vx_list_unshare_for_change(l, line);
+    return l;
+}
+
+// Returns [l], ready for an element to be set at [line]. Loops reading
+// the list see the new value.
+static inline vx_list *vx_list_set(vx_list *l, int line) {
+    if (__builtin_expect(l->cap < 0, 0) && l->cap > VX_CAP_SHARED) vx_list_stuck(l, line);
     return l;
 }
 
@@ -2104,23 +2266,38 @@ static uint64_t vx_list_mask(vx_list *l) { return vx_mask_of(l->data, (size_t)l-
 
 static vx_list *vx_list_copy(vx_list *l) { return vx_list_make(l->esz, l->len, 0, l->data, vx_list_mask(l)); }
 
-static void *vx_list_pop(vx_list *l, int line) {
+// Removes the last element of [l], storing it in [out].
+static void vx_list_pop(vx_list *l, int line, void *out) {
     if (l->len == 0) vx_fail(line, "can't pop from an empty list");
     l->len--;
-    return l->data + l->len * l->esz;
+    char *p = l->data + l->len * l->esz;
+    memcpy(out, p, (size_t)l->esz);
+    // A cleared slot no longer keeps what it held alive.
+    memset(p, 0, (size_t)l->esz);
 }
+
+// Empties [l], which [vx_list_mut] prepared, letting go of its elements.
+static void vx_list_clear(vx_list *l) {
+    memset(l->data, 0, (size_t)l->len * (size_t)l->esz);
+    l->len = 0;
+}
+
+// Reports whether [a] goes before [b] in the order that puts NaN after
+// every number.
+static inline bool vx_float_before(double a, double b) { return a < b || (isnan(b) && !isnan(a)); }
 
 // Reports whether the element at [a] goes before the one at [b].
 typedef bool (*vx_less_fn)(void *ctx, const void *a, const void *b);
 
-// Sorts [l] in place with a stable merge sort. The sort works on a copy, so
-// a comparison that changes the list can't break it, but is an error.
-static void vx_list_sort(vx_list *l, vx_less_fn less, void *ctx, int line) {
-    int64_t n = l->len, esz = l->esz;
+// Sorts [l], which [vx_list_mut] prepared, in place with a stable merge
+// sort. A comparison that changes the list stops the program.
+static void vx_list_sort(vx_list *l, vx_less_fn less, void *ctx) {
+    int64_t n = l->len, esz = l->esz, cap = l->cap;
     if (n < 2) return;
+    l->cap = VX_CAP_SORTING;
     uint64_t mask = vx_list_mask(l);
     bool atomic = mask == 0;
-    size_t size = (size_t)(n * esz);
+    size_t size = (size_t)n * (size_t)esz;
     char *a = vx_alloc_t(size, mask, (size_t)esz);
     char *b = vx_alloc_t(size, mask, (size_t)esz);
     memcpy(a, l->data, size);
@@ -2146,7 +2323,7 @@ static void vx_list_sort(vx_list *l, vx_less_fn less, void *ctx, int line) {
         a = b;
         b = t;
     }
-    if (l->len != n) vx_fail(line, "the list changed while it was being sorted");
+    l->cap = cap;
     memcpy(l->data, a, size);
     if (!atomic) vx_remember(l->data);
 }
@@ -2167,14 +2344,16 @@ static void vx_list_remove_at(vx_list *l, int64_t at, int line, void *out) {
     memcpy(out, p, (size_t)l->esz);
     memmove(p, p + l->esz, (size_t)((l->len - 1 - at) * l->esz));
     l->len--;
+    memset(l->data + l->len * l->esz, 0, (size_t)l->esz);
     if (!vx_is_atomic(l->data)) vx_remember(l->data);
 }
 
 static vx_list *vx_list_slice(vx_list *l, int64_t from, int64_t to, int line) {
-    if (from < 0 || to > l->len || from > to) {
+    // An end before the start gives [], as xs[from..to] does.
+    if (from < 0 || from > l->len || (to > from && to > l->len)) {
         vx_fail(line, "slice(%" PRId64 ", %" PRId64 ") is out of range for a list of length %" PRId64, from, to, l->len);
     }
-    return vx_list_make(l->esz, to - from, 0, l->data + from * l->esz, vx_list_mask(l));
+    return vx_list_make(l->esz, to > from ? to - from : 0, 0, l->data + from * l->esz, vx_list_mask(l));
 }
 
 static vx_list *vx_list_reversed(vx_list *l) {
@@ -2192,9 +2371,9 @@ static vx_list *vx_list_reversed(vx_list *l) {
 static void vx_list_append(vx_list *l, vx_list *src) {
     int64_t n = src->len;
     if (l->len + n > l->cap) {
-        if (l->cap < 0) vx_fail(0, "can't change a constant list");
+        if (l->cap < 0) vx_list_unshare_for_change(l, 0);
         while (l->len + n > l->cap) l->cap *= 2;
-        l->data = vx_realloc(l->data, (size_t)(l->cap * l->esz), (size_t)l->esz);
+        l->data = vx_realloc(l->data, vx_size_of(l->cap, l->esz), (size_t)l->esz);
         vx_remember(l);
     }
     if (n > 0) memcpy(l->data + l->len * l->esz, src->data, (size_t)(n * l->esz));
@@ -2293,9 +2472,11 @@ static int64_t vx_str_offset(vx_str s, int64_t i) {
 // [to].
 static vx_str vx_str_substring(vx_str s, int64_t from, int64_t to, int line) {
     int64_t n = vx_str_len(s);
-    if (from < 0 || to > n || from > to) {
+    // An end before the start gives "", as s[from..to] does.
+    if (from < 0 || from > n || (to > from && to > n)) {
         vx_fail(line, "substring(%" PRId64 ", %" PRId64 ") is out of range for a string of length %" PRId64, from, to, n);
     }
+    if (to <= from) return VX_LIT("");
     int64_t a = vx_str_offset(s, from);
     int64_t b = a + vx_str_offset((vx_str){s.ptr + a, s.len - a}, to - from);
     return (vx_str){s.ptr + a, b - a};
@@ -2362,17 +2543,20 @@ static vx_str vx_str_reversed(vx_str s) {
 
 // A range of ints: the [n] values from [first] on, [step] apart, with
 // [step] negative once reversed. [start], [end] and [incl] keep the bounds
-// as written, for printing.
-typedef struct { int64_t first, step, start, end; uint64_t n; bool incl; } vx_range;
+// as written, for printing. The whole of int has one more value than [n]
+// can count, so it has [whole] set and [n] one short.
+typedef struct { int64_t first, step, start, end; uint64_t n; bool incl, whole; } vx_range;
 
 static vx_range vx_range_new(int64_t start, int64_t end, bool incl) {
     uint64_t n;
-    // The whole of int has one more value than n can count; it gives up
-    // the last.
-    if (incl) n = start > end ? 0 : start == INT64_MIN && end == INT64_MAX ? UINT64_MAX : (uint64_t)end - (uint64_t)start + 1;
+    bool whole = incl && start == INT64_MIN && end == INT64_MAX;
+    if (incl) n = start > end ? 0 : whole ? UINT64_MAX : (uint64_t)end - (uint64_t)start + 1;
     else n = start >= end ? 0 : (uint64_t)end - (uint64_t)start;
-    return (vx_range){start, 1, start, end, n, incl};
+    return (vx_range){start, 1, start, end, n, incl, whole};
 }
+
+// Returns the position of the last value of [r], which isn't empty.
+static inline uint64_t vx_range_last(vx_range r) { return r.whole ? r.n : r.n - 1; }
 
 // Returns the value at position [k] of [r].
 static inline int64_t vx_range_at(vx_range r, uint64_t k) {
@@ -2387,7 +2571,10 @@ static int64_t vx_range_count(vx_range r, int line) {
 // Returns every [by]th value of [r], starting from its first.
 static vx_range vx_range_step(vx_range r, int64_t by, int line) {
     if (by <= 0) vx_fail(line, "a range's step must be more than 0, found %" PRId64, by);
-    if (r.n > 0) r.n = (r.n - 1) / (uint64_t)by + 1;
+    if (r.n > 0 && by > 1) {
+        r.n = vx_range_last(r) / (uint64_t)by + 1;
+        r.whole = false;
+    }
     uint64_t mag = r.step < 0 ? -(uint64_t)r.step : (uint64_t)r.step, step;
     if (__builtin_mul_overflow(mag, (uint64_t)by, &step) || step > (uint64_t)INT64_MAX) {
         // With one value left the step no longer matters.
@@ -2400,14 +2587,14 @@ static vx_range vx_range_step(vx_range r, int64_t by, int line) {
 
 // Returns [r] with its values in the opposite order.
 static vx_range vx_range_reversed(vx_range r) {
-    if (r.n > 0) r.first = vx_range_at(r, r.n - 1);
+    if (r.n > 0) r.first = vx_range_at(r, vx_range_last(r));
     r.step = -r.step;
     return r;
 }
 
 static bool vx_range_contains(vx_range r, int64_t x) {
     if (r.n == 0) return false;
-    int64_t a = r.first, b = vx_range_at(r, r.n - 1);
+    int64_t a = r.first, b = vx_range_at(r, vx_range_last(r));
     int64_t lo = a < b ? a : b, hi = a < b ? b : a;
     uint64_t step = (uint64_t)(r.step < 0 ? -r.step : r.step);
     return x >= lo && x <= hi && ((uint64_t)x - (uint64_t)lo) % step == 0;
@@ -2415,7 +2602,7 @@ static bool vx_range_contains(vx_range r, int64_t x) {
 
 // Reports whether [a] and [b] give the same values.
 static bool vx_range_eq(vx_range a, vx_range b) {
-    return a.n == b.n && (a.n == 0 || (a.first == b.first && (a.n == 1 || a.step == b.step)));
+    return a.n == b.n && a.whole == b.whole && (a.n == 0 || (a.first == b.first && (a.n == 1 || a.step == b.step)));
 }
 
 // Writes into [buf] the range [start]..[end], or ..= when [incl], with
@@ -2452,12 +2639,12 @@ static vx_str vx_range_str(vx_range r) {
     }
     for (int i = 0; i < count; i++) {
         vx_range f = forms[i];
-        if (f.n == r.n && f.first == r.first && f.step == r.step) {
+        if (f.n == r.n && f.whole == r.whole && f.first == r.first && f.step == r.step) {
             return vx_str_new(buf, vx_range_form(buf, sizeof buf, r.start, r.end, r.incl, step, kinds[i]));
         }
     }
     if (r.n == 0) return vx_str_new(buf, vx_range_form(buf, sizeof buf, r.start, r.start, false, 1, 0));
-    int64_t last = vx_range_at(r, r.n - 1);
+    int64_t last = vx_range_at(r, vx_range_last(r));
     if (r.step > 0) return vx_str_new(buf, vx_range_form(buf, sizeof buf, r.first, last, true, step, 0));
     return vx_str_new(buf, vx_range_form(buf, sizeof buf, last, r.first, true, step, 2));
 }
@@ -3417,22 +3604,27 @@ enum { VX_FMT_PLUS = 1, VX_FMT_ALT = 2, VX_FMT_UPPER = 4, VX_FMT_COMMA = 8, VX_F
 static vx_str vx_fmt_num(bool neg, const char *prefix, vx_str digits, int flags, int64_t width) {
     int64_t lead = 0;
     while (lead < digits.len && digits.ptr[lead] >= '0' && digits.ptr[lead] <= '9') lead++;
-    bool comma = (flags & VX_FMT_COMMA) && lead > 3;
     char sign = neg ? '-' : (flags & VX_FMT_PLUS) ? '+' : 0;
     int64_t plen = (int64_t)strlen(prefix);
-    int64_t n = (sign != 0) + plen + digits.len + (comma ? (lead - 1) / 3 : 0);
-    int64_t zeros = (flags & VX_FMT_ZERO) && width > n ? width - n : 0;
-    char *buf = vx_alloc_atomic((size_t)(n + zeros)), *p = buf;
+    // Zero padding adds digits to the whole part, so separators go between
+    // them too, as in 0,001,234; a separator never comes first.
+    int64_t whole = lead, room = width - (sign != 0) - plen - (digits.len - lead);
+    if (flags & VX_FMT_ZERO) {
+        while (whole + ((flags & VX_FMT_COMMA) ? (whole - 1) / 3 : 0) < room) whole++;
+    }
+    int64_t zeros = whole - lead;
+    bool comma = (flags & VX_FMT_COMMA) && whole > 3;
+    int64_t n = (sign != 0) + plen + zeros + digits.len + (comma ? (whole - 1) / 3 : 0);
+    char *buf = vx_alloc_atomic((size_t)n), *p = buf;
     if (sign) *p++ = sign;
     memcpy(p, prefix, (size_t)plen);
     p += plen;
-    memset(p, '0', (size_t)zeros);
-    p += zeros;
-    for (int64_t i = 0; i < digits.len; i++) {
-        if (comma && i > 0 && i < lead && (lead - i) % 3 == 0) *p++ = ',';
-        *p++ = digits.ptr[i];
+    for (int64_t i = 0; i < whole; i++) {
+        if (comma && i > 0 && (whole - i) % 3 == 0) *p++ = ',';
+        *p++ = i < zeros ? '0' : digits.ptr[i - zeros];
     }
-    return (vx_str){buf, n + zeros};
+    memcpy(p, digits.ptr + lead, (size_t)(digits.len - lead));
+    return (vx_str){buf, n};
 }
 
 // Formats [v] in [base] for a format spec such as `{n:#x}` or `{n:+05}`.
@@ -3453,8 +3645,7 @@ static vx_str vx_fmt_int(int64_t v, int base, int flags, int64_t width) {
 // Pads [s] with [fill] to [width] characters, keeping it on the side that
 // [align] names: '<', '>' or '^', where an odd padding leans right.
 static vx_str vx_fmt_pad(vx_str s, int64_t width, char align, const char *fill) {
-    int64_t chars = 0;
-    for (int64_t i = 0; i < s.len; i++) chars += ((unsigned char)s.ptr[i] & 0xC0) != 0x80;
+    int64_t chars = vx_str_len(s);
     if (chars >= width) return s;
     int64_t pad = width - chars, left = align == '>' ? pad : align == '^' ? pad / 2 : 0;
     int64_t flen = (int64_t)strlen(fill);
@@ -3476,6 +3667,21 @@ static vx_str vx_fmt_float(double v, int64_t precision, int flags, int64_t width
     }
     vx_str digits = precision < 0 ? vx_float_str(fabs(v)) : vx_float_fixed(fabs(v), precision, 0);
     return vx_fmt_num(signbit(v), "", digits, flags, width);
+}
+
+// Formats the int [v] for a format spec with a precision, such as
+// `{n:.2}`: its exact digits, then [precision] zeros after the point.
+static vx_str vx_fmt_int_fixed(int64_t v, int64_t precision, int flags, int64_t width) {
+    char tmp[24];
+    int n = snprintf(tmp, sizeof tmp, "%" PRIu64, v < 0 ? 0 - (uint64_t)v : (uint64_t)v);
+    char *digits = vx_alloc_atomic((size_t)(n + 1 + precision));
+    memcpy(digits, tmp, (size_t)n);
+    if (precision > 0) {
+        digits[n++] = '.';
+        memset(digits + n, '0', (size_t)precision);
+        n += (int)precision;
+    }
+    return vx_fmt_num(v < 0, "", (vx_str){digits, n}, flags, width);
 }
 
 static int64_t vx_float_to_int(double v, int line) {
