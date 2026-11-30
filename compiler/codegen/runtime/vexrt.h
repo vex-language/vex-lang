@@ -67,13 +67,16 @@ typedef struct {
 // The layout of a value: one bit for each of its 8-byte words that may
 // hold a pointer, so the collector scans only those. An array repeats the
 // layout of its element. A value over 512 bytes that holds pointers has
-// every bit set, and the collector then scans all of its words.
-#define VX_SH(m, off) ((off) / 8 < 64 ? (uint64_t)(m) << ((off) / 8) : 0)
+// every bit set, and the collector then scans all of its words. On 32-bit
+// systems a word holds two pointers, and a field that starts inside a word
+// sets the bits of both words it spans.
+#define VX_SHW(m, w) ((w) < 64 ? (uint64_t)(m) << (w) : 0)
+#define VX_SH(m, off) (VX_SHW(m, (off) / 8) | ((off) % 8 ? VX_SHW(m, (off) / 8 + 1) : 0))
 #define VX_FIELD(T, f, m) VX_SH(m, offsetof(T, f))
 #define VX_LAYOUT(T, m) (sizeof(T) > 512 ? ~(uint64_t)0 : (uint64_t)(m))
 #define VX_ONES(n) ((n) >= 512 ? ~(uint64_t)0 : ((uint64_t)1 << (((n) + 7) / 8)) - 1)
 #define VX_PM_STR ((uint64_t)1)
-#define VX_PM_FN ((uint64_t)2)
+#define VX_PM_FN VX_FIELD(vx_fn, env, 1)
 #define VX_PM_LIST VX_FIELD(vx_list, data, 1)
 
 // The source file names used in runtime error messages. A line passed to
@@ -728,7 +731,7 @@ static inline uintptr_t vx_page_info(const vx_page *pg) {
 
 // Returns the span info of the large object [l], which holds pointers.
 static inline uintptr_t vx_large_info(const vx_large *l) {
-    bool all = l->esz > 512 || l->esz < 8 || l->mask == ~(uint64_t)0;
+    bool all = l->esz > 512 || l->esz < 8 || l->esz % 8 != 0 || l->mask == ~(uint64_t)0;
     return (uintptr_t)l->size << 2 | (all ? VX_SPAN_ALL : VX_SPAN_LARGE);
 }
 
@@ -801,9 +804,20 @@ static inline void vx_scan(vx_marker *m, const char *lo, const char *hi) {
     for (uintptr_t a = start; a + sizeof(void *) <= (uintptr_t)hi; a += sizeof(void *)) vx_mark_word(m, *(uintptr_t *)a);
 }
 
+// Marks what the 8-byte word at [p] points into: the pointer it holds, or
+// on 32-bit systems either of the two.
+__attribute__((no_sanitize_address, always_inline))
+static inline void vx_mark_slot(vx_marker *m, const char *p) {
+    const uintptr_t *w = (const uintptr_t *)p;
+    vx_mark_word(m, w[0]);
+#if UINTPTR_MAX == UINT32_MAX
+    vx_mark_word(m, w[1]);
+#endif
+}
+
 // Reports whether word [i] of the large object [l] may hold a pointer.
 static inline bool vx_large_word(const vx_large *l, size_t i) {
-    if (l->esz > 512 || l->esz < 8) return l->mask != 0;
+    if (l->esz > 512 || l->esz < 8 || l->esz % 8 != 0) return l->mask != 0;
     return (l->mask >> (i % (l->esz / 8))) & 1;
 }
 
@@ -831,7 +845,7 @@ static inline void vx_scan_object(vx_marker *m, char *obj, uintptr_t info) {
     for (size_t e = 0; e < n; e += period) {
         for (uint64_t b = mask; b; b &= b - 1) {
             size_t i = e + (size_t)__builtin_ctzll(b);
-            if (i < n) vx_mark_word(m, ((uintptr_t *)obj)[i]);
+            if (i < n) vx_mark_slot(m, obj + i * 8);
         }
     }
 }
@@ -868,7 +882,7 @@ static void vx_mark_roots_at(const char *base, const vx_root *parts, size_t n) {
             vx_scan(&m, p, p + parts[i].size);
             continue;
         }
-        for (uint64_t b = parts[i].mask; b; b &= b - 1) vx_mark_word(&m, ((const uintptr_t *)p)[__builtin_ctzll(b)]);
+        for (uint64_t b = parts[i].mask; b; b &= b - 1) vx_mark_slot(&m, p + (size_t)__builtin_ctzll(b) * 8);
     }
 }
 
@@ -888,8 +902,14 @@ static bool vx_gc_verify;           // VEX_GC_VERIFY=1: check every minor collec
 __attribute__((noinline, no_sanitize_address))
 static void vx_mark_stack(void) {
     // Spill callee-saved registers onto the stack so they are scanned too.
+#if defined(__arm__)
+    // The pointers kept in registers across calls are in r4 to r11.
+    uintptr_t regs[8];
+    __asm__ volatile("stm %0, {r4-r11}" : : "r"(regs) : "memory");
+#else
     jmp_buf regs;
     setjmp(regs);
+#endif
     char here;
     const char *lo = (const char *)&regs < &here ? (const char *)&regs : &here;
     vx_mark_range(lo, vx_stack_base);
@@ -1195,7 +1215,8 @@ static void vx_collect_now(void) {
 }
 
 static void *vx_alloc_large(size_t n, uint64_t mask, size_t esz) {
-    if (n > (size_t)PTRDIFF_MAX) vx_out_of_memory();
+    // The size is kept shifted left by 2 in a vx_span.
+    if (n > SIZE_MAX >> 2) vx_out_of_memory();
     size_t total = sizeof(vx_large) + n;
     vx_large *l = total >= VX_LARGE_OS ? (vx_large *)vx_os_alloc(total, 16) : calloc(1, total);
     if (!l) vx_out_of_memory();
@@ -1396,19 +1417,27 @@ void vex_release(void *ctx) {
 // Allocates [n] bytes that never hold pointers, such as string text.
 static inline void *vx_alloc_atomic(size_t n) { return vx_alloc_t(n, 0, 1); }
 
+// Allocates [n] bytes of text, a count worked out with ints, stopping with
+// out of memory when no allocation could hold them, as on 32-bit systems
+// where a size_t is narrower than an int.
+static inline void *vx_alloc_text(int64_t n) {
+    if (n < 0 || (uint64_t)n > (uint64_t)PTRDIFF_MAX) vx_out_of_memory();
+    return vx_alloc_atomic((size_t)n);
+}
+
 // Returns the layout of the first element of [esz] bytes of the array [p].
 static uint64_t vx_mask_of(const void *p, size_t esz) {
     vx_page *pg = vx_page_of((uintptr_t)p);
     if (pg) {
         if (pg->atomic) return 0;
-        if (esz > 512 || esz < 8 || pg->period == 1) return ~(uint64_t)0;
+        if (esz > 512 || esz < 8 || esz % 8 != 0 || pg->period == 1) return ~(uint64_t)0;
         uint64_t mask = 0;
         for (size_t i = 0; i < esz / 8; i++) mask |= ((pg->mask >> (i % pg->period)) & 1) << i;
         return mask;
     }
     const vx_large *l = (const vx_large *)p - 1;
     if (l->atomic) return 0;
-    if (esz > 512 || esz < 8) return ~(uint64_t)0;
+    if (esz > 512 || esz < 8 || esz % 8 != 0) return ~(uint64_t)0;
     uint64_t mask = 0;
     for (size_t i = 0; i < esz / 8; i++) mask |= (uint64_t)vx_large_word(l, i) << i;
     return mask;
@@ -1640,7 +1669,7 @@ static void vx_init(void *base) {
 
 // Returns a NUL-terminated copy of [s] for C code.
 static const char *vx_cstr(vx_str s) {
-    char *buf = vx_alloc_atomic((size_t)s.len + 1);
+    char *buf = vx_alloc_text((int64_t)s.len + 1);
     if (s.len > 0) memcpy(buf, s.ptr, (size_t)s.len);
     buf[s.len] = 0;
     return buf;
@@ -1654,7 +1683,7 @@ static const char *vx_cstr(vx_str s) {
 
 // Returns a string that owns a copy of [n] bytes at [p].
 static vx_str vx_str_new(const char *p, int64_t n) {
-    char *buf = vx_alloc_atomic((size_t)n + 1);
+    char *buf = vx_alloc_text((int64_t)n + 1);
     memcpy(buf, p, (size_t)n);
     buf[n] = 0;
     return (vx_str){buf, n};
@@ -1790,7 +1819,7 @@ static int64_t vx_random_seed(void) {
 static vx_str vx_str_concat(vx_str a, vx_str b) {
     if (a.len == 0) return b;
     if (b.len == 0) return a;
-    char *buf = vx_alloc_atomic((size_t)(a.len + b.len) + 1);
+    char *buf = vx_alloc_text((int64_t)(a.len + b.len) + 1);
     memcpy(buf, a.ptr, (size_t)a.len);
     memcpy(buf + a.len, b.ptr, (size_t)b.len);
     return (vx_str){buf, a.len + b.len};
@@ -1800,7 +1829,7 @@ static vx_str vx_str_concat(vx_str a, vx_str b) {
 static vx_str vx_str_join(int n, const vx_str *parts) {
     int64_t total = 0;
     for (int i = 0; i < n; i++) total += parts[i].len;
-    char *buf = vx_alloc_atomic((size_t)total + 1);
+    char *buf = vx_alloc_text((int64_t)total + 1);
     int64_t at = 0;
     for (int i = 0; i < n; i++) {
         memcpy(buf + at, parts[i].ptr, (size_t)parts[i].len);
@@ -1992,7 +2021,7 @@ static vx_str vx_str_case(vx_str s, int first, int rest) {
     vx_str tail = {s.ptr + w, s.len - w};
     int64_t a = vx_str_case_into(NULL, s, 0, w, first);
     int64_t b = rest < 0 ? tail.len : vx_str_case_into(NULL, s, w, s.len, rest);
-    char *buf = vx_alloc_atomic((size_t)(a + b) + 1);
+    char *buf = vx_alloc_text((int64_t)(a + b) + 1);
     vx_str_case_into(buf, s, 0, w, first);
     if (rest < 0) memcpy(buf + a, tail.ptr, (size_t)tail.len);
     else vx_str_case_into(buf + a, s, w, s.len, rest);
@@ -2384,7 +2413,7 @@ static vx_str vx_str_replace(vx_str s, vx_str old, vx_str with, int line) {
     int64_t at = vx_str_find(s, old, 0);
     if (at < 0) return s;
     int64_t n = 0, cap = s.len + 16;
-    char *buf = vx_alloc_atomic((size_t)cap + 1);
+    char *buf = vx_alloc_text((int64_t)cap + 1);
     int64_t start = 0;
     while (at >= 0) {
         int64_t need = n + (at - start) + with.len + (s.len - at);
@@ -2481,7 +2510,7 @@ static int64_t vx_str_count(vx_str s, vx_str sub, int line) {
 static vx_str vx_str_repeat(vx_str s, int64_t n, int line) {
     if (n <= 0 || s.len == 0) return VX_LIT("");
     if (n > (INT64_MAX - 1) / s.len) vx_fail(line, "repeat(%" PRId64 ") makes a string too long", n);
-    char *buf = vx_alloc_atomic((size_t)(s.len * n) + 1);
+    char *buf = vx_alloc_text((int64_t)(s.len * n) + 1);
     for (int64_t i = 0; i < n; i++) memcpy(buf + i * s.len, s.ptr, (size_t)s.len);
     buf[s.len * n] = 0;
     return (vx_str){buf, s.len * n};
@@ -2496,7 +2525,7 @@ static vx_str vx_str_pad(vx_str s, int64_t width, vx_str fill, bool start, int l
     if (whole >= (INT64_MAX - s.len) / fill.len - 1) vx_fail(line, "padding to %" PRId64 " makes a string too long", width);
     int64_t rest = vx_str_offset(fill, need % per);
     int64_t pad = whole * fill.len + rest, n = s.len + pad;
-    char *buf = vx_alloc_atomic((size_t)n + 1);
+    char *buf = vx_alloc_text((int64_t)n + 1);
     char *p = start ? buf : buf + s.len;
     for (int64_t i = 0; i < whole; i++) memcpy(p + i * fill.len, fill.ptr, (size_t)fill.len);
     memcpy(p + whole * fill.len, fill.ptr, (size_t)rest);
@@ -2508,7 +2537,7 @@ static vx_str vx_str_pad(vx_str s, int64_t width, vx_str fill, bool start, int l
 // Returns the grapheme clusters of [s] in reverse order, so accents and
 // emoji sequences stay whole.
 static vx_str vx_str_reversed(vx_str s) {
-    char *buf = vx_alloc_atomic((size_t)s.len + 1);
+    char *buf = vx_alloc_text((int64_t)s.len + 1);
     for (int64_t i = 0; i < s.len;) {
         int64_t j = vx_grapheme_end(s, i);
         memcpy(buf + s.len - j, s.ptr + i, (size_t)(j - i));
@@ -2679,7 +2708,7 @@ static vx_str vx_str_slice_range(vx_str s, vx_range r, int line) {
         return vx_str_substring(s, from, to, line);
     }
     int64_t n = vx_range_count(r, line);
-    int64_t *offs = vx_alloc_atomic((size_t)(len + 1) * sizeof(int64_t));
+    int64_t *offs = vx_alloc_text((int64_t)(len + 1) * 8);
     int64_t b = 0;
     for (int64_t i = 0; i < len; i++) {
         offs[i] = b;
@@ -2695,7 +2724,7 @@ static vx_str vx_str_slice_range(vx_str s, vx_range r, int line) {
         }
         bytes += offs[i + 1] - offs[i];
     }
-    char *buf = vx_alloc_atomic((size_t)bytes + 1);
+    char *buf = vx_alloc_text((int64_t)bytes + 1);
     int64_t at = 0;
     for (int64_t k = 0; k < n; k++) {
         int64_t i = vx_range_at(r, (uint64_t)k);
@@ -2769,7 +2798,7 @@ static const char vx_hex_digits[] = "0123456789abcdef";
 
 // Returns [b] as lowercase hex, two digits a byte.
 static vx_str vx_bytes_hex(vx_list *b) {
-    char *buf = vx_alloc_atomic((size_t)b->len * 2 + 1);
+    char *buf = vx_alloc_text((int64_t)b->len * 2 + 1);
     for (int64_t i = 0; i < b->len; i++) {
         uint8_t c = (uint8_t)b->data[i];
         buf[2 * i] = vx_hex_digits[c >> 4];
@@ -2833,7 +2862,7 @@ static vx_str vx_bytes_utf8(vx_list *b) {
 // as `Bytes(2 bytes: 48 69)`.
 static vx_str vx_bytes_str(vx_list *b) {
     int64_t shown = b->len < 32 ? b->len : 32;
-    char *buf = vx_alloc_atomic((size_t)(48 + 3 * shown + 6));
+    char *buf = vx_alloc_text((int64_t)(48 + 3 * shown + 6));
     int n = snprintf(buf, 48, "Bytes(%" PRId64 " byte%s", b->len, b->len == 1 ? "" : "s");
     if (shown > 0) buf[n++] = ':';
     for (int64_t i = 0; i < shown; i++) {
@@ -2857,7 +2886,7 @@ static const char vx_base64_digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmn
 static vx_str vx_bytes_base64(vx_list *b) {
     const unsigned char *p = (const unsigned char *)b->data;
     int64_t n = b->len, len = (n + 2) / 3 * 4;
-    char *buf = vx_alloc_atomic((size_t)len + 1);
+    char *buf = vx_alloc_text((int64_t)len + 1);
     int64_t o = 0;
     for (int64_t i = 0; i < n; i += 3) {
         uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < n ? (uint32_t)p[i + 1] << 8 : 0) | (i + 2 < n ? p[i + 2] : 0);
@@ -3364,7 +3393,7 @@ static int64_t vx_quote_into(char *buf, vx_str s) {
 
 // Returns [s] in quotes with escapes, as shown inside lists and structs.
 static vx_str vx_str_quote(vx_str s) {
-    char *buf = vx_alloc_atomic((size_t)s.len * 6 + 3);
+    char *buf = vx_alloc_text((int64_t)s.len * 6 + 3);
     return (vx_str){buf, vx_quote_into(buf, s)};
 }
 
@@ -3387,7 +3416,7 @@ static char *vx_buf_reserve(vx_buf *b, int64_t n) {
     if (b->len + n > b->cap) {
         int64_t cap = b->cap ? b->cap * 2 : 64;
         while (cap < b->len + n) cap *= 2;
-        char *p = vx_alloc_atomic((size_t)cap + 1);
+        char *p = vx_alloc_text((int64_t)cap + 1);
         if (b->len > 0) memcpy(p, b->ptr, (size_t)b->len);
         b->ptr = p;
         b->cap = cap;
@@ -3432,7 +3461,7 @@ static char *vx_cstr_trim(vx_str s, int64_t *len) {
     int64_t a = 0, b = s.len;
     while (a < b && (s.ptr[a] == ' ' || s.ptr[a] == '\t' || s.ptr[a] == '\n' || s.ptr[a] == '\r')) a++;
     while (b > a && (s.ptr[b - 1] == ' ' || s.ptr[b - 1] == '\t' || s.ptr[b - 1] == '\n' || s.ptr[b - 1] == '\r')) b--;
-    char *buf = vx_alloc_atomic((size_t)(b - a) + 1);
+    char *buf = vx_alloc_text((int64_t)(b - a) + 1);
     memcpy(buf, s.ptr + a, (size_t)(b - a));
     buf[b - a] = '\0';
     *len = b - a;
@@ -3532,7 +3561,7 @@ static vx_str vx_int_str_radix(int64_t v, int64_t radix, int line) {
         u /= (uint64_t)radix;
     } while (u);
     if (v < 0) tmp[n++] = '-';
-    char *buf = vx_alloc_atomic((size_t)n);
+    char *buf = vx_alloc_text((int64_t)n);
     for (int i = 0; i < n; i++) buf[i] = tmp[n - 1 - i];
     return (vx_str){buf, n};
 }
@@ -3546,14 +3575,14 @@ static vx_str vx_float_fixed(double v, int64_t digits, int line) {
     int d = (int)digits;
     // The exact digits of |v|, after a '-' slot and a '0' slot for a carry.
     int n = snprintf(NULL, 0, "%.*f", d + 40, fabs(v));
-    char *buf = vx_alloc_atomic((size_t)n + 3);
+    char *buf = vx_alloc_text((int64_t)n + 3);
     snprintf(buf + 2, (size_t)n + 1, "%.*f", d + 40, fabs(v));
     char *dot = strchr(buf + 2, '.'), *cut = dot + 1 + d;
     bool tie = *cut == '5';
     for (char *p = cut + 1; tie && *p; p++) tie = *p == '0';
     if (!tie) {
         n = snprintf(NULL, 0, "%.*f", d, v);
-        char *out = vx_alloc_atomic((size_t)n + 1);
+        char *out = vx_alloc_text((int64_t)n + 1);
         snprintf(out, (size_t)n + 1, "%.*f", d, v);
         return (vx_str){out, n};
     }
@@ -3594,7 +3623,7 @@ static vx_str vx_fmt_num(bool neg, const char *prefix, vx_str digits, int flags,
     int64_t zeros = whole - lead;
     bool comma = (flags & VX_FMT_COMMA) && whole > 3;
     int64_t n = (sign != 0) + plen + zeros + digits.len + (comma ? (whole - 1) / 3 : 0);
-    char *buf = vx_alloc_atomic((size_t)n), *p = buf;
+    char *buf = vx_alloc_text((int64_t)n), *p = buf;
     if (sign) *p++ = sign;
     memcpy(p, prefix, (size_t)plen);
     p += plen;
@@ -3628,7 +3657,7 @@ static vx_str vx_fmt_pad(vx_str s, int64_t width, char align, const char *fill) 
     if (chars >= width) return s;
     int64_t pad = width - chars, left = align == '>' ? pad : align == '^' ? pad / 2 : 0;
     int64_t flen = (int64_t)strlen(fill);
-    char *buf = vx_alloc_atomic((size_t)(s.len + pad * flen)), *p = buf;
+    char *buf = vx_alloc_text((int64_t)(s.len + pad * flen)), *p = buf;
     for (int64_t i = 0; i < left; i++, p += flen) memcpy(p, fill, (size_t)flen);
     memcpy(p, s.ptr, (size_t)s.len);
     p += s.len;
@@ -3653,7 +3682,7 @@ static vx_str vx_fmt_float(double v, int64_t precision, int flags, int64_t width
 static vx_str vx_fmt_int_fixed(int64_t v, int64_t precision, int flags, int64_t width) {
     char tmp[24];
     int n = snprintf(tmp, sizeof tmp, "%" PRIu64, v < 0 ? 0 - (uint64_t)v : (uint64_t)v);
-    char *digits = vx_alloc_atomic((size_t)(n + 1 + precision));
+    char *digits = vx_alloc_text((int64_t)(n + 1 + precision));
     memcpy(digits, tmp, (size_t)n);
     if (precision > 0) {
         digits[n++] = '.';
@@ -3871,7 +3900,7 @@ static vx_str vx_input(vx_str prompt) {
     }
     if (line[n - 1] == '\n') n--;
     if (n > 0 && line[n - 1] == '\r') n--;
-    char *buf = vx_alloc_atomic((size_t)n + 1);
+    char *buf = vx_alloc_text((int64_t)n + 1);
     memcpy(buf, line, (size_t)n);
     free(line);
     return (vx_str){buf, (int64_t)n};
@@ -4361,7 +4390,7 @@ static vx_str vx_json_path(const vx_jpath *p) {
     }
     bool dot = p->key.ptr && up.len > 0;
     int64_t len = up.len + dot + seg.len;
-    char *buf = vx_alloc_atomic((size_t)len + 1);
+    char *buf = vx_alloc_text((int64_t)len + 1);
     memcpy(buf, up.ptr, (size_t)up.len);
     if (dot) buf[up.len] = '.';
     memcpy(buf + up.len + dot, seg.ptr, (size_t)seg.len);
@@ -4375,7 +4404,7 @@ static vx_str vx_json_join(vx_str outer, vx_str inner) {
     if (inner.len == 0) return outer;
     bool dot = inner.ptr[0] != '[';
     int64_t len = outer.len + dot + inner.len;
-    char *buf = vx_alloc_atomic((size_t)len + 1);
+    char *buf = vx_alloc_text((int64_t)len + 1);
     memcpy(buf, outer.ptr, (size_t)outer.len);
     if (dot) buf[outer.len] = '.';
     memcpy(buf + outer.len + dot, inner.ptr, (size_t)inner.len);
@@ -4430,7 +4459,7 @@ static vx_str vx_json_text(int64_t i) {
     const char *s = vx_json_src + vx_json_events[i].start;
     int64_t n = vx_json_events[i].end - vx_json_events[i].start;
     if (!memchr(s, '\\', (size_t)n)) return vx_str_new(s, n);
-    char *buf = vx_alloc_atomic((size_t)n + 1);
+    char *buf = vx_alloc_text((int64_t)n + 1);
     int64_t len = 0;
     for (int64_t k = 0; k < n; k++) {
         if (s[k] != '\\') { buf[len++] = s[k]; continue; }
@@ -4470,7 +4499,7 @@ static vx_str vx_json_quote(vx_str s) {
         if (c == '"' || c == '\\' || c == '\n' || c == '\r' || c == '\t') extra++;
         else if (c < 0x20) extra += 5;
     }
-    char *buf = vx_alloc_atomic((size_t)(s.len + extra) + 1);
+    char *buf = vx_alloc_text((int64_t)(s.len + extra) + 1);
     int64_t len = 0;
     buf[len++] = '"';
     for (int64_t i = 0; i < s.len; i++) {
@@ -5615,8 +5644,49 @@ __asm__(
 #define VX_FRAME 56       // six registers and the return address
 #define VX_FRAME_TASK 24  // r12
 #define VX_FRAME_RET 48
+#elif defined(__arm__)
+#ifndef __ARM_PCS_VFP
+#error "32-bit ARM programs need the hard-float ABI"
+#endif
+// ARM mode, whichever mode the C around it is compiled in: the symbols
+// are typed as functions, so the linker turns calls from Thumb code into
+// blx, and bx returns to the caller in its own mode. r3 pads the frame to
+// 8 bytes, as the procedure call standard keeps sp.
+#ifdef __thumb__
+#define VX_ARM_MODE ".thumb\n"
 #else
-#error "async functions need an arm64 or x86-64 CPU"
+#define VX_ARM_MODE ".arm\n"
+#endif
+__asm__(
+    ".text\n"
+    ".syntax unified\n"
+    ".arm\n"
+    ".p2align 2\n"
+    ".globl vx_ctx_switch\n"
+    ".type vx_ctx_switch, %function\n"
+    "vx_ctx_switch:\n"
+    "    push {r3-r11, lr}\n"
+    "    vpush {d8-d15}\n"
+    "    mov r2, sp\n"
+    "    str r2, [r0]\n"
+    "    mov sp, r1\n"
+    "    vpop {d8-d15}\n"
+    "    pop {r3-r11, lr}\n"
+    "    bx lr\n"
+    ".size vx_ctx_switch, . - vx_ctx_switch\n"
+    ".p2align 2\n"
+    ".type vx_task_boot, %function\n"
+    "vx_task_boot:\n"
+    "    mov r0, r4\n"
+    "    bl vx_task_main\n"
+    "    udf #0\n"
+    ".size vx_task_boot, . - vx_task_boot\n"
+    VX_ARM_MODE);
+#define VX_FRAME 104      // d8 to d15, then r3 to r11 and lr
+#define VX_FRAME_TASK 68  // r4
+#define VX_FRAME_RET 100  // lr
+#else
+#error "async functions need an arm64, x86-64 or 32-bit ARM CPU"
 #endif
 
 void vx_task_boot(void);
