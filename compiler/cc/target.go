@@ -1,7 +1,6 @@
 package cc
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,12 +14,13 @@ type Target struct {
 	// The operating system: macos, linux or windows.
 	OS string
 
-	// The processor architecture: arm64 or x64.
+	// The processor architecture: arm64, x64 or armv7, 32-bit ARM with
+	// hardware floating point.
 	Arch string
 }
 
 // The targets `--target` accepts.
-var Targets = []Target{{"linux", "x64"}, {"linux", "arm64"}, {"macos", "arm64"}, {"macos", "x64"}, {"windows", "x64"}}
+var Targets = []Target{{"linux", "x64"}, {"linux", "arm64"}, {"linux", "armv7"}, {"macos", "arm64"}, {"macos", "x64"}, {"windows", "x64"}}
 
 // Returns the system vex runs on.
 func Host() Target {
@@ -31,8 +31,11 @@ func Host() Target {
 	case "windows":
 		t.OS = "windows"
 	}
-	if runtime.GOARCH == "arm64" {
+	switch runtime.GOARCH {
+	case "arm64":
 		t.Arch = "arm64"
+	case "arm":
+		t.Arch = "armv7"
 	}
 	return t
 }
@@ -44,9 +47,6 @@ func ParseTarget(name string) (Target, error) {
 		if t.String() == name {
 			return t, nil
 		}
-	}
-	if name == "linux-armv7" {
-		return Target{}, errors.New("building for linux-armv7 isn't supported yet: async functions and generators need a stack switch for 32-bit ARM")
 	}
 	names := make([]string, len(Targets))
 	for i, t := range Targets {
@@ -75,7 +75,10 @@ func (t Target) SysrootVar() string {
 
 // Returns the processor name clang uses for [t].
 func (t Target) cpu() string {
-	if t.Arch == "arm64" {
+	switch t.Arch {
+	case "armv7":
+		return "armv7"
+	case "arm64":
 		if t.OS == "linux" {
 			return "aarch64"
 		}
@@ -84,10 +87,22 @@ func (t Target) cpu() string {
 	return "x86_64"
 }
 
+// Returns the processor name in the file name of compiler-rt's builtins
+// for [t], such as libclang_rt.builtins-armhf.a.
+func (t Target) builtinsCPU() string {
+	if t.Arch == "armv7" {
+		return "armhf"
+	}
+	return t.cpu()
+}
+
 // Returns the target triple clang uses for [t].
 func (t Target) triple() string {
 	switch t.OS {
 	case "linux":
+		if t.Arch == "armv7" {
+			return "armv7-unknown-linux-musleabihf"
+		}
 		return t.cpu() + "-unknown-linux-musl"
 	case "windows":
 		return t.cpu() + "-w64-mingw32"
@@ -163,9 +178,14 @@ func linuxArgs(command []string, t Target, sysroot string) (crossArgs, error) {
 	}
 	args := crossArgs{sysroot: sysroot}
 	args.front = []string{"--target=" + t.triple(), "--sysroot=" + sysroot, "-static", "-fuse-ld=lld", "-nostdlib"}
-	if t.Arch == "arm64" {
+	switch t.Arch {
+	case "arm64":
 		// Atomics inline, so they don't call helpers some builtins lack.
 		args.front = append(args.front, "-mno-outline-atomics")
+	case "armv7":
+		// The floating point unit every hard-float board has, as Alpine and
+		// Debian assume, rather than NEON, which some lack.
+		args.front = append(args.front, "-mfpu=vfpv3-d16")
 	}
 	args.front = append(args.front, filepath.Join(lib, "crt1.o"), filepath.Join(lib, "crti.o"))
 	args.back = []string{"-Wl,--start-group", "-lc", builtins, "-Wl,--end-group", filepath.Join(lib, "crtn.o")}
@@ -187,10 +207,10 @@ func findBuiltins(command []string, t Target, sysroot string) string {
 	}
 	patterns := []string{
 		"usr/lib/libclang_rt.builtins.a",
-		"usr/lib/libclang_rt.builtins-" + t.cpu() + ".a",
+		"usr/lib/libclang_rt.builtins-" + t.builtinsCPU() + ".a",
 		"lib/libclang_rt.builtins.a",
-		"lib/libclang_rt.builtins-" + t.cpu() + ".a",
-		"usr/lib/llvm*/lib/clang/*/lib/*/libclang_rt.builtins-" + t.cpu() + ".a",
+		"lib/libclang_rt.builtins-" + t.builtinsCPU() + ".a",
+		"usr/lib/llvm*/lib/clang/*/lib/*/libclang_rt.builtins-" + t.builtinsCPU() + ".a",
 		"usr/lib/llvm*/lib/clang/*/lib/*/libclang_rt.builtins.a",
 		"usr/lib/libgcc.a",
 		"usr/lib/gcc/*/*/libgcc.a",

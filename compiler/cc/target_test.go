@@ -14,10 +14,7 @@ func TestParseTarget(t *testing.T) {
 			t.Errorf("ParseTarget(%q) = %v, %v", want, got, err)
 		}
 	}
-	if _, err := ParseTarget("linux-armv7"); err == nil || !strings.Contains(err.Error(), "isn't supported yet") {
-		t.Errorf("linux-armv7: got %v", err)
-	}
-	if _, err := ParseTarget("plan9-x64"); err == nil || !strings.Contains(err.Error(), `unknown target "plan9-x64"; use linux-x64, linux-arm64`) {
+	if _, err := ParseTarget("plan9-x64"); err == nil || !strings.Contains(err.Error(), `unknown target "plan9-x64"; use linux-x64, linux-arm64, linux-armv7`) {
 		t.Errorf("unknown: got %v", err)
 	}
 }
@@ -28,6 +25,13 @@ func TestTargetNames(t *testing.T) {
 		t.Errorf("SysrootVar() = %q", got)
 	}
 	if got := arm.triple(); got != "aarch64-unknown-linux-musl" {
+		t.Errorf("triple() = %q", got)
+	}
+	armv7 := Target{"linux", "armv7"}
+	if got := armv7.SysrootVar(); got != "VEX_SYSROOT_LINUX_ARMV7" {
+		t.Errorf("SysrootVar() = %q", got)
+	}
+	if got := armv7.triple(); got != "armv7-unknown-linux-musleabihf" {
 		t.Errorf("triple() = %q", got)
 	}
 	win := Target{"windows", "x64"}
@@ -119,6 +123,28 @@ func TestLinuxCrossArgs(t *testing.T) {
 	os.Remove(builtins)
 	if _, err := crossFor(missing, arm, dir); err == nil || !strings.Contains(err.Error(), "no compiler-rt builtins") {
 		t.Errorf("no builtins: got %v", err)
+	}
+}
+
+// Finds the builtins of 32-bit ARM where Alpine's compiler-rt package
+// puts them, named for the hard-float ABI.
+func TestArmv7CrossArgs(t *testing.T) {
+	armv7 := Target{"linux", "armv7"}
+	dir, aarch64 := fakeSysroot(t)
+	builtins := filepath.Join(filepath.Dir(aarch64), "libclang_rt.builtins-armhf.a")
+	os.Rename(aarch64, builtins)
+	missing := []string{filepath.Join(t.TempDir(), "no-clang")}
+	args, err := crossFor(missing, armv7, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"--target=armv7-unknown-linux-musleabihf", "-mfpu=vfpv3-d16"} {
+		if !slices.Contains(args.front, want) {
+			t.Errorf("front %q lacks %q", args.front, want)
+		}
+	}
+	if !slices.Contains(args.back, builtins) {
+		t.Errorf("back %q lacks %q", args.back, builtins)
 	}
 }
 

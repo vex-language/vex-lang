@@ -62,8 +62,9 @@ package.toml follow --target.
                     openssl-dev and openssl-libs-static packages for the
                     target, unpacked into one folder, make one. On a Mac, get
                     lld with brew install lld.
+  linux-armv7       32-bit ARM with hardware floating point (ARMv7-A, VFPv3),
+                    such as a Raspberry Pi 2 or later running a 32-bit system
   windows-x64       on another system, set CC to the clang of LLVM-MinGW
-linux-armv7 isn't supported yet.
 `
 
 var commands []command
@@ -77,9 +78,10 @@ func init() {
 			"Flags:\n  -o out            where to write the program (default: its name)\n" +
 				"  --traces          list the calls that led to a runtime error; on with --debug\n" +
 				"  --target os-arch  the system to build for: linux-x64, linux-arm64,\n" +
-				"                    macos-arm64, macos-x64 or windows-x64 (default: this one)\n" +
+				"                    linux-armv7, macos-arm64, macos-x64 or windows-x64\n" +
+				"                    (default: this one)\n" +
 				"  --sysroot dir     the C library of a Linux target (see below)\n" + modeHelp +
-				"  VEX_SYSROOT_LINUX_ARM64, VEX_SYSROOT_LINUX_X64\n" +
+				"  VEX_SYSROOT_LINUX_ARM64, VEX_SYSROOT_LINUX_ARMV7, VEX_SYSROOT_LINUX_X64\n" +
 				"                    the sysroot of a Linux target when --sysroot isn't given\n" +
 				"\nWith --debug, a debugger such as lldb or gdb shows the Vex source: set\nbreakpoints by .vx line (breakpoint set --file app.vx --line 12) and step from\nstatement to statement. The generated C is kept next to the program as\n<out>.c, for the code that comes from no statement, such as the runtime.\n" +
 				"\nRuntime errors show their source line. Stack traces, on for vex run and vex\ntest, cost time in programs made of many small calls, so a build leaves them\nout unless --traces or --debug is given.\n" + targetHelp},

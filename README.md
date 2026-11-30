@@ -198,7 +198,7 @@ vex lsp                     # the language server that editors start
 vex version
 ```
 
-**Cross builds.** `--target` builds for another system: `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64` or `windows-x64`, and `os.target` and `os.arch` follow it. A Mac builds for either Mac processor with nothing more. A Linux target from any other system gives a static musl program and needs clang, lld and a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_X64` for x64): musl's headers and static libraries, compiler-rt's builtins and, for `vex:crypto`, OpenSSL's static libcrypto. `tools/sysroot.sh linux-arm64 <dir>` makes one from Alpine's packages. A Windows program from another system needs `CC` set to the clang of [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw). `linux-armv7` isn't supported yet. `vex help build` has the details.
+**Cross builds.** `--target` builds for another system: `linux-x64`, `linux-arm64`, `linux-armv7`, `macos-arm64`, `macos-x64` or `windows-x64`, and `os.target` and `os.arch` follow it. A Mac builds for either Mac processor with nothing more. A Linux target from any other system gives a static musl program and needs clang, lld and a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_ARMV7`, `VEX_SYSROOT_LINUX_X64`): musl's headers and static libraries, compiler-rt's builtins and, for `vex:crypto`, OpenSSL's static libcrypto. `tools/sysroot.sh linux-arm64 <dir>` makes one from Alpine's packages. A Windows program from another system needs `CC` set to the clang of [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw). `linux-armv7` is 32-bit ARM with hardware floating point, such as a Raspberry Pi 2 or later on a 32-bit system; `int` stays 64 bits there and async code, generators and isolates all work, though `int` arithmetic is slower and a program has about 3 GB of memory to use. `vex help build` has the details.
 
 **Deploying to a board.** `vex deploy [file or folder] user@host[:dir]` builds the program for the board (`linux-arm64` unless `--target` names another), copies it into `dir` (default `/tmp`) with the system's `scp`, and runs it there with `ssh`, so `~/.ssh/config`, keys and agents work as they do for ssh. The program's output and exit status come back, arguments after `--` go to it, an interactive terminal gives it a terminal on the board too, and Ctrl+C stops it there. It is removed afterwards unless `--keep` is given; `--no-run` only copies it. A project can name the board in `package.toml`, so `vex deploy` alone deploys it:
 
@@ -679,14 +679,14 @@ To compare speed with Go, `bench/run.sh` builds the programs in [bench](bench) i
 | Phase | Version | Goal | State |
 |---|---|---|---|
 | 1 | v0.1 | Core language: lexer, parser, type checker, C backend, CLI | Done |
-| 2 | v0.2 | Enums and `match`, optionals, errors, closures, generics, interfaces, maps, modules, C interop, async/await and streams, isolates, records, patterns, constants, type aliases, multi-line and raw strings, extensions, tear-offs, operator overloading, builder blocks, properties, standard library | In progress: 89 of 97 tasks; next are the C interop steps |
+| 2 | v0.2 | Enums and `match`, optionals, errors, closures, generics, interfaces, maps, modules, C interop, async/await and streams, isolates, records, patterns, constants, type aliases, multi-line and raw strings, extensions, tear-offs, operator overloading, builder blocks, properties, standard library | In progress: 93 of 97 tasks; next are the remaining C interop steps |
 | 3 | v0.3 | UI core in the `vex-ui` repo: components, state, view diffing | Planned |
 | 4 | v0.4 | iOS backend with UIKit widgets | Planned |
 | 5 | v0.5 | Android backend with native views | Planned |
-| 6 | v0.6 | Hot reload, language server, VS Code and JetBrains plugins, debugger, formatter | Planned |
+| 6 | v0.6 | Hot reload, language server, VS Code and JetBrains plugins, debugger, formatter | In progress: 5 of 12 tasks (language server, formatter, `vex new`, line info, REPL) |
 | 7 | v0.7+ | Navigation, HTTP, storage, packages | Planned |
 | 8 | v0.8 | Animation, custom drawing, shaders and 3D | Planned |
-| 9 | v0.9 | Devices and IoT: Raspberry Pi-class boards, GPIO, I²C, SPI, MQTT, then a microcontroller spike | Planned |
+| 9 | v0.9 | Devices and IoT: Raspberry Pi-class boards, GPIO, I²C, SPI, MQTT, then a microcontroller spike | In progress: 1 of 10 tasks (cross builds) |
 
 The detailed task list lives in [BACKLOG.md](BACKLOG.md).
 
