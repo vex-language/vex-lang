@@ -111,6 +111,21 @@ jobs:
           VEX_CFLAGS: -fsanitize=thread -g
         run: go test -count=1 -run 'TestExamples/(async|isolates)' ./tests
 
+  devices:
+    name: devices (ubuntu, simulated)
+    runs-on: ubuntu-latest
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Set up simulated devices
+        run: sudo tools/devsim.sh >> "$GITHUB_ENV"
+      - name: Test the device modules against them
+        run: go test -count=1 -v -run 'TestDevices|Encoding' ./tests
+
   fuzz:
     name: fuzz
     runs-on: ubuntu-latest

@@ -613,6 +613,16 @@ let usage = """
 let number = r"\d+\.\d+"
 ```
 
+**Devices.** `vex:gpio` drives the pins of Linux boards such as the Raspberry Pi through the kernel's GPIO character device: inputs and outputs with pull resistors and active-low wiring, button presses as a stream that waits without polling, and hardware PWM. On macOS and Windows the same programs build, and opening a pin throws `GPIO needs Linux`.
+
+```swift
+let led = try gpio.outputPin(17)
+let button = try gpio.inputPin(27, bias: .pullUp, activeLow: true)
+for await press in try button.edges(.rising, debounceMs: 10) {
+    try led.toggle()
+}
+```
+
 **Built-ins.** `print`, `println`, `input`, `int`, `float`, `str`, `panic` and `assert`.
 
 **Error messages.** The compiler explains mistakes and suggests a fix:

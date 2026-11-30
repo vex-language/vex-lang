@@ -23,7 +23,7 @@ var update = flag.Bool("update", false, "rewrite the .golden files")
 const root = "../.."
 
 // Folders whose .vx files are kept formatted.
-var formattedDirs = []string{"examples", "tests/run", "tests/run_darwin", "tests/run_unix", "tests/doc", "tests/testdata", "bench", "compiler/modules/std", "tools/sdk/smoke"}
+var formattedDirs = []string{"examples", "tests/run", "tests/run_darwin", "tests/run_unix", "tests/devices", "tests/doc", "tests/testdata", "bench", "compiler/modules/std", "tools/sdk/smoke"}
 
 // Files that test unusual layout on purpose, and so stay as written.
 var keepLayout = map[string]bool{
