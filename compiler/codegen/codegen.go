@@ -57,6 +57,10 @@ type gen struct {
 	// Set when functions keep frames for stack traces.
 	traces bool
 
+	// Where the variables of each function are recorded for a debugger,
+	// or nil.
+	debug *DebugInfo
+
 	// The `#line` directive that points the C lines being written at the
 	// statement they come from, or "" for lines that come from no
 	// statement. Directives are written only into [root], the builder of
@@ -169,6 +173,11 @@ type Options struct {
 	// [types.Info.Files], or the one source file of a program without
 	// them.
 	Paths []string
+
+	// When set, receives the functions and variables of the program for a
+	// debugger, and the C keeps the functions that show values, so the
+	// debugger can call them.
+	Debug *DebugInfo
 }
 
 // Returns the C source of the program described by [info], with stack
@@ -185,6 +194,10 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 		ifResults: map[*ast.IfExpr]string{}}
 	if opts.CFile != "" {
 		g.lines = &opts
+	}
+	if opts.Debug != nil {
+		g.debug = opts.Debug
+		g.debug.Funcs = map[string]*DebugFunc{}
 	}
 	g.collectOptionals()
 	for _, t := range info.Types {
@@ -331,6 +344,7 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	g.b.WriteString(g.lams.String())
 	g.b.WriteString(consts)
 	g.b.WriteString(vars)
+	g.keepReprs()
 	g.line("")
 	names := []string{cQuote(srcName)}
 	if len(info.Files) > 1 {
@@ -917,6 +931,7 @@ func (g *gen) function(f *types.Func) {
 	g.line("")
 	g.srcLine = g.directive(f.Decl)
 	g.line("static %s {", g.signature(f, true))
+	defer g.recordDebug(funcName(f), traceName(f))
 	g.ind++
 	g.enterFrame(traceName(f))
 	if e := f.Decl.ExprBody; e != nil {
@@ -1871,6 +1886,7 @@ func (g *gen) funcLit(e *ast.FuncLit) string {
 	}
 	g.ind--
 	g.line("}")
+	g.recordDebug(name, g.frameName)
 	g.b, g.ind, g.vals, g.boxes, g.used, g.tmp, g.self, g.rng = outer, ind, vals, boxes, used, tmp, self, rng
 	g.result, g.throws, g.tries, g.frames, g.frameName = result, throws, tries, frames, frameName
 	g.root, g.srcLine = root, srcLine
