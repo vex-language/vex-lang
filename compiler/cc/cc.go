@@ -102,14 +102,31 @@ func Find() (Compiler, error) {
 // none. Symbolic links to vex are followed, so a link on PATH still finds
 // the SDK.
 func Bundled(exe string) string {
-	if real, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = real
-	}
-	clang := filepath.Join(filepath.Dir(filepath.Dir(exe)), "toolchain", "bin", Executable("clang"))
+	clang := filepath.Join(sdkRoot(exe), "toolchain", "bin", Executable("clang"))
 	if info, err := os.Stat(clang); err == nil && !info.IsDir() {
 		return clang
 	}
 	return ""
+}
+
+// Returns the sysroot for the Linux target [t] bundled with the SDK that
+// the vex binary at [exe] belongs to, `<sdk>/toolchain/sysroots/linux-arm64`
+// for linux-arm64, or "" when there is none.
+func BundledSysroot(exe string, t Target) string {
+	dir := filepath.Join(sdkRoot(exe), "toolchain", "sysroots", t.String())
+	if info, err := os.Stat(dir); err == nil && info.IsDir() {
+		return dir
+	}
+	return ""
+}
+
+// Returns the SDK folder of the vex binary at [exe], the folder above its
+// bin, after following symbolic links.
+func sdkRoot(exe string) string {
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	return filepath.Dir(filepath.Dir(exe))
 }
 
 // Returns the file name of the program [name]: on Windows it ends in

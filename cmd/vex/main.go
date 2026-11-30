@@ -60,8 +60,10 @@ package.toml follow --target.
                     libclang_rt.builtins.a (or GCC's libgcc.a), and OpenSSL's
                     libcrypto.a for vex:crypto. Alpine's musl-dev, compiler-rt,
                     openssl-dev and openssl-libs-static packages for the
-                    target, unpacked into one folder, make one. On a Mac, get
-                    lld with brew install lld.
+                    target, unpacked into one folder, make one. The Linux
+                    SDKs bundle one for the other Linux processor in
+                    toolchain/sysroots. On a Mac, get lld with brew install
+                    lld.
   windows-x64       on another system, set CC to the clang of LLVM-MinGW
 linux-armv7 isn't supported yet.
 `
@@ -81,6 +83,7 @@ func init() {
 				"  --sysroot dir     the C library of a Linux target (see below)\n" + modeHelp +
 				"  VEX_SYSROOT_LINUX_ARM64, VEX_SYSROOT_LINUX_X64\n" +
 				"                    the sysroot of a Linux target when --sysroot isn't given\n" +
+				"                    (default: the SDK's, in toolchain/sysroots)\n" +
 				"\nWith --debug, a debugger such as lldb or gdb shows the Vex source: set\nbreakpoints by .vx line (breakpoint set --file app.vx --line 12) and step from\nstatement to statement. The generated C is kept next to the program as\n<out>.c, for the code that comes from no statement, such as the runtime.\n" +
 				"\nRuntime errors show their source line. Stack traces, on for vex run and vex\ntest, cost time in programs made of many small calls, so a build leaves them\nout unless --traces or --debug is given.\n" + targetHelp},
 		{"emit-c", "[file or folder]", "Print the generated C code", runEmitC, ""},

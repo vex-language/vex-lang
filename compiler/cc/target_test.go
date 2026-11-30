@@ -87,6 +87,8 @@ func TestLinuxCrossArgs(t *testing.T) {
 	}
 	// A compiler that can't be run has no builtins of its own.
 	missing := []string{filepath.Join(t.TempDir(), "no-clang")}
+	vex, _ := fakeSDK(t)
+	runningAs(t, vex)
 	t.Setenv(arm.SysrootVar(), "")
 	if _, err := crossFor(missing, arm, ""); err == nil || !strings.Contains(err.Error(), "--sysroot or $"+arm.SysrootVar()) {
 		t.Errorf("no sysroot: got %v", err)
@@ -119,6 +121,41 @@ func TestLinuxCrossArgs(t *testing.T) {
 	os.Remove(builtins)
 	if _, err := crossFor(missing, arm, dir); err == nil || !strings.Contains(err.Error(), "no compiler-rt builtins") {
 		t.Errorf("no builtins: got %v", err)
+	}
+}
+
+func TestFindsBundledSysroot(t *testing.T) {
+	arm := Target{"linux", "arm64"}
+	if Host() == arm {
+		arm = Target{"linux", "x64"}
+	}
+	vex, clang := fakeSDK(t)
+	runningAs(t, vex)
+	t.Setenv(arm.SysrootVar(), "")
+	if got := BundledSysroot(vex, arm); got != "" {
+		t.Errorf("BundledSysroot() = %q before the sysroot exists", got)
+	}
+	dir := filepath.Join(filepath.Dir(filepath.Dir(clang)), "sysroots", arm.String())
+	for _, f := range []string{"usr/lib/crt1.o", "usr/lib/crti.o", "usr/lib/crtn.o", "usr/lib/libc.a", "usr/lib/libclang_rt.builtins.a"} {
+		path := filepath.Join(dir, filepath.FromSlash(f))
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := BundledSysroot(vex, arm); got != dir {
+		t.Errorf("BundledSysroot() = %q, want %q", got, dir)
+	}
+	missing := []string{filepath.Join(t.TempDir(), "no-clang")}
+	args, err := crossFor(missing, arm, "")
+	if err != nil || !slices.Contains(args.front, "--sysroot="+dir) || !slices.Contains(args.back, filepath.Join(dir, "usr", "lib", "libclang_rt.builtins.a")) {
+		t.Errorf("crossFor(%s) = %+v, %v", arm, args, err)
+	}
+	other, _ := fakeSysroot(t)
+	os.WriteFile(filepath.Join(other, "usr", "lib", "libclang_rt.builtins.a"), nil, 0o644)
+	t.Setenv(arm.SysrootVar(), other)
+	if args, err := crossFor(missing, arm, ""); err != nil || !slices.Contains(args.front, "--sysroot="+other) {
+		t.Errorf("$%s doesn't override the bundled sysroot: %+v, %v", arm.SysrootVar(), args, err)
 	}
 }
 
