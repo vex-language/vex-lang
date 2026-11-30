@@ -24,7 +24,11 @@ import (
 	"github.com/vex-language/vex-lang/compiler/types"
 )
 
-var update = flag.Bool("update", false, "rewrite the .out files of the examples")
+var (
+	update = flag.Bool("update", false, "rewrite the .out files of the examples")
+	target = flag.String("target", "", "build the examples for another system, such as linux-armv7")
+	runner = flag.String("runner", "", "run the examples through this program, such as qemu-arm for -target linux-armv7")
+)
 
 // Loads and checks the program at [path], a file or a project folder,
 // returning its C code.
@@ -35,7 +39,13 @@ func compile(path string) (string, error) {
 
 // Like [compile], also returning the C code the project brings along.
 func compileProgram(path string) (string, cc.Options, error) {
-	prog, err := modules.Load(path)
+	return compileFor(path, cc.Target{})
+}
+
+// Like [compileProgram], for the system [t], or the host for the zero
+// value.
+func compileFor(path string, t cc.Target) (string, cc.Options, error) {
+	prog, err := modules.LoadWith(path, modules.Options{Target: t})
 	if err != nil {
 		return "", cc.Options{}, err
 	}
@@ -71,10 +81,25 @@ func stressInterval(path string) string {
 // Runs each examples/NAME.vx and run/NAME.vx with NAME.in as input, if
 // present, and compares what it prints with NAME.out, and with NAME.err
 // for standard error, also while the collector runs far more often than
-// usual.
+// usual. With -target, the programs are built for that system and run
+// through -runner.
 func TestExamples(t *testing.T) {
 	if _, err := cc.Command(); err != nil {
 		t.Skip(err)
+	}
+	system := cc.Host()
+	if *target != "" {
+		var err error
+		if system, err = cc.ParseTarget(*target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Returns the command that runs the program [exe].
+	command := func(exe string) *exec.Cmd {
+		if *runner != "" {
+			return exec.Command(*runner, exe)
+		}
+		return exec.Command(exe)
 	}
 	paths, _ := filepath.Glob("../examples/*.vx")
 	if len(paths) == 0 {
@@ -84,7 +109,7 @@ func TestExamples(t *testing.T) {
 	paths = append(paths, more...)
 	paths = append(paths, projects("../examples/*")...)
 	paths = append(paths, projects("run/*")...)
-	if runtime.GOOS == "darwin" {
+	if system.OS == "macos" && runtime.GOOS == "darwin" {
 		// Projects that use Objective-C and Apple frameworks.
 		paths = append(paths, projects("run_darwin/*")...)
 	}
@@ -98,7 +123,7 @@ func TestExamples(t *testing.T) {
 		base := strings.TrimSuffix(path, ".vx")
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			src, opts, err := compileProgram(path)
+			src, opts, err := compileFor(path, system)
 			if err != nil {
 				t.Fatalf("compile errors:\n%v", err)
 			}
@@ -106,7 +131,7 @@ func TestExamples(t *testing.T) {
 			if err := cc.CompileWith(src, exe, opts); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command(exe)
+			cmd := command(exe)
 			if in, err := os.ReadFile(base + ".in"); err == nil {
 				cmd.Stdin = bytes.NewReader(in)
 			}
@@ -119,8 +144,8 @@ func TestExamples(t *testing.T) {
 			// NAME.windows.out, when present, holds the output on Windows,
 			// for a program that shows which system it runs on.
 			out := base + ".out"
-			if _, err := os.Stat(base + "." + runtime.GOOS + ".out"); err == nil {
-				out = base + "." + runtime.GOOS + ".out"
+			if _, err := os.Stat(base + "." + system.OS + ".out"); err == nil {
+				out = base + "." + system.OS + ".out"
 			}
 			if *update {
 				if err := os.WriteFile(out, got, 0o644); err != nil {
@@ -146,7 +171,7 @@ func TestExamples(t *testing.T) {
 				t.Errorf("standard error differs from %s.err\n--- got\n%s--- want\n%s", name, stderr.Bytes(), wantErr)
 			}
 
-			stress := exec.Command(exe)
+			stress := command(exe)
 			stress.Env = append(os.Environ(), "VEX_GC_STRESS="+stressInterval(path), "VEX_GC_VERIFY=1")
 			if in, err := os.ReadFile(base + ".in"); err == nil {
 				stress.Stdin = bytes.NewReader(in)
