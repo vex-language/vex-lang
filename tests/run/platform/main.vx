@@ -52,6 +52,6 @@ fn main() {
     // The target and architecture are ordinary enum values too.
     let t: os.Target = os.target
     println(t == .macos || t == .linux, "{os.target}".startsWith("Target."))
-    println(os.arch == .arm64 || os.arch == .x64)
+    println(os.arch == .arm64 || os.arch == .x64 || os.arch == .armv7)
     println(os.target != .windows && verbose)
 }
