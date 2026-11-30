@@ -1,0 +1,23 @@
+// A format width counts the characters of text with stray and cut-short
+// UTF-8 the way len does.
+import "vex:fs"
+import "vex:os"
+import "vex:time"
+
+/// Returns a new, empty folder.
+fn tempDir() throws -> string {
+    if os.target == .windows {
+        let dir = (os.env("TEMP") ?? ".") + "\\vex-fmt-{time.nanos()}"
+        try fs.makeDir(dir)
+        return dir
+    }
+    return (try os.output("mktemp -d")).split("\n")[0]
+}
+
+fn main() throws {
+    let file = (try tempDir()) + "/bad.txt"
+    try fs.writeBytes(file, Bytes([0x61, 0xE2, 0x82, 0x62, 0x80, 0xF0, 0x9F, 0x63]))
+    let s = try fs.read(file)
+    println(s.len, s.padStart(10).len, "{s:>10}".len, "{s:^10}".len, "{s:<6}".len)
+    try fs.remove(file)
+}

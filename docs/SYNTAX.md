@@ -252,7 +252,7 @@ return if s case circle(r) { 3.14 * r * r } else { 0.0 }
 - Only the branch taken runs.
 - The `if` ends at its last `}`, so in `1 + if ok { 2 } else { 3 } * 4` the `* 4` applies to the value of the whole `if`.
 
-A loop over a list visits the items it had when the loop started: items pushed inside the loop aren't visited, and the loop ends early if items are removed.
+A loop over a list visits the items it had when the loop started, as in Go: items pushed, inserted or removed inside the loop don't change what it visits. A value assigned in place with `xs[i] = v` is seen when the loop reaches it, unless the loop has already changed the list's length or order.
 
 Conditions don't need parentheses, and lines don't need a `;` at the end. The compiler warns about both, as it does about other habits from C-style languages, but still builds the program.
 
@@ -297,7 +297,8 @@ let letters = words.reduce(0, fn(n, w) => n + w.len)
 | `.join(separator)` | The elements as text, as `str` shows them, with the separator between; it may be left out |
 
 - An index out of range stops the program, for `insert`, `remove` and `slice` as for `xs[i]`.
-- Changing the list from inside the function passed to `sort(by:)` or `removeWhere` stops the program. `filter`, `map`, `find` and the others visit the elements there were at the start, as a `for` loop does.
+- `sort()`, `sorted()`, `min()` and `max()` put a float NaN after every number, so the result doesn't depend on where the NaN starts.
+- Changing the list from inside the function passed to `sort(by:)` or `removeWhere`, even setting one element, stops the program; the function sees the list as it was before the call. `filter`, `map`, `find` and the others visit the elements there were at the start, as a `for` loop does.
 
 **Converting lists.** A list can be used where a list of another element type is expected when every element converts on its own: a `[Circle]` as a `[Shape]` when `Circle` implements `Shape`, or an `[int]` as an `[int?]`. The list is copied with each element converted, so the copy and the original change separately; otherwise a `Square` pushed onto the `[Shape]` would land in the `[Circle]`. `cast<T>()` makes the same copy where no type is written:
 
@@ -390,7 +391,7 @@ for e in stock.entries { println(e.key, e.value) }
 |---|---|
 | `.isEmpty` | Whether the map has no entries |
 | `.getOrPut(key) { value }` | The value of `key`; when it is missing, runs the block, stores its result under `key` and returns it |
-| `.update(key) { old in new }` | Replaces the value of `key` with what the block returns and gives the new value, an optional. A missing key is left missing, the block doesn't run, and the result is `nil` |
+| `.update(key) { old in new }` | Replaces the value of `key` with what the block returns and gives the new value, an optional. A missing key is left missing, the block doesn't run, and the result is `nil`; so is a key the block removes |
 | `.filter { k, v in ... }` | A new map of the entries the function accepts |
 | `.mapValues { v in ... }` | A new map with the same keys, in the same order, and what the function returns as values. The function can't return an optional |
 | `.entries` | The entries as a list of `({K key, V value})` records, in order |

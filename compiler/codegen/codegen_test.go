@@ -109,7 +109,7 @@ fn main() {
         print(y, "")
     }
     println(xs)
-}`, "", "1 2 [1, 2, 3, 10, 20, 30]\n"},
+}`, "", "1 2 3 4 [1, 2, 3, 10, 20, 30]\n"},
 		{"compound assignment reads the target first", `struct Box { n: int }
 fn main() {
     let o = Box(n: 10)
@@ -1222,6 +1222,28 @@ fn main() {
 	}
 }
 
+// Printing a chain of structs too long for the stack says that printing
+// ran out of stack.
+func TestPrintOverflow(t *testing.T) {
+	if strings.Contains(os.Getenv("VEX_CFLAGS"), "sanitize") {
+		t.Skip("sanitizers report stack overflows themselves")
+	}
+	out, errOut, code := run(t, `struct Node {
+    value: int
+    next: Node?
+}
+fn main() {
+    var head: Node? = nil
+    for i in 0..1000000 { head = Node(value: i, next: head) }
+    println("start")
+    println("{head}".len)
+}`, "")
+	want := "error: stack overflow while printing a value nested too deeply, such as a long linked list; print its parts in a loop instead\n"
+	if code != 1 || out != "start\n" || errOut != want {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
 func TestGarbageIsFreed(t *testing.T) {
 	exe := build(t, `struct Point {
     x: int
@@ -1255,6 +1277,50 @@ fn main() {
 	}
 	if collections == 0 || allocated < 10*peak || peak > 16*1024 {
 		t.Errorf("garbage isn't freed: %s", errOut)
+	}
+}
+
+// Elements taken out of a list are no longer kept alive by it.
+func TestRemovedElementsAreFreed(t *testing.T) {
+	cases := []struct{ name, remove string }{
+		{"clear", "keep.clear()"},
+		{"pop", "for i in 0..8000 { keep.pop() }"},
+		{"remove", "for i in 0..8000 { keep.remove(at: keep.len - 1) }"},
+		{"removeWhere", "keep.removeWhere(fn(l) => true)"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			// Many small lists, made in one presized list, so that a stale
+			// pointer the collector finds on the stack keeps little alive.
+			exe := build(t, `fn make() -> [[int]] => [for i in 0..8000 [for j in 0..250 j]]
+fn churn() -> int {
+    var total = 0
+    for i in 0..40 {
+        let l = [for j in 0..250000 j]
+        total += l.len
+    }
+    return total
+}
+fn main() {
+    var keep = make()
+    `+c.remove+`
+    println(keep.len, churn())
+}`)
+			out, errOut, code := execute(t, exe, "", "VEX_GC_STATS=1")
+			if code != 0 || out != "0 10000000\n" {
+				t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
+			}
+			var collections, allocated, peak, live int
+			if _, err := fmt.Sscanf(errOut, "gc: %d collections, %d KB allocated, %d KB peak heap, %d KB live",
+				&collections, &allocated, &peak, &live); err != nil {
+				t.Fatalf("bad stats %q: %v", errOut, err)
+			}
+			// The removed lists take 16 MB; kept alive, they double the peak.
+			if peak > 36*1024 {
+				t.Errorf("removed elements are kept alive: %s", errOut)
+			}
+		})
 	}
 }
 
@@ -1323,9 +1389,13 @@ func TestRuntimeErrors(t *testing.T) {
 		{"pop", "var xs: [int] = []\nxs.pop()", "can't pop from an empty list\n --> main.vx:3"},
 		{"insert past end", "var xs = [1]\nxs.insert(2, at: 3)", "insert at 3 is out of range for a list of length 1\n --> main.vx:3"},
 		{"remove past end", "var xs = [1]\nlet x = xs.remove(at: 1)", "index 1 is out of range for a list of length 1\n --> main.vx:3"},
-		{"slice backwards", "let xs = [1, 2, 3]\nprintln(xs.slice(2, 1))", "slice(2, 1) is out of range for a list of length 3\n --> main.vx:3"},
-		{"sort changes list", "var xs = [3, 1, 2]\nxs.sort(by: fn(a, b) {\n    xs.push(0)\n    return a < b\n})", "the list changed while it was being sorted\n --> main.vx:3"},
-		{"removeWhere changes list", "var xs = [3, 1, 2]\nxs.removeWhere(fn(x) {\n    xs.push(0)\n    return x > 1\n})", "the list changed while removeWhere was running\n --> main.vx:3"},
+		{"huge range to list", "var n = (1 << 61) + 1\nlet xs = (0..n).toList()\nprintln(xs.len)", "out of memory"},
+		{"slice start past end", "let xs = [1, 2, 3]\nprintln(xs.slice(4, 1))", "slice(4, 1) is out of range for a list of length 3\n --> main.vx:3"},
+		{"sort changes list", "var xs = [3, 1, 2]\nxs.sort(by: fn(a, b) {\n    xs.push(0)\n    return a < b\n})", "the list changed while it was being sorted\n --> main.vx:4\n  at closure in main (main.vx:4)\n  at main (main.vx:3)"},
+		{"sort sets an element", "var xs = [3, 1, 2]\nxs.sort(by: fn(a, b) {\n    xs[0] = 100\n    return a < b\n})", "the list changed while it was being sorted\n --> main.vx:4\n  at closure in main (main.vx:4)\n  at main (main.vx:3)"},
+		{"sort pushes and pops", "var xs = [3, 1, 2]\nxs.sort(by: fn(a, b) {\n    xs.push(0)\n    xs.pop()\n    return a < b\n})", "the list changed while it was being sorted\n --> main.vx:4\n  at closure in main (main.vx:4)\n  at main (main.vx:3)"},
+		{"removeWhere changes list", "var xs = [3, 1, 2]\nxs.removeWhere(fn(x) {\n    xs.push(0)\n    return x > 1\n})", "the list changed while removeWhere was running\n --> main.vx:4\n  at closure in main (main.vx:4)\n  at main (main.vx:3)"},
+		{"removeWhere sets an element", "var xs = [3, 1, 2]\nxs.removeWhere(fn(x) {\n    xs[2] = 0\n    return x > 1\n})", "the list changed while removeWhere was running\n --> main.vx:4\n  at closure in main (main.vx:4)\n  at main (main.vx:3)"},
 		{"sum overflow", "let xs = [9223372036854775807, 1]\nprintln(xs.sum())", "integer overflow: 9223372036854775807 + 1 doesn't fit in an int; use &+ to wrap around\n --> main.vx:3"},
 		{"parse int", `println(int("12abc"))`, "can't convert \"12abc\" to int\n --> main.vx:2"},
 		{"parse float", `println(float("abc"))`, "can't convert \"abc\" to float\n --> main.vx:2"},
@@ -1358,7 +1428,7 @@ func TestRuntimeErrors(t *testing.T) {
 		{"repeat too long", `println("ab".repeat(int.max))`, "repeat(9223372036854775807) makes a string too long\n --> main.vx:2"},
 		{"pad too long", `println("a".padStart(int.max, with: "ab"))`, "padding to 9223372036854775807 makes a string too long\n --> main.vx:2"},
 		{"substring past end", `println("x".substring(0, 2))`, "substring(0, 2) is out of range for a string of length 1\n --> main.vx:2"},
-		{"substring backwards", `println("héllo".substring(3, 1))`, "substring(3, 1) is out of range for a string of length 5\n --> main.vx:2"},
+		{"substring start past end", `println("héllo".substring(6, 1))`, "substring(6, 1) is out of range for a string of length 5\n --> main.vx:2"},
 		{"substring negative", `println("abc".substring(-1, 1))`, "substring(-1, 1) is out of range for a string of length 3\n --> main.vx:2"},
 		{"any of nothing", "let fs: [Future<int>] = []\nrun(any(fs))", "any() needs at least one future\n --> main.vx:3"},
 

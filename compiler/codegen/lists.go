@@ -9,8 +9,12 @@ import (
 )
 
 // Returns C code telling whether [a] goes before [b], two values of [t],
-// by the `<` of [t].
+// by the `<` of [t]. Floats are ordered with NaN after every number, so
+// sorting, `min` and `max` don't depend on where a NaN is.
 func (g *gen) less(t types.Type, a, b string) string {
+	if t == types.Float {
+		return fmt.Sprintf("vx_float_before(%s, %s)", a, b)
+	}
 	switch s := t.(type) {
 	case *types.Struct:
 		if f := s.Operator("<"); f != nil {
@@ -54,18 +58,20 @@ func (g *gen) lessFunc(t types.Type, by bool) string {
 
 // Returns C code for the built-in list member [c] of [e] on a list of [l],
 // with [cs] the receiver and arguments, or "" if [c] isn't one of these.
-// Members that call a function visit the elements there were at the start
-// and stop early if some are removed, as a for loop does.
+// Members that call a function visit the elements there were at the start,
+// as a for loop does.
 func (g *gen) listMember(e *ast.CallExpr, c *types.Call, l *types.List, cs []string, line int) string {
 	elem := ctype(l.Elem)
 	list, i, x := g.temp(), g.temp(), g.temp()
 	at := fmt.Sprintf("((%s*)%s->data)[%s]", elem, list, i)
-	// The start of a loop over the elements, and a call of the function
-	// value [f] of type [ft] with [args].
+	// The start of a loop over the elements there are now, which [done]
+	// ends, and a call of the function value [f] of type [ft] with [args].
+	data, old := g.temp(), g.temp()
 	loop := func(n string) string {
-		return fmt.Sprintf("int64_t %s = %s->len; for (int64_t %s = 0; %s < %s && %s < %s->len; %s++) { %s = %s; ",
-			n, list, i, i, n, i, list, i, decl(l.Elem, x), at)
+		return fmt.Sprintf("%s for (int64_t %s = 0; %s < %s; %s++) { %s = %s[%s]; ",
+			shareList(list, elem, n, data, old), i, i, n, i, decl(l.Elem, x), data, i)
 	}
+	done := doneList(list, data, old)
 	call := func(f string, arg ast.Expr, args ...string) string {
 		s := fmt.Sprintf("((%s)%s.fn)(%s.env", fnPtrType(g.info.Types[arg].(*types.FuncType)), f, f)
 		for _, a := range args {
@@ -84,11 +90,11 @@ func (g *gen) listMember(e *ast.CallExpr, c *types.Call, l *types.List, cs []str
 			result = " " + list + ";"
 		}
 		if c.Args[0] == nil {
-			return fmt.Sprintf("({ vx_list *%s = %s; vx_list_sort(%s, %s, NULL, %d);%s })", list, start, list, g.lessFunc(l.Elem, false), line, result)
+			return fmt.Sprintf("({ vx_list *%s = %s; vx_list_sort(%s, %s, NULL);%s })", list, start, list, g.lessFunc(l.Elem, false), result)
 		}
 		f := g.temp()
-		return fmt.Sprintf("({ vx_list *%s = %s; vx_fn %s = %s; vx_list_sort(%s, %s, &%s, %d);%s })",
-			list, start, f, cs[1], list, g.lessFunc(l.Elem, true), f, line, result)
+		return fmt.Sprintf("({ vx_list *%s = %s; vx_fn %s = %s; vx_list_sort(%s, %s, &%s);%s })",
+			list, start, f, cs[1], list, g.lessFunc(l.Elem, true), f, result)
 	case "reversed":
 		return "vx_list_reversed(" + cs[0] + ")"
 	case "insert":
@@ -97,16 +103,21 @@ func (g *gen) listMember(e *ast.CallExpr, c *types.Call, l *types.List, cs []str
 	case "remove":
 		return fmt.Sprintf("({ %s; vx_list_remove_at(vx_list_mut(%s, %d), %s, %d, &%s); %s; })", decl(l.Elem, x), cs[0], line, cs[1], line, x, x)
 	case "removeWhere":
-		f, n, k := g.temp(), g.temp(), g.temp()
-		barrier := ""
+		// The function sees the whole list as it was, and can't change it;
+		// the elements are removed once it has seen them all.
+		f, n, k, capacity, drop := g.temp(), g.temp(), g.temp(), g.temp(), g.temp()
+		tail := ""
 		if !flat(l.Elem) {
-			barrier = fmt.Sprintf(" vx_remember(%s->data);", list)
+			tail = fmt.Sprintf(" memset(&((%s*)%s->data)[%s], 0, (size_t)(%s - %s) * sizeof(%s)); vx_remember(%s->data);", elem, list, k, n, k, elem, list)
 		}
-		changed := fmt.Sprintf("if (%s->len != %s) vx_fail(%d, \"the list changed while removeWhere was running\");", list, n, line)
-		return fmt.Sprintf("({ vx_list *%s = vx_list_mut(%s, %d); vx_fn %s = %s; int64_t %s = %s->len, %s = 0; "+
-			"for (int64_t %s = 0; %s < %s; %s++) { %s = %s; bool keep = !%s; %s if (keep) ((%s*)%s->data)[%s++] = %s; } %s->len = %s;%s })",
-			list, cs[0], line, f, cs[1], n, list, k,
-			i, i, n, i, decl(l.Elem, x), at, call(f, c.Args[0], x), changed, elem, list, k, x, list, k, barrier)
+		return fmt.Sprintf("({ vx_list *%s = vx_list_mut(%s, %d); vx_fn %s = %s; int64_t %s = %s->len, %s = %s->cap, %s = 0; "+
+			"bool %s_small[256], *%s = %s <= 256 ? %s_small : vx_alloc_atomic((size_t)%s); %s->cap = VX_CAP_REMOVING; "+
+			"for (int64_t %s = 0; %s < %s; %s++) { %s = %s; %s[%s] = %s; } %s->cap = %s; "+
+			"for (int64_t %s = 0; %s < %s; %s++) if (!%s[%s]) ((%s*)%s->data)[%s++] = %s; %s->len = %s;%s })",
+			list, cs[0], line, f, cs[1], n, list, capacity, list, k,
+			drop, drop, n, drop, n, list,
+			i, i, n, i, decl(l.Elem, x), at, drop, i, call(f, c.Args[0], x), list, capacity,
+			i, i, n, i, drop, i, elem, list, k, at, list, k, tail)
 	case "indexOf":
 		v, r := g.temp(), g.temp()
 		return fmt.Sprintf("({ vx_list *%s = %s; %s = %s; int64_t %s = -1; "+
@@ -114,16 +125,16 @@ func (g *gen) listMember(e *ast.CallExpr, c *types.Call, l *types.List, cs []str
 			list, cs[0], decl(l.Elem, v), cs[1], r, i, i, list, i, g.eq(l.Elem, at, v), r, i, ctype(g.info.Types[e]), r, r)
 	case "find":
 		f, n, r, o := g.temp(), g.temp(), g.temp(), g.optOf(e)
-		return fmt.Sprintf("({ vx_list *%s = %s; vx_fn %s = %s; %s %s = {0}; %sif (%s) { %s = %s; break; } } %s; })",
-			list, cs[0], f, cs[1], ctype(o), r, loop(n), call(f, c.Args[0], x), r, wrapOpt(o, x), r)
+		return fmt.Sprintf("({ vx_list *%s = %s; vx_fn %s = %s; %s %s = {0}; %sif (%s) { %s = %s; break; } } %s %s; })",
+			list, cs[0], f, cs[1], ctype(o), r, loop(n), call(f, c.Args[0], x), r, wrapOpt(o, x), done, r)
 	case "any", "all":
 		f, n, r := g.temp(), g.temp(), g.temp()
 		test, start := call(f, c.Args[0], x), "false"
 		if c.Builtin == "all" {
 			test, start = "!"+test, "true"
 		}
-		return fmt.Sprintf("({ vx_list *%s = %s; vx_fn %s = %s; bool %s = %s; %sif (%s) { %s = !%s; break; } } %s; })",
-			list, cs[0], f, cs[1], r, start, loop(n), test, r, start, r)
+		return fmt.Sprintf("({ vx_list *%s = %s; vx_fn %s = %s; bool %s = %s; %sif (%s) { %s = !%s; break; } } %s %s; })",
+			list, cs[0], f, cs[1], r, start, loop(n), test, r, start, done, r)
 	case "join":
 		// Showing an element may collect, after which the parts array is
 		// old, so each write goes through the barrier.
@@ -132,12 +143,13 @@ func (g *gen) listMember(e *ast.CallExpr, c *types.Call, l *types.List, cs []str
 		if c.Args[0] != nil {
 			separator = cs[1]
 		}
-		return fmt.Sprintf("({ vx_list *%s = %s; vx_str %s = %s; vx_str *%s = vx_alloc_t(sizeof(vx_str) * (size_t)(2 * %s->len + 1), VX_PM_STR, sizeof(vx_str)); int %s = 0; "+
-			"for (int64_t %s = 0; %s < %s->len; %s++) { if (%s > 0) %s[%s++] = %s; %s[%s++] = %s; vx_remember(%s); } vx_str_join(%s, %s); })",
-			list, cs[0], sep, separator, parts, list, k,
-			i, i, list, i, i, parts, k, sep, parts, k, show(l.Elem, at), parts, k, parts)
+		n := g.temp()
+		return fmt.Sprintf("({ vx_list *%s = %s; vx_str %s = %s; %s vx_str *%s = vx_alloc_t(sizeof(vx_str) * (size_t)(2 * %s + 1), VX_PM_STR, sizeof(vx_str)); int %s = 0; "+
+			"for (int64_t %s = 0; %s < %s; %s++) { if (%s > 0) %s[%s++] = %s; %s[%s++] = %s; vx_remember(%s); } %s vx_str_join(%s, %s); })",
+			list, cs[0], sep, separator, shareList(list, elem, n, data, old), parts, n, k,
+			i, i, n, i, i, parts, k, sep, parts, k, show(l.Elem, data+"["+i+"]"), parts, done, k, parts)
 	case "clear":
-		return fmt.Sprintf("((void)(vx_list_mut(%s, %d)->len = 0))", cs[0], line)
+		return fmt.Sprintf("vx_list_clear(vx_list_mut(%s, %d))", cs[0], line)
 	case "min", "max":
 		best, r, o := g.temp(), g.temp(), g.optOf(e)
 		better := g.less(l.Elem, x, best)
@@ -161,13 +173,13 @@ func (g *gen) listMember(e *ast.CallExpr, c *types.Call, l *types.List, cs []str
 	case "flatMap":
 		f, n, out := g.temp(), g.temp(), g.temp()
 		res := g.info.Types[e].(*types.List)
-		return fmt.Sprintf("({ vx_list *%s = %s; vx_fn %s = %s; vx_list *%s = %s; %svx_list_append(%s, %s); } %s; })",
-			list, cs[0], f, cs[1], out, newList(res.Elem, "0", "0", "NULL"), loop(n), out, call(f, c.Args[0], x), out)
+		return fmt.Sprintf("({ vx_list *%s = %s; vx_fn %s = %s; vx_list *%s = %s; %svx_list_append(%s, %s); } %s %s; })",
+			list, cs[0], f, cs[1], out, newList(res.Elem, "0", "0", "NULL"), loop(n), out, call(f, c.Args[0], x), done, out)
 	case "reduce":
 		acc, f, n := g.temp(), g.temp(), g.temp()
 		r := g.info.Types[e]
-		return fmt.Sprintf("({ vx_list *%s = %s; %s = %s; vx_fn %s = %s; %s%s = %s; } %s; })",
-			list, cs[0], decl(r, acc), cs[1], f, cs[2], loop(n), acc, call(f, c.Args[1], acc, x), acc)
+		return fmt.Sprintf("({ vx_list *%s = %s; %s = %s; vx_fn %s = %s; %s%s = %s; } %s %s; })",
+			list, cs[0], decl(r, acc), cs[1], f, cs[2], loop(n), acc, call(f, c.Args[1], acc, x), done, acc)
 	}
 	return ""
 }

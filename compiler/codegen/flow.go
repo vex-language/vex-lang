@@ -1,15 +1,14 @@
 package codegen
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
 )
 
 // A block or loop around the statement being generated. A jump out of it
-// first runs the block's deferred blocks, last first, or stops the
-// loop's stream.
+// first runs the block's deferred blocks, last first, or the loop's
+// [loopInfo.leave] code.
 type frame struct {
 	defers []*ast.DeferStmt
 	loop   *loopInfo
@@ -21,8 +20,10 @@ type loopInfo struct {
 	label string
 	id    int
 
-	// The stream a for await loop reads, or empty.
-	stream string
+	// The C code a jump out of the loop runs first, or empty: a for
+	// await loop stops its stream, and a loop over a list lets the list
+	// change in place again.
+	leave string
 
 	// Set once a labelled break or continue jumps to it.
 	breaks, conts bool
@@ -80,7 +81,7 @@ func (g *gen) runDefers(f *frame) {
 // Reports whether a return here must do work first.
 func (g *gen) hasCleanup() bool {
 	for _, f := range g.frames {
-		if len(f.defers) > 0 || f.loop != nil && f.loop.stream != "" {
+		if len(f.defers) > 0 || f.loop != nil && f.loop.leave != "" {
 			return true
 		}
 	}
@@ -88,7 +89,7 @@ func (g *gen) hasCleanup() bool {
 }
 
 // Returns the C code that leaves the frames from index [from] up: their
-// deferred blocks run and their streams stop.
+// deferred blocks and their loops' leave code run.
 func (g *gen) unwind(from int) string {
 	outer, ind := g.b, g.ind
 	var b strings.Builder
@@ -106,8 +107,8 @@ func (g *gen) unwind(from int) string {
 		// still apply, so its own loops work.
 		g.frames = saved[:i:i]
 		g.runDefers(f)
-		if f.loop != nil && f.loop.stream != "" {
-			g.line("vx_stream_stop(%s);", f.loop.stream)
+		if f.loop != nil && f.loop.leave != "" {
+			g.line("%s", f.loop.leave)
 		}
 	}
 	g.frames = saved
@@ -155,8 +156,8 @@ func (g *gen) jump(name *ast.Ident, cont bool) {
 		g.line("%sgoto cont_%d;", pre, info.id)
 	default:
 		info.breaks = true
-		if info.stream != "" {
-			pre += fmt.Sprintf("vx_stream_stop(%s); ", info.stream)
+		if info.leave != "" {
+			pre += info.leave + " "
 		}
 		g.line("%sgoto brk_%d;", pre, info.id)
 	}
