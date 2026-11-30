@@ -58,7 +58,12 @@ Returning memory lowers the peak memory of the sorting benchmark from 143 MB to 
 
 Precise object layouts leave the benchmarks of `bench/` within 1% in cycles, except for those whose objects mix numbers with pointers: hash maps run about 6% faster, sorting 4% and JSON 1%, since the collector no longer reads those numbers. A layout of its own holds a partly used page per size class: the JSON benchmark uses 5 pages, 320 KB, more than before. Setting a bit per word on each allocation instead, in a bitmap at the end of each page, cost binary trees 7%.
 
+## C resources
+
+An `extern type` that names a release function (`extern type Db release "sqlite3_close"`) is a small heap object holding the C pointer it owns, and the function pointer that frees it. The collector doesn't scan those objects, and a per-isolate table finds each one by its pointer, so a pointer C gives back again comes back as the object that already owns it rather than as a second owner. The table is weak: it isn't a root.
+
+After marking, the collector looks up each object of the table: the ones not marked are forgotten and their pointers queued. The queue runs once the collection is over, on the isolate's own thread, so a release function never runs while the heap is being swept, and a release that leads to another collection leaves its releases to the loop already running. `close()` releases at once, takes the object out of the table and clears its pointer, so the collector has nothing left to release, and a closed object stops the program when it is passed to C again. Each extern call keeps the objects it was passed in a register or on the stack until C returns, so a release can't run while C still uses the pointer, even when a callback in between collects. Objects left when the program or an isolate ends aren't released, as Go and Dart don't run finalizers at exit.
+
 ## Next stages
 
-1. **Finalizers** for native handles once the UI bridge exists.
-2. **Threads**, when Vex gets them: per-thread allocation caches and stopping threads for a collection.
+1. **Threads**, when Vex gets them: per-thread allocation caches and stopping threads for a collection.
