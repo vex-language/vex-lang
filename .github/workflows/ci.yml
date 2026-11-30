@@ -26,12 +26,15 @@ jobs:
           go-version-file: go.mod
       - name: Install OpenSSL headers for vex:crypto
         run: sudo apt-get update && sudo apt-get install -y libssl-dev
-      - name: Set up the linux-arm64 cross build
+      - name: Set up the linux-arm64 and linux-armv7 cross builds
         if: matrix.cc == 'clang'
         run: |
           sudo apt-get update -q && sudo apt-get install -y lld qemu-user
-          tools/sysroot.sh linux-arm64 "$RUNNER_TEMP/sysroot-linux-arm64"
+          for target in linux-arm64 linux-armv7; do
+            tools/sysroot.sh $target "$RUNNER_TEMP/sysroot-$target"
+          done
           echo "VEX_SYSROOT_LINUX_ARM64=$RUNNER_TEMP/sysroot-linux-arm64" >> "$GITHUB_ENV"
+          echo "VEX_SYSROOT_LINUX_ARMV7=$RUNNER_TEMP/sysroot-linux-armv7" >> "$GITHUB_ENV"
       - name: Install lldb for the debug adapter's tests
         if: matrix.cc == 'clang'
         run: sudo apt-get install -y lldb
@@ -41,6 +44,29 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test -count=1 ./...
+
+  armv7:
+    name: run programs (linux-armv7, qemu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Set up the linux-armv7 cross build
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y lld qemu-user
+          tools/sysroot.sh linux-armv7 "$RUNNER_TEMP/sysroot-linux-armv7"
+          echo "VEX_SYSROOT_LINUX_ARMV7=$RUNNER_TEMP/sysroot-linux-armv7" >> "$GITHUB_ENV"
+      - name: Run the examples and tests/run built for 32-bit ARM under qemu-arm
+        run: go test -count=1 ./tests -run TestExamples -target linux-armv7 -runner qemu-arm
+      - name: Run them again in Thumb mode
+        env:
+          VEX_CFLAGS: -mthumb
+        run: go test -count=1 ./tests -run TestExamples -target linux-armv7 -runner qemu-arm
 
   windows:
     name: test (windows-latest, clang)

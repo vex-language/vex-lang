@@ -126,7 +126,7 @@ pub enum Target {
 }
 
 /// A processor architecture a program can be built for. `os.arch` is the
-/// one the program is built for.
+/// one the program is built for; `armv7` is 32-bit ARM.
 pub enum Arch {
-    arm64, x64
+    arm64, x64, armv7
 }
