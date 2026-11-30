@@ -14,14 +14,22 @@ type Pointer struct {
 	// `int` or `float`.
 	Name string
 
-	// The type Vex code reads and writes elements as: [Int] or [Float].
+	// The type Vex code reads and writes elements as: [Int] or [Float],
+	// or an optional extern type.
 	Elem Type
+
+	// The extern type of the elements of a `Pointer<Db>`, which C fills in
+	// as an out-parameter, or nil.
+	Handle *Handle
 }
 
 func (p *Pointer) String() string { return "Pointer<" + p.Name + ">" }
 
 // Returns the C type of the elements, such as `int32_t`.
 func (p *Pointer) CElem() string {
+	if p.Handle != nil {
+		return "void *"
+	}
 	switch p.Name {
 	case "int":
 		return "int64_t"
@@ -33,9 +41,9 @@ func (p *Pointer) CElem() string {
 
 // Reports whether the elements are single bytes, which C strings are made
 // of.
-func (p *Pointer) Bytes() bool { return p.Name == "int8" || p.Name == "uint8" }
+func (p *Pointer) Bytes() bool { return p.Handle == nil && (p.Name == "int8" || p.Name == "uint8") }
 
-const pointerHint = "write the C type of its elements, e.g. Pointer<int32>, Pointer<uint8> or Pointer<float64>"
+const pointerHint = "write the C type of its elements, e.g. Pointer<int32>, Pointer<uint8>, Pointer<float64>, or an extern type such as Pointer<Db>"
 
 // Reports whether `Pointer` means the built-in type here.
 func (c *checker) builtinPointer() bool {
@@ -61,7 +69,11 @@ func (c *checker) pointerType(at ast.Node, args []ast.TypeExpr) Type {
 			return &Pointer{Name: name, Elem: Int}
 		}
 	}
-	if t := c.resolveType(args[0]); t != Invalid {
+	t := c.resolveType(args[0])
+	if h, ok := t.(*Handle); ok {
+		return &Pointer{Name: h.Name, Elem: &Optional{Elem: h}, Handle: h}
+	}
+	if t != Invalid {
 		c.errorAt(args[0], pointerHint, "a Pointer can't hold %s", t)
 	}
 	return Invalid

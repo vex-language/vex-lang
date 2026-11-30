@@ -1,0 +1,96 @@
+// Releasing C resources: the collector releases the C pointers of values
+// it finds unreachable, close() releases one early, and a pointer to an
+// extern type takes values from C as an out-parameter.
+
+extern type Conn as "conn" release "conn_free"
+
+extern fn conn_open(id: int32) -> Conn
+extern fn conn_find(id: int32) -> Conn?
+extern fn conn_id(c: Conn) -> int32
+extern fn conn_same(c: Conn) -> Conn
+extern fn conn_open_into(id: int32, out: Pointer<Conn>) -> int32
+extern fn conn_is_open(id: int32) -> bool
+extern fn conn_each(c: Conn, n: int32, f: fn(int))
+extern fn conn_stat(what: int32) -> int
+
+struct Session {
+    conn: Conn
+    name: string
+}
+
+fn useAndClose(id: int) -> int {
+    let c = conn_open(id)
+    defer { c.close() }
+    return conn_id(c)
+}
+
+// Makes garbage, so the collector runs.
+fn churn() {
+    var keep = 0
+    for i in 0..20000 {
+        let s = "item {i}"
+        keep += s.len
+    }
+}
+
+fn main() {
+    // close() releases at once; closing again does nothing.
+    let a = conn_open(1)
+    println("{a}".startsWith("<conn 0x"), conn_id(a), conn_is_open(1))
+    a.close()
+    a.close()
+    println(conn_is_open(1), a)
+
+    // defer closes when the function ends.
+    println(useAndClose(2), conn_is_open(2))
+
+    // A pointer C gives again is the value that owns it.
+    let b = conn_open(3)
+    println(conn_same(b) === b, conn_same(b) == b, conn_find(3) == b, conn_find(99) == nil)
+
+    // Out-parameters.
+    let out = Pointer<Conn>(count: 1)
+    println(out[0] == nil)
+    println(conn_open_into(4, out))
+    if let c = out[0] {
+        println(conn_id(c), out[0] == c)
+        out[0] = nil
+        println(out[0] == nil)
+        c.close()
+    }
+    out[0] = b
+    println(out[0] == b)
+    out.free()
+
+    // Values kept in structs and lists stay open.
+    let s = Session(conn: conn_open(5), name: "kept")
+    let list = [conn_open(6), conn_open(7)]
+
+    // Unreachable values are released by the collector, once each.
+    for i in 0..2000 {
+        let c = conn_open(1000 + i)
+        if conn_id(c) != 1000 + i {
+            println("wrong id")
+        }
+    }
+    var rounds = 0
+    while conn_stat(1) < 1900 && rounds < 200 {
+        churn()
+        rounds += 1
+    }
+    println(conn_stat(1) >= 1900, conn_stat(2))
+
+    // A value passed to C stays open while C uses it, even when the
+    // callback makes garbage and nothing else refers to it.
+    var calls = 0
+    conn_each(conn_open(9), 50, fn(i: int) {
+        calls += 1
+        var text = ""
+        for j in 0..50 {
+            text = "{text}{j}"
+        }
+    })
+    println(calls, conn_stat(3))
+
+    println(conn_is_open(3), conn_is_open(5), conn_is_open(6), conn_is_open(7), s.name, list.len, conn_id(b))
+}

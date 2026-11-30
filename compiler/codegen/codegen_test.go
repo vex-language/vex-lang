@@ -1753,3 +1753,11 @@ func TestGeneratorAsksItself(t *testing.T) {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
+
+func TestClosedValueStops(t *testing.T) {
+	src := "extern type Mem release \"free\"\nextern fn malloc(size: int) -> Mem\nextern fn memset(p: Mem, byte: int32, size: int) -> Mem\n\nfn main() {\n    let m = malloc(8)\n    m.close()\n    println(m)\n    memset(m, 0, 8)\n}\n"
+	out, errOut, code := run(t, src, "")
+	if want := "error: Mem was used after close()\n --> main.vx:9\n"; code != 1 || errOut != want || out != "<Mem closed>\n" {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}

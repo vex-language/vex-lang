@@ -313,6 +313,9 @@ func build(n Node) *tree {
 		if n.CName != "" {
 			label += " as " + n.CName
 		}
+		if n.Release != "" {
+			label += " release " + n.Release
+		}
 		if n.Pub {
 			label = "pub " + label
 		}

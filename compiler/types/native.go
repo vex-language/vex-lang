@@ -22,7 +22,7 @@ func (c *checker) declareHandle(d *ast.ExternTypeDecl) {
 		c.errorAt(d.Name, "choose another name", "'%s' is a C number type", d.Name.Name)
 		return
 	}
-	h := &Handle{Name: d.Name.Name, Module: c.mod, Decl: d, CName: d.CName}
+	h := &Handle{Name: d.Name.Name, Module: c.mod, Decl: d, CName: d.CName, Release: d.Release}
 	if h.CName == "" {
 		h.CName = h.Name
 	}
@@ -70,6 +70,9 @@ func (c *checker) nativeTypes(f *Func) {
 			c.callbackType(ft, at)
 			continue
 		}
+		if f.Decl.Export && c.releasedError(at, p.Type, what) {
+			continue
+		}
 		if p.Type != Invalid && !cValue(p.Type) && !IsExternStruct(p.Type) && !IsExternEnum(p.Type) && !runtimeValue(f, p.Type) && !(f.Decl.Extern && bytesParam(p.Type)) {
 			c.errorAt(at, hint, "%s can't be %s", p.Type, what)
 		}
@@ -77,6 +80,8 @@ func (c *checker) nativeTypes(f *Func) {
 	_, future := f.Result.(*Future)
 	switch r := f.Result; {
 	case r == Void || r == Invalid:
+	case f.Decl.Export && Released(r) != nil:
+		c.releasedError(f.Decl.Result, r, "returned to C")
 	case future && f.Decl.Extern && strings.HasPrefix(f.Decl.CName, "vx_"):
 		// Runtime functions, used by the standard library, may give futures.
 	case runtimeValue(f, r), IsExternStruct(r), IsExternEnum(r):
@@ -148,14 +153,42 @@ func (c *checker) callbackType(ft *FuncType, at ast.Node) {
 		c.errorAt(at, "catch errors inside the callback", "callbacks passed to C can't throw")
 	}
 	for _, p := range ft.Params {
+		if c.releasedError(at, p, "passed to a callback") {
+			return
+		}
 		if _, ok := p.(*FuncType); ok || !cValue(p) {
 			c.errorAt(at, hint, "C can't pass %s to a callback", p)
 			return
 		}
 	}
+	if c.releasedError(at, ft.Result, "returned from a callback") {
+		return
+	}
 	if r := ft.Result; r != Void && r != nil && r != Invalid && (!cValue(r) || r == String || Identical(r, &Optional{Elem: String})) {
 		c.errorAt(at, hint, "a callback passed to C can't return %s", r)
 	}
+}
+
+// Returns the extern type with a release function that [t] is, alone or
+// as an optional, or nil.
+func Released(t Type) *Handle {
+	if o, ok := t.(*Optional); ok {
+		t = o.Elem
+	}
+	if h, ok := t.(*Handle); ok && h.Release != "" {
+		return h
+	}
+	return nil
+}
+
+// Reports, at [at], that [t] is an extern type Vex releases, which only
+// extern function results and pointers may hand over, when it is one.
+func (c *checker) releasedError(at ast.Node, t Type, where string) bool {
+	h := Released(t)
+	if h != nil {
+		c.errorAt(at, "declare another extern type, without release, for pointers C keeps", "%s can't be %s, since Vex releases it", h, where)
+	}
+	return h != nil
 }
 
 // Returns the type inside the optional [t], or nil.

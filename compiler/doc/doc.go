@@ -451,6 +451,9 @@ func (b *builder) decl(d ast.Decl) *Decl {
 		}
 		x := b.new(ExternType, d.Name.Name, d, d.Doc)
 		x.Signature = "extern type " + d.Name.Name
+		if d.Release != "" {
+			x.Signature += " release \"" + d.Release + "\""
+		}
 		return x
 	}
 	return nil
