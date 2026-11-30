@@ -6,5 +6,8 @@ square circle square true true
 hello
 hello
 6 10
+Denied.missing(path: "/-2")
+3 0
+Denied.locked
 done
 true true false Level.high

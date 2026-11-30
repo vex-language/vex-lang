@@ -101,7 +101,9 @@ func (c *checker) tryExpr(e *ast.TryExpr, want Type, stmt bool) Type {
 	c.tries = c.tries[:len(c.tries)-1]
 	info := &Try{}
 	c.info.Tries[e] = info
-	if len(ctx.errs) == 0 && t != Invalid {
+	// In an instance of generic code, a method meeting a throwing
+	// requirement may not throw.
+	if len(ctx.errs) == 0 && t != Invalid && c.depth == 0 {
 		c.errorAt(e, "remove try", "nothing after try can throw")
 		return t
 	}
@@ -123,6 +125,16 @@ func (c *checker) tryExpr(e *ast.TryExpr, want Type, stmt bool) Type {
 
 	case e.Catch != nil:
 		target := c.catchType(ctx.errs)
+		site := recvSite{c.file, e.Pos().Offset}
+		if len(ctx.errs) > 0 {
+			if c.catchTargets == nil {
+				c.catchTargets = map[recvSite]Type{}
+			}
+			c.catchTargets[site] = target
+		} else if t := c.catchTargets[site]; t != nil {
+			// An instance catches what its generic code catches.
+			target = t
+		}
 		info.Target = target
 		c.push()
 		if e.Catch.Name != nil {
@@ -132,6 +144,9 @@ func (c *checker) tryExpr(e *ast.TryExpr, want Type, stmt bool) Type {
 			}
 		}
 		body := e.Catch.Body
+		if i := wantedIface(want); i != nil && !stmt && assignableType(i, t) {
+			t = i
+		}
 		if stmt || t == Void || t == Invalid {
 			c.stmts(body.Stmts)
 		} else {

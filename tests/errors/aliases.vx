@@ -37,6 +37,7 @@ struct Gen<T> { v: T }
 fn more() {
     let g = Boxed(v: 1)
     let i: Boxed<int> = Gen(v: 1)
+    let j = Boxed<int>(v: 1)
 }
 
 // error: 2:8: 'Box' is already declared as a typedef on line 9
@@ -56,3 +57,4 @@ fn more() {
 // error: 30:13: enums are created from one of their cases
 // error: 31:13: Shapes names Shape, so it can't be called
 // error: 38:13: Boxed is a generic typedef, so it can't be called
+// error: 40:13: Boxed is a generic typedef, so it can't be called

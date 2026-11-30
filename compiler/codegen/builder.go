@@ -202,6 +202,9 @@ func (g *gen) elemValue(x ast.Expr, t types.Type, name string) int {
 		return 0
 	}
 	o, tmp := g.optOf(e.X), g.temp()
+	if to, ok := g.info.Converts[e.X].(*types.Optional); ok {
+		o = to
+	}
 	g.line("%s = %s;", decl(o, tmp), g.expr(e.X))
 	g.line("if (%s) {", present(o, tmp))
 	g.ind++

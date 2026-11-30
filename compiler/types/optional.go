@@ -70,8 +70,9 @@ func (c *checker) nilComparison(e *ast.BinaryExpr) Type {
 }
 
 // Checks `x ?? fallback`: the value inside [x], or [fallback] when it is
-// nil.
-func (c *checker) coalesce(e *ast.BinaryExpr) Type {
+// nil. With [want], an interface both convert to, the result has that
+// type.
+func (c *checker) coalesce(e *ast.BinaryExpr, want Type) Type {
 	x := c.expr(e.X, nil)
 	o, ok := x.(*Optional)
 	if !ok {
@@ -94,6 +95,9 @@ func (c *checker) coalesce(e *ast.BinaryExpr) Type {
 		return o.Elem
 	case Identical(y, o):
 		return o
+	}
+	if i := wantedIface(want); i != nil && assignableType(i, o.Elem) && assignableType(i, y) {
+		return i
 	}
 	c.errorAt(e.Y, conversionHint(o.Elem, y), "the default after ?? must be %s, found %s", o.Elem, y)
 	return o.Elem
@@ -155,4 +159,13 @@ func optionalOf(t Type) Type {
 		return t
 	}
 	return &Optional{Elem: t}
+}
+
+// Returns the interface [want] asks for, also inside an optional, or nil.
+func wantedIface(want Type) *Interface {
+	if o, ok := want.(*Optional); ok {
+		want = o.Elem
+	}
+	i, _ := want.(*Interface)
+	return i
 }

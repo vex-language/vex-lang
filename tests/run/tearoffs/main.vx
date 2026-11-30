@@ -126,4 +126,21 @@ fn main() {
     let point: fn(int, int) -> geo.Point = geo.Point.new
     let bag: fn(string) -> geo.Bag<string> = geo.Bag.new
     println(sum(), origin().x, point(4, 5).sum(), bag("z").item, [3].map(geo.Dir.up))
+
+    // Constructors skip the let fields init sets.
+    let span = Span.new
+    let tagged: fn(string) -> Tagged<string> = Tagged.new
+    println(span(3).size, tagged("t"))
+}
+
+struct Span {
+    let low: int
+    let size: int
+    init { size = low * 2 }
+}
+
+struct Tagged<T> {
+    let value: T
+    let id: int
+    init { id = 7 }
 }

@@ -119,7 +119,18 @@ func (g *gen) descriptor(t implementer) {
 				entries = append(entries, "(void *)"+funcName(m))
 				continue
 			default:
-				g.thunk(thunk, m, func(args []string) string {
+				sig := m
+				if m.Throws == nil && im.Throws != nil {
+					// A method that never throws meets a throwing
+					// requirement; the table entry takes the error slot.
+					cp := *m
+					cp.Throws = im.Throws
+					sig = &cp
+				}
+				g.thunk(thunk, sig, func(args []string) string {
+					if sig != m {
+						args = args[:len(args)-1]
+					}
 					call := funcName(m) + "(" + strings.Join(args, ", ") + ");"
 					if m.Result != types.Void {
 						call = "return " + call

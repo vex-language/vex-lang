@@ -444,7 +444,7 @@ func (c *checker) conformMember(t conformer, i *Interface, im *Func, report func
 		report(at(m), "", "'%s' doesn't match %s: expected %s, found %s", m.Name, i.Name, methodDesc(im), methodDesc(m))
 	case m.gen != nil && !c.sameGenericMethod(m, im):
 		report(at(m), "", "'%s' doesn't match %s: expected %s, found %s", m.Name, i.Name, methodDesc(im), methodDesc(m))
-	case m.gen == nil && !Identical(methodType(m), methodType(im)):
+	case m.gen == nil && !implementsType(methodType(m), methodType(im)):
 		report(at(m), "", "'%s' doesn't match %s: expected %s, found %s", m.Name, i.Name, memberType(im), memberType(m))
 	case m.Async && !im.Async:
 		report(at(m), "remove async", "'%s' can't be async, since it implements %s", m.Name, i.Name)
@@ -484,6 +484,17 @@ func memberExample(m *Func) string {
 }
 
 // Returns the type of method [m] without its receiver.
+// Reports whether a method of type [m] can implement a requirement of
+// type [im]: the same type, or one that doesn't throw where [im] may.
+func implementsType(m, im *FuncType) bool {
+	if m.Throws == nil && im.Throws != nil {
+		cp := *im
+		cp.Throws = nil
+		im = &cp
+	}
+	return Identical(m, im)
+}
+
 func methodType(m *Func) *FuncType {
 	ft := &FuncType{Result: m.Result, Throws: m.Throws}
 	for _, p := range m.Params {
@@ -546,9 +557,9 @@ func assignableType(want, got Type) bool {
 	return ok && implements(got, i)
 }
 
-// Reports whether a [got] list or map can be used where a [want] one is
-// expected by copying it with each element converted, as a [Circle] can be
-// used as a [Shape]. Nested lists and maps convert the same way.
+// Reports whether a [got] list, map or optional can be used where a [want]
+// one is expected by copying it with each element converted, as a
+// [Circle] can be used as a [Shape]. Nested ones convert the same way.
 func convertible(want, got Type) bool {
 	if Identical(want, got) {
 		return false
@@ -562,7 +573,7 @@ func convertible(want, got Type) bool {
 		return ok && Identical(w.Key, g.Key) && elemConverts(w.Value, g.Value)
 	case *Optional:
 		g, ok := got.(*Optional)
-		return ok && convertible(w.Elem, g.Elem)
+		return ok && elemConverts(w.Elem, g.Elem)
 	}
 	return false
 }
@@ -689,10 +700,11 @@ func (c *checker) typeParamRef(x ast.Expr) *TypeParam {
 	return tp
 }
 
-// Checks `T.name(...)`, a call of a static requirement of one of the
-// interfaces type parameter [tp] must implement.
-func (c *checker) staticRequirementCall(e *ast.CallExpr, m *ast.MemberExpr, tp *TypeParam, want Type) Type {
-	name := m.Name.Name
+// Returns the static requirement [name] of one of the interfaces type
+// parameter [tp] must implement, with its signature for [tp], or nils after
+// reporting an error at [at].
+func (c *checker) staticRequirement(at *ast.Ident, tp *TypeParam) (*Func, *Func) {
+	name := at.Name
 	for _, i := range tp.Ifaces {
 		for _, j := range i.All() {
 			im := j.Method(name)
@@ -700,23 +712,31 @@ func (c *checker) staticRequirementCall(e *ast.CallExpr, m *ast.MemberExpr, tp *
 				continue
 			}
 			if !im.Static {
-				c.checkArgs(e)
-				c.errorAt(m.Name, fmt.Sprintf("call it on a value of type %s", tp.Name), "'%s' isn't a static requirement of %s", name, j.Name)
-				return Invalid
+				c.errorAt(at, fmt.Sprintf("call it on a value of type %s", tp.Name), "'%s' isn't a static requirement of %s", name, j.Name)
+				return nil, nil
 			}
-			sig := c.forSelf(im, tp)
-			if im.gen != nil {
-				if sig = c.genericRequirement(e, sig, im); sig == nil {
-					return Invalid
-				}
-			}
-			c.info.Calls[e] = &Call{Kind: StaticCall, Func: im, Args: c.bind(e, paramSlots(sig), tp.Name+"."+name)}
-			return sig.Result
+			return im, c.forSelf(im, tp)
 		}
 	}
-	c.checkArgs(e)
-	c.errorAt(m.Name, fmt.Sprintf("require an interface with static fn %s: <%s: Name>", name, tp.Name), "%s has no static requirement '%s'", tp.Name, name)
-	return Invalid
+	c.errorAt(at, fmt.Sprintf("require an interface with static fn %s: <%s: Name>", name, tp.Name), "%s has no static requirement '%s'", tp.Name, name)
+	return nil, nil
+}
+
+// Checks `T.name(...)`, a call of a static requirement of one of the
+// interfaces type parameter [tp] must implement.
+func (c *checker) staticRequirementCall(e *ast.CallExpr, m *ast.MemberExpr, tp *TypeParam, want Type) Type {
+	im, sig := c.staticRequirement(m.Name, tp)
+	if im == nil {
+		c.checkArgs(e)
+		return Invalid
+	}
+	if im.gen != nil {
+		if sig = c.genericRequirement(e, sig, im); sig == nil {
+			return Invalid
+		}
+	}
+	c.info.Calls[e] = &Call{Kind: StaticCall, Func: im, Args: c.bind(e, paramSlots(sig), tp.Name+"."+m.Name.Name)}
+	return sig.Result
 }
 
 // Returns the names of the methods available on [t], for hints.

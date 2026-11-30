@@ -286,6 +286,14 @@ func (c *checker) casePattern(p *ast.CasePattern, t Type, b *binder) {
 		}
 		c.namedFields(p.Args, fields, t.Name, b)
 	case *Interface:
+		if g := c.genStructs[p.Name.Name]; g != nil && p.Name.Module == "" {
+			if _, param := c.env[p.Name.Name]; !param {
+				c.errorAt(p.Name, fmt.Sprintf("match its type instead, e.g. x: %s<%s>", p.Name.Name, typeParamExample(g.params)),
+					"a struct pattern can't name the generic struct %s when matching %s", p.Name.Name, t)
+				fail()
+				return
+			}
+		}
 		target := c.testTarget(&ast.NamedType{Span: p.Name.Span, Name: p.Name.Name}, t, "a struct pattern", p.Name)
 		s, ok := target.(*Struct)
 		if !ok {
