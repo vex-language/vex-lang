@@ -55,8 +55,8 @@ func TestMicrocontrollerFailures(t *testing.T) {
 	b := boards["rp2040"]
 	for output, want := range map[string]string{
 		"ld.lld: error: undefined symbol: pthread_create\n>>> referenced by main.c":         "rp2040 has no operating system, so the program can't use isolates, which need threads",
-		"ld.lld: error: undefined symbol: fopen\nld.lld: error: undefined symbol: getline":  "can't use files or reading standard input",
-		"ld.lld: error: undefined symbol: vx_board_temperature":                             "the RP2040 has no temperature sensor",
+		"ld.lld: error: undefined symbol: fopen\nld.lld: error: undefined symbol: getline":  "can't use files or reading standard input; await rp2040.Uart(number: 0).readLine()",
+		"ld.lld: error: undefined symbol: vx_board_temperature":                             "rp2040.temperature() for the temperature sensor",
 		"ld.lld: error: undefined symbol: sensor_read":                                      "a C function named by an extern isn't defined",
 		"ld.lld: error: section '.bss' will not fit in region 'RAM': overflowed by 4 bytes": "choose a smaller heap with --heap",
 		"ld.lld: error: section '.text' will not fit in region 'FLASH': overflowed by 4":    "doesn't fit in the flash of the RP2040",
@@ -64,6 +64,10 @@ func TestMicrocontrollerFailures(t *testing.T) {
 		if got := mcuFailure(pico, b, DefaultHeap, output); !strings.Contains(got, want) {
 			t.Errorf("for %q: got %q, want %q", output, got, want)
 		}
+	}
+	qemu, _ := ParseTarget("mps2-an385")
+	if got := mcuFailure(qemu, boards["mps2-an385"], DefaultHeap, "ld.lld: error: undefined symbol: vx_board_temperature"); !strings.Contains(got, "has no temperature sensor that vex can read") {
+		t.Errorf("mps2 temperature: got %q", got)
 	}
 	if got := mcuFailure(pico, b, DefaultHeap, "main.c:3: error: expected ';'"); got != "" {
 		t.Errorf("a C error: got %q", got)

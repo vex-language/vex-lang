@@ -1,8 +1,9 @@
-/// Pins, edge interrupts and timer alarms of the RP2040, the chip of the
-/// Raspberry Pi Pico, written on `vex:mmio`.
+/// Pins, edge interrupts, timer alarms, the ADC, PWM and console input of
+/// the RP2040, the chip of the Raspberry Pi Pico, written on `vex:mmio`.
 ///
-/// Waiting for a pin's edge or an alarm is an async call: the interrupt
-/// records it and wakes the event loop, and the waiting task carries on.
+/// Waiting for a pin's edge, an alarm, ADC samples or console input is an
+/// async call: the interrupt records it and wakes the event loop, and the
+/// waiting task carries on.
 /// The module also adds the RP2040's atomic register aliases to
 /// [mmio.Register]. It only builds with `vex build --target rp2040`.
 
@@ -10,14 +11,31 @@ import "vex:mmio"
 import "vex:time"
 
 extern fn cEdges(pin: int) -> int as "vx_board_gpio_edges"
+extern fn cUartRead() -> int as "vx_board_uart_read"
+extern fn cUartPut(byte: int) as "vx_board_uart_put"
 
 const sioBase = 0xd000_0000
 const ioBank0 = 0x4001_4000
 const padsBank0 = 0x4001_c000
 const timerBase = 0x4005_4000
+const adcBase = 0x4004_c000
+const pwmBase = 0x4005_0000
+const uart0Base = 0x4003_4000
+
+/// The frequency of the system clock, which drives PWM, in hertz.
+const systemClock = 125_000_000
+
+/// The frequency of the ADC's clock, in hertz.
+const adcClock = 48_000_000
 
 /// The interrupt of the pins of IO bank 0, IO_IRQ_BANK0.
 pub const pinInterrupt = 13
+
+/// The interrupt of UART0's input, UART0_IRQ.
+pub const uartInterrupt = 20
+
+/// The interrupt of the ADC's FIFO, ADC_IRQ_FIFO.
+pub const adcInterrupt = 22
 
 /// The RP2040's single-store aliases of a peripheral register, as the Pico
 /// SDK's `hw_set_bits`, `hw_clear_bits` and `hw_xor_bits` write them. Unlike
@@ -223,4 +241,295 @@ pub extension type Alarm(number: int) {
     }
 
     fn toString() -> string => "Alarm({number})"
+}
+
+/// One of the ADC's five inputs: channels 0 to 3 are pins GP26 to GP29,
+/// made by [analogPin], and channel 4 is the temperature sensor.
+pub extension type AnalogPin(channel: int) {
+    /// Converts the input once and returns the result, 0 for 0 V up to
+    /// 4095 for 3.3 V. A conversion takes 2 µs, so it doesn't wait.
+    pub fn read() -> int {
+        check()
+        stop()
+        let cs = adc(0x00)
+        cs.write(control())
+        while !cs.hasBits(0x100) {} // READY
+        cs.atomicSetBits(0x4)       // START_ONCE
+        while !cs.hasBits(0x100) {}
+        return adc(0x04).read() & 0xfff // RESULT
+    }
+
+    /// Converts the input once and returns its level in volts, with the
+    /// 3.3 V supply as the reference.
+    pub fn voltage() -> float => float(read()) * 3.3 / 4096.0
+
+    /// A stream of conversions, [perSecond] of them a second, from 733 to
+    /// 500,000, paced by the ADC's own clock. The ADC's FIFO interrupt
+    /// wakes the task as each one arrives; the FIFO holds 4, so a reader
+    /// that falls further behind loses samples. Reading another input
+    /// stops the stream.
+    pub async fn samples(perSecond: int) -> Stream<int> {
+        check()
+        // A conversion every 1 + DIV cycles of the 48 MHz clock, DIV in
+        // 1/256 steps; one takes 96 cycles.
+        let div = if perSecond > 0 { adcClock * 256 / perSecond - 256 } else { -1 }
+        if div < 95 * 256 || div > 0xff_ffff {
+            panic("the ADC samples 733 to 500000 times a second, not {perSecond}; read() it after time.sleep for slower rates")
+        }
+        stop()
+        let cs = adc(0x00)
+        let fcs = adc(0x08)
+        let fifo = adc(0x0c)
+        cs.write(control())
+        while !cs.hasBits(0x100) {}
+        while !fcs.hasBits(0x100) { // EMPTY
+            fifo.read()
+        }
+        fcs.write(1 | 0xc00 | 1 << 24) // EN, clear UNDER and OVER, THRESH 1
+        adc(0x10).write(div)
+        adc(0x18).write(1)    // INTE: FIFO
+        cs.atomicSetBits(0x8) // START_MANY
+        let irq = mmio.Interrupt(number: adcInterrupt)
+        while true {
+            while !fcs.hasBits(0x100) {
+                yield fifo.read() & 0xfff
+            }
+            await irq.wait()
+        }
+    }
+
+    /// Returns the control bits that select the input: EN, AINSEL, and
+    /// TS_EN for the temperature sensor.
+    fn control() -> int => 1 | channel << 12 | (if channel == 4 { 2 } else { 0 })
+
+    /// Stops a stream of [samples]: free-running conversions, the FIFO and
+    /// its interrupt.
+    fn stop() {
+        adc(0x00).atomicClearBits(0x8) // START_MANY
+        adc(0x18).write(0)             // INTE
+        adc(0x08).write(0)             // FCS
+    }
+
+    fn check() {
+        if channel < 0 || channel > 4 {
+            panic("the RP2040's ADC has channels 0 to 4, not {channel}")
+        }
+    }
+
+    fn toString() -> string => "AnalogPin({channel})"
+}
+
+/// Makes pin [number], 26 to 29, an input of the ADC: its digital input
+/// and pulls are turned off, and [AnalogPin.read] converts its voltage.
+pub fn analogPin(number: int) -> AnalogPin {
+    if number < 26 || number > 29 {
+        panic("the RP2040's analog inputs are pins 26 to 29, not {number}")
+    }
+    mmio.Register(address: padsBank0 + 4 + number * 4).write(0x80) // OD, no IE, no pulls
+    mmio.Register(address: ioBank0 + number * 8 + 4).write(0x1f)   // no function
+    return AnalogPin(channel: number - 26)
+}
+
+/// Returns the chip's temperature in degrees Celsius, from the sensor on
+/// ADC channel 4: 0.706 V at 27 degrees, falling 1.721 mV a degree.
+pub fn temperature() -> float => 27.0 - (AnalogPin(channel: 4).voltage() - 0.706) / 0.001721
+
+/// Returns the ADC register at [offset].
+fn adc(offset: int) -> mmio.Register => mmio.Register(address: adcBase + offset)
+
+/// GPIO pin [number] driven by its PWM slice, made by [pwmPin]: a square
+/// wave of a set frequency and duty. Pins 2n and 2n + 1 share slice n % 8
+/// as its channels A and B, with one frequency and a duty each.
+pub extension type PwmPin(number: int) {
+    /// Returns the slice that drives the pin, 0 to 7.
+    pub fn slice() -> int => number / 2 % 8
+
+    /// Returns the pin's channel of its slice: 0 for A, 1 for B.
+    pub fn channel() -> int => number % 2
+
+    /// Returns the cycles a second, from the slice's divider and wrap.
+    pub fn frequency() -> float => float(systemClock * 16) / float(reg(0x04).read() * (top() + 1))
+
+    /// Sets the cycles a second, from about 7.5 Hz to 62.5 MHz, for both
+    /// pins of the slice, keeping their duties. The slice counts up to the
+    /// largest wrap that fits, so the duty has the finest steps.
+    pub fn setFrequency(hz: float) {
+        // f = 125 MHz / (DIV * (TOP + 1)), DIV from 1 to 255 + 15/16 in
+        // steps of 1/16, TOP at most 65534 so a duty of 1.0 fits CC.
+        let clock16 = float(systemClock * 16)
+        if !(hz >= 7.46 && hz <= float(systemClock) / 2.0) {
+            panic("PWM runs at 7.46 to 62500000 Hz, not {hz}")
+        }
+        var div = int(clock16 / (hz * 65535.0))
+        if float(div) * hz * 65535.0 < clock16 {
+            div += 1
+        }
+        if div < 16 {
+            div = 16
+        }
+        if div > 0xfff {
+            div = 0xfff
+        }
+        let wrap = int(clock16 / (float(div) * hz) + 0.5)
+        let a = level(0)
+        let b = level(1)
+        reg(0x04).write(div)
+        reg(0x10).write(wrap - 1) // TOP
+        reg(0x0c).write(int(a * float(wrap) + 0.5) | int(b * float(wrap) + 0.5) << 16)
+    }
+
+    /// Returns the part of each cycle the pin is high, from 0.0 to 1.0.
+    pub fn duty() -> float => level(channel())
+
+    /// Sets the part of each cycle the pin is high, from 0.0 to 1.0.
+    pub fn setDuty(fraction: float) {
+        if !(fraction >= 0.0 && fraction <= 1.0) {
+            panic("the duty must be from 0.0 to 1.0, not {fraction}")
+        }
+        reg(0x0c).writeField(int(fraction * float(top() + 1) + 0.5), shift: channel() * 16, width: 16)
+    }
+
+    /// Reports whether the slice is running.
+    pub fn isEnabled() -> bool => reg(0x00).hasBits(1)
+
+    /// Starts the slice, and so both of its pins.
+    pub fn enable() {
+        reg(0x00).setBits(1) // CSR: EN
+    }
+
+    /// Stops the slice, leaving its pins at their level.
+    pub fn disable() {
+        reg(0x00).clearBits(1)
+    }
+
+    /// Returns the duty of [channel] of the slice.
+    fn level(channel: int) -> float => float(reg(0x0c).readField(shift: channel * 16, width: 16)) / float(top() + 1)
+
+    fn top() -> int => reg(0x10).read() & 0xffff
+
+    /// Returns the slice's register at [offset].
+    fn reg(offset: int) -> mmio.Register => mmio.Register(address: pwmBase + slice() * 0x14 + offset)
+
+    fn toString() -> string => "PwmPin({number})"
+}
+
+/// Makes pin [number], 0 to 29, a PWM output at [frequency] hertz with
+/// [duty], and starts its slice. The other pin of the slice keeps its
+/// duty but takes the new frequency.
+pub fn pwmPin(number: int, frequency: float = 1000.0, duty: float = 0.0) -> PwmPin {
+    let pin = PwmPin(number: number)
+    Pin(number: number).check()
+    pin.setFrequency(frequency)
+    pin.setDuty(duty)
+    Pin(number: number).pad(pull: .none)
+    mmio.Register(address: ioBank0 + number * 8 + 4).write(4) // GPIOn_CTRL: PWM
+    pin.enable()
+    return pin
+}
+
+/// Whether the byte after a carriage return is skipped when it is a line
+/// feed, so `\r\n` ends one line.
+var skipLineFeed = false
+
+/// UART [number] of the RP2040. UART0, on GP0 (TX) and GP1 (RX) at 115200
+/// baud, is the console that `println` writes to and `vex monitor` shows;
+/// it is the only one that can be read so far. Input arrives through its
+/// interrupt, which keeps up to 256 bytes until a task reads them.
+pub extension type Uart(number: int) {
+    /// Waits for the next byte while other tasks run, and returns it.
+    pub async fn readByte() -> int {
+        listen()
+        let irq = mmio.Interrupt(number: uartInterrupt)
+        while true {
+            let b = cUartRead()
+            if b >= 0 {
+                return b
+            }
+            await irq.wait()
+        }
+    }
+
+    /// Returns the bytes that have arrived, waiting until there is at
+    /// least one, and at most [max] of them.
+    pub async fn read(max: int = 256) -> Bytes {
+        if max < 1 {
+            panic("read needs a max of 1 or more, not {max}")
+        }
+        let out = Bytes()
+        out.push(await readByte())
+        while out.len < max {
+            let b = cUartRead()
+            if b < 0 {
+                break
+            }
+            out.push(b)
+        }
+        return out
+    }
+
+    /// Waits for the next line of text and returns it without its `\n`,
+    /// `\r` or `\r\n`. With [echo], each byte is written back as it comes,
+    /// and backspace removes the last character, so the user of a terminal
+    /// such as `vex monitor` sees what they type. Bytes that aren't UTF-8
+    /// make an empty line.
+    pub async fn readLine(echo: bool = true) -> string {
+        var line = Bytes()
+        while true {
+            let b = await readByte()
+            if b == 0x0a && skipLineFeed {
+                skipLineFeed = false
+                continue
+            }
+            skipLineFeed = b == 0x0d
+            if b == 0x0a || b == 0x0d {
+                if echo {
+                    cUartPut(0x0a)
+                }
+                return line.decodeUtf8() ?? ""
+            }
+            if b == 0x08 || b == 0x7f {
+                if line.len > 0 {
+                    // A character is its first byte and those of the form 10xxxxxx.
+                    var end = line.len - 1
+                    while end > 0 && (line[end] & 0xc0) == 0x80 {
+                        end -= 1
+                    }
+                    line = line[0..end]
+                    if echo {
+                        for c in [0x08, 0x20, 0x08] {
+                            cUartPut(c)
+                        }
+                    }
+                }
+                continue
+            }
+            line.push(b)
+            if echo {
+                cUartPut(b)
+            }
+        }
+    }
+
+    /// A stream of lines, as [readLine] reads them.
+    pub async fn lines(echo: bool = true) -> Stream<string> {
+        while true {
+            yield await readLine(echo: echo)
+        }
+    }
+
+    /// Turns on the UART's receive and receive timeout interrupts, with
+    /// the first at 4 bytes, an eighth of its FIFO.
+    fn listen() {
+        if number != 0 {
+            panic("only UART0, the console, can be read on the RP2040, not UART{number}")
+        }
+        let imsc = mmio.Register(address: uart0Base + 0x38)
+        if imsc.hasBits(0x50) {
+            return
+        }
+        mmio.Register(address: uart0Base + 0x34).writeField(0, shift: 3, width: 3) // IFLS: RXIFLSEL
+        imsc.setBits(0x50)                                                         // RXIM, RTIM
+    }
+
+    fn toString() -> string => "Uart({number})"
 }

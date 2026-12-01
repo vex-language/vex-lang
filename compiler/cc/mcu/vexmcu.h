@@ -28,6 +28,9 @@ void vx_board_write(int fd, const char *p, size_t n);
 // Returns microseconds since the board started.
 uint64_t vx_board_micros(void);
 
+// Returns 64 bits to seed `vex:random`'s generator with.
+uint64_t vx_board_random_seed(void);
+
 // Sleeps until an interrupt, at most until the tick after [until_us].
 void vx_board_wait(uint64_t until_us);
 

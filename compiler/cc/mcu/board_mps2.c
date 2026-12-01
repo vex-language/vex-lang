@@ -63,6 +63,14 @@ uint64_t vx_board_micros(void) {
     return (uint64_t)ms * 1000 + ticks / (VX_TICKS_PER_MS / 1000);
 }
 
+// Returns a seed for `vex:random` from the host's clock, which semihosting
+// reports in seconds, and the board's microseconds; the board has no
+// random source of its own.
+uint64_t vx_board_random_seed(void) {
+    uint64_t seed = (uint64_t)(uint32_t)vx_semihost(0x11, NULL); // SYS_TIME
+    return seed << 32 ^ vx_board_micros();
+}
+
 void vx_board_wait(uint64_t until_us) {
     if (vx_board_micros() < until_us) __asm__ volatile("wfi");
 }

@@ -2170,14 +2170,17 @@ static int64_t vx_datetime_offset(int64_t seconds) {
 #endif
 }
 
-// Returns 64 bits from the operating system's random source, to seed an
-// isolate's generator in vex:random.
+// Returns 64 bits from the operating system's random source, or the
+// board's on a microcontroller, to seed an isolate's generator in
+// vex:random.
 static int64_t vx_random_seed(void) {
     uint64_t seed = 0;
 #if defined(__APPLE__)
     arc4random_buf(&seed, sizeof seed);
 #elif defined(_WIN32)
     BCryptGenRandom(NULL, (PUCHAR)&seed, sizeof seed, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+#elif defined(VX_FREESTANDING)
+    seed = vx_board_random_seed();
 #else
     FILE *f = fopen("/dev/urandom", "rb");
     bool ok = f && fread(&seed, sizeof seed, 1, f) == 1;

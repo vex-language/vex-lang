@@ -1,0 +1,19 @@
+// Fades the LED of a Raspberry Pi Pico in and out with PWM, and prints the
+// temperature and the voltage on GP26 after each fade. Build it with
+// `vex build --target rp2040` and watch UART0 (GP0, 115200 baud).
+import "vex:rp2040"
+import "vex:time"
+
+async fn main() {
+    let led = rp2040.pwmPin(25, frequency: 1000.0)
+    let knob = rp2040.analogPin(26)
+    for round in 1..=3 {
+        for step in 0..=100 {
+            // The eye sees brightness roughly as the square of the duty.
+            let level = float(if step <= 50 { step } else { 100 - step }) / 50.0
+            led.setDuty(level * level)
+            await time.sleep(10)
+        }
+        println("fade {round}: {rp2040.temperature():.1} C, GP26 at {knob.voltage():.2} V")
+    }
+}

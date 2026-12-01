@@ -1,21 +1,16 @@
 // Blinks the LED of a Raspberry Pi Pico and reads its temperature sensor.
 // Build it with `vex build --target rp2040` and watch UART0 (GP0, 115200
 // baud).
+import "vex:rp2040"
 import "vex:time"
 
-extern fn pinOutput(pin: int) as "vx_board_gpio_output"
-extern fn pinWrite(pin: int, on: bool) as "vx_board_gpio_write"
-extern fn pinRead(pin: int) -> bool as "vx_board_gpio_read"
-extern fn temperature() -> float as "vx_board_temperature"
-
 async fn main() {
-    let led = 25
-    pinOutput(led)
+    let led = rp2040.outputPin(25)
     for i in 0..6 {
-        pinWrite(led, i % 2 == 0)
+        led.write(i % 2 == 0)
         await time.sleep(100)
-        println("led {if pinRead(led) { "on" } else { "off" }} toggles {i + 1}")
+        println("led {if led.read() { "on" } else { "off" }} toggles {i + 1}")
     }
-    println("temperature {temperature():.1} C")
+    println("temperature {rp2040.temperature():.1} C")
     println("done")
 }
