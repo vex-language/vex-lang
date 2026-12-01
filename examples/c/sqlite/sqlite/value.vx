@@ -1,0 +1,65 @@
+import "raw"
+
+/// A value SQLite stores in a column, or binds to a parameter.
+pub enum Value: Equatable {
+    null
+    integer(value: int)
+    real(value: float)
+    text(value: string)
+    blob(value: Bytes)
+
+    pub fn toString() -> string => match self {
+        null => "NULL"
+        integer(v) => "{v}"
+        real(v) => "{v}"
+        text(v) => v
+        blob(v) => "x'{v.toHex()}'"
+    }
+}
+
+/// Returns the value of column [i] of the current row of [stmt].
+fn columnValue(stmt: raw.Sqlite3Stmt, i: int) -> Value {
+    let kind = raw.sqlite3_column_type(stmt, i)
+    if kind == raw.SQLITE_INTEGER {
+        return .integer(value: raw.sqlite3_column_int64(stmt, i))
+    } else if kind == raw.SQLITE_FLOAT {
+        return .real(value: raw.sqlite3_column_double(stmt, i))
+    } else if kind == raw.SQLITE_TEXT {
+        // The pointer stays valid until the next step, so copy it now.
+        let n = raw.sqlite3_column_bytes(stmt, i)
+        let text = raw.sqlite3_column_text(stmt, i)?.copyBytes(n)?.decodeUtf8()
+        return .text(value: text ?? "")
+    } else if kind == raw.SQLITE_BLOB {
+        let n = raw.sqlite3_column_bytes(stmt, i)
+        return .blob(value: raw.sqlite3_column_blob(stmt, i)?.copyBytes(n) ?? Bytes())
+    }
+    return .null
+}
+
+/// Returns the argument [v] of a user-defined function as a [Value].
+fn argumentValue(v: raw.Sqlite3Value) -> Value {
+    let kind = raw.sqlite3_value_type(v)
+    if kind == raw.SQLITE_INTEGER {
+        return .integer(value: raw.sqlite3_value_int64(v))
+    } else if kind == raw.SQLITE_FLOAT {
+        return .real(value: raw.sqlite3_value_double(v))
+    } else if kind == raw.SQLITE_TEXT {
+        let n = raw.sqlite3_value_bytes(v)
+        return .text(value: raw.sqlite3_value_text(v)?.copyBytes(n)?.decodeUtf8() ?? "")
+    } else if kind == raw.SQLITE_BLOB {
+        let n = raw.sqlite3_value_bytes(v)
+        return .blob(value: raw.sqlite3_value_blob(v)?.copyBytes(n) ?? Bytes())
+    }
+    return .null
+}
+
+/// Sets [value] as the result of the user-defined function call [call].
+fn setResult(call: raw.Sqlite3Context, value: Value) {
+    match value {
+        null => raw.sqlite3_result_null(call)
+        integer(v) => raw.sqlite3_result_int64(call, v)
+        real(v) => raw.sqlite3_result_double(call, v)
+        text(v) => raw.glue_result_text(call, v)
+        blob(v) => raw.glue_result_blob(call, v)
+    }
+}

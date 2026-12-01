@@ -24,8 +24,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Install OpenSSL headers for vex:crypto
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev
+      - name: Install OpenSSL headers for vex:crypto, and SQLite and libcurl for examples/c
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev libsqlite3-dev libcurl4-openssl-dev
       - name: Set up the linux-arm64 and linux-armv7 cross builds
         if: matrix.cc == 'clang'
         run: |
@@ -46,6 +46,7 @@ jobs:
         run: go test -count=1 ./...
         env:
           VEX_DAP_REQUIRED: ${{ matrix.cc == 'clang' && '1' || '' }}
+          VEX_C_LIBS_REQUIRED: '1'
 
   armv7:
     name: run programs (linux-armv7, qemu)

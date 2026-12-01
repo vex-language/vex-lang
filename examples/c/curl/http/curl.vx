@@ -1,0 +1,31 @@
+// libcurl's easy API, declared by hand. `vex bind c` binds `CURL *` as a
+// plain pointer, since curl.h declares `typedef void CURL`, and these
+// declarations give it a type of its own that releases itself.
+
+extern type Easy as "CURL" release "curl_easy_cleanup"
+extern type HeaderList as "curl_slist" release "curl_slist_free_all"
+
+// `long` is 64 bits on Linux and macOS, where this example runs.
+extern fn curl_global_init(flags: int) -> int32
+extern fn curl_easy_init() -> Easy?
+extern fn curl_easy_reset(curl: Easy)
+extern fn curl_easy_setopt(curl: Easy, option: int32, ...) -> int32
+extern fn curl_easy_strerror(code: int32) -> string
+extern fn curl_slist_append(list: HeaderList?, header: string) -> HeaderList?
+extern fn curl_version() -> string
+
+extern fn glue_perform(curl: Easy, onData: fn(Bytes) -> int) -> int32
+extern fn glue_status(curl: Easy) -> int
+extern fn glue_fetch_in_background(url: string, timeoutMs: int, done: async fn(int, int, Bytes))
+
+extern const CURL_GLOBAL_DEFAULT: int
+extern const CURLOPT_URL: int32
+extern const CURLOPT_HTTPHEADER: int32
+extern const CURLOPT_USERAGENT: int32
+extern const CURLOPT_COPYPOSTFIELDS: int32
+extern const CURLOPT_TIMEOUT_MS: int32
+extern const CURLOPT_NOSIGNAL: int32
+extern const CURLE_OK: int
+extern const CURLE_COULDNT_CONNECT: int
+extern const CURLE_OPERATION_TIMEDOUT: int
+extern const CURLE_WRITE_ERROR: int
