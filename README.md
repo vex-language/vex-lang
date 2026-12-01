@@ -690,6 +690,18 @@ try await s.writeString("HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n")
 println(try await s.readLine() ?? "")
 ```
 
+**MQTT.** `vex:mqtt` is an MQTT 3.1.1 client over TCP or TLS: QoS 0, 1 and 2, retained messages, wills, keep-alive pings and reconnects that subscribe again and resend what the broker hadn't acknowledged. Messages arrive as a stream.
+
+```swift
+let client = mqtt.Client(host: "broker.local", tls: true, clientId: "kitchen", keepAlive: 30)
+try await client.connect()
+try await client.subscribe("kitchen/commands/#", qos: 1)
+try await client.publish("kitchen/temp", "21.5".toBytes(), qos: 1, retain: true)
+for await m in client.messages {
+    println("{m.topic}: {m.payload.decodeUtf8() ?? ""}")
+}
+```
+
 **Built-ins.** `print`, `println`, `input`, `int`, `float`, `str`, `panic` and `assert`.
 
 **Error messages.** The compiler explains mistakes and suggests a fix:

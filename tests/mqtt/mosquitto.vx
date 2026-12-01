@@ -1,0 +1,39 @@
+// MQTT clients against a Mosquitto broker that tests/mqtt_test.go starts
+// on loopback when it is installed.
+import "vex:mqtt"
+import "vex:net"
+import "vex:os"
+
+async fn main() throws {
+    let port = int(os.env("VEX_MQTT_PORT") ?? "0")
+    let sub = mqtt.Client(host: "127.0.0.1", port: port, clientId: "vex-sub")
+    let publisher = mqtt.Client(host: "127.0.0.1", port: port, clientId: "vex-pub")
+    try await sub.connect()
+    try await publisher.connect()
+
+    try await publisher.publish("vex/retained", "kept".toBytes(), qos: 1, retain: true)
+    println("granted: {try await sub.subscribe("vex/#", qos: 2)}")
+    var n = 0
+    for await m in sub.messages {
+        println("{m.topic} {m.payload.decodeUtf8() ?? "?"} qos {m.qos} retain {m.retain}")
+        n += 1
+        if n == 1 {
+            try await publisher.publish("vex/a", "zero".toBytes())
+            try await publisher.publish("vex/b", "one".toBytes(), qos: 1)
+            try await publisher.publish("vex/c", "two".toBytes(), qos: 2)
+        } else if n == 4 {
+            // A will, published when a connection ends without DISCONNECT.
+            let raw = try await net.connect("127.0.0.1", port)
+            let will = mqtt.Message(topic: "vex/will", payload: "gone".toBytes(), qos: 1)
+            try await raw.write(mqtt.Packet.connect(clientId: "vex-raw", username: nil, password: nil, keepAlive: 0, cleanSession: true, will: will).encode())
+            println("raw: {try await raw.readExactly(4)}")
+            raw.close()
+        }
+        if n == 5 {
+            break
+        }
+    }
+    try await publisher.publish("vex/retained", Bytes(), qos: 1, retain: true)
+    await publisher.disconnect()
+    await sub.disconnect()
+}
