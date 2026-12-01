@@ -1,6 +1,6 @@
 # Microcontrollers
 
-V-810 asks whether the Vex runtime can run with no operating system, no threads and a heap fixed at build time, blinking an LED and reading a sensor on an RP2040 or an ESP32-C3, and what that costs in flash and RAM. This note records what the spike built, how it was checked, what it measured, and what it decides for V-811 (registers and interrupts) and V-812 (`vex flash` and a serial monitor). It was written on 2026-12-01. No board was at hand, so everything ran in emulators; [Microcontrollers](../SYNTAX.md#microcontrollers-experimental) in the syntax reference is the user's guide.
+V-810 asks whether the Vex runtime can run with no operating system, no threads and a heap fixed at build time, blinking an LED and reading a sensor on an RP2040 or an ESP32-C3, and what that costs in flash and RAM. This note records what the spike built, how it was checked, what it measured, and what it decides for V-811 (registers and interrupts) and V-812 (`vex flash` and a serial monitor); [What V-811 built](#what-v-811-built) and [What V-814 built](#what-v-814-built) follow the work after it. It was written on 2026-12-01. No board was at hand, so everything ran in emulators; [Microcontrollers](../SYNTAX.md#microcontrollers-experimental) in the syntax reference is the user's guide.
 
 ## Decision
 
@@ -22,7 +22,7 @@ The RP2040 was chosen over the ESP32-C3: its Cortex-M0+ is the weaker of the two
 
 - `vexmcu.h` declares the C library the runtime uses. What a microcontroller can provide is defined in `libc.c`: memory and strings, `printf` with exact float formatting (shortest round-trip digits, as on other systems), `strtod`, `qsort`, time from the board's clock, and approximate math. What it can't (files, `popen`, threads, `poll`, signals, `setjmp`) is declared but defined nowhere. Unused runtime functions disappear at link time, so a program that never opens a file links, and one that does fails with an undefined symbol that `vex` turns into `rp2040 has no operating system, so the program can't use files`.
 - The heap is one static array of `--heap` bytes. C allocations grow up from its bottom and the collector's 1 KB pages are taken aligned from its top, sharing a free list sorted by address that merges neighbours. When an allocation doesn't fit, the C library calls back into the runtime for a full collection, and empty pages go back to the arena after each collection.
-- `board_rp2040.c`: clocks from the 12 MHz crystal (125 MHz system, 48 MHz ADC), UART0 on GP0/GP1 at 115200 baud as the console, the 1 MHz timer for time and its alarm to wake the core from `wfi`, SIO pins, and the temperature sensor on ADC input 4. `board_mps2.c`: SysTick, semihosting for output and the exit code, and the board's two LEDs as pins.
+- `board_rp2040.c`: clocks from the 12 MHz crystal (125 MHz system, 48 MHz ADC), UART0 on GP0/GP1 at 115200 baud as the console, the 1 MHz timer for time and its alarm to wake the core from `wfi`, SIO pins, and the temperature sensor on ADC input 4. Since V-814 the pins, the ADC and PWM are driven from Vex by `vex:rp2040`, and the board keeps only what interrupts and startup need. `board_mps2.c`: SysTick, semihosting for output and the exit code, and the board's two LEDs as pins.
 - `boot2.S`, assembled into `boot2.c`: the 256 bytes the RP2040's boot ROM loads from flash and checks with a CRC-32 before running. It sets the flash interface to plain 03h reads, which every QSPI flash chip supports, and jumps to the program's vector table. It was written for Vex from the RP2040 datasheet rather than copied from the Pico SDK, so it is under Vex's own license; it is slower than the SDK's chip-specific boot2 that uses quad reads, and a later task can add those. A test recomputes its CRC.
 - Linker scripts: `rp2040.ld` (flash at `0x10000000`) and `mps2.ld`, sharing `vexmcu.ld`.
 
@@ -70,10 +70,9 @@ Built for `rp2040` with `-Os` and the default 64 KB heap; flash is code and cons
 |---|---|---|
 | Isolates, `isolate.run`, `isolate.spawn` | No threads | Build error naming isolates |
 | `vex:fs`, `os.cwd` | No files | Build error naming files |
-| `input()` | No standard input; UART input is left for a later task | Build error naming standard input |
+| `input()` | No standard input; it would block every task | Build error naming standard input, pointing to `rp2040.Uart(number: 0).readLine()` on the RP2040 |
 | `os.run`, `os.output` | No other programs | Build error |
 | `os.setEnv` | No environment | Build error; `os.env` returns nil and `os.args()` is empty |
-| `vex:random` | Seeds from `/dev/urandom` | Build error naming files; a seed from the ROSC or the ADC's noise would fix it |
 | `datetime.now()`, local times | No time zones | Build error naming local time zones; `datetime.utc` works |
 | `vex:net`, `vex:http`, `vex:mqtt`, `vex:sqlite`, `vex:storage`, `vex:crypto`, `vex:gpio`, `vex:i2c`, `vex:spi`, `vex:serial` | Built on the operating system or a C library | Build error naming the module |
 | Sanitizers, `[c] frameworks` | Need a hosted toolchain | Build error |
@@ -86,8 +85,8 @@ Built for `rp2040` with `-Os` and the default 64 KB heap; flash is code and cons
 
 Built on 2026-12-01; [What V-811 built](#what-v-811-built) below has the details. Left from the original scope, for later tasks:
 
-- The ADC, UART input and PWM of the RP2040 in `vex:rp2040`, so `examples/mcu/blink.vx` can drop its `vx_board_*` externs; pins and alarms are done.
-- A seed for `vex:random` from the ring oscillator.
+- The ADC, UART input and PWM of the RP2040 in `vex:rp2040`, so `examples/mcu/blink.vx` can drop its `vx_board_*` externs; pins and alarms are done. Done in V-814.
+- A seed for `vex:random` from the ring oscillator. Done in V-814.
 - Smaller images, where they matter: leave the GC verifier (`VEX_GC_VERIFY`) and `printf`'s float path out when unused, and offer `--heap` with a smaller main stack.
 
 ### V-812: `vex flash` and a serial monitor (done)
@@ -133,7 +132,7 @@ An interrupt the board doesn't acknowledge is masked in the NVIC by the handler 
 
 - **QEMU**: `tests/mcu/interrupts.vx` drives the MPS2 board's CMSDK timer through its registers, waits for its interrupt six times while another task sleeps, checks that the handler masked it, that a firing before the wait returns at once, that two waiting tasks both wake, and that `clear` forgets a firing; two more tests check the messages for a misaligned register and an interrupt the board doesn't have.
 - **Renode**: `tests/mcu/rp2040/pins.vx` drives outputs, reads them back through `GPIO_OUT`, uses the timer's aliases, sleeps on alarms for 0, 1 and 1500 µs and on two at once, then waits for edges of three input pins that the run drives at set times (`tools/renode-rp2040.sh` takes `time:pin=level` steps): falling edges as a stream, both edges, and a debounced press that ignores a 5 ms glitch. `examples/mcu/button.vx` counts debounced presses of a bouncing button. CI runs both, after the blink example.
-- Not checked: a real Pico, and the ADC's interrupt, which the Renode models don't connect.
+- Not checked: a real Pico, and the ADC's interrupt, which the Renode models don't connect (V-814 connects it for its test run).
 
 ### Cost
 
@@ -142,6 +141,44 @@ Built for `rp2040` with `-Os`:
 - Every program, using the modules or not, gains 160 bytes of flash (the vector table's 25 more entries, `vx_irq` and the board's acknowledgement) and 148 bytes of RAM (the counts and the pins' edges); `println("hi")` goes from 19,136 to 19,296 bytes of flash.
 - A register read or write with its check adds about 16 bytes. Waiting for an interrupt brings in the async machinery, as `await time.sleep` does: a program that writes a register and awaits one interrupt is 24.7 KB of flash.
 - `examples/mcu/button.vx`, with pins, an alarm, a debounced edge stream and printing, is 32.8 KB of flash; `tests/mcu/rp2040/pins.vx` is 39 KB.
+
+## What V-814 built
+
+V-814, on 2026-12-01, finished the RP2040's peripherals in `vex:rp2040`: the ADC with the temperature sensor, PWM, input from the UART0 console, and a seed for `vex:random`. Everything but the UART's receive buffer and the seed is Vex on `vex:mmio`; [Microcontrollers](../SYNTAX.md#microcontrollers-experimental) in the syntax reference has the API and the decisions log has the naming.
+
+### ADC
+
+`rp2040.analogPin(26)` turns pin 26 to 29 into an ADC input (no function, digital input and pulls off) and gives an `AnalogPin(channel:)`; channel 4 is the temperature sensor, whose `TS_EN` bit the reads set. `read()` selects the channel, waits for `READY`, starts one conversion and waits for `READY` again: 96 cycles of the 48 MHz ADC clock, 2 µs, so it doesn't await, as the Pico SDK's `adc_read` doesn't. `voltage()` scales by 3.3 V and `rp2040.temperature()` applies the datasheet's 0.706 V at 27 °C and -1.721 mV/°C, which the board's C did before.
+
+The awaitable form is `samples(perSecond:)`, a `Stream<int>`: it drains the FIFO, enables it with a threshold of 1 and its interrupt (ADC_IRQ_FIFO, 22), sets `DIV` so a conversion starts every 48 MHz / rate cycles, and starts free-running conversions (`START_MANY`). The stream yields what the FIFO holds, then awaits the interrupt. The board doesn't acknowledge it, so the handler masks it until the next wait, when the FIFO has been drained and its level interrupt has dropped. `DIV` limits the rate to 733 to 500,000 a second; slower rates are a `read()` after `time.sleep`, which the panic message says. A later `read()` stops free-running conversions and the FIFO, so a stream left with `break` doesn't keep the ADC.
+
+### PWM
+
+`rp2040.pwmPin(n, frequency:, duty:)` gives a `PwmPin(number:)`, on slice `n / 2 % 8` as channel A or B, selects function 4 and starts the slice. `setFrequency` takes the smallest divider (1 to 255 + 15/16, in sixteenths) that lets the wrap fit in 65,535 counts, so the duty has the finest steps, and keeps both channels' duties by rescaling their compare values; `setDuty` writes the channel's half of `CC` as fraction × (`TOP` + 1), so 1.0 holds the pin high. The frequency runs from 125 MHz / (255.94 × 65,535), about 7.46 Hz, to 62.5 MHz. The board takes PWM out of reset at start. `PwmPin` uses plain reads and writes rather than the atomic aliases: interrupts never run Vex code, so a read-modify-write can't be torn on one core.
+
+### UART input
+
+`rp2040.Uart(number: 0)` is the console. Its first read sets the receive FIFO's interrupt level to 4 bytes and enables the receive and receive-timeout interrupts (UART0_IRQ, 20); the timeout covers lines shorter than 4 bytes, after 32 bit times of silence. The board acknowledges the interrupt by moving every byte from the 32-byte FIFO into a 256-byte ring buffer, so the interrupt stays enabled and input that comes while no task reads isn't lost or left to overrun the FIFO. `vx_board_uart_read` takes the next byte from the buffer, or from the FIFO when the buffer is empty, with interrupts off. `readByte` awaits the interrupt when neither has one, and `read`, `readLine` and `lines` build on it. `readLine` ends a line at `\n`, `\r` or `\r\n`, echoes by default because `vex monitor` sends keys raw without showing them, and erases the last character on backspace (0x08 or 0x7f). UART1 isn't offered: it needs its pins and baud rate set, and nothing has needed it yet.
+
+### Random seed
+
+`vx_random_seed` in the runtime calls `vx_board_random_seed` in freestanding builds. On the RP2040 that reads the ring oscillator's `RANDOMBIT` 128 times a few cycles apart into a rotating 64-bit value started from the timer. The bit isn't uniform, but the oscillator runs apart from the crystal-driven system clock, and `vex:random` passes the seed through SplitMix64 before use. The MPS2 board seeds from the host's clock through semihosting.
+
+### How it was checked
+
+- **Renode** runs `tests/mcu/rp2040/peripherals.vx`. The script sets ADC channel 0 to 1.65 V and later 0.5 V and types four lines into UART0 (`tools/renode-rp2040.sh` gained `time:adcN=volts` and `time:uart=text` steps). The test reads 2048 and 1.65 V, then 620 after the change, reads a temperature in range, takes 5 samples at 10,000 a second in 0.4 to 2 ms, sets PWM frequencies and duties on two pins of one slice and reads them back, rolls a die, and reads a line with echo, two lines from a stream and raw bytes. `examples/mcu/console.vx` answers typed commands. CI runs both after the earlier RP2040 steps.
+- The models have gaps, which the script fills or the tests avoid. The ADC's `IRQ` is never created or connected, and raising it would throw, so the script compiles a copy of the model with the line created and connects it to interrupt 22. The model also never lowers that line, so in Renode each wait for samples returns at once and the stream polls through the event loop; on a chip the line drops when the FIFO is drained. PWM has no model, so the script maps plain memory over its registers and the test checks what `vex:rp2040` writes, not a waveform. The UART model has no receive timeout, so in Renode a burst shorter than 4 bytes doesn't wake a reader; the test's lines are longer.
+- **QEMU**: `tests/mcu/random.vx` uses `vex:random`'s shared generator and a seeded one on the MPS2 board, which also checks that the freestanding seed links.
+- Not checked: a real Pico, so neither real ADC readings, PWM output on a scope, the UART's receive timeout, nor the quality of the ring oscillator's bits.
+
+### Cost
+
+Built for `rp2040` with `-Os`, against main before V-814:
+
+- Every program gains 72 bytes of flash (the UART branch of the interrupt acknowledgement) and 264 bytes of RAM (the receive buffer); `println("hi")` goes from 20,060 to 20,132 bytes of flash.
+- `examples/mcu/blink.vx` without its externs shrinks from 31,588 to 31,444 bytes. Reading the temperature in Vex costs 72 bytes more than the board's C did (26,884 against 26,812 for a program that prints it).
+- On top of `println("hi")`: one `analogPin(26).read()` printed is 21,964 bytes; a PWM pin with a duty is 27,508, mostly soft floating point; awaiting `readLine` is 31,488 and a sample stream 29,892, which both bring in the async machinery; `vex:random` with one roll is 25,788.
+- `examples/mcu/fade.vx` (PWM, ADC, temperature, sleeps) is 32,468 bytes, `examples/mcu/console.vx` 42,224, and `tests/mcu/rp2040/peripherals.vx` 48,872.
 
 ## Risks
 

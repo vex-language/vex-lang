@@ -28,7 +28,8 @@ Flags:
   --baud n          the speed (default 115200)
 
 The port can also be given as the only argument. Keys go out as they are
-typed, and Enter sends a newline.
+typed, and Enter sends a newline. A program reads them with vex:rp2040's
+rp2040.Uart(number: 0), whose readLine shows what is typed.
 `
 
 // The speed of the console of the boards vex builds for.
