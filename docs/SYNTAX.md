@@ -1257,6 +1257,7 @@ fn helper() {}                          // private to models
   - `vex:random`: `nextInt(range)` (`random.nextInt(1..=6)` rolls a die; stepped and reversed ranges work), `nextFloat()` from 0.0 up to 1.0, `nextBool()`, `pick(items)`, a `T?` that is `nil` for an empty list, and `shuffle(items)` in place and `shuffled(items)`, also written `xs.shuffle()` and `xs.shuffled()`. These use a generator seeded by the system, one per isolate. `random.Random(seed: 42)` has the same methods and gives the same values on every run, for tests. Neither is for passwords or keys; use `vex:crypto`
   - `vex:crypto`: hashes, HMAC, key derivation, secure random bytes and UUIDs, encryption with `seal` and `open`, and Ed25519, X25519 and P-256 keys (see [Cryptography](#cryptography))
   - `vex:gpio`: digital pins, edge events as a stream and PWM on Linux boards such as the Raspberry Pi (see [Devices](#devices))
+  - `vex:i2c`, `vex:spi` and `vex:serial`: I²C buses and SPI devices on Linux, and serial ports on Linux and macOS (see [Devices](#devices))
   - `vex:os`: `args()`, `env`, `setEnv`, `exit`, `cwd`, `run` (a shell command, printing to the terminal; returns its exit status) and `output` (returns what it printed; throws on a non-zero status), `stdout` and `stderr`, writers with `write(text)`, `writeln(text)` and `flush()`, and `target` and `arch`, the system the program is built for (see [Platform conditionals](#platform-conditionals))
 
 On Windows, `os.run` and `os.output` run the command with `cmd` instead of `sh`, and `os.output` gives its lines ending in `\n`. Arguments, environment variables, file names and console output are UTF-8 there too, and files are read and written byte for byte. Setting an environment variable to `""` with `os.setEnv` keeps it, empty, for the program and the commands it runs.
@@ -1565,6 +1566,51 @@ async fn main() throws {
 - `inputPin` and `outputPin` are named so because `input` is the built-in that reads a line of text.
 - On macOS and Windows programs that import `vex:gpio` build and run, and each open throws `GPIO needs Linux` (`PWM needs Linux`), so code for a board can be checked and tested on a laptop. Test whether the board is there with `os.target == .linux`.
 - The kernel's `gpio-sim` module makes simulated chips for tests: `tools/devsim.sh` in the repository sets one up, as CI does.
+
+### I²C, SPI and serial ports
+
+`vex:i2c` talks to chips on an I²C bus (`/dev/i2c-N`), `vex:spi` to chips on an SPI bus (`/dev/spidevB.C`), both on Linux, and `vex:serial` to serial ports on Linux and macOS. Each is its own module, as each kind of device is its own library in Python, Rust and Dart.
+
+```swift
+import "vex:i2c"
+import "vex:serial"
+import "vex:spi"
+
+async fn main() throws {
+    let bus = try i2c.Bus.open(1)                  // /dev/i2c-1
+    let sensor = try bus.device(0x76)
+    let id = try sensor.readRegister(0xd0)
+    let raw = try sensor.writeRead(Bytes([0xf7]), 6)   // register, repeated start, 6 bytes
+
+    let adc = try spi.Device.open(bus: 0, chipSelect: 0, mode: 0, speedHz: 1350000)
+    let reply = try adc.transfer(Bytes([0x01, 0x80, 0x00]))
+
+    let gps = try serial.Port.open("/dev/ttyUSB0", baud: 9600)
+    while let line = try await gps.readLine() {
+        println(line)
+    }
+}
+```
+
+| Declaration | What it is for |
+|---|---|
+| `i2c.Bus.open(number: 1)`, `i2c.Bus.openPath(path)` | Opens an I²C bus; `bus.scan()` lists the addresses that answer, as `i2cdetect` does; `bus.close()` |
+| `bus.device(address)` | The chip at a 7-bit address, 0x03 to 0x77; nothing is sent until it is used |
+| `device.write(data)`, `device.read(count)`, `device.writeRead(data, count)` | Plain I²C transfers (the kernel's `I2C_RDWR`); `writeRead` sends, then reads after a repeated start, as reading most chips' registers needs |
+| `device.readRegister(r)`, `writeRegister(r, value)`, `readRegister16(r)`, `writeRegister16(r, value)`, `readRegisters(r, count)`, `writeRegisters(r, data)` | SMBus transfers of a byte, a 16-bit word (low byte first) or up to 32 bytes at a register; every adapter does these, including those that can't do plain transfers |
+| `spi.Device.open(bus: 0, chipSelect: 0, mode: 0, speedHz: 1000000, bitsPerWord: 8, lsbFirst: false)`, `spi.Device.openPath(path, ...)` | Opens an SPI device in mode 0 to 3 |
+| `device.transfer(data)`, `device.write(data)`, `device.read(count)` | A full-duplex transfer that returns as many bytes as it sends; a write that drops what comes back; a read that sends zeros |
+| `serial.Port.open(path, baud: 9600, dataBits: 8, parity: .none, stopBits: 1, flowControl: .none)` | Opens a port in raw mode, such as `/dev/ttyUSB0`, `/dev/ttyACM0` or on macOS `/dev/cu.usbserial-1410`. `Parity` is `none`, `even` or `odd`; `FlowControl` is `none`, `hardware` (RTS/CTS) or `software` (XON/XOFF) |
+| `await port.read(max: 4096)`, `await port.readLine()` | The bytes that have arrived, waiting for at least one; the next line without its `\n` or `\r\n`, `nil` once the other end has gone |
+| `port.incoming()` | A `Stream<Bytes>` of what arrives, ending when the port closes or the other end goes |
+| `await port.write(data)`, `await port.writeString(text)`, `port.drain()` | Writing, which waits while the port's buffer is full; `drain` blocks until the bytes have left |
+| `serial.ports()`, `serial.openPseudoTerminal()` | The paths of the ports the system shows; a pseudo-terminal whose `port` this program uses and whose `path` another opens as a serial port, for tests and emulators |
+
+- Reading and writing a serial port wait without blocking: other tasks and timers run until bytes arrive or the port takes more.
+- Errors name the device and the reason, with hints such as `No such device (no device answered at this address)` or `Permission denied (add the user to the dialout group, or run as root)`. Argument mistakes, such as a register above 255 or a mode of 4, throw before anything is sent.
+- Linux takes the standard speeds from 50 to 4000000 baud; macOS takes any speed the adapter supports.
+- On macOS and Windows, `vex:i2c` and `vex:spi` build and throw `I2C needs Linux` and `SPI needs Linux` when opened. `vex:serial` works on macOS and throws `serial ports need Linux or macOS` on Windows, which has no termios.
+- CI tests I²C against the kernel's `i2c-stub` module (`tools/devsim.sh`) and serial ports through pseudo-terminals; SPI has encoding tests only.
 
 ## C functions
 
