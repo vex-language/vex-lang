@@ -4,4 +4,6 @@ name = "cbind"
 # Declarations generated from a C header by vex bind c.
 [c]
 sources = ["native/geom.c"]
-bind = [{ header = "native/geom.h", prefix = ["geom_", "GEOM_"], out = "geom.vx" }]
+bind = [
+    { header = "native/geom.h", prefix = "geom_,GEOM_", out = "geom.vx", release = { geom_shape = "geom_free" } },
+]
