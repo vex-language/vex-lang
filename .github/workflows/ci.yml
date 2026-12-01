@@ -210,6 +210,17 @@ jobs:
           grep -qx 'alarm after true' "$RUNNER_TEMP/button.txt"
           grep -qx 'press 2, led off' "$RUNNER_TEMP/button.txt"
           ! grep -q 'press 3' "$RUNNER_TEMP/button.txt"
+      - name: Read the ADC, drive PWM and read console input on an emulated RP2040
+        run: |
+          go run ./cmd/vex build --target rp2040 -o "$RUNNER_TEMP/peripherals.elf" tests/mcu/rp2040/peripherals.vx
+          tools/renode-rp2040.sh "$RUNNER_TEMP/peripherals.elf" "$RUNNER_TEMP/rp2040-models" 1.5 \
+            0:adc0=1.65 0.2:adc0=0.5 0.7:uart=hello 0.8:uart=first 0.9:uart=second 1.0:uart=raw4 > "$RUNNER_TEMP/peripherals.txt"
+          diff tests/mcu/rp2040/peripherals.out "$RUNNER_TEMP/peripherals.txt"
+          go run ./cmd/vex build --target rp2040 -o "$RUNNER_TEMP/console.elf" examples/mcu/console.vx
+          tools/renode-rp2040.sh "$RUNNER_TEMP/console.elf" "$RUNNER_TEMP/rp2040-models" 1 0.3:uart=temp 0.6:uart=roll | tee "$RUNNER_TEMP/console.txt"
+          grep -qx '> temp' "$RUNNER_TEMP/console.txt"
+          grep -qx '2[0-9]\.[0-9] C' "$RUNNER_TEMP/console.txt"
+          grep -qx '[1-6]' "$RUNNER_TEMP/console.txt"
 
   devices:
     name: devices (ubuntu, simulated)
