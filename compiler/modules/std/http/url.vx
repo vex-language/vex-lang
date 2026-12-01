@@ -1,0 +1,310 @@
+/// An `http` or `https` URL, split into its parts.
+pub struct Url: Equatable {
+    /// `http` or `https`.
+    pub let scheme: string
+    /// The host: a name in lower case, or a numeric address, IPv6 without
+    /// its brackets.
+    pub let host: string
+    /// The port, the scheme's own when the URL names none.
+    pub let port: int
+    /// The path, percent-encoded, starting with `/`.
+    pub let path: string = "/"
+    /// The query after `?`, percent-encoded; nil when the URL has none.
+    pub let query: string? = nil
+    /// The fragment after `#`, which is never sent to the server.
+    pub let fragment: string? = nil
+
+    /// Returns the parts of [text], percent-encoding spaces and other
+    /// characters that can't appear in a URL as they are. Throws
+    /// [HttpError.invalidUrl] when it isn't an `http` or `https` URL.
+    pub static fn parse(text: string) throws(HttpError) -> Url {
+        let s = text.trim()
+        for b in s.toBytes() {
+            if b < 0x20 || b == 0x7f {
+                throw .invalidUrl(url: text, reason: "it contains a control character")
+            }
+        }
+        guard let colon = s.indexOf("://") else {
+            if hasScheme(s) {
+                let scheme = s.split(":")[0].lower()
+                throw .invalidUrl(url: text, reason: "the scheme {scheme} isn't http or https")
+            }
+            throw .invalidUrl(url: text, reason: "it has no scheme, such as http://")
+        }
+        let scheme = s.substring(0, colon).lower()
+        if scheme != "http" && scheme != "https" {
+            throw .invalidUrl(url: text, reason: "the scheme {scheme} isn't http or https")
+        }
+        var rest = s.substring(colon + 3, s.len)
+        var end = rest.len
+        for i, c in rest.chars() {
+            if c == "/" || c == "?" || c == "#" || c == "\\" {
+                end = i
+                break
+            }
+        }
+        let authority = rest.substring(0, end)
+        rest = rest.substring(end, rest.len)
+        if authority.contains("@") {
+            throw .invalidUrl(url: text, reason: "a user name or password in the URL isn't supported; send an Authorization header")
+        }
+        var host = authority
+        var portText = ""
+        if authority.startsWith("[") {
+            guard let close = authority.indexOf("]") else {
+                throw .invalidUrl(url: text, reason: "the IPv6 address has no closing ]")
+            }
+            host = authority.substring(1, close)
+            let after = authority.substring(close + 1, authority.len)
+            if !after.isEmpty {
+                if !after.startsWith(":") {
+                    throw .invalidUrl(url: text, reason: "unexpected text after the IPv6 address")
+                }
+                portText = after.substring(1, after.len)
+            }
+            if !host.contains(":") || !isIpv6(host) {
+                throw .invalidUrl(url: text, reason: "{host} isn't an IPv6 address")
+            }
+            host = host.lower()
+        } else {
+            if let c = authority.lastIndexOf(":") {
+                host = authority.substring(0, c)
+                portText = authority.substring(c + 1, authority.len)
+            }
+            host = host.lower()
+            if host.isEmpty {
+                throw .invalidUrl(url: text, reason: "it has no host")
+            }
+            for b in host.toBytes() {
+                if !(isAlphaNumeric(b) || b == 0x2d || b == 0x2e || b == 0x5f) {
+                    throw .invalidUrl(url: text, reason: "the host {host} has characters a host name can't have")
+                }
+            }
+        }
+        var port = if scheme == "https" { 443 } else { 80 }
+        if !portText.isEmpty {
+            for b in portText.toBytes() {
+                if b < 0x30 || b > 0x39 {
+                    throw .invalidUrl(url: text, reason: "the port {portText} isn't a number")
+                }
+            }
+            let p = if portText.len > 5 { 0 } else { int(portText) }
+            if p < 1 || p > 65535 {
+                throw .invalidUrl(url: text, reason: "the port must be 1 to 65535, not {portText}")
+            }
+            port = p
+        }
+        var fragment: string? = nil
+        if let h = rest.indexOf("#") {
+            fragment = rest.substring(h + 1, rest.len)
+            rest = rest.substring(0, h)
+        }
+        var query: string? = nil
+        if let q = rest.indexOf("?") {
+            query = encodeWith(rest.substring(q + 1, rest.len), "/?:@!$&'()*+,;=")
+            rest = rest.substring(0, q)
+        }
+        var path = encodeWith(rest.replace("\\", "/"), "/:@!$&'()*+,;=")
+        path = if path.isEmpty { "/" } else { removeDots(path) }
+        return Url(scheme: scheme, host: host, port: port, path: path, query: query, fragment: fragment)
+    }
+
+    /// Whether the scheme is `https`.
+    pub get isHttps -> bool => scheme == "https"
+
+    /// The host and port as the `Host` header carries them: IPv6 hosts in
+    /// brackets, and the port left out when it is the scheme's own.
+    pub get authority -> string {
+        let h = if host.contains(":") { "[{host}]" } else { host }
+        if port == (if isHttps { 443 } else { 80 }) {
+            return h
+        }
+        return "{h}:{port}"
+    }
+
+    /// The path and query, as the request line carries them.
+    pub get target -> string {
+        if let q = query {
+            return "{path}?{q}"
+        }
+        return path
+    }
+
+    /// The query's names and values, decoded, with `+` read as a space.
+    /// A name given more than once keeps its last value.
+    pub get queryParameters -> [string: string] {
+        var out: [string: string] = [:]
+        guard let q = query else {
+            return out
+        }
+        for pair in q.split("&") {
+            if pair.isEmpty {
+                continue
+            }
+            let kv = pair.replace("+", " ").split("=", limit: 2)
+            let name = decodeComponent(kv[0]) ?? kv[0]
+            let value = if kv.len > 1 { decodeComponent(kv[1]) ?? kv[1] } else { "" }
+            out[name] = value
+        }
+        return out
+    }
+
+    /// Returns the URL that [reference] names relative to this one, as a
+    /// browser follows a link or a redirect's `Location`: a full URL, one
+    /// starting with `//`, an absolute or relative path, or a query.
+    pub fn resolve(reference: string) throws(HttpError) -> Url {
+        let r = reference.trim()
+        if hasScheme(r) {
+            return try Url.parse(r)
+        }
+        if r.startsWith("//") {
+            return try Url.parse("{scheme}:{r}")
+        }
+        let origin = "{scheme}://{authority}"
+        if r.isEmpty {
+            return self.copy(fragment: nil)
+        }
+        if r.startsWith("#") {
+            return self.copy(fragment: r.substring(1, r.len))
+        }
+        if r.startsWith("?") {
+            return try Url.parse("{origin}{path}{r}")
+        }
+        if r.startsWith("/") {
+            return try Url.parse("{origin}{r}")
+        }
+        let dir = if let slash = path.lastIndexOf("/") { path.substring(0, slash + 1) } else { "/" }
+        return try Url.parse("{origin}{dir}{r}")
+    }
+
+    /// Returns the URL as text, without its fragment.
+    fn toString() -> string => "{scheme}://{authority}{target}"
+}
+
+/// Returns whether [s] starts with a scheme such as `https:`.
+fn hasScheme(s: string) -> bool {
+    for i, b in s.toBytes() {
+        if b == 0x3a {
+            return i > 0
+        }
+        let letter = (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a)
+        if !letter && !(i > 0 && (isAlphaNumeric(b) || b == 0x2b || b == 0x2d || b == 0x2e)) {
+            return false
+        }
+    }
+    return false
+}
+
+/// Returns whether [s] holds only what an IPv6 address can: hex digits,
+/// colons and the dots of an IPv4 tail.
+fn isIpv6(s: string) -> bool {
+    for b in s.toBytes() {
+        if !(isHexDigit(b) || b == 0x3a || b == 0x2e) {
+            return false
+        }
+    }
+    return true
+}
+
+fn isAlphaNumeric(b: int) -> bool => (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a)
+
+fn isHexDigit(b: int) -> bool => (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x46) || (b >= 0x61 && b <= 0x66)
+
+/// Returns whether [b] may appear in a URL component without encoding:
+/// letters, digits and `-._~`.
+fn isUnreserved(b: int) -> bool => isAlphaNumeric(b) || b == 0x2d || b == 0x2e || b == 0x5f || b == 0x7e
+
+/// Returns the upper-case hex digit for [n], from 0 to 15.
+fn hexDigit(n: int) -> int => if n < 10 { 0x30 + n } else { 0x37 + n }
+
+/// Returns [s] with every byte percent-encoded except the unreserved ones,
+/// those in [allowed] and `%` signs that already start an escape.
+fn encodeWith(s: string, allowed: string) -> string {
+    let b = s.toBytes()
+    let keep = allowed.toBytes().toList()
+    let out = Bytes()
+    for i, c in b {
+        if isUnreserved(c) || keep.contains(c) || (c == 0x25 && i + 2 < b.len && isHexDigit(b[i + 1]) && isHexDigit(b[i + 2])) {
+            out.push(c)
+        } else {
+            out.push(0x25)
+            out.push(hexDigit(c >> 4))
+            out.push(hexDigit(c & 15))
+        }
+    }
+    return out.decodeUtf8() ?? s
+}
+
+/// Returns [s] with every character percent-encoded except letters,
+/// digits and `-._~`, for a value in a path or a query:
+/// `encodeComponent("a b&c")` is `a%20b%26c`.
+pub fn encodeComponent(s: string) -> string => encodeWith(s, "")
+
+/// Returns [s] with its percent escapes decoded, or nil when an escape is
+/// broken or the result isn't UTF-8. `+` stays as it is.
+pub fn decodeComponent(s: string) -> string? {
+    let b = s.toBytes()
+    let out = Bytes()
+    var i = 0
+    while i < b.len {
+        let c = b[i]
+        if c == 0x25 {
+            if i + 2 >= b.len || !isHexDigit(b[i + 1]) || !isHexDigit(b[i + 2]) {
+                return nil
+            }
+            out.push(hexValue(b[i + 1]) * 16 + hexValue(b[i + 2]))
+            i += 3
+        } else {
+            out.push(c)
+            i += 1
+        }
+    }
+    return out.decodeUtf8()
+}
+
+fn hexValue(b: int) -> int {
+    if b <= 0x39 {
+        return b - 0x30
+    }
+    return (b | 0x20) - 0x61 + 10
+}
+
+/// Returns [params] as a query string, each name and value encoded with
+/// [encodeComponent]: `encodeQuery(["q": "a b", "n": "1"])` is
+/// `q=a%20b&n=1`.
+pub fn encodeQuery(params: [string: string]) -> string {
+    var parts: [string] = []
+    for name, value in params {
+        parts.push("{encodeComponent(name)}={encodeComponent(value)}")
+    }
+    return parts.join("&")
+}
+
+/// Returns [path] with its `.` and `..` segments applied, as RFC 3986
+/// says.
+fn removeDots(path: string) -> string {
+    if !path.contains(".") {
+        return path
+    }
+    var out: [string] = []
+    let parts = path.split("/")
+    for i, p in parts {
+        let last = i == parts.len - 1
+        if p == "." || p == "%2E" || p == "%2e" {
+            if last {
+                out.push("")
+            }
+        } else if p == ".." || p.lower() == "%2e%2e" || p.lower() == ".%2e" || p.lower() == "%2e." {
+            if out.len > 1 {
+                out.pop()
+            }
+            if last {
+                out.push("")
+            }
+        } else {
+            out.push(p)
+        }
+    }
+    let joined = out.join("/")
+    return if joined.startsWith("/") { joined } else { "/" + joined }
+}

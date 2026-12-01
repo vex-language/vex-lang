@@ -1,0 +1,90 @@
+/// The header fields of a response, in the order they came, with names
+/// matched ignoring case.
+pub struct Headers {
+    names: [string] = []
+    keys: [string] = []
+    values: [string] = []
+
+    /// The number of fields, counting each repeat of a name.
+    pub get len -> int => names.len
+
+    /// Whether there are no fields.
+    pub get isEmpty -> bool => names.isEmpty
+
+    /// Returns the value of the field [name], whatever its case, or nil
+    /// when there is none. Repeated fields give their values joined with
+    /// `, `, as HTTP allows; [all] keeps them apart.
+    pub operator [](name: string) -> string? {
+        let found = all(name)
+        if found.isEmpty {
+            return nil
+        }
+        return found.join(", ")
+    }
+
+    /// Returns every value of the field [name] in order, such as each
+    /// `Set-Cookie`.
+    pub fn all(name: string) -> [string] {
+        let key = name.lower()
+        var out: [string] = []
+        for i, k in keys {
+            if k == key {
+                out.push(values[i])
+            }
+        }
+        return out
+    }
+
+    /// Returns whether there is a field called [name], whatever its case.
+    pub fn contains(name: string) -> bool => keys.contains(name.lower())
+
+    /// Adds a field, keeping any others of the same name.
+    pub fn add(name: string, value: string) {
+        names.push(name)
+        keys.push(name.lower())
+        values.push(value)
+    }
+
+    /// The fields as names and values, with the names as they came.
+    pub get entries -> [(string, string)] {
+        var out: [(string, string)] = []
+        for i, n in names {
+            out.push((n, values[i]))
+        }
+        return out
+    }
+
+    /// Returns the fields one a line, as `Name: value`.
+    fn toString() -> string {
+        var lines: [string] = []
+        for i, n in names {
+            lines.push("{n}: {values[i]}")
+        }
+        return lines.join("\n")
+    }
+}
+
+/// Returns whether [s] is an HTTP token, as header names and methods must
+/// be: letters, digits and ``!#$%&'*+-.^_`|~``.
+fn isToken(s: string) -> bool {
+    if s.isEmpty {
+        return false
+    }
+    for b in s.toBytes() {
+        if !(isAlphaNumeric(b) || b == 0x21 || (b >= 0x23 && b <= 0x27) || b == 0x2a || b == 0x2b || b == 0x2d || b == 0x2e || (b >= 0x5e && b <= 0x60) || b == 0x7c || b == 0x7e) {
+            return false
+        }
+    }
+    return true
+}
+
+/// Returns whether [s] can be sent as a header value: no line breaks or
+/// NUL characters.
+fn isFieldValue(s: string) -> bool {
+    for b in s.toBytes() {
+        if b == 0x0a || b == 0x0d || b == 0 {
+            return false
+        }
+    }
+    return true
+}

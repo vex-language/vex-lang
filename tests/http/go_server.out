@@ -1,0 +1,17 @@
+200 text/plain hello from go
+GET /request HTTP/1.1, query "a b", user agent vex-http/1, accept-encoding none, host is the server's: true
+POST got 1048576 bytes (length 1048576), sum 693041, type application/octet-stream
+PUT got 6 bytes (length 6), sum 795, type text/plain; charset=utf-8
+chunked one two three
+gzip 1f8b true
+go 3 ["x", "y"]
+streamed 4194304 4194304 772158 nil
+connections opened after the first, for 6 requests: 0
+https: 200 hello from go
+new https connections for 4 requests: 0
+untrusted: certificate error
+unverified: hello from go
+redirected: 200 true hello from go
+307 back: true POST got 4 bytes (length 4), sum 436, type text/plain; charset=utf-8
+slow: the request timed out
+ipv6: hello from go true

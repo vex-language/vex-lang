@@ -1,0 +1,107 @@
+// Talks to the HTTP and HTTPS servers that tests/http_test.go starts on
+// loopback with Go's net/http, which checks that requests are well formed.
+import "vex:http"
+import "vex:os"
+
+struct Info: Codable {
+    name: string
+    count: int
+    tags: [string]
+}
+
+async fn main() throws {
+    let base = os.env("VEX_HTTP_URL") ?? ""
+    let secure = os.env("VEX_HTTPS_URL") ?? ""
+    let ca = os.env("VEX_HTTP_CA") ?? ""
+    let v6 = os.env("VEX_HTTP6_URL") ?? ""
+
+    let client = http.Client(caFile: ca)
+    let hello = try await client.get("{base}/hello")
+    println(hello.status, hello.headers["content-type"], hello.text())
+
+    // What the server received: no Accept-Encoding, since the client
+    // can't decompress.
+    println((try await client.get("{base}/request?q=a%20b")).text())
+
+    // Bodies: Go reads them by their Content-Length.
+    let data = Bytes(count: 1 << 20)
+    for i in 0..data.len {
+        data[i] = (i * 13) % 256
+    }
+    println((try await client.post("{base}/upload", bytes: data, headers: ["Content-Type": "application/octet-stream"])).text())
+    println((try await client.put("{base}/upload", body: "héllo")).text())
+
+    // Go chunks a body it flushes before it ends.
+    let chunked = try await client.get("{base}/chunked")
+    println(chunked.headers["transfer-encoding"] ?? "no Transfer-Encoding in the fields", chunked.text())
+
+    // A gzip body comes as it is, with its Content-Encoding.
+    let gz = try await client.get("{base}/gzip")
+    println(gz.headers["content-encoding"], gz.body[0..2].toHex(), gz.body.len > 10)
+
+    // JSON into a Codable struct.
+    let info: Info = try (try await client.get("{base}/json")).decode()
+    println(info.name, info.count, info.tags)
+
+    // A large body with Content-Length, streamed.
+    let big = try await client.stream(http.Request(url: "{base}/big"))
+    var total = 0
+    var sum = 0
+    for await piece in big.body {
+        for b in piece {
+            sum = (sum + b) % 1000003
+        }
+        total += piece.len
+    }
+    println("streamed", big.headers["content-length"], total, sum, big.error)
+
+    // Keep-alive: the server counts the connections it accepted.
+    let fresh = http.Client()
+    let start = int((try await fresh.get("{base}/connections")).text())
+    for _ in 0..5 {
+        try await fresh.get("{base}/hello")
+    }
+    let end = int((try await fresh.get("{base}/connections")).text())
+    println("connections opened after the first, for 6 requests: {end - start}")
+    fresh.close()
+
+    // HTTPS, trusting the test's CA, with the name checked.
+    let s = try await client.get("{secure}/hello")
+    println("https:", s.status, s.text())
+    let before = int((try await client.get("{secure}/connections")).text())
+    for _ in 0..3 {
+        try await client.get("{secure}/hello")
+    }
+    let after = int((try await client.get("{secure}/connections")).text())
+    println("new https connections for 4 requests: {after - before}")
+    try await http.get("{secure}/hello") catch e {
+        match e {
+            network(n) => match n {
+                certificate(_) => println("untrusted: certificate error")
+                _ => println("unexpected: {n}")
+            }
+            _ => println("unexpected: {e}")
+        }
+    }
+    let insecure = http.Client(verifyCertificate: false)
+    println("unverified:", (try await insecure.get("{secure}/hello")).text())
+    insecure.close()
+
+    // A redirect from http to https and one back.
+    let r = try await client.get("{base}/to-https")
+    println("redirected:", r.status, r.url.startsWith("https://"), r.text())
+    let back = try await client.post("{secure}/to-http", body: "kept")
+    println("307 back:", back.url.startsWith("http://"), back.text())
+
+    // Timeouts.
+    let quick = http.Client(timeoutMs: 300)
+    try await quick.get("{base}/slow") catch e {
+        println("slow: {e}")
+    }
+
+    if !v6.isEmpty {
+        let six = try await http.get("{v6}/hello")
+        println("ipv6:", six.text(), six.url.contains("[::1]"))
+    }
+    client.close()
+}

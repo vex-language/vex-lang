@@ -1259,6 +1259,7 @@ fn helper() {}                          // private to models
   - `vex:gpio`: digital pins, edge events as a stream and PWM on Linux boards such as the Raspberry Pi (see [Devices](#devices))
   - `vex:i2c`, `vex:spi` and `vex:serial`: I²C buses and SPI devices on Linux, and serial ports on Linux and macOS (see [Devices](#devices))
   - `vex:net`: TCP connections and listeners, UDP sockets, and TLS clients and servers on the event loop, and the `NetError` enum (see [Networking](#networking))
+  - `vex:http`: an HTTP/1.1 client with `get`, `post` and a `Client` that keeps connections open, follows redirects and streams large bodies, and the `HttpError` enum (see [HTTP](#http))
   - `vex:mqtt`: an MQTT 3.1.1 client over TCP or TLS, with messages as a stream, and the `MqttError` enum (see [MQTT](#mqtt))
   - `vex:os`: `args()`, `env`, `setEnv`, `exit`, `cwd`, `run` (a shell command, printing to the terminal; returns its exit status) and `output` (returns what it printed; throws on a non-zero status), `stdout` and `stderr`, writers with `write(text)`, `writeln(text)` and `flush()`, and `target` and `arch`, the system the program is built for (see [Platform conditionals](#platform-conditionals))
 
@@ -1689,6 +1690,74 @@ for await client in secure.connections() {
 - **Limits.** Apple's Secure Transport and SChannel as used here negotiate TLS 1.2, OpenSSL up to TLS 1.3. Client certificates, on either side, and certificate pinning aren't offered yet, and a certificate for an IP address is checked on Linux and macOS but may be refused on Windows. A server's key isn't checked against its certificate until a handshake on macOS and Windows, where a wrong key makes every handshake fail; OpenSSL checks it in `listenTls`. On Windows SChannel can only use a key that the system stores, so `listenTls` imports the key into a key container of the user's, named `vex-net-...`, and deletes it once the listener and the connections it accepted are closed or collected; a program killed before then leaves it behind in the user's key store. A socket belongs to the isolate that opened it.
 - On Linux a write to a connection the other end closed throws `reset` instead of ending the program with `SIGPIPE`: `vex:net` ignores that signal unless the program set its own handler.
 - CI tests echo servers and clients, many clients at once, a transfer larger than the socket buffers, timeouts, UDP, closing a socket that another task waits on, TLS against a local server with a certificate made by the test, and a Vex TLS server, with EC and RSA keys, against Vex and Go clients, on Linux, macOS and Windows and under the GC stress mode and ThreadSanitizer.
+
+### HTTP
+
+`vex:http` is an HTTP/1.1 client on top of `vex:net`, for calling web APIs and downloading files. Responses come back whatever their status, as in Dart's `http` package and Go's `net/http`; only failing to get one throws an `http.HttpError`.
+
+```swift
+import "vex:fs"
+import "vex:http"
+import "vex:os"
+
+struct Todo: Codable {
+    id: int
+    title: string
+}
+
+async fn main() throws {
+    let r = try await http.get("https://api.example.com/todos/1")
+    println(r.status, r.headers["content-type"], r.text())      // 200 application/json {...}
+    let todo: Todo = try r.decode()
+    println(todo.title)
+
+    try await http.post("https://api.example.com/todos", body: r"""
+        {"title": "write docs"}
+        """, headers: ["Content-Type": "application/json"])
+
+    let api = http.Client(timeoutMs: 10000, headers: ["Authorization": "Bearer {os.env("TOKEN") ?? ""}"])
+    defer { api.close() }
+    for id in 1..=3 {
+        let t = try await api.get("https://api.example.com/todos/{id}")   // one connection, kept open
+        println(try t.json().get("title")?.asString ?? "?")
+    }
+
+    let download = try await api.stream(http.Request(url: "https://example.com/big.iso"))
+    for await piece in download.body {                         // Stream<Bytes>, as it arrives
+        try fs.appendBytes("big.iso", piece)
+    }
+    if let e = download.error {
+        println("download failed: {e}")
+    }
+}
+```
+
+| Declaration | What it is for |
+|---|---|
+| `await http.get(url, headers: [:])`, `http.head`, `http.delete` | Sends one request with a new client and gives the `Response` with its whole body |
+| `await http.post(url, body: nil, bytes: nil, headers: [:])`, `http.put`, `http.patch` | The same with a body: text in `body`, sent as UTF-8 with `Content-Type: text/plain; charset=utf-8` unless `headers` sets one, or binary in `bytes` |
+| `http.Client(timeoutMs: 30000, followRedirects: true, maxRedirects: 5, headers: [:], caFile: nil, verifyCertificate: true)` | A client that keeps connections open between requests. `headers` go with every request; `caFile` and `verifyCertificate` are passed to [`net.connectTls`](#networking) |
+| `await c.send(request)`, `c.get(...)`, `c.post(...)` and the rest | Sends a request and gives the `Response` with its whole body, following redirects |
+| `await c.stream(request)` | Gives a `StreamedResponse` once the header has come, with the body still to read |
+| `c.close()`, `c.idleConnections` | Closes the idle connections, and later requests open new ones; how many are open now |
+| `http.Request(method: "GET", url:, headers: [:], body: Bytes())` | A request for `send` and `stream` |
+| `r.status`, `r.reason`, `r.headers`, `r.body`, `r.url`, `r.isSuccess` | The status code and phrase, the header fields, the body as `Bytes`, the URL after redirects, and whether the status is 2xx |
+| `r.text()`, `r.json()`, `r.decode<T>()` | The body as UTF-8 text, bytes that aren't UTF-8 shown as U+FFFD; as a [`json.Json`](#json); as a Codable type, throwing `JsonError` |
+| `h[name]`, `h.all(name)`, `h.contains(name)`, `h.entries`, `h.len` | Header fields, with names matched ignoring case: the value, repeated fields joined with `, `, or `nil`; each value apart, as for `Set-Cookie`; the fields as `(name, value)` in the order they came |
+| `s.body`, `await s.read()`, `await s.toResponse()`, `s.close()`, `s.error` | A streamed body as a `Stream<Bytes>` for `for await`; the next piece, `nil` at the end; the rest as a `Response`; stopping early; why `body` ended early |
+| `http.Url.parse(text)`, `u.resolve(reference)` | A URL's `scheme`, `host`, `port`, `path`, `query` and `fragment`, with `authority`, `target` and `queryParameters`; the URL a relative reference names, as a redirect's `Location` |
+| `http.encodeComponent(s)`, `http.decodeComponent(s)`, `http.encodeQuery(map)` | Percent-encoding for a value in a path or query, `nil` from `decodeComponent` when an escape is broken; a map as `a=1&b=two%20words` |
+
+`HttpError` has the cases `invalidUrl(url:, reason:)`, `invalidRequest(reason:)` for a header with a line break or a method that isn't a token, `network(error:)` with the [`NetError`](#networking), `timeout`, `protocol(reason:)` for a malformed response, and `tooManyRedirects(url:, limit:)`.
+
+- **URLs.** Only `http` and `https`. Host names are lower-cased and IPv6 addresses go in brackets, `http://[::1]:8080/`. Spaces and other characters a URL can't hold are percent-encoded, escapes already there are kept, and `.` and `..` segments are applied. A user name or password in the URL throws `invalidUrl`; send an `Authorization` header instead. Names outside ASCII need their punycode form.
+- **Connections.** A client keeps up to 4 idle connections for each scheme, host and port until `close`, and doesn't reuse one idle for more than a minute. Requests sent at once from several tasks each get a connection of their own. A kept connection is checked before it is used, and a GET, HEAD, PUT, DELETE or OPTIONS request is sent again on a new connection when the server closed the kept one first; a POST isn't, since the server might have acted on it. Responses that say `Connection: close`, HTTP/1.0 responses and bodies that end when the connection does aren't kept. The client sends `Host`, `User-Agent: vex-http/1` and `Content-Length`; a request's own `Host` and `User-Agent` replace those, and setting `Transfer-Encoding` throws `invalidRequest`.
+- **Bodies.** A response body ends by its `Content-Length`, by chunked transfer encoding, whose trailer fields are read and dropped, or when the server closes the connection. HEAD requests and 204 and 304 responses have none, and interim 1xx responses are skipped. Request bodies are sent whole with a `Content-Length`.
+- **Redirects.** 301, 302, 303, 307 and 308 are followed up to `maxRedirects` times, as browsers follow them: 303 turns any method but HEAD into GET, and 301 and 302 turn POST into GET, each dropping the body; 307 and 308 send the same method and body again. `Authorization` and `Cookie` aren't sent to another scheme, host or port. A redirect without a `Location` is returned as it is, and so is every redirect with `followRedirects: false`.
+- **Timeouts.** For `send` and the functions built on it, `timeoutMs` covers the whole request: connecting, TLS, redirects and reading the body. For `stream` it covers the time until the header has come, then each wait for more of the body. 0 waits as long as the system does. [`time.timeout`](#cancellation-and-timeouts) around a request works too, and closes its connection when the time runs out.
+- **Streaming.** Reading a streamed body to its end gives the connection back to the client. Leaving the `for await` loop early, or `s.close()`, closes it instead. A stream function can't throw yet, so a body that fails partway ends `s.body` early and leaves the error in `s.error`; `s.read()` throws it.
+- **Limits.** HTTP/2 and HTTP/3 aren't offered: the client speaks HTTP/1.1, which every server still accepts. Responses aren't decompressed, so the client sends no `Accept-Encoding`, and a server that sends gzip anyway gives the compressed bytes with their `Content-Encoding`. Cookies aren't kept between requests, proxies aren't used, request bodies can't be streamed, and status lines and header fields are limited to 1 MB a response.
+- CI tests the client against a server written in Vex in the test program (every method, bodies, Content-Length and chunked responses, interim responses, keep-alive, connections the server drops, redirects of each kind, streaming a 4 MB body, timeouts and malformed responses) and against Go's `net/http` over HTTP, HTTPS with a certificate made for the test, and IPv6, on Linux, macOS and Windows and under GC stress and ThreadSanitizer.
 
 ### MQTT
 
