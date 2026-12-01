@@ -7012,7 +7012,7 @@ static void vx_inbox_init(void) { vx_self = vx_inbox_new(); }
 static void vx_post(vx_inbox *to, vx_future *f, char *buf, void (*fill)(const char *, void *), bool failed) {
     vx_msg *m = malloc(sizeof(vx_msg));
     if (!m) vx_out_of_memory();
-    *m = (vx_msg){NULL, f, buf, fill, failed};
+    *m = (vx_msg){NULL, f, buf, fill, failed, NULL, NULL};
     vx_mutex_lock(&to->mu);
     if (to->tail) {
         to->tail->next = m;
