@@ -1,0 +1,23 @@
+// Toggles the LED of a Raspberry Pi Pico each time a button between GP15
+// and ground is pressed, waiting for the pin's interrupt rather than
+// polling it. Build it with `vex build --target rp2040` and watch UART0
+// (GP0, 115200 baud).
+import "vex:rp2040"
+
+async fn main() {
+    let led = rp2040.outputPin(25)
+    let button = rp2040.inputPin(15, pull: .up)
+
+    let alarm = rp2040.Alarm(number: 1)
+    let start = rp2040.micros()
+    await alarm.sleep(micros: 1500)
+    println("alarm after {rp2040.micros() - start >= 1500}")
+
+    println("press the button on GP15")
+    var presses = 0
+    for await _ in button.edges(.falling, debounceMs: 20) {
+        presses += 1
+        led.toggle()
+        println("press {presses}, led {if led.read() { "on" } else { "off" }}")
+    }
+}
