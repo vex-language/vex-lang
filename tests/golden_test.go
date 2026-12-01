@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vex-language/vex-lang/compiler/cc"
 	"github.com/vex-language/vex-lang/compiler/codegen"
@@ -29,6 +30,27 @@ var (
 	target = flag.String("target", "", "build the examples for another system, such as linux-armv7")
 	runner = flag.String("runner", "", "run the examples through this program, such as qemu-arm for -target linux-armv7")
 )
+
+// How long a test program may run before [output] kills it.
+const programTimeout = 3 * time.Minute
+
+// Runs [cmd] and returns its standard output, like [exec.Cmd.Output],
+// killing it if it runs longer than [programTimeout] so a hung program
+// fails its test by name instead of stalling the whole run.
+func output(cmd *exec.Cmd) ([]byte, error) {
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.WaitDelay = 5 * time.Second
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	timer := time.AfterFunc(programTimeout, func() { cmd.Process.Kill() })
+	err := cmd.Wait()
+	if !timer.Stop() {
+		return stdout.Bytes(), fmt.Errorf("%s still running after %v, killed", cmd.Path, programTimeout)
+	}
+	return stdout.Bytes(), err
+}
 
 // Loads and checks the program at [path], a file or a project folder,
 // returning its C code.
@@ -137,7 +159,7 @@ func TestExamples(t *testing.T) {
 			}
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
-			got, err := cmd.Output()
+			got, err := output(cmd)
 			if err != nil {
 				t.Fatalf("%v\n%s", err, stderr.String())
 			}
@@ -178,7 +200,7 @@ func TestExamples(t *testing.T) {
 			}
 			var stressErr bytes.Buffer
 			stress.Stderr = &stressErr
-			if got, err := stress.Output(); err != nil || !bytes.Equal(got, want) {
+			if got, err := output(stress); err != nil || !bytes.Equal(got, want) {
 				t.Errorf("under VEX_GC_STRESS: %v\n--- got\n%s--- standard error\n%s", err, got, stressErr.Bytes())
 			}
 		})
