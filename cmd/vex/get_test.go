@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/vex-language/vex-lang/compiler/packages"
 )
 
 // Creates a bare git repository holding [files], tagged [tag], and
@@ -30,6 +32,14 @@ func gitRepo(t *testing.T, tag string, files map[string]string) string {
 	return "file://" + filepath.ToSlash(bare)
 }
 
+// Points the package cache at a new folder for the rest of the test, and
+// empties it afterwards, since cached packages are read-only.
+func useCache(t *testing.T) {
+	t.Helper()
+	t.Setenv("VEX_CACHE", filepath.Join(t.TempDir(), "cache"))
+	t.Cleanup(func() { packages.CleanCache() })
+}
+
 func writeProject(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
 	for name, src := range files {
@@ -50,7 +60,7 @@ func TestGetAndRun(t *testing.T) {
 	os.WriteFile(config, nil, 0o644)
 	t.Setenv("GIT_CONFIG_GLOBAL", config)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("VEX_CACHE", filepath.Join(t.TempDir(), "cache"))
+	useCache(t)
 
 	fmtURL := gitRepo(t, "v0.1.0", map[string]string{
 		"package.toml": "[package]\nname = \"fmt\"\n",
@@ -88,6 +98,7 @@ func TestGetAndRun(t *testing.T) {
 	// A changed file in the cache stops the build.
 	filepath.WalkDir(os.Getenv("VEX_CACHE"), func(p string, d os.DirEntry, err error) error {
 		if err == nil && d.Name() == "fmt.vx" {
+			os.Chmod(p, 0o644)
 			os.WriteFile(p, []byte("pub fn shout(s: string) -> string => s\n"), 0o644)
 		}
 		return nil
@@ -112,5 +123,15 @@ func TestPackageImportWithoutDependency(t *testing.T) {
 	code, _, errOut := runCLI("check", app)
 	if code != exitError || !strings.Contains(errOut, "no package 'ui' in package.toml") || !strings.Contains(errOut, "vex get") {
 		t.Errorf("code %d, stderr %q", code, errOut)
+	}
+}
+
+func TestCleanCache(t *testing.T) {
+	useCache(t)
+	if code, out, errOut := runCLI("clean", "--cache"); code != exitOK || !strings.HasPrefix(out, "Removed the packages in ") {
+		t.Errorf("clean --cache: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, _, errOut := runCLI("clean"); code != exitUsage || !strings.Contains(errOut, "Usage: vex clean --cache") {
+		t.Errorf("clean: code %d, stderr %q", code, errOut)
 	}
 }
