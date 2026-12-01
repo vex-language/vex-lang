@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/modules"
+	"github.com/vex-language/vex-lang/compiler/sumdb"
 )
 
 // Finds, downloads and checks versions of packages for one project.
@@ -25,6 +26,9 @@ type resolver struct {
 
 	versions map[string][]version
 	fetched  map[string]*fetched
+
+	// The checksum log, opened on first use.
+	sums *sumdb.Client
 }
 
 // One version of a package, in the cache and checked.
@@ -86,7 +90,8 @@ func (r *resolver) lowest(s source, min version) (version, error) {
 }
 
 // Returns version [v] of [s], downloading it into the cache when missing,
-// and checks its files against the lock file.
+// and checks its files against the lock file. A version the lock file
+// doesn't hold yet is checked against the checksum log instead.
 func (r *resolver) fetch(s source, v version) (*fetched, error) {
 	id := s.id(r.root)
 	key := id + "@" + v.String()
@@ -115,6 +120,9 @@ func (r *resolver) fetch(s source, v version) (*fetched, error) {
 	} else {
 		if hash != info.hash {
 			return nil, fmt.Errorf("the files of %s %s in %s were changed after they were downloaded.\nRun 'vex clean --cache' to download them again.", s, v, dir)
+		}
+		if err := r.checkLog(s, v, dir, hash); err != nil {
+			return nil, err
 		}
 	}
 	m, err := readManifest(dir)
