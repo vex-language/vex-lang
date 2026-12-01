@@ -1,11 +1,16 @@
-// Declarations `vex bind c` can't write yet, by hand: out-parameters that
-// are pointers to handles, and the functions of native/glue.c.
+// Declarations `vex bind c` can't write, by hand: functions with a
+// parameter it can't express, or one that should be optional, and the
+// functions of native/glue.c.
 
-pub extern fn sqlite3_open_v2(filename: string, ppDb: Pointer<Sqlite3>, flags: int32, zVfs: string?) -> int32
+// The generated sqlite3_open_v2 takes the VFS name as a string; NULL picks
+// the default one.
+pub extern fn sqlite3_open_v2_default(filename: string, ppDb: Pointer<Sqlite3>, flags: int32, zVfs: string?) -> int32 as "sqlite3_open_v2"
+// pzTail is a const char **, which bind skips.
 pub extern fn sqlite3_prepare_v2(db: Sqlite3, zSql: string, nByte: int32, ppStmt: Pointer<Sqlite3Stmt>, pzTail: Pointer<uint8>?) -> int32
 
 pub extern fn glue_bind_text(stmt: Sqlite3Stmt, i: int, text: string) -> int32
 pub extern fn glue_bind_blob(stmt: Sqlite3Stmt, i: int, data: Bytes) -> int32
 pub extern fn glue_result_text(call: Sqlite3Context, text: string)
 pub extern fn glue_result_blob(call: Sqlite3Context, data: Bytes)
+// bind skips callbacks that C doesn't call with their context first.
 pub extern fn glue_create_function(db: Sqlite3, name: string, argc: int, body: fn(Sqlite3Context, int, Pointer<Sqlite3Value>)) -> int32

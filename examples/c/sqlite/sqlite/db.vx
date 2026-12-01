@@ -13,7 +13,7 @@ pub struct Db {
         let flags = if readOnly { raw.SQLITE_OPEN_READONLY } else { raw.SQLITE_OPEN_READWRITE | raw.SQLITE_OPEN_CREATE }
         let out = Pointer<raw.Sqlite3>(count: 1)
         defer { out.free() }
-        let code = raw.sqlite3_open_v2(path, out, flags, nil)
+        let code = raw.sqlite3_open_v2_default(path, out, flags, nil)
         // SQLite gives a handle even when opening fails; Vex owns it either
         // way, so it is released on the error path too.
         guard let handle = out[0] else {
