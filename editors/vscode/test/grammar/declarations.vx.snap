@@ -1,0 +1,530 @@
+>import "vex:time"
+#^^^^^^ source.vex keyword.control.import.vex
+#      ^ source.vex
+#       ^ source.vex string.quoted.double.vex punctuation.definition.string.begin.vex
+#        ^^^^^^^^ source.vex string.quoted.double.vex
+#                ^ source.vex string.quoted.double.vex punctuation.definition.string.end.vex
+>
+>const maxUsers = 100
+#^^^^^ source.vex storage.type.vex
+#     ^ source.vex
+#      ^^^^^^^^ source.vex variable.other.constant.vex
+#              ^ source.vex
+#               ^ source.vex keyword.operator.assignment.vex
+#                ^ source.vex
+#                 ^^^ source.vex constant.numeric.integer.vex
+>
+>typedef Handler = fn(int) throws -> bool
+#^^^^^^^ source.vex storage.type.vex
+#       ^ source.vex
+#        ^^^^^^^ source.vex entity.name.type.vex
+#               ^ source.vex
+#                ^ source.vex keyword.operator.assignment.vex
+#                 ^ source.vex
+#                  ^^ source.vex storage.type.function.vex
+#                    ^ source.vex
+#                     ^^^ source.vex support.type.primitive.vex
+#                        ^^ source.vex
+#                          ^^^^^^ source.vex storage.modifier.vex
+#                                ^ source.vex
+#                                 ^^ source.vex keyword.operator.arrow.vex
+#                                   ^ source.vex
+#                                    ^^^^ source.vex support.type.primitive.vex
+>
+>enum Shape: Equatable {
+#^^^^ source.vex storage.type.vex
+#    ^ source.vex
+#     ^^^^^ source.vex entity.name.type.vex
+#          ^ source.vex punctuation.separator.colon.vex
+#           ^ source.vex
+#            ^^^^^^^^^ source.vex entity.name.type.vex
+#                     ^^^ source.vex
+>    circle(radius: float)
+#^^^^ source.vex
+#    ^^^^^^ source.vex entity.name.function.call.vex
+#          ^^^^^^^ source.vex
+#                 ^ source.vex punctuation.separator.colon.vex
+#                  ^ source.vex
+#                   ^^^^^ source.vex support.type.primitive.vex
+#                        ^^ source.vex
+>    rect(width: float, height: float)
+#^^^^ source.vex
+#    ^^^^ source.vex entity.name.function.call.vex
+#        ^^^^^^ source.vex
+#              ^ source.vex punctuation.separator.colon.vex
+#               ^ source.vex
+#                ^^^^^ source.vex support.type.primitive.vex
+#                     ^ source.vex punctuation.separator.comma.vex
+#                      ^^^^^^^ source.vex
+#                             ^ source.vex punctuation.separator.colon.vex
+#                              ^ source.vex
+#                               ^^^^^ source.vex support.type.primitive.vex
+#                                    ^^ source.vex
+>    empty
+#^^^^^^^^^^ source.vex
+>
+>    fn area() -> float => match self {
+#^^^^ source.vex
+#    ^^ source.vex storage.type.function.vex
+#      ^ source.vex
+#       ^^^^ source.vex entity.name.function.vex
+#           ^^^ source.vex
+#              ^^ source.vex keyword.operator.arrow.vex
+#                ^ source.vex
+#                 ^^^^^ source.vex support.type.primitive.vex
+#                      ^ source.vex
+#                       ^^ source.vex keyword.operator.arrow.vex
+#                         ^ source.vex
+#                          ^^^^^ source.vex keyword.control.vex
+#                               ^ source.vex
+#                                ^^^^ source.vex variable.language.self.vex
+#                                    ^^^ source.vex
+>        circle(r) => 3.14 * r * r
+#^^^^^^^^ source.vex
+#        ^^^^^^ source.vex entity.name.function.call.vex
+#              ^^^^ source.vex
+#                  ^^ source.vex keyword.operator.arrow.vex
+#                    ^ source.vex
+#                     ^^^^ source.vex constant.numeric.float.vex
+#                         ^ source.vex
+#                          ^ source.vex keyword.operator.arithmetic.vex
+#                           ^^^ source.vex
+#                              ^ source.vex keyword.operator.arithmetic.vex
+#                               ^^^ source.vex
+>        rect(w, h) => w * h
+#^^^^^^^^ source.vex
+#        ^^^^ source.vex entity.name.function.call.vex
+#            ^^ source.vex
+#              ^ source.vex punctuation.separator.comma.vex
+#               ^^^^ source.vex
+#                   ^^ source.vex keyword.operator.arrow.vex
+#                     ^^^ source.vex
+#                        ^ source.vex keyword.operator.arithmetic.vex
+#                         ^^^ source.vex
+>        empty => 0.0
+#^^^^^^^^^^^^^^ source.vex
+#              ^^ source.vex keyword.operator.arrow.vex
+#                ^ source.vex
+#                 ^^^ source.vex constant.numeric.float.vex
+>    }
+#^^^^^^ source.vex
+>}
+#^^ source.vex
+>
+>interface Named {
+#^^^^^^^^^ source.vex storage.type.vex
+#         ^ source.vex
+#          ^^^^^ source.vex entity.name.type.vex
+#               ^^^ source.vex
+>    fn name() -> string
+#^^^^ source.vex
+#    ^^ source.vex storage.type.function.vex
+#      ^ source.vex
+#       ^^^^ source.vex entity.name.function.vex
+#           ^^^ source.vex
+#              ^^ source.vex keyword.operator.arrow.vex
+#                ^ source.vex
+#                 ^^^^^^ source.vex support.type.primitive.vex
+>}
+#^^ source.vex
+>
+>pub struct User: Named {
+#^^^ source.vex storage.modifier.vex
+#   ^ source.vex
+#    ^^^^^^ source.vex storage.type.vex
+#          ^ source.vex
+#           ^^^^ source.vex entity.name.type.vex
+#               ^ source.vex punctuation.separator.colon.vex
+#                ^ source.vex
+#                 ^^^^^ source.vex entity.name.type.vex
+#                      ^^^ source.vex
+>    pub id: int
+#^^^^ source.vex
+#    ^^^ source.vex storage.modifier.vex
+#       ^^^ source.vex
+#          ^ source.vex punctuation.separator.colon.vex
+#           ^ source.vex
+#            ^^^ source.vex support.type.primitive.vex
+>    _nick: string = ""
+#^^^^^^^^^ source.vex
+#         ^ source.vex punctuation.separator.colon.vex
+#          ^ source.vex
+#           ^^^^^^ source.vex support.type.primitive.vex
+#                 ^ source.vex
+#                  ^ source.vex keyword.operator.assignment.vex
+#                   ^ source.vex
+#                    ^ source.vex string.quoted.double.vex punctuation.definition.string.begin.vex
+#                     ^ source.vex string.quoted.double.vex punctuation.definition.string.end.vex
+>
+>    get nick -> string => _nick
+#^^^^ source.vex
+#    ^^^ source.vex storage.type.accessor.vex
+#       ^ source.vex
+#        ^^^^ source.vex entity.name.function.vex
+#            ^ source.vex
+#             ^^ source.vex keyword.operator.arrow.vex
+#               ^ source.vex
+#                ^^^^^^ source.vex support.type.primitive.vex
+#                      ^ source.vex
+#                       ^^ source.vex keyword.operator.arrow.vex
+#                         ^^^^^^^ source.vex
+>    set nick(v: string) {
+#^^^^ source.vex
+#    ^^^ source.vex storage.type.accessor.vex
+#       ^ source.vex
+#        ^^^^ source.vex entity.name.function.vex
+#            ^^ source.vex
+#              ^ source.vex punctuation.separator.colon.vex
+#               ^ source.vex
+#                ^^^^^^ source.vex support.type.primitive.vex
+#                      ^^^^ source.vex
+>        _nick = v
+#^^^^^^^^^^^^^^ source.vex
+#              ^ source.vex keyword.operator.assignment.vex
+#               ^^^ source.vex
+>    }
+#^^^^^^ source.vex
+>
+>    fn name() -> string => "user {id}"
+#^^^^ source.vex
+#    ^^ source.vex storage.type.function.vex
+#      ^ source.vex
+#       ^^^^ source.vex entity.name.function.vex
+#           ^^^ source.vex
+#              ^^ source.vex keyword.operator.arrow.vex
+#                ^ source.vex
+#                 ^^^^^^ source.vex support.type.primitive.vex
+#                       ^ source.vex
+#                        ^^ source.vex keyword.operator.arrow.vex
+#                          ^ source.vex
+#                           ^ source.vex string.quoted.double.vex punctuation.definition.string.begin.vex
+#                            ^^^^^ source.vex string.quoted.double.vex
+#                                 ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex punctuation.section.interpolation.begin.vex
+#                                  ^^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex
+#                                    ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex punctuation.section.interpolation.end.vex
+#                                     ^ source.vex string.quoted.double.vex punctuation.definition.string.end.vex
+>
+>    operator ==(other: User) -> bool => id == other.id
+#^^^^ source.vex
+#    ^^^^^^^^ source.vex storage.type.function.operator.vex
+#            ^ source.vex
+#             ^^ source.vex entity.name.function.operator.vex
+#               ^^^^^^ source.vex
+#                     ^ source.vex punctuation.separator.colon.vex
+#                      ^ source.vex
+#                       ^^^^ source.vex entity.name.type.vex
+#                           ^^ source.vex
+#                             ^^ source.vex keyword.operator.arrow.vex
+#                               ^ source.vex
+#                                ^^^^ source.vex support.type.primitive.vex
+#                                    ^ source.vex
+#                                     ^^ source.vex keyword.operator.arrow.vex
+#                                       ^^^^ source.vex
+#                                           ^^ source.vex keyword.operator.comparison.vex
+#                                             ^^^^^^ source.vex
+#                                                   ^ source.vex punctuation.accessor.vex
+#                                                    ^^^ source.vex
+>
+>    static fn guest() -> User => User(id: 0)
+#^^^^ source.vex
+#    ^^^^^^ source.vex storage.modifier.vex
+#          ^ source.vex
+#           ^^ source.vex storage.type.function.vex
+#             ^ source.vex
+#              ^^^^^ source.vex entity.name.function.vex
+#                   ^^^ source.vex
+#                      ^^ source.vex keyword.operator.arrow.vex
+#                        ^ source.vex
+#                         ^^^^ source.vex entity.name.type.vex
+#                             ^ source.vex
+#                              ^^ source.vex keyword.operator.arrow.vex
+#                                ^ source.vex
+#                                 ^^^^ source.vex entity.name.type.vex
+#                                     ^^^ source.vex
+#                                        ^ source.vex punctuation.separator.colon.vex
+#                                         ^ source.vex
+#                                          ^ source.vex constant.numeric.integer.vex
+#                                           ^^ source.vex
+>}
+#^^ source.vex
+>
+>extension string {
+#^^^^^^^^^ source.vex storage.type.vex
+#         ^ source.vex
+#          ^^^^^^ source.vex entity.name.type.vex
+#                ^^^ source.vex
+>    fn shout() -> string => upper() + "!"
+#^^^^ source.vex
+#    ^^ source.vex storage.type.function.vex
+#      ^ source.vex
+#       ^^^^^ source.vex entity.name.function.vex
+#            ^^^ source.vex
+#               ^^ source.vex keyword.operator.arrow.vex
+#                 ^ source.vex
+#                  ^^^^^^ source.vex support.type.primitive.vex
+#                        ^ source.vex
+#                         ^^ source.vex keyword.operator.arrow.vex
+#                           ^ source.vex
+#                            ^^^^^ source.vex entity.name.function.call.vex
+#                                 ^^^ source.vex
+#                                    ^ source.vex keyword.operator.arithmetic.vex
+#                                     ^ source.vex
+#                                      ^ source.vex string.quoted.double.vex punctuation.definition.string.begin.vex
+#                                       ^ source.vex string.quoted.double.vex
+#                                        ^ source.vex string.quoted.double.vex punctuation.definition.string.end.vex
+>}
+#^^ source.vex
+>
+>async fn fetch(url: string) throws -> string {
+#^^^^^ source.vex storage.modifier.vex
+#     ^ source.vex
+#      ^^ source.vex storage.type.function.vex
+#        ^ source.vex
+#         ^^^^^ source.vex entity.name.function.vex
+#              ^^^^ source.vex
+#                  ^ source.vex punctuation.separator.colon.vex
+#                   ^ source.vex
+#                    ^^^^^^ source.vex support.type.primitive.vex
+#                          ^^ source.vex
+#                            ^^^^^^ source.vex storage.modifier.vex
+#                                  ^ source.vex
+#                                   ^^ source.vex keyword.operator.arrow.vex
+#                                     ^ source.vex
+#                                      ^^^^^^ source.vex support.type.primitive.vex
+#                                            ^^^ source.vex
+>    await time.sleep(10)
+#^^^^ source.vex
+#    ^^^^^ source.vex keyword.control.vex
+#         ^^^^^ source.vex
+#              ^ source.vex punctuation.accessor.vex
+#               ^^^^^ source.vex entity.name.function.call.vex
+#                    ^ source.vex
+#                     ^^ source.vex constant.numeric.integer.vex
+#                       ^^ source.vex
+>    return "page of {url}"
+#^^^^ source.vex
+#    ^^^^^^ source.vex keyword.control.vex
+#          ^ source.vex
+#           ^ source.vex string.quoted.double.vex punctuation.definition.string.begin.vex
+#            ^^^^^^^^ source.vex string.quoted.double.vex
+#                    ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex punctuation.section.interpolation.begin.vex
+#                     ^^^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex
+#                        ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex punctuation.section.interpolation.end.vex
+#                         ^ source.vex string.quoted.double.vex punctuation.definition.string.end.vex
+>}
+#^^ source.vex
+>
+>fn find(users: [User], id: int) -> User? {
+#^^ source.vex storage.type.function.vex
+#  ^ source.vex
+#   ^^^^ source.vex entity.name.function.vex
+#       ^^^^^^ source.vex
+#             ^ source.vex punctuation.separator.colon.vex
+#              ^^ source.vex
+#                ^^^^ source.vex entity.name.type.vex
+#                    ^ source.vex
+#                     ^ source.vex punctuation.separator.comma.vex
+#                      ^^^ source.vex
+#                         ^ source.vex punctuation.separator.colon.vex
+#                          ^ source.vex
+#                           ^^^ source.vex support.type.primitive.vex
+#                              ^^ source.vex
+#                                ^^ source.vex keyword.operator.arrow.vex
+#                                  ^ source.vex
+#                                   ^^^^ source.vex entity.name.type.vex
+#                                       ^ source.vex keyword.operator.optional.vex
+#                                        ^^^ source.vex
+>    outer: for u in users {
+#^^^^ source.vex
+#    ^^^^^ source.vex entity.name.label.vex
+#         ^ source.vex punctuation.separator.label.vex
+#          ^ source.vex
+#           ^^^ source.vex keyword.control.vex
+#              ^^^ source.vex
+#                 ^^ source.vex keyword.control.vex
+#                   ^^^^^^^^^ source.vex
+>        guard u.id >= 0 else {
+#^^^^^^^^ source.vex
+#        ^^^^^ source.vex keyword.control.vex
+#             ^^ source.vex
+#               ^ source.vex punctuation.accessor.vex
+#                ^^^ source.vex
+#                   ^^ source.vex keyword.operator.comparison.vex
+#                     ^ source.vex
+#                      ^ source.vex constant.numeric.integer.vex
+#                       ^ source.vex
+#                        ^^^^ source.vex keyword.control.vex
+#                            ^^^ source.vex
+>            continue outer
+#^^^^^^^^^^^^ source.vex
+#            ^^^^^^^^ source.vex keyword.control.vex
+#                    ^ source.vex
+#                     ^^^^^ source.vex entity.name.label.vex
+>        }
+#^^^^^^^^^^ source.vex
+>        if let n = int.parse(u.name()), n == id {
+#^^^^^^^^ source.vex
+#        ^^ source.vex keyword.control.vex
+#          ^ source.vex
+#           ^^^ source.vex storage.type.vex
+#              ^ source.vex
+#               ^ source.vex variable.other.declaration.vex
+#                ^ source.vex
+#                 ^ source.vex keyword.operator.assignment.vex
+#                  ^ source.vex
+#                   ^^^ source.vex support.type.primitive.vex
+#                      ^ source.vex punctuation.accessor.vex
+#                       ^^^^^ source.vex entity.name.function.call.vex
+#                            ^^ source.vex
+#                              ^ source.vex punctuation.accessor.vex
+#                               ^^^^ source.vex entity.name.function.call.vex
+#                                   ^^^ source.vex
+#                                      ^ source.vex punctuation.separator.comma.vex
+#                                       ^^^ source.vex
+#                                          ^^ source.vex keyword.operator.comparison.vex
+#                                            ^^^^^^ source.vex
+>            return u
+#^^^^^^^^^^^^ source.vex
+#            ^^^^^^ source.vex keyword.control.vex
+#                  ^^^ source.vex
+>        }
+#^^^^^^^^^^ source.vex
+>    }
+#^^^^^^ source.vex
+>    return nil
+#^^^^ source.vex
+#    ^^^^^^ source.vex keyword.control.vex
+#          ^ source.vex
+#           ^^^ source.vex constant.language.nil.vex
+>}
+#^^ source.vex
+>
+>test "finds a user" throws {
+#^^^^ source.vex keyword.other.test.vex
+#    ^ source.vex
+#     ^ source.vex string.quoted.double.vex punctuation.definition.string.begin.vex
+#      ^^^^^^^^^^^^ source.vex string.quoted.double.vex
+#                  ^ source.vex string.quoted.double.vex punctuation.definition.string.end.vex
+#                   ^ source.vex
+#                    ^^^^^^ source.vex storage.modifier.vex
+#                          ^^^ source.vex
+>    let users = [User(id: 1), User.guest()]
+#^^^^ source.vex
+#    ^^^ source.vex storage.type.vex
+#       ^ source.vex
+#        ^^^^^ source.vex variable.other.declaration.vex
+#             ^ source.vex
+#              ^ source.vex keyword.operator.assignment.vex
+#               ^^ source.vex
+#                 ^^^^ source.vex entity.name.type.vex
+#                     ^^^ source.vex
+#                        ^ source.vex punctuation.separator.colon.vex
+#                         ^ source.vex
+#                          ^ source.vex constant.numeric.integer.vex
+#                           ^ source.vex
+#                            ^ source.vex punctuation.separator.comma.vex
+#                             ^ source.vex
+#                              ^^^^ source.vex entity.name.type.vex
+#                                  ^ source.vex punctuation.accessor.vex
+#                                   ^^^^^ source.vex entity.name.function.call.vex
+#                                        ^^^^ source.vex
+>    expect(find(users, 1) == nil)
+#^^^^ source.vex
+#    ^^^^^^ source.vex entity.name.function.call.vex
+#          ^ source.vex
+#           ^^^^ source.vex entity.name.function.call.vex
+#               ^^^^^^ source.vex
+#                     ^ source.vex punctuation.separator.comma.vex
+#                      ^ source.vex
+#                       ^ source.vex constant.numeric.integer.vex
+#                        ^^ source.vex
+#                          ^^ source.vex keyword.operator.comparison.vex
+#                            ^ source.vex
+#                             ^^^ source.vex constant.language.nil.vex
+#                                ^^ source.vex
+>    let page = try run(fetch("a.com"))
+#^^^^ source.vex
+#    ^^^ source.vex storage.type.vex
+#       ^ source.vex
+#        ^^^^ source.vex variable.other.declaration.vex
+#            ^ source.vex
+#             ^ source.vex keyword.operator.assignment.vex
+#              ^ source.vex
+#               ^^^ source.vex keyword.control.vex
+#                  ^ source.vex
+#                   ^^^ source.vex entity.name.function.call.vex
+#                      ^ source.vex
+#                       ^^^^^ source.vex entity.name.function.call.vex
+#                            ^ source.vex
+#                             ^ source.vex string.quoted.double.vex punctuation.definition.string.begin.vex
+#                              ^^^^^ source.vex string.quoted.double.vex
+#                                   ^ source.vex string.quoted.double.vex punctuation.definition.string.end.vex
+#                                    ^^^ source.vex
+>    let named: Named = users[0]
+#^^^^ source.vex
+#    ^^^ source.vex storage.type.vex
+#       ^ source.vex
+#        ^^^^^ source.vex variable.other.declaration.vex
+#             ^ source.vex punctuation.separator.colon.vex
+#              ^ source.vex
+#               ^^^^^ source.vex entity.name.type.vex
+#                    ^ source.vex
+#                     ^ source.vex keyword.operator.assignment.vex
+#                      ^^^^^^^ source.vex
+#                             ^ source.vex constant.numeric.integer.vex
+#                              ^^ source.vex
+>    expect(page.len > 0 && named is User && users.len < maxUsers)
+#^^^^ source.vex
+#    ^^^^^^ source.vex entity.name.function.call.vex
+#          ^^^^^ source.vex
+#               ^ source.vex punctuation.accessor.vex
+#                ^^^^ source.vex
+#                    ^ source.vex keyword.operator.comparison.vex
+#                     ^ source.vex
+#                      ^ source.vex constant.numeric.integer.vex
+#                       ^ source.vex
+#                        ^^ source.vex keyword.operator.logical.vex
+#                          ^^^^^^^ source.vex
+#                                 ^^ source.vex keyword.operator.type.vex
+#                                   ^ source.vex
+#                                    ^^^^ source.vex entity.name.type.vex
+#                                        ^ source.vex
+#                                         ^^ source.vex keyword.operator.logical.vex
+#                                           ^^^^^^ source.vex
+#                                                 ^ source.vex punctuation.accessor.vex
+#                                                  ^^^^ source.vex
+#                                                      ^ source.vex keyword.operator.comparison.vex
+#                                                       ^^^^^^^^^^^ source.vex
+>}
+#^^ source.vex
+>
+>fn main() {
+#^^ source.vex storage.type.function.vex
+#  ^ source.vex
+#   ^^^^ source.vex entity.name.function.vex
+#       ^^^^^ source.vex
+>    println(User.guest().name().shout(), Shape.empty.area())
+#^^^^ source.vex
+#    ^^^^^^^ source.vex entity.name.function.call.vex
+#           ^ source.vex
+#            ^^^^ source.vex entity.name.type.vex
+#                ^ source.vex punctuation.accessor.vex
+#                 ^^^^^ source.vex entity.name.function.call.vex
+#                      ^^ source.vex
+#                        ^ source.vex punctuation.accessor.vex
+#                         ^^^^ source.vex entity.name.function.call.vex
+#                             ^^ source.vex
+#                               ^ source.vex punctuation.accessor.vex
+#                                ^^^^^ source.vex entity.name.function.call.vex
+#                                     ^^ source.vex
+#                                       ^ source.vex punctuation.separator.comma.vex
+#                                        ^ source.vex
+#                                         ^^^^^ source.vex entity.name.type.vex
+#                                              ^ source.vex punctuation.accessor.vex
+#                                               ^^^^^ source.vex
+#                                                    ^ source.vex punctuation.accessor.vex
+#                                                     ^^^^ source.vex entity.name.function.call.vex
+#                                                         ^^^^ source.vex
+>}
+#^^ source.vex
+>

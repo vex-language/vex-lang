@@ -1,0 +1,23 @@
+// yield takes the same values as return: if expressions, async closures,
+// and it works as a match arm.
+fn signs(xs: [int]) -> Iterable<int> {
+    for n in xs { yield if n > 0 { 1 } else { 2 } }
+}
+typedef Maker = async fn() -> int
+
+fn makers() -> Iterable<Maker> {
+    yield async fn() -> int => 1
+}
+fn arms(xs: [int]) -> Iterable<int> {
+    for n in xs {
+        match n {
+            0 => yield 0
+            _ => yield n * 2
+        }
+    }
+}
+async fn main() {
+    for s in signs([5, -1]) { println(s) }
+    for m in makers() { println(await m()) }
+    for a in arms([0, 4]) { println(a) }
+}

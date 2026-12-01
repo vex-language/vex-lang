@@ -552,7 +552,7 @@ for x in evens(limit: 10) {}        // 0 2 4 6 8
 
 - Calling a generator gives its Iterable at once; nothing runs until it is read. Each loop over it, or each `iterator()`, runs the body again from the start, so a generator can be looped many times.
 - A generator ends by finishing its body or with a bare `return`. It can't `throw` yet. Generators can be methods and generic, and can loop forever: the reader decides how many values to take.
-- A generator that is left before its end, by `break` or by keeping only a few values, is freed with its iterator.
+- A generator that a `for` loop leaves before its end, by `break`, `return` or an error, ends at the `yield` it is paused at, running its deferred blocks, as C# and Python do. An iterator kept and dropped part way is freed without running them.
 - Closures and local functions can't be generators yet.
 - `yield` can't name a function, since `yield(x)` would read as a yield.
 - `Iterable` and `Iterator` can't hold optionals, `Iterable<int?>`, since `nil` from `next()` marks the end.
@@ -1824,7 +1824,7 @@ libs = ["X11"]
 
 ### Platform conditionals
 
-`os.target` and `os.arch` are constants naming the system the program is built for, as the enums `os.Target` (`macos`, `linux`, `windows`) and `os.Arch` (`arm64`, `x64`). An `if` or `match` that tests them compiles only the branch for that system:
+`os.target` and `os.arch` are constants naming the system the program is built for, as the enums `os.Target` (`macos`, `linux`, `windows`) and `os.Arch` (`arm64`, `x64`, `armv7`). An `if` or `match` that tests them compiles only the branch for that system:
 
 ```swift
 import "vex:os"
@@ -1847,9 +1847,10 @@ let separator = match os.target {
 
 - Every branch is still type-checked, so mistakes in code for other systems show up on yours. Only the C for the branch taken is generated, so a branch may call a C function that exists on one system only.
 - This works for any condition made of constants: `const verbose = false` turns `if verbose { ... }` into nothing.
-- The program is built for the system the compiler runs on, unless `vex build --target` names another: `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64` or `windows-x64`. The constants, the branches compiled and the `[c.<target>]` sections of `package.toml` all follow the target, so `vex build --target linux-arm64` on a Mac compiles the `.linux` branches and gives `os.arch == .arm64`.
-- A Linux target other than the host is built as a static program with musl, by clang and lld, from a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_X64`): a folder with musl's `usr/include` and `usr/lib` (`crt1.o`, `libc.a`), compiler-rt's builtins (`libclang_rt.builtins.a`, found in `usr/lib`, where Alpine's `compiler-rt` package puts it, or as GCC's `libgcc.a`) and, for `vex:crypto`, OpenSSL's headers and static `libcrypto.a`. Alpine's `musl-dev`, `compiler-rt`, `openssl-dev` and `openssl-libs-static` packages for the target unpacked into one folder make one; `tools/sysroot.sh` in the repository does that. On a Mac, Apple's clang compiles for Linux, and lld comes from `brew install lld`.
-- A Mac builds for either Mac processor with the Command Line Tools alone; Mac programs can't be built on other systems. A Windows program from another system needs `CC` set to the clang of LLVM-MinGW. `linux-armv7` is rejected for now: async functions and generators need a stack switch for 32-bit ARM.
+- The program is built for the system the compiler runs on, unless `vex build --target` names another: `linux-x64`, `linux-arm64`, `linux-armv7`, `macos-arm64`, `macos-x64` or `windows-x64`. The constants, the branches compiled and the `[c.<target>]` sections of `package.toml` all follow the target, so `vex build --target linux-arm64` on a Mac compiles the `.linux` branches and gives `os.arch == .arm64`.
+- A Linux target other than the host is built as a static program with musl, by clang and lld, from a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_ARMV7`, `VEX_SYSROOT_LINUX_X64`): a folder with musl's `usr/include` and `usr/lib` (`crt1.o`, `libc.a`), compiler-rt's builtins (`libclang_rt.builtins.a`, found in `usr/lib`, where Alpine's `compiler-rt` package puts it, or as GCC's `libgcc.a`) and, for `vex:crypto`, OpenSSL's headers and static `libcrypto.a`. Alpine's `musl-dev`, `compiler-rt`, `openssl-dev` and `openssl-libs-static` packages for the target unpacked into one folder make one; `tools/sysroot.sh` in the repository does that. On a Mac, Apple's clang compiles for Linux, and lld comes from `brew install lld`.
+- A Mac builds for either Mac processor with the Command Line Tools alone; Mac programs can't be built on other systems. A Windows program from another system needs `CC` set to the clang of LLVM-MinGW.
+- `linux-armv7` is 32-bit ARM with hardware floating point (ARMv7-A with VFPv3, the hard-float ABI), such as a Raspberry Pi 2 or later running a 32-bit system. Programs behave as on 64-bit systems: `int` is still 64 bits, and async functions, generators, isolates and channels all work. What differs is cost and room. Arithmetic on `int` takes two registers, so it is slower, and division more so. A program has about 3 GB of addresses, so one string or list holds at most 2 GB and a larger one stops with out of memory, and each waiting task keeps 256 KB of them for its stack, which allows thousands of tasks at once rather than hundreds of thousands. The collector reads the stack 4 bytes at a time, so a number that happens to look like an address keeps an object alive more often than on 64-bit systems.
 
 ## Closures
 
@@ -2350,7 +2351,7 @@ let first = try await any([fetch("x.com"), fetch("y.com")])   // the first to fi
 - `async fn main()` runs as the first task. The program ends when main is done and nothing else is pending: tasks still running keep it alive, and so do the timers they wait for. A plain `fn main()` can start tasks too, and they run after it returns.
 - `run(future)` waits for a future from code that isn't async, running the other tasks meanwhile: `let page = try run(fetch("a.com"))`. Async functions use `await` instead.
 - Methods, static methods and interface methods can be async; `extern fn` and `export fn` can't be. A struct method that implements an async interface method must be async too.
-- Each task has its own small stack, so an `await` deep inside nested calls costs no more than one at the top, and code that doesn't await pays nothing.
+- Each task has its own stack, so an `await` deep inside nested calls costs no more than one at the top, and code that doesn't await pays nothing. A task's stack holds 4 MB (1 MB on Windows), less than the main thread's, so very deep recursion fits better in plain `main`.
 - Apps with their own run loop, such as iOS and Android, call the C function `int64_t vex_poll(void)` from it. It runs everything that is ready and returns the milliseconds until the next timer, or -1 when nothing is pending.
 - `all`, `any` and `run` are ordinary names: a function of the program with the same name replaces them.
 
@@ -2399,7 +2400,7 @@ let screen = loadScreen()
 screen.cancel()                 // cancels a and b too
 ```
 
-- A cancelled task stops at its next `await` that waits for a future or a timer; the code after it never runs. Work that never awaits runs to its end.
+- A cancelled task stops at its next `await` that waits for a future or a timer; the code after it never runs, but its deferred blocks do, as Swift and Kotlin run `defer` and `finally`. An `await` inside them returns at once. Work that never awaits runs to its end.
 - A task waiting for a cancelled future stops too, so cancellation reaches the code that needed the result. In code that isn't async, `run` of a cancelled future stops the program with an error; check `f.isCancelled` first.
 - Cancelling a task also cancels every task it started that is still running, and theirs in turn.
 - `time.timeout(f, ms)` is a future of the value as an optional: the value when `f` finishes in time, otherwise `nil`. Errors from `f` still need `try`. For a `Future<void>` it gives whether `f` finished. A future whose value is already optional can't be timed out, since `nil` would be ambiguous.
@@ -2427,7 +2428,7 @@ for await p in taps.stream {    // ends after taps.close()
 ```
 
 - Calling a stream function gives its stream at once, without `await`. Its body starts when the stream is first read, and pauses at each `yield` until the reader takes the value.
-- `for await` works only in async code. Leaving the loop early, with `break`, `return` or an error, stops the stream: a stream function stops at its next `yield` or `await`.
+- `for await` works only in async code. Leaving the loop early, with `break`, `return` or an error, stops the stream: a stream function stops at its next `yield` or `await`, and runs its deferred blocks.
 - A stream function ends its stream by finishing its body or with a bare `return`. It can't `throw` yet; catch errors inside it, or yield a result value.
 - A `StreamController<T>` makes a stream that other code fills: `add(value)` queues a value, `close()` ends the stream once the queued values are read, and `isClosed` tells whether it was closed. Adding to a closed controller is a runtime error.
 - A stream has one reader at a time. Streams belong to the isolate that made them, so channels can't carry them.
@@ -2477,6 +2478,7 @@ async fn main() {
 - `send(x)` copies `x` into the channel and never waits. Sending on a closed channel stops the program.
 - `await receive()` waits without blocking the isolate: its other tasks keep running. `receiveSync()` blocks the whole isolate, which suits workers that do nothing else.
 - `close()` lets receivers finish: messages already sent are still delivered, then each receive gives nil.
+- Cancelling a `receive()` future leaves its message in the channel for the next receive. A task's pending receives are cancelled with the task.
 - A channel is shared, not copied: every isolate that has it sees the same messages. Several workers can receive from one channel, and each message goes to one of them.
 - Ints, floats, bools, strings, lists, maps, optionals, structs and enums are copied, deeply. Objects shared or in cycles stay shared and cyclic in the copy. Functions, futures, C handles and interface values can't be copied, and using them in an isolate's closure, its result or a channel is a compile-time error.
 - The program ends when `main` and its tasks are done, even if spawned isolates are still running. Keep `main` waiting on a channel when it needs their results.
@@ -2514,7 +2516,7 @@ $ vex test
 - Tests go in any file, or in files ending in `_test.vx`, which only `vex test` reads. Both see the private declarations of their module. Tests of imported modules don't run.
 - `expect(cond)` reports a failure and lets the test go on, so one run shows every problem. When `cond` compares two values (`==`, `!=`, `<`, `<=`, `>`, `>=`), the failure shows both; an optional second argument adds a message. `expect` only works in tests.
 - A test with `throws` may use `try`; an error passed up out of it fails the test.
-- Each test runs in its own process, so a runtime error or crash fails that test and the others still run. `vex test -filter parse` runs only the tests whose names contain `parse`.
+- Each test runs in its own process, so a runtime error or crash fails that test and the others still run. `vex test -filter parse` runs only the tests whose names contain `parse`. A test that runs longer than 30 seconds fails, and the others still run; `vex test -timeout 120` sets another limit.
 - A test can't await; use `run(future)` to wait for async work.
 - The exit status is 1 when a test fails.
 
@@ -2736,5 +2738,6 @@ warning: 'total' is never used
 - A local variable that is never used. Starting its name with `_` says it is meant to be unused; a `catch` can leave its name out.
 - Code after a `return`, `throw`, `break`, `continue`, `panic` or endless loop, which can never run.
 - An import that the file never uses (see [Modules](#modules)).
+- A call of an async function that throws, used as a statement without `await`: its error would be lost.
 
 Features from other languages that Vex lacks get an error that names them and shows what to write instead: `x!` (use `??`, `if let` or `guard let`), `x++` and `++x` (`x += 1`), `do`/`while` (`repeat { } while`), `switch` (`match`) and `class` (`struct`).

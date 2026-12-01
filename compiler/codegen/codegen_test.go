@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -1467,6 +1468,55 @@ func TestOutputBeforeErrorIsKept(t *testing.T) {
 	out, _, code := run(t, "fn main() {\n println(\"before\")\n panic(\"stop\")\n}", "")
 	if code != 1 || out != "before\n" {
 		t.Errorf("exit %d, output %q", code, out)
+	}
+}
+
+func TestCancelledTaskLeavesItsLoops(t *testing.T) {
+	c := generate(t, `async fn step(x: int) -> int => x
+
+fn count() -> Iterable<int> {
+    yield 1
+}
+
+async fn walk(xs: [int]) {
+    for x in xs {
+        await step(x)
+    }
+    for y in count() {
+        await step(y)
+    }
+}
+
+async fn main() {
+    let t = walk([1, 2])
+    t.cancel()
+}
+`)
+	// Unwinding a cancelled task lets the list change in place again
+	// and ends the generator, as a break would.
+	for _, leave := range []string{`vx_list_done\(`, `vx_gen_close\(`} {
+		re := regexp.MustCompile(`if \(__builtin_expect\(vx_cur->cancelled, 0\)\) \{ ` + leave)
+		if !re.MatchString(c) {
+			t.Errorf("no %s when a cancelled task unwinds", leave)
+		}
+	}
+}
+
+func TestAsyncMainThatCanNeverFinish(t *testing.T) {
+	src := `async fn first(c: StreamController<int>) -> int {
+    for await v in c.stream { return v }
+    return -1
+}
+
+async fn main() {
+    let c = StreamController<int>()
+    println("got {await first(c)}")
+}
+`
+	out, errOut, code := run(t, src, "")
+	want := "error: main waits for a future that can never complete, since nothing is left to run\n --> main.vx:6\n"
+	if code != 1 || out != "" || errOut != want {
+		t.Errorf("exit %d, output %q, stderr %q", code, out, errOut)
 	}
 }
 

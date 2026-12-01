@@ -1,0 +1,34 @@
+// A for loop that leaves a generator early runs its deferred blocks.
+fn count() -> Iterable<int> {
+    defer { println("count cleanup") }
+    var i = 0
+    while true {
+        yield i
+        i += 1
+    }
+}
+
+fn firstOver(n: int) -> int {
+    for x in count() {
+        if x > n { return x }
+    }
+    return -1
+}
+
+fn main() {
+    for x in count() {
+        if x == 2 { break }
+        println(x)
+    }
+    println(firstOver(3))
+    for x in count().map(fn(v) => v * 10) {
+        if x == 20 { break }
+        println(x)
+    }
+    outer: for i in 0..2 {
+        for x in count() {
+            if x == 1 { continue outer }
+        }
+    }
+    println("end")
+}
