@@ -247,6 +247,9 @@ func declHeader(s *symbol) string {
 	case *ast.TypeAliasDecl:
 		return "typedef " + d.Name.Name + typeParamList(d.TypeParams) + " = " + ast.TypeString(d.Type)
 	case *ast.ExternTypeDecl:
+		if d.Release != "" {
+			return "extern type " + d.Name.Name + " release \"" + d.Release + "\""
+		}
 		return "extern type " + d.Name.Name
 	case *ast.TypeParam:
 		text := d.Name.Name

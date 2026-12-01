@@ -1591,6 +1591,7 @@ println(["a", "bb"].map(strlen))          // a C function is a value like any ot
 | `float32`, `float64` | `float`, `double`; `float` in Vex code |
 | an `extern type`, such as `Db` | a pointer; `Db?` may be `NULL` |
 | `Pointer<int32>` and the like | `int32_t *`; `Pointer<int32>?` may be `NULL` (see C memory below) |
+| `Pointer<Db>`, for an extern type `Db` | a pointer to a pointer, such as `sqlite3 **` |
 | `Bytes`, `Bytes?` | a pointer to the bytes and their count, `uint8_t *` and `int64_t`: two C parameters, without a copy |
 | an `extern struct` or `extern union`, such as `Point` | the C struct or union, by value |
 | an `extern enum`, such as `Mode` | its raw value, an `int32_t` unless it names another C integer |
@@ -1638,6 +1639,29 @@ if let db = db_open("app.db") {
 ```
 
 Handles can be compared with `==` and kept in fields, lists and optionals. They can't be created in Vex.
+
+**Releasing C resources.** `release "name"` after an extern type names the C function that frees one, such as `sqlite3_close`. Each value C gives Vex is then owned by Vex: the collector calls the function once the value is unreachable, and `close()` calls it at once, typically with `defer`:
+
+```swift
+extern type Db as "sqlite3" release "sqlite3_close"
+extern fn sqlite3_open(path: string, db: Pointer<Db>) -> int32
+extern fn sqlite3_changes(db: Db) -> int32
+
+fn count(path: string) -> int {
+    let out = Pointer<Db>(count: 1)         // C's sqlite3 **, for the out-parameter
+    defer { out.free() }
+    sqlite3_open(path, out)
+    guard let db = out[0] else { return 0 }
+    defer { db.close() }                    // released here, not at the next collection
+    return sqlite3_changes(db)
+}
+```
+
+- The release function is called exactly once for each pointer: by `close()`, or after the collection that finds the value unreachable, on the thread of the isolate that owns it. Closing a value again does nothing, and passing a closed value to C stops the program. A closed value prints as `<sqlite3 closed>`.
+- When C gives back a pointer Vex already owns, as `sqlite3_db_handle(stmt)` does, it comes back as the same value, so it is never released twice.
+- A released value stays alive during each C call it is passed to, even when nothing else refers to it.
+- The release function takes the pointer and its result is ignored. It runs after a collection, so it must not call back into Vex.
+- Values that may be released come from C only through `extern fn` results and `Pointer<Db>` out-parameters. They can't be fields of extern structs, callback parameters or results, or cross `export fn` signatures: declare a second extern type without `release` for pointers C keeps owning. Values left when the program ends aren't released, as in Go and Dart.
 
 **C structs.** `extern struct` declares a struct laid out as in C, so its values can be passed to and returned from C functions. Only the order and types of the fields must match the C struct; the names are Vex's own.
 
@@ -1732,7 +1756,7 @@ The C standard headers are always included; others are listed in the project fil
 headers = ["native/config.h", "sqlite3.h"]
 ```
 
-**C memory.** `Pointer<T>` points at memory C owns, such as a buffer a C library returns, holding numbers of one C type: `T` is a sized number such as `int32` or `uint8`, or `int` or `float`. Elements read and write as `int` or `float`, converting as a C cast does, and a NULL pointer comes back as `nil` for a `Pointer<T>?`.
+**C memory.** `Pointer<T>` points at memory C owns, such as a buffer a C library returns, holding numbers of one C type: `T` is a sized number such as `int32` or `uint8`, or `int` or `float`. Elements read and write as `int` or `float`, converting as a C cast does, and a NULL pointer comes back as `nil` for a `Pointer<T>?`. `T` can also be an extern type: a `Pointer<Db>` is C's `sqlite3 **`, whose elements read and write as `Db?`, for out-parameters.
 
 ```swift
 extern fn squares(n: int32) -> Pointer<int32>      // C: int32_t *squares(int32_t n);
@@ -1763,20 +1787,43 @@ println(checksum(Bytes([1, 2, 3])))               // Bytes go as a pointer and a
 - Pointers are unsafe: Vex can't tell how far C memory reaches or how long it lives, so an index past the end or a pointer used after its memory is freed does what it does in C. Keep them inside small wrappers that know the sizes.
 - `Bytes` passed to C are the bytes themselves, so C can fill them in place, as `read` does. The collector never moves objects and the call keeps them alive, so nothing is copied; C must not keep the pointer after the call returns, and the `Bytes` must not grow or shrink during it.
 - A string passed to C points at the string's own bytes whenever a NUL follows them, as it does for literals in optimized builds and for most strings the program makes; otherwise it is copied. C must treat it as `const char *`.
-- A string a C function returns as `string` is copied. To adopt a string C allocated with `malloc`, return a `Pointer<uint8>`, take `copyString()` and `free()` the pointer. `borrowString()` makes no copy, so C must keep those bytes unchanged for as long as the string is used: use it for constant strings, such as a library's version.
+- A string a C function returns as `string` is copied. To adopt a string C allocated with `malloc`, return a `Pointer<uint8>`, take `copyString()` and `free()` the pointer. A Vex string can't hold on to C memory, so even with a release function a C string is copied once. `borrowString()` makes no copy, so C must keep those bytes unchanged for as long as the string is used: use it for constant strings, such as a library's version.
 - Pointers can be compared with `==`, kept in fields (of extern structs too), lists and optionals, and passed through `...`. They can't be sent to other isolates.
 
-**Callbacks.** A `fn(...)` parameter passes a Vex closure to C as two C parameters: a function pointer that takes a `void *` context first, then the context. Callback parameters may be `int`, `float`, `bool`, `string`, `string?`, extern types and pointers, using the C types in the table above. The result may be `int`, `float`, `bool`, an extern type or a pointer.
+**Callbacks.** A `fn(...)` parameter passes a Vex closure to C as two C parameters: a function pointer that takes a `void *` context first, then the context. Callback parameters may be `int`, `float`, `bool`, `string`, `string?`, extern types, extern structs and enums, pointers and `Bytes`, using the C types in the table above; `Bytes` and `Bytes?` arrive as a pointer and a count and are copied, so the callback may keep them. The result may be `int`, `float`, `bool`, an extern type, struct or enum, or a pointer.
 
 ```swift
 // C: void on_tap(void *view, void (*cb)(void *ctx, int64_t count), void *ctx);
 extern fn on_tap(view: View, handler: fn(int))
+// C: void on_packet(void (*cb)(void *ctx, Header h, const uint8_t *data, int64_t len), void *ctx);
+extern fn on_packet(handler: fn(Header, Bytes))
 
 var taps = 0
 on_tap(button, fn(n: int) { taps = taps + n })
 ```
 
-C may keep the context and call it later. The closure stays alive until C passes the context to `vex_release`, which it declares as `void vex_release(void *ctx);`. Callbacks must be called on the thread that runs the Vex program.
+The function C calls is declared with Vex's own copy of each extern struct and with `void *` for extern types, so clang's `-fsanitize=function` reports calls to callbacks that take them: build that C code without it, or mark the calling function `__attribute__((no_sanitize("function")))`.
+
+C may keep the context and call it later. The closure stays alive until C passes the context to `vex_release`, which it declares as `void vex_release(void *ctx);`. A `fn(...)` callback must be called on the thread that runs the Vex isolate that passed it; a call from another thread stops the program with a message.
+
+**Callbacks from other threads.** A parameter written `async fn(...)` takes a callback that C may call from any thread, such as a worker thread or a network library's own. Each call copies what C passed (strings and `Bytes` included) and is queued onto the event loop of the isolate that passed the closure, where it runs as a task, so the closure can `await` and use the isolate's variables as usual. C gets control back at once, so these callbacks return nothing.
+
+```swift
+// C: void download(const char *url, void (*progress)(void *ctx, int64_t done, const char *note), void *ctx);
+extern fn download(url: string, progress: async fn(int, string))
+
+fn main() {
+    var last = 0
+    download("https://example.com/big.zip", fn(done: int, note: string) {
+        last = done
+        println("{done}% {note}")
+    })
+}                                           // waits here until C releases the callback
+```
+
+- While C holds an `async fn` callback, the event loop keeps running and waiting for its calls, even after `main` returns. It stops waiting once C passes the context to `vex_release`, which it may call from any thread, after its last call.
+- Calls run in the order they arrive. A call made while the isolate is busy, even inside the C function it was passed to, waits until the isolate returns to its event loop.
+- Platform code with its own run loop picks the calls up through `vex_poll`, like timers.
 
 **Exported functions.** `export fn` makes a top-level function callable from C under its own name, with the C types from the table above. C code declares it itself, e.g. `int64_t vex_frame(double t);`.
 

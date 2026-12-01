@@ -500,7 +500,7 @@ fn main() {
 }
 ```
 
-**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, functions such as `printf` take `...`, C pointers get their own types, `Pointer<int32>` reads and writes C buffers, `Bytes` reach C without a copy, C structs and unions pass by value, C enums, bitfields and `#define` constants have their own declarations, closures can be passed as callbacks, and C can call `export fn` functions. A project can build its own C and Objective-C files.
+**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, functions such as `printf` take `...`, C pointers get their own types, which can name the C function that releases them once unreachable or closed, `Pointer<int32>` reads and writes C buffers, `Bytes` reach C without a copy, C structs and unions pass by value, C enums, bitfields and `#define` constants have their own declarations, closures can be passed as callbacks, which C may call from its own threads as `async fn`, and C can call `export fn` functions. A project can build its own C and Objective-C files.
 
 ```swift
 extern fn getenv(name: string) -> string?
@@ -512,6 +512,12 @@ extern fn squares(n: int32) -> Pointer<int32>
 printf("%s has %lld items\n", "cart", 3)
 let p = squares(4)
 p[1] = 10
+
+extern type Db as "sqlite3" release "sqlite3_close"   // released when unreachable
+extern fn db_open(path: string) -> Db?
+if let db = db_open("app.db") {
+    defer { db.close() }                     // or released now
+}
 
 extern type View as "UIView"
 extern fn on_tap(view: View, handler: fn())

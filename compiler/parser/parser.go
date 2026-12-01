@@ -631,7 +631,8 @@ func (p *parser) externDecl() *ast.FuncDecl {
 	return fn
 }
 
-// Parses `extern type Name`, optionally followed by `as "c_name"`.
+// Parses `extern type Name`, optionally followed by `as "c_name"` and
+// `release "c_function"`.
 func (p *parser) externType() *ast.ExternTypeDecl {
 	start := p.next().Pos
 	p.next()
@@ -643,6 +644,10 @@ func (p *parser) externType() *ast.ExternTypeDecl {
 		p.fail(p.tok(), "C structs are reached through extern fn calls on the handle", "extern types have no body")
 	}
 	d.CName = p.cName()
+	if t := p.tok(); t.Kind == lexer.Ident && t.Text == "release" {
+		p.next()
+		d.Release = p.cString(`e.g. release "sqlite3_close"`, "the C function that releases it")
+	}
 	d.Span = p.span(start)
 	return d
 }
@@ -734,9 +739,14 @@ func (p *parser) cName() string {
 		return ""
 	}
 	p.next()
+	return p.cString(`e.g. as "c_name"`, "the C name")
+}
+
+// Parses a C identifier in quotes, described as [what] when it is missing.
+func (p *parser) cString(hint, what string) string {
 	t := p.tok()
 	if t.Kind != lexer.String {
-		p.fail(t, `e.g. as "c_name"`, "expected the C name in quotes, found %s", describe(t))
+		p.fail(t, hint, "expected %s in quotes, found %s", what, describe(t))
 	}
 	p.next()
 	if !cIdent.MatchString(t.Value) {

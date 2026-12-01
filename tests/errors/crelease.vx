@@ -1,0 +1,32 @@
+extern type Db release "db_close"
+extern type Raw
+
+extern struct Row {
+    db: Db
+}
+
+extern fn each(f: fn(Db))
+extern fn give(f: fn() -> Db?)
+
+export fn vex_take(db: Db) {
+}
+
+export fn vex_give() -> Db? {
+    return nil
+}
+
+fn main() {
+    let r: Raw? = nil
+    if let x = r {
+        x.close()
+    }
+    let p = Pointer<Db?>(count: 1)
+}
+
+// error: 5:9: Db can't be a field of an extern struct, since Vex releases it
+// error: 8:19: Db can't be passed to a callback, since Vex releases it
+// error: 9:19: Db can't be returned from a callback, since Vex releases it
+// error: 11:24: Db can't be taken from C, since Vex releases it
+// error: 14:25: Db can't be returned to C, since Vex releases it
+// error: 21:11: Raw has no method 'close'
+// error: 23:21: a Pointer can't hold Db?
