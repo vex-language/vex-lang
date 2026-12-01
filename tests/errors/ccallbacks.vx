@@ -1,0 +1,14 @@
+struct User {
+    name: string
+}
+
+extern fn listen(f: async fn(int) -> int)
+extern fn each(f: fn(User))
+extern fn later(f: async fn([int]))
+
+fn main() {
+}
+
+// error: 5:21: an async fn callback can't return int
+// error: 6:19: C can't pass User to a callback
+// error: 7:20: C can't pass [int] to a callback

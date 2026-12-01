@@ -120,6 +120,8 @@ func runtimeValue(f *Func, t Type) bool {
 
 // Reports whether [t] is Bytes or Bytes?, which an extern function takes
 // as two C parameters: a pointer to the bytes and their count.
+func BytesParam(t Type) bool { return bytesParam(t) }
+
 func bytesParam(t Type) bool {
 	if o, ok := t.(*Optional); ok {
 		t = o.Elem
@@ -148,7 +150,7 @@ func cValue(t Type) bool {
 
 // Reports what callback type [ft], at [at], uses that C can't call with.
 func (c *checker) callbackType(ft *FuncType, at ast.Node) {
-	const hint = "callbacks take int, float, bool, string, string?, extern types and pointers, and return int, float, bool, an extern type or a pointer"
+	const hint = "callbacks take int, float, bool, string, string?, extern types, extern structs and enums, pointers and Bytes, and return int, float, bool, an extern type, struct or enum, or a pointer"
 	if ft.Throws != nil {
 		c.errorAt(at, "catch errors inside the callback", "callbacks passed to C can't throw")
 	}
@@ -156,15 +158,21 @@ func (c *checker) callbackType(ft *FuncType, at ast.Node) {
 		if c.releasedError(at, p, "passed to a callback") {
 			return
 		}
-		if _, ok := p.(*FuncType); ok || !cValue(p) {
+		if _, ok := p.(*FuncType); ok || !cValue(p) && !IsExternStruct(p) && !IsExternEnum(p) && !bytesParam(p) {
 			c.errorAt(at, hint, "C can't pass %s to a callback", p)
 			return
 		}
 	}
+	if ft.Async {
+		if r := ft.Result; r != Void && r != nil && r != Invalid {
+			c.errorAt(at, "drop the result; C gets nothing back from a queued call", "an async fn callback can't return %s", r)
+		}
+		return
+	}
 	if c.releasedError(at, ft.Result, "returned from a callback") {
 		return
 	}
-	if r := ft.Result; r != Void && r != nil && r != Invalid && (!cValue(r) || r == String || Identical(r, &Optional{Elem: String})) {
+	if r := ft.Result; r != Void && r != nil && r != Invalid && !IsExternStruct(r) && !IsExternEnum(r) && (!cValue(r) || r == String || Identical(r, &Optional{Elem: String})) {
 		c.errorAt(at, hint, "a callback passed to C can't return %s", r)
 	}
 }

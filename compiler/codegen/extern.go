@@ -147,9 +147,28 @@ func bytesArgs(t types.Type, x string) []string {
 func callbackPtr(ft *types.FuncType) string {
 	params := []string{"void *"}
 	for _, p := range ft.Params {
-		params = append(params, externType(p, ""))
+		if types.BytesParam(p) {
+			params = append(params, "const uint8_t *", "int64_t")
+			continue
+		}
+		params = append(params, callbackType(p))
 	}
-	return externType(resultOf(ft), "") + " (*)(" + strings.Join(params, ", ") + ")"
+	return callbackType(resultOf(ft)) + " (*)(" + strings.Join(params, ", ") + ")"
+}
+
+// Returns the C type a callback takes or gives for [t]: a pointer keeps
+// its element type, such as `int32_t *`, so the function C calls has the
+// type C declares.
+func callbackType(t types.Type) string {
+	if o, ok := t.(*types.Optional); ok {
+		if p, ok := o.Elem.(*types.Pointer); ok {
+			t = p
+		}
+	}
+	if p, ok := t.(*types.Pointer); ok {
+		return ctype(p)
+	}
+	return externType(t, "")
 }
 
 func resultOf(ft *types.FuncType) types.Type {
@@ -159,24 +178,115 @@ func resultOf(ft *types.FuncType) types.Type {
 	return ft.Result
 }
 
-// Writes the function C calls for callback parameter [i] of extern
-// function [f], which calls the Vex closure kept in its context.
-func (g *gen) trampoline(f *types.Func, i int, ft *types.FuncType) string {
-	name := fmt.Sprintf("vx_cb_%s_%d", funcName(f), i)
-	params, args := []string{"void *ctx"}, []string{"cb.env"}
+// Returns the C parameters of the function C calls for a callback of type
+// [ft], after its context, and C code giving each parameter as Vex wants
+// it. Bytes come as a pointer and a count, copied into new Bytes.
+func callbackParams(ft *types.FuncType) (params, args []string) {
 	for n, p := range ft.Params {
 		a := fmt.Sprintf("a%d", n)
-		params = append(params, externType(p, "")+" "+a)
+		if types.BytesParam(p) {
+			params = append(params, "const uint8_t *"+a, "int64_t "+a+"n")
+			args = append(args, bytesFromC(p, a, a+"n"))
+			continue
+		}
+		params = append(params, callbackType(p)+" "+a)
 		args = append(args, fromC(p, a))
 	}
+	return params, args
+}
+
+// Returns C code giving the [n] bytes at [x] as a copy of type [t], Bytes
+// or Bytes?, which NULL makes empty or nil.
+func bytesFromC(t types.Type, x, n string) string {
+	if t == types.Bytes {
+		return fmt.Sprintf("vx_ptr_bytes(%s, %s, 0)", x, n)
+	}
+	return fmt.Sprintf("(%s ? (%s){true, vx_ptr_bytes(%s, %s, 0)} : (%s){false})", x, ctype(t), x, n, ctype(t))
+}
+
+// Writes the function C calls for callback parameter [i] of extern
+// function [f], which calls the Vex closure kept in its context. For an
+// async fn it copies what C passed and queues the call onto the isolate
+// owning the closure, so any thread may call it.
+func (g *gen) trampoline(f *types.Func, i int, ft *types.FuncType) string {
+	name := fmt.Sprintf("vx_cb_%s_%d", funcName(f), i)
+	params, args := callbackParams(ft)
+	params = append([]string{"void *ctx"}, params...)
+	if ft.Async {
+		g.queuedCallback(name, ft, params)
+		return name
+	}
+	args = append([]string{"cb.env"}, args...)
 	r := resultOf(ft)
 	call := fmt.Sprintf("((%s)cb.fn)(%s)", fnPtrType(ft), strings.Join(args, ", "))
 	if r != types.Void {
 		call = "return " + toC(r, call)
 	}
 	g.line("")
-	g.line("static %s %s(%s) { vx_fn cb = *(vx_fn *)ctx; %s; }", externType(r, ""), name, strings.Join(params, ", "), call)
+	g.line("static %s %s(%s) { vx_fn cb = vx_cb_fn(ctx); %s; }", callbackType(r), name, strings.Join(params, ", "), call)
 	return name
+}
+
+// Writes [name], the function C calls for an async fn callback of type
+// [ft] with the C parameters [params], and the function that later runs
+// the call on the isolate's event loop as a new task.
+func (g *gen) queuedCallback(name string, ft *types.FuncType, params []string) {
+	var fields, copies, frees, vals, vargs []string
+	for n, p := range ft.Params {
+		a := fmt.Sprintf("a%d", n)
+		v := fmt.Sprintf("v%d", n)
+		switch {
+		case types.BytesParam(p):
+			fields = append(fields, "char *"+a+"; int64_t "+a+"n;")
+			copies = append(copies, fmt.Sprintf("m->%s = vx_cb_copy(%s, (size_t)(%s ? %sn : 0)); m->%sn = %sn;", a, a, a, a, a, a))
+			vals = append(vals, decl(p, v)+" = "+bytesFromC(p, "(const uint8_t *)m->"+a, "m->"+a+"n")+";")
+			frees = append(frees, "free(m->"+a+");")
+		case p == types.String || types.Identical(p, &types.Optional{Elem: types.String}):
+			fields = append(fields, "char *"+a+";")
+			copies = append(copies, fmt.Sprintf("m->%s = vx_cb_copy(%s, %s ? strlen(%s) + 1 : 0);", a, a, a, a))
+			vals = append(vals, decl(p, v)+" = "+fromC(p, "(const char *)m->"+a)+";")
+			frees = append(frees, "free(m->"+a+");")
+		default:
+			fields = append(fields, callbackType(p)+" "+a+";")
+			copies = append(copies, fmt.Sprintf("m->%s = %s;", a, a))
+			vals = append(vals, decl(p, v)+" = "+fromC(p, "m->"+a)+";")
+		}
+		vargs = append(vargs, v)
+	}
+	if len(fields) == 0 {
+		fields = []string{"char unused;"}
+	}
+	spawn := g.valueSpawner(ft)
+	sparams := []string{"vx_fn"}
+	for _, p := range ft.Params {
+		sparams = append(sparams, ctype(p))
+	}
+	g.line("")
+	g.line("typedef struct { %s } vx_cbm_%s;", strings.Join(fields, " "), name)
+	g.line("static vx_future *%s(%s);", spawn, strings.Join(sparams, ", "))
+	g.line("static void vx_cbr_%s(void *ctx, char *buf) {", name)
+	g.line("    vx_cbm_%s *m = (vx_cbm_%s *)buf;", name, name)
+	for _, v := range vals {
+		g.line("    %s", v)
+	}
+	for _, f := range frees {
+		g.line("    %s", f)
+	}
+	g.line("    %s(%s);", spawn, strings.Join(append([]string{"((vx_cb_ctx *)ctx)->fn"}, vargs...), ", "))
+	g.line("}")
+	g.line("static void %s(%s) {", name, strings.Join(params, ", "))
+	g.line("    vx_cbm_%s *m = (vx_cbm_%s *)vx_cb_copy(&(vx_cbm_%s){0}, sizeof(vx_cbm_%s));", name, name, name, name)
+	for _, c := range copies {
+		g.line("    %s", c)
+	}
+	g.line("    vx_cb_post(ctx, vx_cbr_%s, (char *)m);", name)
+	g.line("}")
+}
+
+// Returns C code giving the closure [x] of type [ft] to C as a callback's
+// context.
+func keepFn(ft *types.FuncType, x string) string {
+	return fmt.Sprintf("vx_keep_fn(%s, %t)", x, ft.Async)
 }
 
 // Writes the Vex side of extern function [f]: a wrapper with a Vex
@@ -199,7 +309,7 @@ func (g *gen) externFunction(f *types.Func) {
 		}
 		if ft, ok := p.Type.(*types.FuncType); ok {
 			cparams = append(cparams, callbackPtr(ft), "void *")
-			args = append(args, g.trampoline(f, i, ft), "vx_keep_fn("+name+")")
+			args = append(args, g.trampoline(f, i, ft), keepFn(ft, name))
 			floats = false
 			continue
 		}

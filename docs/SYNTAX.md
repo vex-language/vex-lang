@@ -1790,17 +1790,40 @@ println(checksum(Bytes([1, 2, 3])))               // Bytes go as a pointer and a
 - A string a C function returns as `string` is copied. To adopt a string C allocated with `malloc`, return a `Pointer<uint8>`, take `copyString()` and `free()` the pointer. A Vex string can't hold on to C memory, so even with a release function a C string is copied once. `borrowString()` makes no copy, so C must keep those bytes unchanged for as long as the string is used: use it for constant strings, such as a library's version.
 - Pointers can be compared with `==`, kept in fields (of extern structs too), lists and optionals, and passed through `...`. They can't be sent to other isolates.
 
-**Callbacks.** A `fn(...)` parameter passes a Vex closure to C as two C parameters: a function pointer that takes a `void *` context first, then the context. Callback parameters may be `int`, `float`, `bool`, `string`, `string?`, extern types and pointers, using the C types in the table above. The result may be `int`, `float`, `bool`, an extern type or a pointer.
+**Callbacks.** A `fn(...)` parameter passes a Vex closure to C as two C parameters: a function pointer that takes a `void *` context first, then the context. Callback parameters may be `int`, `float`, `bool`, `string`, `string?`, extern types, extern structs and enums, pointers and `Bytes`, using the C types in the table above; `Bytes` and `Bytes?` arrive as a pointer and a count and are copied, so the callback may keep them. The result may be `int`, `float`, `bool`, an extern type, struct or enum, or a pointer.
 
 ```swift
 // C: void on_tap(void *view, void (*cb)(void *ctx, int64_t count), void *ctx);
 extern fn on_tap(view: View, handler: fn(int))
+// C: void on_packet(void (*cb)(void *ctx, Header h, const uint8_t *data, int64_t len), void *ctx);
+extern fn on_packet(handler: fn(Header, Bytes))
 
 var taps = 0
 on_tap(button, fn(n: int) { taps = taps + n })
 ```
 
-C may keep the context and call it later. The closure stays alive until C passes the context to `vex_release`, which it declares as `void vex_release(void *ctx);`. Callbacks must be called on the thread that runs the Vex program.
+The function C calls is declared with Vex's own copy of each extern struct and with `void *` for extern types, so clang's `-fsanitize=function` reports calls to callbacks that take them: build that C code without it, or mark the calling function `__attribute__((no_sanitize("function")))`.
+
+C may keep the context and call it later. The closure stays alive until C passes the context to `vex_release`, which it declares as `void vex_release(void *ctx);`. A `fn(...)` callback must be called on the thread that runs the Vex isolate that passed it; a call from another thread stops the program with a message.
+
+**Callbacks from other threads.** A parameter written `async fn(...)` takes a callback that C may call from any thread, such as a worker thread or a network library's own. Each call copies what C passed (strings and `Bytes` included) and is queued onto the event loop of the isolate that passed the closure, where it runs as a task, so the closure can `await` and use the isolate's variables as usual. C gets control back at once, so these callbacks return nothing.
+
+```swift
+// C: void download(const char *url, void (*progress)(void *ctx, int64_t done, const char *note), void *ctx);
+extern fn download(url: string, progress: async fn(int, string))
+
+fn main() {
+    var last = 0
+    download("https://example.com/big.zip", fn(done: int, note: string) {
+        last = done
+        println("{done}% {note}")
+    })
+}                                           // waits here until C releases the callback
+```
+
+- While C holds an `async fn` callback, the event loop keeps running and waiting for its calls, even after `main` returns. It stops waiting once C passes the context to `vex_release`, which it may call from any thread, after its last call.
+- Calls run in the order they arrive. A call made while the isolate is busy, even inside the C function it was passed to, waits until the isolate returns to its event loop.
+- Platform code with its own run loop picks the calls up through `vex_poll`, like timers.
 
 **Exported functions.** `export fn` makes a top-level function callable from C under its own name, with the C types from the table above. C code declares it itself, e.g. `int64_t vex_frame(double t);`.
 
