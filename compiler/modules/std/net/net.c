@@ -1014,7 +1014,6 @@ struct vxh_tls {
     bool verify;
     int64_t blocked;        // VXH_WANT_READ or VXH_WANT_WRITE, when the socket was
     int sys_error;          // the socket error behind a failed read or write
-    size_t buffered;        // bytes SSLWrite took and holds
 };
 
 static OSStatus vxh_st_read(SSLConnectionRef conn, void *data, size_t *len) {
@@ -1196,37 +1195,29 @@ static int64_t vxh_tls_read(vxh_tls *t, uint8_t *buf, int64_t n) {
     return VXH_ERROR;
 }
 
-// Secure Transport takes all of a write it can't send and must be called
-// again, with nothing, until it has sent it; the caller passes the same
-// bytes again meanwhile, so they count once sent.
+// Secure Transport encrypts what it takes into a queue and sends what the
+// socket accepts. Bytes it took count as written even while some of
+// their records wait in the queue; a write that finds the queue still
+// full takes nothing and reports that it would block. vxh_tls_flush
+// sends the rest.
 static int64_t vxh_tls_write(vxh_tls *t, const uint8_t *data, int64_t n) {
     size_t done = 0;
     t->blocked = VXH_WANT_WRITE;
-    if (t->buffered) {
-        OSStatus st = SSLWrite(t->ctx, NULL, 0, &done);
-        if (st == errSSLWouldBlock) return t->blocked;
-        if (st != noErr) {
-            vxh_fail_st(t, st, "writing TLS failed");
-            return VXH_ERROR;
-        }
-        int64_t sent = (int64_t)t->buffered;
-        t->buffered = 0;
-        return sent;
-    }
     OSStatus st = SSLWrite(t->ctx, data, (size_t)n, &done);
-    if (st == noErr) return (int64_t)done;
-    if (st == errSSLWouldBlock) {
-        if (done > 0) return (int64_t)done;
-        t->buffered = (size_t)n;
-        return t->blocked;
-    }
+    if (done > 0) return (int64_t)done;
+    if (st == errSSLWouldBlock || st == noErr) return t->blocked;
     vxh_fail_st(t, st, "writing TLS failed");
     return VXH_ERROR;
 }
 
 static int64_t vxh_tls_flush(vxh_tls *t) {
-    (void)t;
-    return 0;
+    size_t done = 0;
+    t->blocked = VXH_WANT_WRITE;
+    OSStatus st = SSLWrite(t->ctx, NULL, 0, &done);
+    if (st == noErr) return 0;
+    if (st == errSSLWouldBlock) return t->blocked;
+    vxh_fail_st(t, st, "writing TLS failed");
+    return VXH_ERROR;
 }
 
 static void vxh_tls_end(vxh_tls *t) {
