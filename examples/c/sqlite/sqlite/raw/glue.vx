@@ -1,0 +1,11 @@
+// Declarations `vex bind c` can't write yet, by hand: out-parameters that
+// are pointers to handles, and the functions of native/glue.c.
+
+pub extern fn sqlite3_open_v2(filename: string, ppDb: Pointer<Sqlite3>, flags: int32, zVfs: string?) -> int32
+pub extern fn sqlite3_prepare_v2(db: Sqlite3, zSql: string, nByte: int32, ppStmt: Pointer<Sqlite3Stmt>, pzTail: Pointer<uint8>?) -> int32
+
+pub extern fn glue_bind_text(stmt: Sqlite3Stmt, i: int, text: string) -> int32
+pub extern fn glue_bind_blob(stmt: Sqlite3Stmt, i: int, data: Bytes) -> int32
+pub extern fn glue_result_text(call: Sqlite3Context, text: string)
+pub extern fn glue_result_blob(call: Sqlite3Context, data: Bytes)
+pub extern fn glue_create_function(db: Sqlite3, name: string, argc: int, body: fn(Sqlite3Context, int, Pointer<Sqlite3Value>)) -> int32

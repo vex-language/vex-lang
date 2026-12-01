@@ -1,0 +1,11 @@
+# A Vex wrapper over the system's SQLite. sqlite/raw/sqlite3.vx was written
+# by `vex bind c` (its first line has the command), sqlite/raw/glue.vx and
+# native/glue.c by hand, and the sqlite module is the API programs use.
+[package]
+name = "sqlite"
+version = "0.1.0"
+
+[c]
+sources = ["native/glue.c"]
+headers = ["sqlite3.h"]
+libs = ["sqlite3"]
