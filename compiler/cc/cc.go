@@ -300,6 +300,9 @@ func CompileWith(src, out string, opts Options) error {
 				return fmt.Errorf("%s\n%s", msg, strings.TrimSpace(output.String()))
 			}
 		}
+		if errors.As(err, &exit) && slices.Contains(opts.LinkArgs, "-lssl") && missingLibssl(output.String()) {
+			return fmt.Errorf("vex:net needs the libssl library of OpenSSL 3; install it, such as with apt install libssl-dev or dnf install openssl-devel\n%s", strings.TrimSpace(output.String()))
+		}
 		if errors.As(err, &exit) && slices.Contains(opts.LinkArgs, "-lcrypto") && missingLibcrypto(output.String()) {
 			return fmt.Errorf("vex:crypto needs the libcrypto library of OpenSSL 3; install it, such as with apt install libssl-dev or dnf install openssl-devel\n%s", strings.TrimSpace(output.String()))
 		}
@@ -324,6 +327,12 @@ func missingLibcrypto(output string) bool {
 		strings.Contains(output, "-lcrypto") || strings.Contains(output, "library 'crypto' not found")
 }
 
+// Reports whether the C compiler's [output] says OpenSSL's libssl or its
+// headers are missing.
+func missingLibssl(output string) bool {
+	return strings.Contains(output, "openssl/ssl.h") || strings.Contains(output, "-lssl") || strings.Contains(output, "library 'ssl' not found")
+}
+
 // Returns what to tell about a build for [target] whose C compiler
 // printed [output], or "" when it failed for reasons any build can have.
 func crossFailure(target Target, cross crossArgs, output string) string {
@@ -334,6 +343,8 @@ func crossFailure(target Target, cross crossArgs, output string) string {
 		return fmt.Sprintf("building for %s needs the lld linker; install it, such as with brew install lld or apt install lld", target)
 	case target.OS == "windows" && strings.Contains(output, "file not found"):
 		return fmt.Sprintf("building for %s on another system needs the clang of LLVM-MinGW; set CC to it", target)
+	case cross.sysroot != "" && strings.Contains(output, "-lssl"):
+		return fmt.Sprintf("vex:net needs OpenSSL 3's static libssl for %s in the sysroot %s", target, cross.sysroot)
 	case cross.sysroot != "" && (strings.Contains(output, "openssl/") && strings.Contains(output, "not found") || strings.Contains(output, "-lcrypto")):
 		return fmt.Sprintf("vex:crypto needs OpenSSL 3's headers and static libcrypto for %s in the sysroot %s", target, cross.sysroot)
 	}

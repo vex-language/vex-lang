@@ -1,6 +1,7 @@
-# Adds clang and lld from the LLVM release, a musl sysroot and a static
-# OpenSSL libcrypto to the SDK at $sdk/toolchain, so programs are built as
-# static executables that run on any Linux with the same processor.
+# Adds clang and lld from the LLVM release, a musl sysroot and static
+# OpenSSL libcrypto and libssl to the SDK at $sdk/toolchain, so programs
+# are built as static executables that run on any Linux with the same
+# processor.
 # Sourced by build.sh for linux-x64 or linux-arm64, on Linux with that
 # processor, curl, zstd, make, perl and patchelf.
 
@@ -102,6 +103,7 @@ echo "Checking the toolchain"
 cat >"$work/check.c" <<'EOF'
 #include <math.h>
 #include <openssl/evp.h>
+#include <openssl/ssl.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -109,12 +111,12 @@ cat >"$work/check.c" <<'EOF'
 int main(void) {
     atomic_long n = 1;
     atomic_fetch_add(&n, 1);
-    printf("%.3f %d %ld\n", sqrt(2.0), EVP_MD_fetch(NULL, "SHA256", NULL) != NULL, atomic_load(&n));
+    printf("%.3f %d %d %ld\n", sqrt(2.0), EVP_MD_fetch(NULL, "SHA256", NULL) != NULL, SSL_CTX_new(TLS_client_method()) != NULL, atomic_load(&n));
     return 0;
 }
 EOF
-"$tc/bin/clang" -O2 -pthread -o "$work/check" "$work/check.c" -lcrypto -lm
-[ "$("$work/check")" = "1.414 1 2" ]
+"$tc/bin/clang" -O2 -pthread -o "$work/check" "$work/check.c" -lssl -lcrypto -lm
+[ "$("$work/check")" = "1.414 1 1 2" ]
 if ldd "$work/check" >/dev/null 2>&1; then
 	echo "error: the toolchain built a dynamic executable" >&2
 	exit 1
@@ -122,7 +124,7 @@ fi
 
 notice "LLVM (clang, lld and compiler-rt), in toolchain/ (Apache-2.0 WITH LLVM-exception)" "$here/licenses/llvm.txt"
 notice "musl libc, in toolchain/ and linked into Linux programs (MIT)" "$work/musl-$MUSL_VERSION/COPYRIGHT"
-notice "OpenSSL libcrypto, in toolchain/ and linked into programs that import vex:crypto (Apache-2.0)" \
+notice "OpenSSL libcrypto and libssl, in toolchain/ and linked into programs that import vex:crypto or vex:net (Apache-2.0)" \
 	"$work/openssl-$OPENSSL_VERSION/LICENSE.txt"
 # Libraries copied from the build machine, such as libstdc++, with the
 # notices of the packages they come from.

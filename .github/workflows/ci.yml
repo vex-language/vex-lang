@@ -140,10 +140,23 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libssl-dev
       - name: Test generated programs under ASan and UBSan
         run: go test -count=1 ./compiler/codegen ./tests
-      - name: Test async and isolates under TSan
+      - name: Test async, isolates and sockets under TSan
         env:
           VEX_CFLAGS: -fsanitize=thread -g
-        run: go test -count=1 -run 'TestExamples/(async|isolates)' ./tests
+        run: go test -count=1 -run 'TestExamples/(async|isolates|net_)|TestNet' ./tests
+
+  macos:
+    name: net (macos-latest)
+    runs-on: macos-latest
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test vex:net and the event loop
+        run: go test -count=1 -run 'TestNet|TestExamples/(net_|async)' ./tests
 
   devices:
     name: devices (ubuntu, simulated)
