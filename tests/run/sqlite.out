@@ -1,0 +1,58 @@
+3
+true true
+-- values
+1 1 1
+["id", "name", "price", "done", "len", "kind", "photo", "note"] 8 blob NULL
+1 pen 1.5 true 3 Bytes(3 bytes: 00 01 ff) nil NULL true
+["id", "name", "price", "done", "len", "kind", "photo", "note"] 8 null NULL
+2 café ☕ 3.0 false 6 nil nil NULL true
+["id", "name", "price", "done", "len", "kind", "photo", "note"] 8 blob 
+3 a<NUL>b 0.0 false 1 Bytes(0 bytes)  NULL true
+[9223372036854775807, -9223372036854775808, -0.25]
+nil
+-- decoding
+1 3 1.5 true ["office", "blue"] Bytes(3 bytes: 00 01 ff) nil
+2 6 3.0 false [] nil nil
+3 3 0.0 false [] Bytes(0 bytes) 
+["office", "blue"]
+nil
+can't decode the row: id: expected a string, found an int
+0
+-- statements
+2 []
+["name"]
+item 2
+item 3
+pen
+the statement has no parameter called nope
+a<NUL>b
+["item 4"]
+3 parameters given for 2 placeholders
+prepare takes one statement; use execute for several
+no SQL statement in "  -- nothing
+"
+execute with parameters takes one statement
+-- transactions
+true
+2 false
+UNIQUE constraint failed: items.name
+2 false
+the transaction was rolled back: inner only
+["inner kept", "outer"] 4
+15
+-- errors
+cantOpen
+1 near "SELEC": syntax error
+NOT NULL constraint failed: t.x
+CHECK constraint failed: x > 0
+the SQL holds a NUL character
+false 0 0
+the database is closed
+the database is closed
+the database is closed
+-- reopen
+Row(n: 13, total: 9.5)
+pen
+readOnly
+-- forgotten
+true

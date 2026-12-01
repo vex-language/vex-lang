@@ -1,0 +1,10 @@
+[20, 20, 20]
+Row(who: a, rows: 20, total: 190)
+Row(who: b, rows: 20, total: 190)
+Row(who: c, rows: 20, total: 190)
+["isolate 0: ok", "isolate 1: ok", "isolate 2: ok", "isolate 3: ok"]
+Row(who: isolate 0, rows: 25, distinct_n: 25, top: 24)
+Row(who: isolate 1, rows: 25, distinct_n: 25, top: 24)
+Row(who: isolate 2, rows: 25, distinct_n: 25, top: 24)
+Row(who: isolate 3, rows: 25, distinct_n: 25, top: 24)
+160

@@ -1,0 +1,223 @@
+// vex:sqlite: statements, parameters, rows, decoding, transactions, errors
+// and reopening a file after closing it.
+// stress: 200
+import "vex:fs"
+import "vex:os"
+import "vex:sqlite"
+import "vex:time"
+
+struct Item: Codable {
+    id: int
+    name: string
+    price: float
+    done: bool
+    tags: [string] = []
+    photo: Bytes? = nil
+    note: string? = nil
+}
+
+struct Wrong: Codable {
+    id: string
+}
+
+// Returns a new, empty folder.
+fn tempDir() throws -> string {
+    if os.target == .windows {
+        let dir = (os.env("TEMP") ?? ".") + "\\vex-sqlite-{time.nanos()}"
+        try fs.makeDir(dir)
+        return dir
+    }
+    return (try os.output("mktemp -d")).split("\n")[0]
+}
+
+fn removeDir(dir: string) throws {
+    if os.target == .windows {
+        try os.run("rmdir /s /q \"{dir}\"")
+    } else {
+        try os.run("rm -rf '{dir}'")
+    }
+}
+
+fn schema(db: sqlite.Database) throws(sqlite.SqliteError) {
+    try db.execute("""
+        -- several statements, run in order
+        CREATE TABLE items (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            price REAL NOT NULL DEFAULT 0,
+            done BOOLEAN NOT NULL DEFAULT 0,
+            tags JSON NOT NULL DEFAULT '[]',
+            photo BLOB,
+            note TEXT
+        );
+        CREATE INDEX items_price ON items (price);
+        """)
+}
+
+fn values(db: sqlite.Database) throws {
+    println("-- values")
+    let n = try db.execute("INSERT INTO items (name, price, done, tags, photo) VALUES (?, ?, ?, ?, ?)", [.text("pen"), .real(1.5), sqlite.Value.boolean(true), .text("[\"office\",\"blue\"]"), .blob(Bytes([0, 1, 255]))])
+    println(n, db.lastInsertId, db.changes)
+    try db.execute("INSERT INTO items (name, price, note) VALUES (?, ?, ?)", [.text("café ☕"), .integer(3), .null])
+    try db.execute("INSERT INTO items (name, photo, note) VALUES (?, ?, ?)", [.text("a\u{0}b"), .blob(Bytes()), .text("")])
+    for r in try db.query("SELECT id, name, price, done, length(name) AS len, typeof(photo) AS kind, photo, note FROM items ORDER BY id") {
+        println(r.columns, r.values.len, r["kind"], r["note"])
+        println(r.getInt("id"), r.getString("name")?.replace("\u{0}", "<NUL>"), r.getFloat("price"), r.getBool("done"), r.getInt("len"), r.getBytes("photo"), r.getString("note"), r["missing"], r.contains("note"))
+    }
+    let big = try db.queryOne("SELECT ? AS a, ? AS b, ? AS c", [.integer(int.max), .integer(int.min), .real(-0.25)])
+    println(big?.values)
+    println(try db.queryOne("SELECT 1 WHERE 0"))
+}
+
+fn decoding(db: sqlite.Database) throws {
+    println("-- decoding")
+    let items: [Item] = try db.fetchAll("SELECT * FROM items ORDER BY id")
+    for item in items {
+        println(item.id, item.name.len, item.price, item.done, item.tags, item.photo, item.note)
+    }
+    let pen: Item? = try db.fetchOne("SELECT * FROM items WHERE name = ?", [.text("pen")])
+    println(pen?.tags)
+    let none: Item? = try db.fetchOne("SELECT * FROM items WHERE id = -1")
+    println(none)
+    let wrong: [Wrong] = try db.fetchAll("SELECT id FROM items") catch e {
+        println(e)
+        []
+    }
+    println(wrong.len)
+}
+
+fn statements(db: sqlite.Database) throws {
+    println("-- statements")
+    let insert = try db.prepare("INSERT INTO items (name, price) VALUES (?, ?)")
+    defer { insert.close() }
+    println(insert.parameterCount, insert.columns)
+    for i in 0..5 {
+        try insert.run([.text("item {i}"), .real(float(i) * 0.5)])
+    }
+    let named = try db.prepare("SELECT name FROM items WHERE price >= :low AND price < @high ORDER BY price, name")
+    defer { named.close() }
+    println(named.columns)
+    try named.bindNamed(["low": .real(1.0), "@high": .integer(2)])
+    while let r = try named.step() {
+        println(r.getString("name"))
+    }
+    try named.bindNamed(["nope": .null]) catch e { println(e) }
+    // Rows of an unfinished query, then the statement reset and run again.
+    try named.bindNamed(["low": .integer(0), "high": .integer(100)])
+    println(try named.step()?.getString("name")?.replace("\u{0}", "<NUL>"))
+    named.reset()
+    println(try named.query([.integer(2), .integer(3)]).map { it.getString("name") ?? "" })
+    try insert.bind([.text("a"), .text("b"), .text("c")]) catch e { println(e) }
+    try db.prepare("SELECT 1; SELECT 2") catch e { println(e) }
+    try db.prepare("  -- nothing\n") catch e { println(e) }
+    try db.execute("INSERT INTO items (name) VALUES (?); SELECT 1", [.text("x")]) catch e { println(e) }
+}
+
+fn transactions(db: sqlite.Database) throws {
+    println("-- transactions")
+    let count = fn() throws(sqlite.SqliteError) -> int => (try db.queryOne("SELECT count(*) AS n FROM items"))?.getInt("n") ?? -1
+    let before = try count()
+    try db.transaction {
+        try db.execute("INSERT INTO items (name) VALUES ('t1')")
+        try db.execute("INSERT INTO items (name) VALUES ('t2')")
+        println(db.inTransaction)
+    }
+    println(try count() - before, db.inTransaction)
+    try db.transaction {
+        try db.execute("INSERT INTO items (name) VALUES ('t3')")
+        try db.execute("INSERT INTO items (name) VALUES ('t1')")
+    } catch e {
+        println(e)
+    }
+    println(try count() - before, db.inTransaction)
+    try db.transaction {
+        try db.execute("INSERT INTO items (name) VALUES ('outer')")
+        try db.transaction {
+            try db.execute("INSERT INTO items (name) VALUES ('inner')")
+            throw .aborted(reason: "inner only")
+        } catch e {
+            println(e)
+        }
+        try db.transaction {
+            try db.execute("INSERT INTO items (name) VALUES ('inner kept')")
+        }
+    }
+    let names = try db.query("SELECT name FROM items WHERE name LIKE 'inner%' OR name = 'outer' ORDER BY name")
+    println(names.map { it.getString("name") ?? "" }, try count() - before)
+}
+
+fn errors(dir: string) throws {
+    println("-- errors")
+    try sqlite.Database.open(dir + "/missing/x.db") catch e {
+        match e {
+            cantOpen(_) => println("cantOpen")
+            _ => println("other: {e}")
+        }
+    }
+    let db = try sqlite.Database.inMemory()
+    try db.execute("SELEC 1") catch e {
+        match e {
+            failed(code, m) => println(code, m)
+            _ => println("other: {e}")
+        }
+    }
+    try db.execute("CREATE TABLE t (x INTEGER NOT NULL CHECK (x > 0))")
+    try db.execute("INSERT INTO t VALUES (NULL)") catch e { println(e) }
+    try db.execute("INSERT INTO t VALUES (0)") catch e { println(e) }
+    try db.execute("SELECT \u{0}") catch e { println(e) }
+    let st = try db.prepare("SELECT x FROM t")
+    db.close()
+    db.close()
+    println(db.isOpen, db.lastInsertId, db.changes)
+    try db.execute("SELECT 1") catch e { println(e) }
+    try st.step() catch e { println(e) }
+    st.close()
+    try st.query() catch e { println(e) }
+}
+
+fn reopen(path: string) throws {
+    println("-- reopen")
+    let db = try sqlite.Database.open(path)
+    println(try db.queryOne("SELECT count(*) AS n, sum(price) AS total FROM items"))
+    db.close()
+    let ro = try sqlite.Database.open(path, readOnly: true)
+    defer { ro.close() }
+    println(try ro.queryOne("SELECT name FROM items WHERE id = 1")?.getString("name"))
+    try ro.execute("DELETE FROM items") catch e {
+        match e {
+            readOnly(_) => println("readOnly")
+            _ => println("other: {e}")
+        }
+    }
+}
+
+// Statements and databases left for the collector release themselves.
+fn forgotten(path: string) throws {
+    println("-- forgotten")
+    var total = 0
+    for i in 0..300 {
+        let db = try sqlite.Database.open(path)
+        let st = try db.prepare("SELECT count(*) AS n FROM items WHERE id > ?")
+        total += (try st.query([.integer(i % 3)]))[0].getInt("n") ?? 0
+    }
+    println(total > 0)
+}
+
+fn main() throws {
+    println(sqlite.version().split(".")[0])
+    let dir = try tempDir()
+    let path = dir + "/app.db"
+    let db = try sqlite.Database.open(path)
+    println(db.path == path, db.isOpen)
+    try schema(db)
+    try values(db)
+    try decoding(db)
+    try statements(db)
+    try transactions(db)
+    println(db.totalChanges)
+    db.close()
+    try errors(dir)
+    try reopen(path)
+    try forgotten(path)
+    try removeDir(dir)
+}
