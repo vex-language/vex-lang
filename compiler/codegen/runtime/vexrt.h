@@ -1613,6 +1613,29 @@ static LONG WINAPI vx_on_fault(EXCEPTION_POINTERS *e) {
     _exit(1);
 }
 
+// Reports a crash that nothing handled, such as an access violation in C
+// code, on standard error before the program ends with the exception's
+// code. Without it Windows ends the program silently, and what it printed
+// last is lost in the buffer of standard output.
+static LONG WINAPI vx_on_crash(EXCEPTION_POINTERS *e) {
+    static volatile LONG entered;
+    DWORD code = e->ExceptionRecord->ExceptionCode;
+    // A crash while flushing skips the flush the second time round.
+    if (InterlockedIncrement(&entered) == 1) _fflush_nolock(stdout);
+    const char *what = code == EXCEPTION_ACCESS_VIOLATION ? " (access violation)"
+        : code == EXCEPTION_ILLEGAL_INSTRUCTION ? " (illegal instruction)"
+        : code == EXCEPTION_INT_DIVIDE_BY_ZERO ? " (integer division by zero)"
+        : code == EXCEPTION_IN_PAGE_ERROR ? " (in-page error)"
+        : "";
+    char msg[160];
+    int len = snprintf(msg, sizeof msg, "error: the program crashed with exception 0x%08lX%s at address %p\n",
+                       (unsigned long)code, what, e->ExceptionRecord->ExceptionAddress);
+    DWORD n;
+    if (len > 0) WriteFile(GetStdHandle(STD_ERROR_HANDLE), msg, (DWORD)len, &n, NULL);
+    TerminateProcess(GetCurrentProcess(), code);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
 // Keeps room at the end of the running thread's stack for vx_on_fault.
 static void vx_stack_reserve(void) {
     ULONG size = 32 << 10;
@@ -1622,6 +1645,7 @@ static void vx_stack_reserve(void) {
 static void vx_catch_stack_overflow(void) {
     vx_stack_reserve();
     AddVectoredExceptionHandler(1, vx_on_fault);
+    SetUnhandledExceptionFilter(vx_on_crash);
 }
 #else
 // The guard page below a task's stack.
@@ -1639,7 +1663,16 @@ static void vx_on_fault(int sig, siginfo_t *info, void *ctx) {
         vx_overflow_report(task_guard);
         _exit(1);
     }
-    // Anything else is a real crash: let it happen as usual.
+    // Anything else is a real crash: it is reported, with what the program
+    // printed before it, then happens as usual.
+    fflush(stdout);
+    char msg[96];
+    int len = snprintf(msg, sizeof msg, "error: the program crashed with signal %d (%s)\n",
+                       sig, sig == SIGSEGV ? "segmentation fault" : "bus error");
+    if (len > 0) {
+        ssize_t n = write(STDERR_FILENO, msg, (size_t)len);
+        (void)n;
+    }
     signal(sig, SIG_DFL);
 }
 
