@@ -1,0 +1,5 @@
+error: this board has no interrupt 32 that code can use: the RP2040 has 0 to 25 and keeps 0, TIMER_IRQ_0, for the event loop
+ --> vex:mmio/mmio.vx:148
+  at Interrupt.check (vex:mmio/mmio.vx:148)
+  at Interrupt.wait (vex:mmio/mmio.vx:136)
+  at main (mcu/interrupt_panic.vx:5)

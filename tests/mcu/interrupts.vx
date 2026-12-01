@@ -1,0 +1,90 @@
+// Drives the CMSDK timer of the emulated board through its registers and
+// waits for its interrupt while another task sleeps.
+import "vex:mmio"
+import "vex:time"
+
+const timerBase = 0x4000_0000
+const timerIrq = 8
+
+let ctrl = mmio.Register(address: timerBase)
+let reload = mmio.Register(address: timerBase).offset(8)
+let intClear = mmio.Register(address: timerBase + 0x0c)
+
+/// Starts the timer, interrupting every [us] microseconds of its 25 MHz
+/// clock.
+fn start(us: int) {
+    reload.write(us * 25)
+    ctrl.write(0b1001) // enabled, with its interrupt
+}
+
+async fn ticks(n: int) -> [int] {
+    let irq = mmio.Interrupt(number: timerIrq)
+    var seen: [int] = []
+    for i in 0..n {
+        await irq.wait()
+        intClear.write(1)
+        seen.push(i)
+        if irq.isEnabled {
+            println("still enabled after the interrupt")
+        }
+    }
+    return seen
+}
+
+async fn sleeper() -> int {
+    var naps = 0
+    for _ in 0..3 {
+        await time.sleep(1)
+        naps += 1
+    }
+    return naps
+}
+
+async fn main() {
+    reload.write(0)
+    reload.setBits(0b1010)
+    reload.clearBits(0b0010)
+    reload.toggleBits(0b0101)
+    println("bits {reload.read():#b} has {reload.hasBits(0b1100)} {reload.hasBits(0b0011)}")
+    reload.writeField(0xab, shift: 8, width: 8)
+    println("field {reload.readField(shift: 8, width: 8):#x} whole {reload.read():#x}")
+    reload.write(~0)
+    println("all ones {reload.read():#x}")
+    println(reload, mmio.Interrupt(number: timerIrq))
+
+    start(500)
+    let began = time.nanos()
+    let a = ticks(6)
+    let naps = await sleeper()
+    let seen = await a
+    let ms = (time.nanos() - began) / 1000000
+    ctrl.write(0)
+    println("ticks {seen}, naps {naps}, took about 3 ms {ms >= 2 && ms <= 5}")
+
+    // An interrupt that fires while nothing waits is reported by the next
+    // wait.
+    let irq = mmio.Interrupt(number: timerIrq)
+    irq.enable()
+    start(200)
+    await time.sleep(2)
+    ctrl.write(0)
+    intClear.write(1)
+    let early = time.nanos()
+    await irq.wait()
+    println("fired before the wait, returned at once {time.nanos() - early < 1000000}")
+
+    // Every task waiting when it fires wakes, and clear forgets a firing.
+    let both = [once(irq, "first"), once(irq, "second")]
+    start(300)
+    await all(both)
+    ctrl.write(0)
+    intClear.write(1)
+    irq.clear()
+    println("cleared, then timed out {await time.timeout(irq.wait(), 3) == false}")
+}
+
+async fn once(irq: mmio.Interrupt, name: string) {
+    await irq.wait()
+    intClear.write(1)
+    println("{name} woke")
+}

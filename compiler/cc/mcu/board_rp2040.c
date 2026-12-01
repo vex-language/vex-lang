@@ -168,6 +168,40 @@ uint64_t vx_board_micros(void) {
 
 void vx_timer_irq(void) { VX_REG(TIMER_INTR) = 1; }
 
+// --- Interrupts ---
+
+// Every interrupt but TIMER_IRQ_0, whose alarm 0 wakes the event loop.
+const uint32_t vx_board_irqs = 0x03fffffe;
+
+#define IO_IRQ_BANK0 13
+#define IO_INTR(i) (IO_BANK0 + 0xf0 + 4 * (i))
+#define IO_PROC0_INTS(i) (IO_BANK0 + 0x120 + 4 * (i))
+#define IO_EDGES 0xccccccccu
+
+// The pins' edges that interrupts recorded and code hasn't taken yet, laid
+// out as the INTR registers: four bits a pin, edge low then edge high in
+// the upper two.
+static volatile uint32_t vx_gpio_edges[4];
+
+// Clears the alarms' flags, and records and clears the pins' edges, so
+// neither stays masked. A level interrupt of a pin can only be cleared by
+// changing the pin, so it masks IO_IRQ_BANK0.
+__attribute__((no_instrument_function)) bool vx_board_irq_ack(int irq) {
+    if (irq >= 1 && irq <= 3) {
+        VX_REG(TIMER_INTR) = 1u << irq;
+        return true;
+    }
+    if (irq != IO_IRQ_BANK0) return false;
+    bool levels = false;
+    for (int i = 0; i < 4; i++) {
+        uint32_t status = VX_REG(IO_PROC0_INTS(i));
+        vx_gpio_edges[i] |= status & IO_EDGES;
+        VX_REG(IO_INTR(i)) = status & IO_EDGES;
+        levels |= (status & ~IO_EDGES) != 0;
+    }
+    return !levels;
+}
+
 void vx_board_wait(uint64_t until_us) {
     uint64_t now = vx_board_micros();
     if (until_us <= now + 2) return;
@@ -212,6 +246,18 @@ bool vx_board_gpio_read(int64_t pin) {
     return VX_REG(SIO_GPIO_OUT) >> pin & 1;
 }
 
+// Returns the edges of [pin] that interrupts recorded since the last call,
+// 1 for falling and 2 for rising, and forgets them.
+int64_t vx_board_gpio_edges(int64_t pin) {
+    vx_check_pin(pin);
+    int i = (int)pin / 8, shift = (int)pin % 8 * 4 + 2;
+    __asm__ volatile("cpsid i" : : : "memory");
+    uint32_t edges = vx_gpio_edges[i] >> shift & 3;
+    vx_gpio_edges[i] &= ~(3u << shift);
+    __asm__ volatile("cpsie i" : : : "memory");
+    return edges;
+}
+
 // --- Temperature ---
 
 // Returns the chip's temperature in degrees Celsius, from the sensor on
@@ -249,4 +295,5 @@ static void *const vx_vectors[16 + 26] = {
     __stack_top, vx_reset, vx_fault, vx_fault, 0, 0, 0, 0,
     0, 0, 0, vx_ignore, 0, 0, vx_ignore, vx_ignore,
     vx_timer_irq,
+    [17 ... 16 + 25] = vx_irq,
 };

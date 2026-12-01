@@ -1,0 +1,6 @@
+import "vex:mmio"
+
+async fn main() {
+    println("waiting")
+    await mmio.Interrupt(number: 32).wait()
+}

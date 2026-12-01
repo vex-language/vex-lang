@@ -1,0 +1,153 @@
+/// Memory-mapped registers and interrupts of microcontrollers.
+///
+/// A [Register] is a 32-bit hardware register at a fixed address, read and
+/// written with single volatile loads and stores. An [Interrupt] is a
+/// peripheral interrupt of the processor's NVIC, which async code awaits:
+/// the interrupt only records that it fired and wakes the event loop, and
+/// the waiting task then runs like any other, so it can allocate and print.
+///
+/// The module only builds for microcontrollers, such as with
+/// `vex build --target rp2040`; other builds stop with an error naming it.
+
+extern fn cRead(address: int) -> int as "vx_mmio_read32"
+extern fn cWrite(address: int, value: int) as "vx_mmio_write32"
+extern fn cIrqValid(number: int) -> bool as "vx_irq_valid"
+extern fn cIrqEnable(number: int) as "vx_irq_enable"
+extern fn cIrqDisable(number: int) as "vx_irq_disable"
+extern fn cIrqEnabled(number: int) -> bool as "vx_irq_enabled"
+extern fn cIrqTake(number: int) -> bool as "vx_irq_take"
+extern fn cIrqClear(number: int) as "vx_irq_clear"
+extern fn cIrqToken(number: int) -> int as "vx_irq_token"
+extern fn cWait(token: int, write: bool) -> Future<void> as "vx_fd_wait"
+
+/// A 32-bit memory-mapped register at [address], such as
+/// `Register(address: 0xd000_0010)`.
+///
+/// Values are read as unsigned numbers from 0 to 0xffff_ffff, and only the
+/// low 32 bits of a value written count, so `write(~0)` sets every bit. The
+/// bit methods read the register, change it and write it back, which an
+/// interrupt doesn't disturb, since interrupts never run Vex code.
+pub extension type Register(address: int) {
+    /// Returns the register's value.
+    pub fn read() -> int {
+        check()
+        return cRead(address)
+    }
+
+    /// Writes [value] to the register.
+    pub fn write(value: int) {
+        check()
+        cWrite(address, value)
+    }
+
+    /// Sets the bits of [mask], leaving the others as they are.
+    pub fn setBits(mask: int) {
+        check()
+        cWrite(address, cRead(address) | mask)
+    }
+
+    /// Clears the bits of [mask], leaving the others as they are.
+    pub fn clearBits(mask: int) {
+        check()
+        cWrite(address, cRead(address) & ~mask)
+    }
+
+    /// Flips the bits of [mask], leaving the others as they are.
+    pub fn toggleBits(mask: int) {
+        check()
+        cWrite(address, cRead(address) ^ mask)
+    }
+
+    /// Reports whether every bit of [mask] is set.
+    pub fn hasBits(mask: int) -> bool {
+        check()
+        return (cRead(address) & mask) == mask
+    }
+
+    /// Returns the field of [width] bits starting at bit [shift].
+    pub fn readField(shift: int, width: int) -> int {
+        check()
+        return (cRead(address) >> shift) & ((1 << width) - 1)
+    }
+
+    /// Writes [value] into the field of [width] bits starting at bit
+    /// [shift], leaving the other bits as they are.
+    pub fn writeField(value: int, shift: int, width: int) {
+        check()
+        let mask = ((1 << width) - 1) << shift
+        cWrite(address, (cRead(address) & ~mask) | ((value << shift) & mask))
+    }
+
+    /// Returns the register [bytes] after this one, as a peripheral's
+    /// registers are laid out from its base address.
+    pub fn offset(bytes: int) -> Register => Register(address: address + bytes)
+
+    /// Stops the program when the address can't be a register: the
+    /// processor faults on one that isn't a multiple of 4.
+    fn check() {
+        if address < 0 || address > 0xffff_ffff || (address & 3) != 0 {
+            panic("register address {address:#x} isn't a 32-bit address that is a multiple of 4")
+        }
+    }
+
+    fn toString() -> string => "Register({address:#010x})"
+}
+
+/// Peripheral interrupt [number] of the processor's NVIC, such as
+/// `Interrupt(number: 13)` for the RP2040's pins.
+///
+/// When it fires, the interrupt is acknowledged and recorded, and the event
+/// loop wakes; [wait] then returns in the task that awaits it. An interrupt
+/// that the board doesn't acknowledge itself is masked until the next
+/// [wait], so code clears its cause first, such as a timer's flag, and
+/// can't be interrupted again in between.
+pub extension type Interrupt(number: int) {
+    /// Lets the interrupt fire.
+    pub fn enable() {
+        check()
+        cIrqEnable(number)
+    }
+
+    /// Stops the interrupt from firing. One that fired before is still
+    /// reported by the next [wait].
+    pub fn disable() {
+        check()
+        cIrqDisable(number)
+    }
+
+    /// Forgets that the interrupt fired, both a firing that the next
+    /// [wait] would report and one pending in the NVIC, such as before
+    /// starting a timer whose earlier interrupt nothing waited for.
+    pub fn clear() {
+        check()
+        cIrqClear(number)
+    }
+
+    /// Whether the interrupt can fire.
+    pub get isEnabled -> bool {
+        check()
+        return cIrqEnabled(number)
+    }
+
+    /// Waits until the interrupt fires, while other tasks run. It enables
+    /// the interrupt first, and returns at once when the interrupt fired
+    /// since the last wait. Every task waiting when it fires wakes.
+    pub async fn wait() {
+        check()
+        let token = cIrqToken(number)
+        if cIrqTake(number) {
+            return
+        }
+        cIrqEnable(number)
+        await cWait(token, false)
+        cIrqTake(number)
+    }
+
+    fn check() {
+        if !cIrqValid(number) {
+            panic("this board has no interrupt {number} that code can use: the RP2040 has 0 to 25 and keeps 0, TIMER_IRQ_0, for the event loop")
+        }
+    }
+
+    fn toString() -> string => "Interrupt({number})"
+}

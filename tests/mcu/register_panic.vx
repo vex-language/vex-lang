@@ -1,0 +1,6 @@
+import "vex:mmio"
+
+fn main() {
+    println(mmio.Register(address: 0x4000_0008).read())
+    mmio.Register(address: 0x4000_0002).write(1)
+}

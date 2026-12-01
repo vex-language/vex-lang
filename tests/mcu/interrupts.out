@@ -1,0 +1,9 @@
+bits 0b1101 has true false
+field 0xab whole 0xab0d
+all ones 0xffffffff
+Register(0x40000008) Interrupt(8)
+ticks [0, 1, 2, 3, 4, 5], naps 3, took about 3 ms true
+fired before the wait, returned at once true
+second woke
+first woke
+cleared, then timed out true

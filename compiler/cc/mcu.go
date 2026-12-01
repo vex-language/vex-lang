@@ -101,6 +101,9 @@ func compileMCU(command []string, src, out string, opts Options) error {
 	if len(opts.Frameworks) > 0 {
 		return fmt.Errorf("frameworks in package.toml (%s) can only be linked on macOS", strings.Join(opts.Frameworks, ", "))
 	}
+	if slices.Contains(opts.MCUModules, "rp2040") && target.Board != "rp2040" {
+		return fmt.Errorf("vex:rp2040 drives the RP2040's own registers, so it can't be used on %s", b.about)
+	}
 	if names := mcuUnsupported(opts); len(names) > 0 {
 		return fmt.Errorf("%s has no operating system, so %s can't be used there", target, strings.Join(names, ", "))
 	}
@@ -150,7 +153,7 @@ func compileMCU(command []string, src, out string, opts Options) error {
 	args = append(args, strings.Fields(os.Getenv("VEX_CFLAGS"))...)
 	args = append(args, opts.Flags...)
 	args = append(args, "-nostdlib", "-fuse-ld=lld", "-Wl,--gc-sections", "-Wl,-L,"+dir, "-Wl,-T,"+b.script,
-		"-o", out, cfile, filepath.Join(dir, "libc.c"))
+		"-o", out, cfile, filepath.Join(dir, "libc.c"), filepath.Join(dir, "interrupts.c"))
 	for _, f := range b.files {
 		args = append(args, filepath.Join(dir, f))
 	}
@@ -178,6 +181,16 @@ func compileMCU(command []string, src, out string, opts Options) error {
 		return fmt.Errorf("the C compiler (%s) failed building for %s\n%s", command[0], target, text)
 	}
 	return nil
+}
+
+// Returns the `vex:` names of the standard library modules [names],
+// joined for a message.
+func mcuModuleNames(names []string) string {
+	var out []string
+	for _, n := range names {
+		out = append(out, "vex:"+n)
+	}
+	return strings.Join(out, " and ")
 }
 
 // Returns the standard library modules among the C files of [opts], which
@@ -213,7 +226,6 @@ var mcuMissing = []struct {
 	{[]string{"getline", "getc"}, "reading standard input"},
 	{[]string{"popen", "pclose", "system", "fork", "waitpid", "kill"}, "running other programs"},
 	{[]string{"setenv"}, "setting environment variables"},
-	{[]string{"poll"}, "waiting for files and sockets"},
 	{[]string{"localtime_r", "tzset"}, "local time zones"},
 	{[]string{"setjmp", "longjmp"}, "setjmp"},
 }
