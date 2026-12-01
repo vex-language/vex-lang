@@ -68,7 +68,9 @@ package.toml follow --target.
                     such as a Raspberry Pi 2 or later running a 32-bit system
   windows-x64       on another system, set CC to the clang of LLVM-MinGW
   rp2040            experimental: a Raspberry Pi Pico's RP2040, with no
-                    operating system, as <out>.elf. Needs clang, lld and
+                    operating system, as <out>.elf, or with -o <name>.uf2
+                    as a UF2 file for its USB boot loader (see vex help
+                    flash). Needs clang, lld and
                     compiler-rt's builtins for ARMv6-M, which
                     tools/mcu-sysroot.sh <dir> builds; name the folder with
                     --sysroot or VEX_SYSROOT_ARMV6M. The console is UART0

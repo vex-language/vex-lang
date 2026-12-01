@@ -75,6 +75,9 @@ func fakePico(t *testing.T, drive string, size int64) <-chan string {
 			entries, _ := os.ReadDir(drive)
 			for _, e := range entries {
 				if info, err := e.Info(); err == nil && strings.HasSuffix(e.Name(), ".uf2") && info.Size() == size {
+					// The drive's info file first: Windows can't remove the
+					// copied file while vex still has it open.
+					os.Remove(filepath.Join(drive, "INFO_UF2.TXT"))
 					os.RemoveAll(drive)
 					done <- e.Name()
 					return
