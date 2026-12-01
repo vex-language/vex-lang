@@ -189,6 +189,7 @@ vex run app.vx one two      # arguments after the program go to it (os.args())
 vex build --debug app.vx    # -O0 -g for lldb or gdb, which show and stop at .vx lines
 vex build --traces app.vx   # runtime errors list the calls that led to them
 vex build --target linux-arm64 --sysroot ~/sysroots/linux-arm64 app.vx  # build for another system
+vex deploy app.vx pi@raspberrypi.local -- --verbose  # build for a board, copy it there with scp, run it with ssh
 vex run --sanitize=address,undefined app.vx  # stop at memory errors and undefined behaviour
 vex get https://github.com/ann/charts  # add a package from git and lock it in package.lock
 vex repl                    # type lines of Vex and see their results
@@ -198,6 +199,17 @@ vex version
 ```
 
 **Cross builds.** `--target` builds for another system: `linux-x64`, `linux-arm64`, `linux-armv7`, `macos-arm64`, `macos-x64` or `windows-x64`, and `os.target` and `os.arch` follow it. A Mac builds for either Mac processor with nothing more. A Linux target from any other system gives a static musl program and needs clang, lld and a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_ARMV7`, `VEX_SYSROOT_LINUX_X64`): musl's headers and static libraries, compiler-rt's builtins and, for `vex:crypto`, OpenSSL's static libcrypto. `tools/sysroot.sh linux-arm64 <dir>` makes one from Alpine's packages. A Windows program from another system needs `CC` set to the clang of [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw). `linux-armv7` is 32-bit ARM with hardware floating point, such as a Raspberry Pi 2 or later on a 32-bit system; `int` stays 64 bits there and async code, generators and isolates all work, though `int` arithmetic is slower and a program has about 3 GB of memory to use. `vex help build` has the details.
+
+**Deploying to a board.** `vex deploy [file or folder] user@host[:dir]` builds the program for the board (`linux-arm64` unless `--target` names another), copies it into `dir` (default `/tmp`) with the system's `scp`, and runs it there with `ssh`, so `~/.ssh/config`, keys and agents work as they do for ssh. The program's output and exit status come back, arguments after `--` go to it, an interactive terminal gives it a terminal on the board too, and Ctrl+C stops it there. It is removed afterwards unless `--keep` is given; `--no-run` only copies it. A project can name the board in `package.toml`, so `vex deploy` alone deploys it:
+
+```toml
+[deploy]
+host = "pi@raspberrypi.local"
+target = "linux-arm64"
+dir = "/home/pi/apps"
+```
+
+On Windows it uses the OpenSSH client that comes with Windows. `vex help deploy` has the details.
 
 **Editors**
 
@@ -619,6 +631,16 @@ let usage = """
       run    build and run {name}
     """
 let number = r"\d+\.\d+"
+```
+
+**Devices.** `vex:gpio` drives the pins of Linux boards such as the Raspberry Pi through the kernel's GPIO character device: inputs and outputs with pull resistors and active-low wiring, button presses as a stream that waits without polling, and hardware PWM. On macOS and Windows the same programs build, and opening a pin throws `GPIO needs Linux`.
+
+```swift
+let led = try gpio.outputPin(17)
+let button = try gpio.inputPin(27, bias: .pullUp, activeLow: true)
+for await press in try button.edges(.rising, debounceMs: 10) {
+    try led.toggle()
+}
 ```
 
 **Built-ins.** `print`, `println`, `input`, `int`, `float`, `str`, `panic` and `assert`.

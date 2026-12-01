@@ -1,0 +1,20 @@
+vex-sim 8
+led button true
+1 nil
+led 1
+led 0
+led 1 reads true
+line 0 of CHIP is closed
+active low 0
+button true
+button false
+line 1 of CHIP is an input; request it with outputPin() to write it
+can't request line 1 of CHIP: Device or resource busy (another program or driver holds the line)
+CHIP has lines 0 to 7, not 8
+rising line 1 event 1 in order true
+falling line 1 event 2 in order true
+rising line 1 event 3 in order true
+falling line 1 event 4 in order true
+rising only
+rising only
+stream ended

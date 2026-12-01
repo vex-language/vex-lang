@@ -1,0 +1,7 @@
+missing: can't open /dev/gpiochip-missing: No such file or directory
+not a chip: can't open /dev/null: not a GPIO chip
+nul: can't use the path /dev/gpio\0chip0: it contains a NUL character
+pin: can't open /dev/gpiochip999: No such file or directory
+pwm range: PWM chips and channels are numbered from 0, not chip -1 channel 0
+pwm: can't open PWM chip 999 channel 2: No such file or directory
+2 Edge.falling openDrain inversed
