@@ -1,0 +1,222 @@
+>extern fn strlen(s: string) -> int
+#^^^^^^ source.vex storage.modifier.extern.vex
+#      ^ source.vex
+#       ^^ source.vex storage.type.function.vex
+#         ^ source.vex
+#          ^^^^^^ source.vex entity.name.function.vex
+#                ^^ source.vex
+#                  ^ source.vex punctuation.separator.colon.vex
+#                   ^ source.vex
+#                    ^^^^^^ source.vex support.type.primitive.vex
+#                          ^^ source.vex
+#                            ^^ source.vex keyword.operator.arrow.vex
+#                              ^ source.vex
+#                               ^^^ source.vex support.type.primitive.vex
+>extern fn next() -> int as "counter_next"
+#^^^^^^ source.vex storage.modifier.extern.vex
+#      ^ source.vex
+#       ^^ source.vex storage.type.function.vex
+#         ^ source.vex
+#          ^^^^ source.vex entity.name.function.vex
+#              ^^^ source.vex
+#                 ^^ source.vex keyword.operator.arrow.vex
+#                   ^ source.vex
+#                    ^^^ source.vex support.type.primitive.vex
+#                       ^ source.vex
+#                        ^^ source.vex keyword.operator.type.vex
+#                          ^ source.vex
+#                           ^ source.vex string.quoted.double.vex punctuation.definition.string.begin.vex
+#                            ^^^^^^^^^^^^ source.vex string.quoted.double.vex
+#                                        ^ source.vex string.quoted.double.vex punctuation.definition.string.end.vex
+>extern fn printf(format: string, ...) -> int32
+#^^^^^^ source.vex storage.modifier.extern.vex
+#      ^ source.vex
+#       ^^ source.vex storage.type.function.vex
+#         ^ source.vex
+#          ^^^^^^ source.vex entity.name.function.vex
+#                ^^^^^^^ source.vex
+#                       ^ source.vex punctuation.separator.colon.vex
+#                        ^ source.vex
+#                         ^^^^^^ source.vex support.type.primitive.vex
+#                               ^ source.vex punctuation.separator.comma.vex
+#                                ^ source.vex
+#                                 ^^^ source.vex keyword.operator.range.vex
+#                                    ^^ source.vex
+#                                      ^^ source.vex keyword.operator.arrow.vex
+#                                        ^ source.vex
+#                                         ^^^^^ source.vex support.type.primitive.vex
+>extern type Db as "sqlite3"
+#^^^^^^ source.vex storage.modifier.extern.vex
+#      ^ source.vex
+#       ^^^^ source.vex storage.type.vex
+#           ^ source.vex
+#            ^^ source.vex entity.name.type.vex
+#              ^ source.vex
+#               ^^ source.vex keyword.operator.type.vex
+#                 ^ source.vex
+#                  ^ source.vex string.quoted.double.vex punctuation.definition.string.begin.vex
+#                   ^^^^^^^ source.vex string.quoted.double.vex
+#                          ^ source.vex string.quoted.double.vex punctuation.definition.string.end.vex
+>extern const EOF: int32
+#^^^^^^ source.vex storage.modifier.extern.vex
+#      ^ source.vex
+#       ^^^^^ source.vex storage.type.vex
+#            ^ source.vex
+#             ^^^ source.vex variable.other.constant.vex
+#                ^ source.vex punctuation.separator.colon.vex
+#                 ^ source.vex
+#                  ^^^^^ source.vex support.type.primitive.vex
+>
+>extern struct Pixel {
+#^^^^^^ source.vex storage.modifier.extern.vex
+#      ^ source.vex
+#       ^^^^^^ source.vex storage.type.vex
+#             ^ source.vex
+#              ^^^^^ source.vex entity.name.type.vex
+#                   ^^^ source.vex
+>    rgba: [4 of uint8]
+#^^^^^^^^ source.vex
+#        ^ source.vex punctuation.separator.colon.vex
+#         ^^ source.vex
+#           ^ source.vex constant.numeric.integer.vex
+#            ^ source.vex
+#             ^^ source.vex keyword.other.of.vex
+#               ^ source.vex
+#                ^^^^^ source.vex support.type.primitive.vex
+#                     ^^ source.vex
+>    weight: float32
+#^^^^^^^^^^ source.vex
+#          ^ source.vex punctuation.separator.colon.vex
+#           ^ source.vex
+#            ^^^^^^^ source.vex support.type.primitive.vex
+>}
+#^^ source.vex
+>
+>extern enum Mode {
+#^^^^^^ source.vex storage.modifier.extern.vex
+#      ^ source.vex
+#       ^^^^ source.vex storage.type.vex
+#           ^ source.vex
+#            ^^^^ source.vex entity.name.type.vex
+#                ^^^ source.vex
+>    read = 1
+#^^^^^^^^^ source.vex
+#         ^ source.vex keyword.operator.assignment.vex
+#          ^ source.vex
+#           ^ source.vex constant.numeric.integer.vex
+>    write = 2
+#^^^^^^^^^^ source.vex
+#          ^ source.vex keyword.operator.assignment.vex
+#           ^ source.vex
+#            ^ source.vex constant.numeric.integer.vex
+>}
+#^^ source.vex
+>
+>extern union Value {
+#^^^^^^ source.vex storage.modifier.extern.vex
+#      ^ source.vex
+#       ^^^^^ source.vex storage.type.vex
+#            ^ source.vex
+#             ^^^^^ source.vex entity.name.type.vex
+#                  ^^^ source.vex
+>    i: int
+#^^^^^ source.vex
+#     ^ source.vex punctuation.separator.colon.vex
+#      ^ source.vex
+#       ^^^ source.vex support.type.primitive.vex
+>    d: float
+#^^^^^ source.vex
+#     ^ source.vex punctuation.separator.colon.vex
+#      ^ source.vex
+#       ^^^^^ source.vex support.type.primitive.vex
+>}
+#^^ source.vex
+>
+>export fn vex_frame(t: float) -> int {
+#^^^^^^ source.vex storage.modifier.vex
+#      ^ source.vex
+#       ^^ source.vex storage.type.function.vex
+#         ^ source.vex
+#          ^^^^^^^^^ source.vex entity.name.function.vex
+#                   ^^ source.vex
+#                     ^ source.vex punctuation.separator.colon.vex
+#                      ^ source.vex
+#                       ^^^^^ source.vex support.type.primitive.vex
+#                            ^^ source.vex
+#                              ^^ source.vex keyword.operator.arrow.vex
+#                                ^ source.vex
+#                                 ^^^ source.vex support.type.primitive.vex
+#                                    ^^^ source.vex
+>    let p = Pointer<int32>(count: 3)
+#^^^^ source.vex
+#    ^^^ source.vex storage.type.vex
+#       ^ source.vex
+#        ^ source.vex variable.other.declaration.vex
+#         ^ source.vex
+#          ^ source.vex keyword.operator.assignment.vex
+#           ^ source.vex
+#            ^^^^^^^ source.vex support.type.vex
+#                   ^ source.vex keyword.operator.comparison.vex
+#                    ^^^^^ source.vex support.type.primitive.vex
+#                         ^ source.vex keyword.operator.comparison.vex
+#                          ^^^^^^ source.vex
+#                                ^ source.vex punctuation.separator.colon.vex
+#                                 ^ source.vex
+#                                  ^ source.vex constant.numeric.integer.vex
+#                                   ^^ source.vex
+>    p[0] = int(t) &+ 1
+#^^^^^^ source.vex
+#      ^ source.vex constant.numeric.integer.vex
+#       ^^ source.vex
+#         ^ source.vex keyword.operator.assignment.vex
+#          ^ source.vex
+#           ^^^ source.vex support.type.primitive.vex
+#              ^^^^ source.vex
+#                  ^^ source.vex keyword.operator.arithmetic.wrapping.vex
+#                    ^ source.vex
+#                     ^ source.vex constant.numeric.integer.vex
+>    p.free()
+#^^^^^ source.vex
+#     ^ source.vex punctuation.accessor.vex
+#      ^^^^ source.vex entity.name.function.call.vex
+#          ^^^ source.vex
+>    return strlen("x")
+#^^^^ source.vex
+#    ^^^^^^ source.vex keyword.control.vex
+#          ^ source.vex
+#           ^^^^^^ source.vex entity.name.function.call.vex
+#                 ^ source.vex
+#                  ^ source.vex string.quoted.double.vex punctuation.definition.string.begin.vex
+#                   ^ source.vex string.quoted.double.vex
+#                    ^ source.vex string.quoted.double.vex punctuation.definition.string.end.vex
+#                     ^^ source.vex
+>}
+#^^ source.vex
+>
+>fn main() {
+#^^ source.vex storage.type.function.vex
+#  ^ source.vex
+#   ^^^^ source.vex entity.name.function.vex
+#       ^^^^^ source.vex
+>    println(vex_frame(1.5), Mode.read, Value().i)
+#^^^^ source.vex
+#    ^^^^^^^ source.vex entity.name.function.call.vex
+#           ^ source.vex
+#            ^^^^^^^^^ source.vex entity.name.function.call.vex
+#                     ^ source.vex
+#                      ^^^ source.vex constant.numeric.float.vex
+#                         ^ source.vex
+#                          ^ source.vex punctuation.separator.comma.vex
+#                           ^ source.vex
+#                            ^^^^ source.vex entity.name.type.vex
+#                                ^ source.vex punctuation.accessor.vex
+#                                 ^^^^ source.vex
+#                                     ^ source.vex punctuation.separator.comma.vex
+#                                      ^ source.vex
+#                                       ^^^^^ source.vex entity.name.type.vex
+#                                            ^^ source.vex
+#                                              ^ source.vex punctuation.accessor.vex
+#                                               ^^^ source.vex
+>}
+#^^ source.vex
+>

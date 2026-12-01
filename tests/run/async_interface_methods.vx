@@ -1,0 +1,38 @@
+// Async, generator and stream methods in interface defaults and
+// extensions.
+interface Svc {
+    async fn get() -> int
+    fn base() -> int
+
+    async fn thrice() -> int { return await get() * 3 }
+    fn nums() -> Iterable<int> {
+        yield base()
+        yield 2
+    }
+}
+
+extension Svc {
+    async fn twice() -> int { return await get() + await get() }
+    fn tens() -> Iterable<int> {
+        for x in nums() { yield x * 10 }
+    }
+    async fn ticks() -> Stream<int> {
+        yield await get()
+        yield base()
+    }
+}
+
+struct S: Svc {
+    async fn get() -> int => 1
+    fn base() -> int => 3
+}
+
+async fn main() {
+    let s: Svc = S()
+    println(await s.twice(), await s.thrice())
+    let f = s.twice()
+    println(await f)
+    for x in s.nums() { println(x) }
+    for x in s.tens() { println(x) }
+    for await t in s.ticks() { println(t) }
+}

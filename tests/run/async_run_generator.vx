@@ -1,0 +1,18 @@
+// run() in a generator that synchronous code asks for values.
+import "vex:time"
+async fn val(n: int) -> int {
+    await time.sleep(1)
+    return n
+}
+fn gen() -> Iterable<int> { for i in 0..3 { yield run(val(i * 10)) } }
+fn outer() -> Iterable<int> { for x in gen() { yield x + 1 } }
+async fn inAsync() -> int {
+    var s = 0
+    for x in [1] { s += x }
+    return s
+}
+fn main() {
+    for x in gen() { println(x) }
+    for x in outer() { println(x) }
+    println(run(inAsync()))
+}

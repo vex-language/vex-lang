@@ -1,0 +1,34 @@
+/// Shows literals and comments.
+
+// A line comment.
+/* A block comment /* that nests */ too. */
+
+/// Returns a greeting for [name], as in `greet("Ann")`.
+fn greet(name: string) -> string {
+    return "Hi {name}, {name.len:04} letters\t\"quoted\" \{ \u{1F600}"
+}
+
+fn help(name: string) -> string {
+    return """
+        Usage: vex <command>
+          run    build and run "{name}" \
+        joined
+        """
+}
+
+fn main() {
+    let count = 1_000_000
+    let mask = 0xFF | 0b1010 | 0o17
+    let ratio = 2.5e-3 + 1.0
+    let pattern = r"\d+\.\d+{x}"
+    let body = r"""
+        {"name": "{not interpolated}"}
+        """
+    let label = "{if count == 1 { "item" } else { "items" }}"
+    println(greet("Ann"), help("app"), mask, ratio, pattern, body, label)
+    for i in 0..5 {
+        println("{i:>3} {m(i) ?? 0:03}")
+    }
+}
+
+fn m(i: int) -> int? => if i > 2 { i } else { nil }

@@ -1,0 +1,324 @@
+{
+  "fn": {
+    "prefix": "fn",
+    "description": "Function",
+    "body": [
+      "fn ${1:name}(${2}) {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "fn result": {
+    "prefix": "fnr",
+    "description": "Function with a result",
+    "body": [
+      "fn ${1:name}(${2}) -> ${3:int} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "fn =>": {
+    "prefix": "fne",
+    "description": "One-line function",
+    "body": [
+      "fn ${1:name}(${2}) -> ${3:int} => ${0}"
+    ]
+  },
+  "async fn": {
+    "prefix": "afn",
+    "description": "Async function",
+    "body": [
+      "async fn ${1:name}(${2}) throws -> ${3:string} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "main": {
+    "prefix": "main",
+    "description": "Main function",
+    "body": [
+      "fn main() {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "async main": {
+    "prefix": "amain",
+    "description": "Async main function",
+    "body": [
+      "async fn main() throws {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "struct": {
+    "prefix": "struct",
+    "description": "Struct",
+    "body": [
+      "struct ${1:Name} {",
+      "\t${2:field}: ${3:int}",
+      "\t$0",
+      "}"
+    ]
+  },
+  "enum": {
+    "prefix": "enum",
+    "description": "Enum",
+    "body": [
+      "enum ${1:Name} {",
+      "\t${2:first}",
+      "\t${3:second}$0",
+      "}"
+    ]
+  },
+  "interface": {
+    "prefix": "interface",
+    "description": "Interface",
+    "body": [
+      "interface ${1:Name} {",
+      "\tfn ${2:method}() -> ${3:int}$0",
+      "}"
+    ]
+  },
+  "extension": {
+    "prefix": "extension",
+    "description": "Extension of an existing type",
+    "body": [
+      "extension ${1:Type} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "typedef": {
+    "prefix": "typedef",
+    "description": "Type alias",
+    "body": [
+      "typedef ${1:Name} = ${0:[string: int]}"
+    ]
+  },
+  "get": {
+    "prefix": "get",
+    "description": "Getter",
+    "body": [
+      "get ${1:name} -> ${2:int} => ${0}"
+    ]
+  },
+  "set": {
+    "prefix": "set",
+    "description": "Setter",
+    "body": [
+      "set ${1:name}(${2:v}: ${3:int}) {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "operator": {
+    "prefix": "operator",
+    "description": "Operator",
+    "body": [
+      "operator ${1:+}(${2:other}: ${3:Self}) -> ${4:Self} => ${0}"
+    ]
+  },
+  "match": {
+    "prefix": "match",
+    "description": "Match expression",
+    "body": [
+      "match ${1:value} {",
+      "\t${2:pattern} => ${3}",
+      "\t_ => ${0}",
+      "}"
+    ]
+  },
+  "if": {
+    "prefix": "if",
+    "description": "If statement",
+    "body": [
+      "if ${1:condition} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "if else": {
+    "prefix": "ife",
+    "description": "If-else statement",
+    "body": [
+      "if ${1:condition} {",
+      "\t${2}",
+      "} else {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "if let": {
+    "prefix": "iflet",
+    "description": "Unwraps an optional with if let",
+    "body": [
+      "if let ${1:name} = ${2:optional} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "guard": {
+    "prefix": "guard",
+    "description": "Guard statement",
+    "body": [
+      "guard ${1:condition} else {",
+      "\t${0:return}",
+      "}"
+    ]
+  },
+  "guard let": {
+    "prefix": "guardlet",
+    "description": "Unwraps an optional with guard let",
+    "body": [
+      "guard let ${1:name} = ${2:optional} else {",
+      "\t${0:return}",
+      "}"
+    ]
+  },
+  "for": {
+    "prefix": "for",
+    "description": "For loop over a collection",
+    "body": [
+      "for ${1:item} in ${2:items} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "for index": {
+    "prefix": "fori",
+    "description": "For loop with index and item",
+    "body": [
+      "for ${1:i}, ${2:item} in ${3:items} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "for range": {
+    "prefix": "forr",
+    "description": "For loop over a range",
+    "body": [
+      "for ${1:i} in ${2:0}..${3:n} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "while": {
+    "prefix": "while",
+    "description": "While loop",
+    "body": [
+      "while ${1:condition} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "while let": {
+    "prefix": "whilelet",
+    "description": "Loops while an optional has a value",
+    "body": [
+      "while let ${1:name} = ${2:optional} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "repeat": {
+    "prefix": "repeat",
+    "description": "Repeat-while loop",
+    "body": [
+      "repeat {",
+      "\t$0",
+      "} while ${1:condition}"
+    ]
+  },
+  "defer": {
+    "prefix": "defer",
+    "description": "Defer block",
+    "body": [
+      "defer { ${0} }"
+    ]
+  },
+  "try catch": {
+    "prefix": "trycatch",
+    "description": "Handles an error with try ... catch",
+    "body": [
+      "let ${1:value} = try ${2:call()} catch ${3:e} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "test": {
+    "prefix": "test",
+    "description": "Test block",
+    "body": [
+      "test \"${1:name}\" {",
+      "\texpect(${0})",
+      "}"
+    ]
+  },
+  "test throws": {
+    "prefix": "testt",
+    "description": "Test block that may use try",
+    "body": [
+      "test \"${1:name}\" throws {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "import": {
+    "prefix": "import",
+    "description": "Import a module",
+    "body": [
+      "import \"${1:vex:}${0}\""
+    ]
+  },
+  "extern fn": {
+    "prefix": "externfn",
+    "description": "C function declaration",
+    "body": [
+      "extern fn ${1:name}(${2}) -> ${3:int32}${0}"
+    ]
+  },
+  "extern struct": {
+    "prefix": "externstruct",
+    "description": "C struct declaration",
+    "body": [
+      "extern struct ${1:Name} {",
+      "\t${2:x}: ${3:int32}",
+      "\t$0",
+      "}"
+    ]
+  },
+  "extern type": {
+    "prefix": "externtype",
+    "description": "C pointer type",
+    "body": [
+      "extern type ${1:Name} as \"${2:c_name}\""
+    ]
+  },
+  "extern enum": {
+    "prefix": "externenum",
+    "description": "C enum declaration",
+    "body": [
+      "extern enum ${1:Name} {",
+      "\t${2:first} = ${3:0}",
+      "\t$0",
+      "}"
+    ]
+  },
+  "extern const": {
+    "prefix": "externconst",
+    "description": "C constant",
+    "body": [
+      "extern const ${1:NAME}: ${0:int}"
+    ]
+  },
+  "export fn": {
+    "prefix": "exportfn",
+    "description": "Function callable from C",
+    "body": [
+      "export fn ${1:name}(${2}) -> ${3:int} {",
+      "\t$0",
+      "}"
+    ]
+  }
+}
