@@ -129,11 +129,29 @@ func (p *Program) CCOptions() cc.Options {
 		opts.Flags = append(opts.Flags, f)
 	}
 	for _, m := range p.Modules {
-		if m.std && m.Name == "crypto" {
+		switch {
+		case m.std && m.Name == "crypto":
 			p.addCrypto(&opts)
+		case m.std && slices.Contains(hardwareModules, m.Name):
+			addC(&opts, "std/"+m.Name)
 		}
 	}
 	return opts
+}
+
+// The standard library modules that reach devices through C files of
+// their own.
+var hardwareModules = []string{"gpio"}
+
+// Adds the `.c` files of the standard library folder [dir] to [opts].
+func addC(opts *cc.Options, dir string) {
+	entries, _ := fs.ReadDir(stdFS, dir)
+	for _, e := range entries {
+		if path.Ext(e.Name()) == ".c" {
+			text, _ := fs.ReadFile(stdFS, dir+"/"+e.Name())
+			opts.Files = append(opts.Files, cc.File{Name: e.Name(), Text: text})
+		}
+	}
 }
 
 // Adds what `vex:crypto` builds on to [opts]: Monocypher's sources, the
@@ -245,6 +263,12 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 		l.prog.Name = proj.Name
 		l.prog.CSources, l.prog.CLibs, l.prog.CFlags, l.prog.CFrameworks = proj.CSources, proj.CLibs, proj.CFlags, proj.CFrameworks
 		l.prog.CHeaders = proj.CHeaders
+		for _, b := range proj.CBinds {
+			// The bound header gives the values of its extern constants.
+			if !slices.Contains(l.prog.CHeaders, b.Header) {
+				l.prog.CHeaders = append(slices.Clip(l.prog.CHeaders), b.Header)
+			}
+		}
 		if t := proj.CTargets[l.prog.Target.OS]; t != nil {
 			l.prog.CHeaders = append(slices.Clip(l.prog.CHeaders), t.CHeaders...)
 			l.prog.CSources = append(slices.Clip(l.prog.CSources), t.CSources...)
@@ -493,6 +517,15 @@ func LoadStd(name string) (*Module, error) {
 	return m, nil
 }
 
+// Reports whether folder [dir] is [base] or inside it. A [base] of "."
+// holds every folder that doesn't climb out with "..".
+func inside(dir, base string) bool {
+	if base == "." {
+		return dir != ".." && !strings.HasPrefix(dir, "../")
+	}
+	return dir == base || strings.HasPrefix(dir+"/", base+"/")
+}
+
 var validName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Finds the modules imported by each file of [m].
@@ -530,7 +563,7 @@ func (l *loader) resolveImports(m *Module) {
 					l.errorAt(imp, "", "the standard library can only import vex: modules")
 					continue
 				}
-				if base := m.scope.base; !strings.HasPrefix(dir+"/", base+"/") && dir != base {
+				if !inside(dir, m.scope.base) {
 					l.errorAt(imp, "", "'%s' is outside the %s", d.Path, m.scope.kind())
 					continue
 				}

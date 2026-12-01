@@ -1,0 +1,7 @@
+[package]
+name = "ccallbacks"
+
+# Callbacks taking structs, Bytes and pointers, and async fn callbacks
+# that C calls from threads of its own.
+[c]
+sources = ["native/threads.c"]

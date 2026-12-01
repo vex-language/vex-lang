@@ -1020,6 +1020,12 @@ func builtinMember(recv Type, name string) *memberSig {
 	if p, ok := recv.(*Pointer); ok {
 		return pointerMember(p, name)
 	}
+	if h, ok := recv.(*Handle); ok {
+		if h.Release != "" && name == "close" {
+			return &memberSig{nil, Void}
+		}
+		return nil
+	}
 	if l, ok := recv.(*List); ok {
 		switch name {
 		case "push":
@@ -1174,6 +1180,12 @@ func builtinMember(recv Type, name string) *memberSig {
 func builtinMemberNames(recv Type) []string {
 	if p, ok := recv.(*Pointer); ok {
 		return pointerMemberNames(p)
+	}
+	if h, ok := recv.(*Handle); ok {
+		if h.Release != "" {
+			return []string{"close"}
+		}
+		return nil
 	}
 	if _, ok := recv.(*List); ok {
 		return []string{"len", "first", "last", "isEmpty", "push", "pop", "insert", "remove", "removeWhere", "clear",

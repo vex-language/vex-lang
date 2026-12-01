@@ -1,0 +1,85 @@
+import "raw"
+
+/// A compiled SQL statement, run with [step] once its parameters are bound.
+pub struct Statement {
+    stmt: raw.Sqlite3Stmt
+    // Keeps the connection open for as long as the statement is used.
+    db: Db
+    let columns: [string]
+
+    /// Binds [params] to the statement's `?` placeholders, in order, after
+    /// resetting it.
+    pub fn bind(params: [Value]) throws(SqliteError) {
+        try check(raw.sqlite3_reset(stmt), db.handle)
+        try check(raw.sqlite3_clear_bindings(stmt), db.handle)
+        for i, p in params {
+            let n = i + 1
+            let code = match p {
+                null => raw.sqlite3_bind_null(stmt, n)
+                integer(v) => raw.sqlite3_bind_int64(stmt, n, v)
+                real(v) => raw.sqlite3_bind_double(stmt, n, v)
+                text(v) => raw.glue_bind_text(stmt, n, v)
+                blob(v) => raw.glue_bind_blob(stmt, n, v)
+            }
+            try check(code, db.handle)
+        }
+    }
+
+    /// Runs the statement to its next row, returning nil once it is done.
+    pub fn step() throws(SqliteError) -> Row? {
+        let code = raw.sqlite3_step(stmt)
+        if code == raw.SQLITE_DONE {
+            return nil
+        }
+        try check(code, db.handle)
+        var values: [Value] = []
+        for i in 0..columns.len {
+            values.push(columnValue(stmt, i))
+        }
+        return Row(columns: columns, values: values)
+    }
+
+    /// Runs the statement to its end, returning every row.
+    pub fn all() throws(SqliteError) -> [Row] {
+        var rows: [Row] = []
+        while let row = try step() {
+            rows.push(row)
+        }
+        return rows
+    }
+
+    /// Finalizes the statement now rather than when it is collected.
+    pub fn close() {
+        stmt.close()
+    }
+}
+
+/// One row of a query's result.
+pub struct Row {
+    pub let columns: [string]
+    pub let values: [Value]
+
+    /// Returns the value of the column [name], or [Value.null] if the row
+    /// has no such column.
+    pub fn get(name: string) -> Value {
+        for i, c in columns {
+            if c == name {
+                return values[i]
+            }
+        }
+        return .null
+    }
+
+    /// Returns the column [name] as an int, or 0 when it holds none.
+    pub fn integer(name: string) -> int => match get(name) {
+        integer(v) => v
+        real(v) => int(v)
+        _ => 0
+    }
+
+    /// Returns the column [name] as a string, or "" when it is NULL.
+    pub fn text(name: string) -> string {
+        let v = get(name)
+        return if v == .null { "" } else { v.toString() }
+    }
+}

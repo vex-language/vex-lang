@@ -1,0 +1,414 @@
+/// Digital pins, edge events and PWM on Linux boards such as the
+/// Raspberry Pi.
+///
+/// Pins are lines of a GPIO chip, reached through Linux's GPIO character
+/// device (`/dev/gpiochipN`); PWM channels through `/sys/class/pwm`. On
+/// other systems programs still build, and opening a chip, pin or channel
+/// throws an Error saying that GPIO needs Linux.
+
+extern fn cError() -> string as "vxh_gpio_error"
+extern fn cSupported() -> bool as "vxh_gpio_supported"
+extern fn cChipOpen(path: string) -> int as "vxh_gpio_chip_open"
+extern fn cChipInfo(fd: int, what: int) -> string? as "vxh_gpio_chip_info"
+extern fn cLineName(fd: int, line: int) -> string? as "vxh_gpio_line_name"
+extern fn cRequest(fd: int, line: int, mode: int, bias: int, drive: int, activeLow: bool, edges: int, debounceUs: int, value: bool, consumer: string) -> int as "vxh_gpio_request"
+extern fn cConfigure(fd: int, mode: int, bias: int, drive: int, activeLow: bool, edges: int, debounceUs: int, value: bool) -> int as "vxh_gpio_configure"
+extern fn cGet(fd: int) -> int as "vxh_gpio_get"
+extern fn cSet(fd: int, value: bool) -> int as "vxh_gpio_set"
+extern fn cReadEvents(fd: int, buf: Bytes) -> int as "vxh_gpio_read_events"
+extern fn cEvent(buf: Bytes, i: int, field: int) -> int as "vxh_gpio_event"
+extern fn cEventSize() -> int as "vxh_gpio_event_size"
+extern fn cClose(fd: int) as "vxh_gpio_close"
+extern fn cWait(fd: int, write: bool) -> Future<void> as "vx_fd_wait"
+extern fn cPwmOpen(root: string, chip: int, channel: int) -> int as "vxh_pwm_open"
+extern fn cPwmWrite(root: string, chip: int, channel: int, attr: string, value: string) -> int as "vxh_pwm_write"
+extern fn cPwmRead(root: string, chip: int, channel: int, attr: string) -> string? as "vxh_pwm_read"
+extern fn cPwmClose(root: string, chip: int, channel: int) -> int as "vxh_pwm_close"
+
+/// The pull resistor of an input pin.
+pub enum Bias: int {
+    /// Leaves the resistor as the board set it.
+    asIs = 0
+    /// Turns the resistor off, so the pin floats unless something drives it.
+    disabled
+    /// Pulls the pin up to the supply, as a button to ground needs.
+    pullUp
+    /// Pulls the pin down to ground.
+    pullDown
+}
+
+/// How an output pin drives its line.
+pub enum Drive: int {
+    /// Drives the line both high and low.
+    pushPull = 0
+    /// Only pulls the line low, leaving it floating for high, as shared
+    /// lines need.
+    openDrain
+    /// Only drives the line high.
+    openSource
+}
+
+/// The changes of an input pin that [Pin.edges] reports.
+pub enum Edge: int {
+    /// The pin's value went from false to true.
+    rising = 1
+    /// The pin's value went from true to false.
+    falling
+    /// Either change; only asked for, never reported.
+    both
+}
+
+/// A change of an input pin, from [Pin.edges].
+pub struct EdgeEvent {
+    /// Which way the value changed: [Edge.rising] or [Edge.falling].
+    pub let edge: Edge
+    /// The line of the pin on its chip.
+    pub let line: int
+    /// When the change happened, in nanoseconds of the system's monotonic
+    /// clock, which `time.nanos()` reads too on Linux.
+    pub let timestamp: int
+    /// The number of the event among the pin's events, from 1, so a gap
+    /// shows events lost while the program was busy.
+    pub let sequence: int
+}
+
+/// Throws when [text] holds a NUL character, which C would read as its end.
+fn check(text: string, what: string) throws {
+    if text.contains("\u{0}") {
+        throw Error("can't use the {what} {text.replace("\u{0}", "\\0")}: it contains a NUL character")
+    }
+}
+
+/// A GPIO chip, such as `/dev/gpiochip0`, whose lines are the pins.
+pub struct Chip {
+    fd: int
+    /// The path of the chip's device.
+    pub let path: string
+    /// The kernel's name for the chip, such as `gpiochip0`.
+    pub let name: string
+    /// The driver's label for the chip, such as `pinctrl-bcm2711`.
+    pub let label: string
+    /// How many lines the chip has; they are numbered from 0.
+    pub let lineCount: int
+
+    /// Opens chip [number], `/dev/gpiochip0` unless another is named.
+    pub static fn open(number: int = 0) throws -> Chip => try Chip.openPath("/dev/gpiochip{number}")
+
+    /// Opens the chip at [path], such as `/dev/gpiochip4`.
+    pub static fn openPath(path: string) throws -> Chip {
+        try check(path, "path")
+        let fd = cChipOpen(path)
+        if fd < 0 {
+            throw Error("can't open {path}: {cError()}")
+        }
+        guard let name = cChipInfo(fd, 0), let label = cChipInfo(fd, 1), let count = cChipInfo(fd, 2) else {
+            let reason = cError()
+            cClose(fd)
+            throw Error("can't read {path}: {reason}")
+        }
+        return Chip(fd: fd, path: path, name: name, label: label, lineCount: int(count))
+    }
+
+    /// Returns the name the board gives [line], such as `GPIO17`, or ""
+    /// when it has none.
+    pub fn lineName(line: int) throws -> string {
+        try checkLine(line)
+        guard let name = cLineName(fd, line) else {
+            throw Error("can't read line {line} of {path}: {cError()}")
+        }
+        return name
+    }
+
+    /// Returns the line named [name], such as `GPIO17`, or nil when no
+    /// line has that name.
+    pub fn find(name: string) throws -> int? {
+        for line in 0..lineCount {
+            if try lineName(line) == name {
+                return line
+            }
+        }
+        return nil
+    }
+
+    /// Requests [line] as an input. With [activeLow], a low level reads as
+    /// true. [consumer] is the name other programs see holding the line.
+    pub fn inputPin(line: int, bias: Bias = .asIs, activeLow: bool = false, consumer: string = "vex") throws -> Pin {
+        return try request(line, output: false, bias: bias, drive: .pushPull, activeLow: activeLow, initial: false, consumer: consumer)
+    }
+
+    /// Requests [line] as an output that starts at [initial]. With
+    /// [activeLow], true drives the line low.
+    pub fn outputPin(line: int, initial: bool = false, drive: Drive = .pushPull, activeLow: bool = false, consumer: string = "vex") throws -> Pin {
+        return try request(line, output: true, bias: .asIs, drive: drive, activeLow: activeLow, initial: initial, consumer: consumer)
+    }
+
+    /// Gives the chip's descriptor back. Pins requested from it stay
+    /// usable.
+    pub fn close() {
+        cClose(fd)
+        fd = -1
+    }
+
+    /// Throws unless [line] is one of the chip's lines.
+    fn checkLine(line: int) throws {
+        if fd < 0 {
+            throw Error("{path} is closed")
+        }
+        if line < 0 || line >= lineCount {
+            throw Error("{path} has lines 0 to {lineCount - 1}, not {line}")
+        }
+    }
+
+    fn request(line: int, output: bool, bias: Bias, drive: Drive, activeLow: bool, initial: bool, consumer: string) throws -> Pin {
+        try checkLine(line)
+        try check(consumer, "consumer")
+        let mode = if output { 1 } else { 0 }
+        let lineFd = cRequest(fd, line, mode, bias.rawValue, drive.rawValue, activeLow, 0, 0, initial, consumer)
+        if lineFd < 0 {
+            throw Error("can't request line {line} of {path}: {cError()}")
+        }
+        return Pin(fd: lineFd, chip: path, line: line, isOutput: output, bias: bias, drive: drive, activeLow: activeLow, last: initial)
+    }
+}
+
+/// A line of a chip that the program holds, as an input or an output.
+pub struct Pin {
+    fd: int
+    chip: string
+    /// The line's number on its chip.
+    pub let line: int
+    /// Whether the pin was requested as an output.
+    pub let isOutput: bool
+    bias: Bias
+    drive: Drive
+    activeLow: bool
+    last: bool
+
+    /// Returns the pin's value: true when the line is high, or low for an
+    /// active-low pin.
+    pub fn read() throws -> bool {
+        try checkOpen()
+        let v = cGet(fd)
+        if v < 0 {
+            throw Error("can't read line {line} of {chip}: {cError()}")
+        }
+        return v == 1
+    }
+
+    /// Sets an output pin to [value].
+    pub fn write(value: bool) throws {
+        try checkOpen()
+        if !isOutput {
+            throw Error("line {line} of {chip} is an input; request it with outputPin() to write it")
+        }
+        if cSet(fd, value) < 0 {
+            throw Error("can't write line {line} of {chip}: {cError()}")
+        }
+        last = value
+    }
+
+    /// Flips an output pin to the opposite of the value last written.
+    pub fn toggle() throws {
+        try write(!last)
+    }
+
+    /// Returns a stream of the input pin's changes of kind [edge], each
+    /// as an [EdgeEvent]. With [debounceMs] above 0, the kernel ignores
+    /// changes that don't last that long, as a bouncing button makes.
+    /// Waiting for the next change lets other tasks run. The stream ends
+    /// when the pin is closed.
+    pub fn edges(edge: Edge = .both, debounceMs: int = 0) throws -> Stream<EdgeEvent> {
+        try checkOpen()
+        if isOutput {
+            throw Error("line {line} of {chip} is an output; request it with inputPin() to watch its edges")
+        }
+        if debounceMs < 0 {
+            throw Error("debounceMs must be 0 or more, not {debounceMs}")
+        }
+        if cConfigure(fd, 0, bias.rawValue, drive.rawValue, activeLow, edge.rawValue, debounceMs * 1000, false) < 0 {
+            throw Error("can't watch line {line} of {chip}: {cError()}")
+        }
+        return watch()
+    }
+
+    /// Gives the line back, so other programs can request it, and ends
+    /// its stream of edges.
+    pub fn close() {
+        cClose(fd)
+        fd = -1
+    }
+
+    fn checkOpen() throws {
+        if fd < 0 {
+            throw Error("line {line} of {chip} is closed")
+        }
+    }
+
+    async fn watch() -> Stream<EdgeEvent> {
+        let buf = Bytes(count: cEventSize() * 16)
+        while fd >= 0 {
+            await cWait(fd, false)
+            if fd < 0 {
+                return
+            }
+            let n = cReadEvents(fd, buf)
+            if n < 0 {
+                return
+            }
+            for i in 0..n {
+                let kind = if cEvent(buf, i, 0) == 1 { Edge.rising } else { Edge.falling }
+                yield EdgeEvent(edge: kind, line: cEvent(buf, i, 1), timestamp: cEvent(buf, i, 2), sequence: cEvent(buf, i, 3))
+            }
+        }
+    }
+}
+
+/// Requests [line] of chip [chip] as an input, the way [Chip.inputPin]
+/// does, without keeping the chip open.
+pub fn inputPin(line: int, bias: Bias = .asIs, activeLow: bool = false, chip: int = 0) throws -> Pin {
+    let c = try Chip.open(chip)
+    defer { c.close() }
+    return try c.inputPin(line, bias: bias, activeLow: activeLow)
+}
+
+/// Requests [line] of chip [chip] as an output that starts at
+/// [initial], the way [Chip.outputPin] does, without keeping the chip open.
+pub fn outputPin(line: int, initial: bool = false, drive: Drive = .pushPull, activeLow: bool = false, chip: int = 0) throws -> Pin {
+    let c = try Chip.open(chip)
+    defer { c.close() }
+    return try c.outputPin(line, initial: initial, drive: drive, activeLow: activeLow)
+}
+
+/// Which level a PWM channel holds for the duty cycle.
+pub enum Polarity: string {
+    /// High for the duty cycle, then low.
+    normal = "normal"
+    /// Low for the duty cycle, then high.
+    inversed = "inversed"
+}
+
+/// The sysfs folder of the PWM chips.
+let pwmRoot = "/sys/class/pwm"
+
+/// A PWM channel: a square wave of a set period and duty cycle, made by
+/// the hardware.
+pub struct Pwm {
+    root: string
+    /// The number of the chip, as in `/sys/class/pwm/pwmchip0`.
+    pub let chip: int
+    /// The channel's number on its chip.
+    pub let channel: int
+    isOpen = true
+
+    /// Opens [channel] of PWM chip [chip], exporting it when needed. It
+    /// starts as the system left it; set the period and duty cycle, then
+    /// [enable] it.
+    pub static fn open(chip: int = 0, channel: int = 0) throws -> Pwm => try Pwm.openIn(pwmRoot, chip, channel)
+
+    /// Opens a channel under [root], the folder of the PWM chips.
+    static fn openIn(root: string, chip: int, channel: int) throws -> Pwm {
+        if chip < 0 || channel < 0 {
+            throw Error("PWM chips and channels are numbered from 0, not chip {chip} channel {channel}")
+        }
+        if !cSupported() {
+            throw Error("can't open PWM chip {chip} channel {channel}: PWM needs Linux")
+        }
+        if cPwmOpen(root, chip, channel) < 0 {
+            throw Error("can't open PWM chip {chip} channel {channel}: {cError()}")
+        }
+        return Pwm(root: root, chip: chip, channel: channel)
+    }
+
+    /// Returns the length of one cycle in nanoseconds.
+    pub fn period() throws -> int => try readInt("period")
+
+    /// Sets the length of one cycle to [ns] nanoseconds.
+    pub fn setPeriod(ns: int) throws {
+        if ns <= 0 {
+            throw Error("the period must be above 0, not {ns}")
+        }
+        // The duty cycle can never exceed the period, so shrink it first.
+        if try dutyCycle() > ns {
+            try write("duty_cycle", "0")
+        }
+        try write("period", "{ns}")
+    }
+
+    /// Sets the period to make [hz] cycles a second.
+    pub fn setFrequency(hz: float) throws {
+        if hz <= 0.0 {
+            throw Error("the frequency must be above 0, not {hz}")
+        }
+        try setPeriod(int(1000000000.0 / hz + 0.5))
+    }
+
+    /// Returns how long each cycle holds the active level, in nanoseconds.
+    pub fn dutyCycle() throws -> int => try readInt("duty_cycle")
+
+    /// Sets how long each cycle holds the active level to [ns]
+    /// nanoseconds, at most the period.
+    pub fn setDutyCycle(ns: int) throws {
+        let p = try period()
+        if ns < 0 || ns > p {
+            throw Error("the duty cycle must be from 0 to the period, {p} ns, not {ns}")
+        }
+        try write("duty_cycle", "{ns}")
+    }
+
+    /// Sets the duty cycle to [fraction] of the period, from 0.0 to 1.0.
+    pub fn setDuty(fraction: float) throws {
+        if fraction < 0.0 || fraction > 1.0 {
+            throw Error("the duty must be from 0.0 to 1.0, not {fraction}")
+        }
+        try setDutyCycle(int(float(try period()) * fraction + 0.5))
+    }
+
+    /// Sets which level the duty cycle holds. Most drivers only allow
+    /// this while the channel is disabled.
+    pub fn setPolarity(polarity: Polarity) throws {
+        try write("polarity", polarity.rawValue)
+    }
+
+    /// Reports whether the channel is running.
+    pub fn isEnabled() throws -> bool => try readInt("enable") == 1
+
+    /// Starts the wave.
+    pub fn enable() throws {
+        try write("enable", "1")
+    }
+
+    /// Stops the wave.
+    pub fn disable() throws {
+        try write("enable", "0")
+    }
+
+    /// Gives the channel back to the system, which stops it.
+    pub fn close() throws {
+        if !isOpen {
+            return
+        }
+        isOpen = false
+        if cPwmClose(root, chip, channel) < 0 {
+            throw Error("can't close PWM chip {chip} channel {channel}: {cError()}")
+        }
+    }
+
+    fn write(attr: string, value: string) throws {
+        if !isOpen {
+            throw Error("PWM chip {chip} channel {channel} is closed")
+        }
+        if cPwmWrite(root, chip, channel, attr, value) < 0 {
+            throw Error("can't set {attr} of PWM chip {chip} channel {channel}: {cError()}")
+        }
+    }
+
+    fn readInt(attr: string) throws -> int {
+        if !isOpen {
+            throw Error("PWM chip {chip} channel {channel} is closed")
+        }
+        guard let text = cPwmRead(root, chip, channel, attr) else {
+            throw Error("can't read {attr} of PWM chip {chip} channel {channel}: {cError()}")
+        }
+        return int(text)
+    }
+}

@@ -1,0 +1,422 @@
+package bind
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/vex-language/vex-lang/compiler/diag"
+	"github.com/vex-language/vex-lang/compiler/modules"
+	"github.com/vex-language/vex-lang/compiler/types"
+)
+
+// Skips the test unless the C compiler is clang and prints syntax trees
+// as JSON.
+func needClang(t *testing.T) {
+	t.Helper()
+	if err := Available(); err != nil {
+		t.Skip(err)
+	}
+}
+
+// Binds the header [src] with [prefixes] and returns the Vex code, after
+// checking that it compiles.
+func bindHeader(t *testing.T, src string, prefixes ...string) string {
+	t.Helper()
+	return bindWith(t, src, Options{Prefixes: prefixes})
+}
+
+// Like [bindHeader], with the options [opts].
+func bindWith(t *testing.T, src string, opts Options) string {
+	t.Helper()
+	needClang(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "lib.h"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts.Header, opts.Dir = "lib.h", dir
+	res, err := Generate(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(res.Source)
+	fsys := fstest.MapFS{
+		"app/package.toml": {Data: []byte("[package]\nname = \"app\"\n")},
+		"app/lib.vx":       {Data: res.Source},
+		"app/main.vx":      {Data: []byte("fn main() {}\n")},
+	}
+	prog, err := modules.LoadFS(fsys, "app", "app", true)
+	if err != nil {
+		t.Fatalf("load: %v\n%s", err, out)
+	}
+	if _, err := types.CheckProgram(prog); err != nil {
+		var list diag.List
+		errors.As(err, &list)
+		t.Fatalf("the generated code doesn't compile: %v\n%s", err, out)
+	}
+	return out
+}
+
+// Reports each line of [want] that [got] lacks.
+func expectLines(t *testing.T, got string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(got, w+"\n") {
+			t.Errorf("missing %q in:\n%s", w, got)
+		}
+	}
+}
+
+func TestFunctions(t *testing.T) {
+	out := bindHeader(t, `
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+int lib_add(int a, int b);
+int64_t lib_big(uint8_t small, unsigned long long wide, size_t n);
+double lib_scale(float f, double d);
+bool lib_ok(void);
+void lib_reset();
+int lib_log(const char *format, ...);
+int lib_match(int match, int type);
+void print(int x);
+long double lib_precise(void);
+static inline int lib_twice(int x) { return 2 * x; }
+int other(int x);
+`, "lib_", "print")
+	expectLines(t, out,
+		"pub extern fn lib_add(a: int32, b: int32) -> int32",
+		"pub extern fn lib_big(small: uint8, wide: uint64, n: uint64) -> int",
+		"pub extern fn lib_scale(f: float32, d: float) -> float",
+		"pub extern fn lib_ok() -> bool",
+		"pub extern fn lib_reset()",
+		"pub extern fn lib_log(format: string, ...) -> int32",
+		"pub extern fn lib_match(match_: int32, type: int32) -> int32",
+		`pub extern fn print_(x: int32) as "print"`,
+		"// lib_precise: its result: long double has no Vex type",
+		"// lib_twice: it is a static or inline function, so there is no symbol to link",
+	)
+	if strings.Contains(out, "other") {
+		t.Errorf("a name without the prefix was bound:\n%s", out)
+	}
+}
+
+func TestPointersAndStrings(t *testing.T) {
+	out := bindHeader(t, `
+#include <stdint.h>
+const char *lib_name(void);
+char *lib_dup(const char *s);
+void lib_fill(char *buf, int32_t *nums, const double *ds, void *data);
+void *lib_alloc(int64_t n);
+uint16_t *lib_table(void);
+void lib_strings(const char **list);
+void lib_flags(_Bool *b);
+`, "lib_")
+	expectLines(t, out,
+		"pub extern fn lib_name() -> string",
+		"pub extern fn lib_dup(s: string) -> Pointer<uint8>?",
+		"pub extern fn lib_fill(buf: Pointer<uint8>, nums: Pointer<int32>, ds: Pointer<float64>, data: Pointer<uint8>)",
+		"pub extern fn lib_alloc(n: int) -> Pointer<uint8>?",
+		"pub extern fn lib_table() -> Pointer<uint16>?",
+		"// lib_strings: parameter 'list': const char ** is a pointer to a pointer, which Vex can't pass yet",
+		"// lib_flags: parameter 'b': pointers to bool aren't supported",
+	)
+}
+
+func TestHandles(t *testing.T) {
+	out := bindHeader(t, `
+typedef struct lib_db lib_db;
+struct lib_stmt;
+typedef struct lib_conf { int verbose; } lib_conf;
+typedef struct impl *lib_handle;
+lib_db *lib_open(const char *path);
+void lib_close(lib_db *db);
+struct lib_stmt *lib_prepare(lib_db *db, const char *sql);
+void lib_configure(lib_db *db, const lib_conf *conf);
+lib_handle lib_handle_new(void);
+int lib_open2(const char *path, lib_db **out);
+`, "lib_")
+	expectLines(t, out,
+		`pub extern type LibDb as "lib_db"`,
+		`pub extern type LibStmt as "lib_stmt"`,
+		`pub extern type LibConf as "lib_conf"`,
+		`pub extern type LibHandle as "lib_handle"`,
+		"pub extern fn lib_open(path: string) -> LibDb?",
+		"pub extern fn lib_close(db: LibDb)",
+		"pub extern fn lib_prepare(db: LibDb, sql: string) -> LibStmt?",
+		"pub extern fn lib_configure(db: LibDb, conf: LibConf)",
+		"pub extern fn lib_handle_new() -> LibHandle?",
+		"pub extern fn lib_open2(path: string, out: Pointer<LibDb>) -> int32",
+	)
+}
+
+func TestRelease(t *testing.T) {
+	src := `
+#include <stdint.h>
+typedef struct lib_db lib_db;
+typedef struct lib_stmt lib_stmt;
+typedef struct { lib_db *db; int32_t n; } lib_info;
+int32_t lib_open(const char *path, lib_db **out);
+void lib_close(lib_db *db);
+lib_stmt *lib_prepare(lib_db *db, const char *sql);
+lib_info lib_info_of(lib_db *db);
+void lib_each(void (*cb)(void *ctx, lib_db *db), void *ctx);
+`
+	out := bindWith(t, src, Options{Prefixes: []string{"lib_"}, Release: map[string]string{"lib_db": "lib_close"}})
+	expectLines(t, out,
+		"// Generated by `vex bind c lib.h --prefix lib_ --release lib_db=lib_close`; do not edit.",
+		`pub extern type LibDb as "lib_db" release "lib_close"`,
+		`pub extern type LibStmt as "lib_stmt"`,
+		"pub extern fn lib_open(path: string, out: Pointer<LibDb>) -> int32",
+		"pub extern fn lib_close(db: LibDb)",
+		"pub extern fn lib_prepare(db: LibDb, sql: string) -> LibStmt?",
+		"    pub db: Pointer<uint8>? // lib_db *",
+		"// lib_each: parameter 'cb': lib_db is released by lib_close, so callbacks can't pass it",
+	)
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "lib.h"), []byte(src), 0o644)
+	_, err := Generate(Options{Header: "lib.h", Dir: dir, Prefixes: []string{"lib_"}, Release: map[string]string{"lib_info": "lib_close"}})
+	if err == nil || !strings.Contains(err.Error(), "lib_info isn't bound as an extern type") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestStructs(t *testing.T) {
+	out := bindHeader(t, `
+#include <stdint.h>
+#include <stdbool.h>
+typedef enum { LIB_MODE_OFF, LIB_MODE_ON } lib_mode;
+typedef struct { int32_t x, y; } lib_point;
+typedef struct lib_node { int32_t value; struct lib_node *next; lib_point *where; } lib_node;
+typedef struct {
+    lib_point corners[2];
+    int16_t grid[2][3];
+    bool ready : 1;
+    uint32_t kind : 3;
+    lib_mode mode;
+    struct { float w, h; } size;
+    const char *label;
+} lib_shape;
+typedef union { int64_t i; double d; lib_point p; } lib_value;
+struct lib_flex { int32_t n; int32_t items[]; };
+struct lib_cb { void (*fn)(void); };
+lib_shape lib_make(lib_point at, lib_value v);
+lib_node lib_first(void);
+`, "lib_")
+	expectLines(t, out,
+		"pub extern struct LibPoint {\n    pub x: int32\n    pub y: int32\n}",
+		"pub extern struct LibShapeSize {\n    pub w: float32\n    pub h: float32\n}",
+		"    pub corners: [2 of LibPoint]",
+		"    pub grid: [2 of [3 of int16]]",
+		"    pub ready: bool : 1",
+		"    pub kind: uint32 : 3",
+		"    pub mode: LibMode = .off",
+		"    pub size: LibShapeSize",
+		"    pub label: Pointer<uint8>?",
+		"    pub next: Pointer<uint8>?  // lib_node *",
+		"    pub where: Pointer<uint8>? // lib_point *",
+		"pub extern union LibValue {\n    pub i: int\n    pub d: float\n    pub p: LibPoint\n}",
+		"pub extern fn lib_make(at: LibPoint, v: LibValue) -> LibShape",
+		"pub extern fn lib_first() -> LibNode",
+		"// lib_flex: field 'items' of struct lib_flex: a flexible array member has no fixed size",
+		"// lib_cb: field 'fn' of struct lib_cb: function pointers are bound only as callback parameters followed by a void * context",
+	)
+}
+
+func TestEnums(t *testing.T) {
+	out := bindHeader(t, `
+typedef enum { LIB_COLOR_RED, LIB_COLOR_DARK_GREEN = 4, LIB_COLOR_BLUE } lib_color;
+enum lib_size : unsigned char { LIB_SIZE_S = 1, LIB_SIZE_M, LIB_SIZE_L };
+enum lib_flow { LIB_FLOW_IF, LIB_FLOW_FOR, LIB_FLOW_LAST = 1 };
+enum lib_big { LIB_BIG_A = 0, LIB_BIG_B = 0x80000000u };
+enum lib_digits { LIB_D_2D, LIB_D_3D };
+lib_color lib_next(lib_color c);
+enum lib_size lib_grow(enum lib_size s, enum lib_flow f, enum lib_big b, enum lib_digits d);
+`, "lib_")
+	expectLines(t, out,
+		"pub extern enum LibColor {\n    red = 0\n    darkGreen = 4\n    blue = 5\n}",
+		"pub extern enum LibSize: uint8 {\n    s = 1\n    m = 2\n    l = 3\n}",
+		"pub extern enum LibFlow {\n    if_ = 0\n    for_ = 1\n}",
+		"pub extern enum LibBig: uint32 {",
+		"pub extern enum LibDigits {\n    d2d = 0\n    d3d = 1\n}",
+		"pub extern fn lib_next(c: LibColor) -> LibColor",
+		"// LIB_FLOW_LAST: it has the value of LIB_FLOW_FOR, and the cases of an extern enum need their own values",
+	)
+}
+
+func TestConstants(t *testing.T) {
+	out := bindHeader(t, `
+#include <stdint.h>
+#define LIB_MAX 64
+#define LIB_NEG (-3)
+#define LIB_MASK 0xFFFFFFFFFFFFFFFFull
+#define LIB_SCALE 2.5
+#define LIB_HALF 0.5f
+#define LIB_NAME "lib"
+#define LIB_SHIFT (1 << 4)
+#define LIB_SQUARE(x) ((x) * (x))
+#define LIB_EMPTY
+#define LIB_TYPE int
+#define LIB_CALL lib_count()
+enum { LIB_A = 1, LIB_B = 2 };
+extern const int32_t lib_version;
+extern int lib_counter;
+int lib_count(void);
+`, "lib_", "LIB_")
+	expectLines(t, out,
+		"pub extern const LIB_MAX: int",
+		"pub extern const LIB_NEG: int",
+		"pub extern const LIB_MASK: uint64",
+		"pub extern const LIB_SCALE: float",
+		"pub extern const LIB_HALF: float",
+		"pub extern const LIB_NAME: string",
+		"pub extern const LIB_SHIFT: int",
+		"pub extern const LIB_A: int",
+		"pub extern const LIB_B: int",
+		"pub extern const lib_version: int32",
+		"// LIB_SQUARE: it is a macro with parameters",
+		"// LIB_EMPTY: it is a macro without a value",
+		"// LIB_TYPE: its value isn't a C constant",
+		"// LIB_CALL: its value isn't a C constant",
+		"// lib_counter: global variables are bound only when they are constant numbers",
+	)
+}
+
+func TestCallbacks(t *testing.T) {
+	out := bindHeader(t, `
+#include <stdint.h>
+#include <stdbool.h>
+typedef struct lib_db lib_db;
+typedef bool (*lib_filter)(void *ctx, const char *name, int64_t size, double weight);
+void lib_each(lib_db *db, void (*cb)(void *ctx, lib_db *db, int64_t i), void *ctx);
+void lib_find(lib_filter keep, void *ctx);
+void lib_sorted(int (*cmp)(const void *, const void *));
+void lib_late(void *ctx, void (*cb)(void *ctx));
+void lib_narrow(void (*cb)(void *ctx, int32_t n), void *ctx);
+`, "lib_")
+	expectLines(t, out,
+		"pub extern fn lib_each(db: LibDb, cb: fn(LibDb, int))",
+		"pub extern fn lib_find(keep: fn(string, int, float) -> bool)",
+		"// lib_sorted: parameter 'cmp': a callback must be followed by its void * context parameter",
+		"// lib_late: parameter 'cb': a callback must be followed by its void * context parameter",
+		"// lib_narrow: parameter 'cb': callbacks pass int (int64_t) and float (double), not int32",
+	)
+}
+
+func TestNamesClash(t *testing.T) {
+	out := bindHeader(t, `
+typedef struct lib_point { int x; } LibPoint2;
+struct lib_x { int a; };
+typedef struct lib_x LibX;
+typedef struct { int b; } lib_X;
+void lib_use(LibPoint2 p, LibX x, lib_X y);
+`, "lib_")
+	expectLines(t, out,
+		"pub extern struct LibPoint2 {",
+		"pub extern struct LibX {",
+		"pub extern struct LibX2 {",
+	)
+}
+
+func TestWithoutPrefix(t *testing.T) {
+	needClang(t)
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "base.h"), []byte("#define BASE_MAX 3\nint base_fn(void);\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "lib.h"), []byte("#include \"base.h\"\n#define LIB_MAX 4\nint lib_fn(void);\n"), 0o644)
+	res, err := Generate(Options{Header: "lib.h", Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(res.Source)
+	expectLines(t, out, "pub extern const LIB_MAX: int", "pub extern fn lib_fn() -> int32")
+	if strings.Contains(out, "base_fn") || strings.Contains(out, "BASE_MAX") {
+		t.Errorf("declarations of an included header were bound:\n%s", out)
+	}
+	if got := strings.Join(res.Inputs, " "); got != "base.h lib.h" {
+		t.Errorf("inputs %q", got)
+	}
+	if !strings.HasPrefix(out, "// Generated by `vex bind c lib.h`; do not edit.\n// vex-bind: ") {
+		t.Errorf("header:\n%s", out)
+	}
+}
+
+func TestIncludeFlags(t *testing.T) {
+	needClang(t)
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "inc"), 0o755)
+	os.WriteFile(filepath.Join(dir, "inc", "dep.h"), []byte("#ifndef LIB_N\n#error no LIB_N\n#endif\ntypedef int lib_int;\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "lib.h"), []byte("#include <dep.h>\nlib_int lib_get(void);\n"), 0o644)
+	if _, err := Generate(Options{Header: "lib.h", Dir: dir, Prefixes: []string{"lib_"}}); err == nil {
+		t.Error("a header that doesn't compile was bound")
+	}
+	res, err := Generate(Options{Header: "lib.h", Dir: dir, Prefixes: []string{"lib_"}, Flags: []string{"-Iinc", "-DLIB_N=1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectLines(t, string(res.Source), "pub extern fn lib_get() -> int32")
+}
+
+func TestUpdate(t *testing.T) {
+	needClang(t)
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "native"), 0o755)
+	write := func(name, src string) {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("native/types.h", "typedef int lib_int;\n")
+	write("native/lib.h", "#include \"types.h\"\nlib_int lib_one(void);\n")
+	proj := &modules.Project{CBinds: []modules.CBind{{Header: "native/lib.h", Prefixes: []string{"lib_"}, Out: "gen/lib.vx"}}}
+	update := func() string {
+		t.Helper()
+		wrote, err := Update(dir, proj, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(wrote, " ")
+	}
+	if got := update(); got != "gen/lib.vx" {
+		t.Fatalf("first update wrote %q", got)
+	}
+	if got := update(); got != "" {
+		t.Errorf("an unchanged header wrote %q", got)
+	}
+	write("native/lib.h", "#include \"types.h\"\nlib_int lib_one(void);\nlib_int lib_two(void);\n")
+	if got := update(); got != "gen/lib.vx" {
+		t.Errorf("a changed header wrote %q", got)
+	}
+	src, _ := os.ReadFile(filepath.Join(dir, "gen", "lib.vx"))
+	expectLines(t, string(src), "pub extern fn lib_two() -> int32")
+	write("native/types.h", "typedef long long lib_int;\n")
+	if got := update(); got != "gen/lib.vx" {
+		t.Errorf("a changed included header wrote %q", got)
+	}
+	src, _ = os.ReadFile(filepath.Join(dir, "gen", "lib.vx"))
+	expectLines(t, string(src), "pub extern fn lib_two() -> int")
+	// Line endings don't count, as git may change them.
+	write("native/types.h", "typedef long long lib_int;\r\n")
+	if got := update(); got != "" {
+		t.Errorf("a header with other line endings wrote %q", got)
+	}
+}
+
+// The declarations of the run test are those vex bind c writes now.
+func TestRunTestIsCurrent(t *testing.T) {
+	needClang(t)
+	dir := filepath.Join("..", "..", "tests", "run", "cbind")
+	res, err := Generate(Options{Header: "native/geom.h", Prefixes: []string{"geom_", "GEOM_"}, Dir: dir, Release: map[string]string{"geom_shape": "geom_free"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.ReadFile(filepath.Join(dir, "geom.vx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.ReplaceAll(string(old), "\r\n", "\n") != string(res.Source) {
+		t.Errorf("tests/run/cbind/geom.vx is out of date; run vex run tests/run/cbind. It should be:\n%s", res.Source)
+	}
+}

@@ -95,6 +95,9 @@ func (c *checker) externValue(s *Struct, te ast.TypeExpr) (Type, *CLayout) {
 	case IsExternStruct(t), IsExternEnum(t):
 		return t, &CLayout{}
 	}
+	if c.releasedError(te, t, "a field of an extern struct") {
+		return Invalid, nil
+	}
 	switch t := t.(type) {
 	case *Handle, *Pointer:
 		return t, &CLayout{}

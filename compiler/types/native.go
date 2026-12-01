@@ -22,7 +22,7 @@ func (c *checker) declareHandle(d *ast.ExternTypeDecl) {
 		c.errorAt(d.Name, "choose another name", "'%s' is a C number type", d.Name.Name)
 		return
 	}
-	h := &Handle{Name: d.Name.Name, Module: c.mod, Decl: d, CName: d.CName}
+	h := &Handle{Name: d.Name.Name, Module: c.mod, Decl: d, CName: d.CName, Release: d.Release}
 	if h.CName == "" {
 		h.CName = h.Name
 	}
@@ -70,6 +70,9 @@ func (c *checker) nativeTypes(f *Func) {
 			c.callbackType(ft, at)
 			continue
 		}
+		if f.Decl.Export && c.releasedError(at, p.Type, what) {
+			continue
+		}
 		if p.Type != Invalid && !cValue(p.Type) && !IsExternStruct(p.Type) && !IsExternEnum(p.Type) && !runtimeValue(f, p.Type) && !(f.Decl.Extern && bytesParam(p.Type)) {
 			c.errorAt(at, hint, "%s can't be %s", p.Type, what)
 		}
@@ -77,6 +80,8 @@ func (c *checker) nativeTypes(f *Func) {
 	_, future := f.Result.(*Future)
 	switch r := f.Result; {
 	case r == Void || r == Invalid:
+	case f.Decl.Export && Released(r) != nil:
+		c.releasedError(f.Decl.Result, r, "returned to C")
 	case future && f.Decl.Extern && strings.HasPrefix(f.Decl.CName, "vx_"):
 		// Runtime functions, used by the standard library, may give futures.
 	case runtimeValue(f, r), IsExternStruct(r), IsExternEnum(r):
@@ -115,6 +120,8 @@ func runtimeValue(f *Func, t Type) bool {
 
 // Reports whether [t] is Bytes or Bytes?, which an extern function takes
 // as two C parameters: a pointer to the bytes and their count.
+func BytesParam(t Type) bool { return bytesParam(t) }
+
 func bytesParam(t Type) bool {
 	if o, ok := t.(*Optional); ok {
 		t = o.Elem
@@ -143,19 +150,53 @@ func cValue(t Type) bool {
 
 // Reports what callback type [ft], at [at], uses that C can't call with.
 func (c *checker) callbackType(ft *FuncType, at ast.Node) {
-	const hint = "callbacks take int, float, bool, string, string?, extern types and pointers, and return int, float, bool, an extern type or a pointer"
+	const hint = "callbacks take int, float, bool, string, string?, extern types, extern structs and enums, pointers and Bytes, and return int, float, bool, an extern type, struct or enum, or a pointer"
 	if ft.Throws != nil {
 		c.errorAt(at, "catch errors inside the callback", "callbacks passed to C can't throw")
 	}
 	for _, p := range ft.Params {
-		if _, ok := p.(*FuncType); ok || !cValue(p) {
+		if c.releasedError(at, p, "passed to a callback") {
+			return
+		}
+		if _, ok := p.(*FuncType); ok || !cValue(p) && !IsExternStruct(p) && !IsExternEnum(p) && !bytesParam(p) {
 			c.errorAt(at, hint, "C can't pass %s to a callback", p)
 			return
 		}
 	}
-	if r := ft.Result; r != Void && r != nil && r != Invalid && (!cValue(r) || r == String || Identical(r, &Optional{Elem: String})) {
+	if ft.Async {
+		if r := ft.Result; r != Void && r != nil && r != Invalid {
+			c.errorAt(at, "drop the result; C gets nothing back from a queued call", "an async fn callback can't return %s", r)
+		}
+		return
+	}
+	if c.releasedError(at, ft.Result, "returned from a callback") {
+		return
+	}
+	if r := ft.Result; r != Void && r != nil && r != Invalid && !IsExternStruct(r) && !IsExternEnum(r) && (!cValue(r) || r == String || Identical(r, &Optional{Elem: String})) {
 		c.errorAt(at, hint, "a callback passed to C can't return %s", r)
 	}
+}
+
+// Returns the extern type with a release function that [t] is, alone or
+// as an optional, or nil.
+func Released(t Type) *Handle {
+	if o, ok := t.(*Optional); ok {
+		t = o.Elem
+	}
+	if h, ok := t.(*Handle); ok && h.Release != "" {
+		return h
+	}
+	return nil
+}
+
+// Reports, at [at], that [t] is an extern type Vex releases, which only
+// extern function results and pointers may hand over, when it is one.
+func (c *checker) releasedError(at ast.Node, t Type, where string) bool {
+	h := Released(t)
+	if h != nil {
+		c.errorAt(at, "declare another extern type, without release, for pointers C keeps", "%s can't be %s, since Vex releases it", h, where)
+	}
+	return h != nil
 }
 
 // Returns the type inside the optional [t], or nil.

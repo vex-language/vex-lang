@@ -113,6 +113,11 @@ func TestExamples(t *testing.T) {
 		// Projects that use Objective-C and Apple frameworks.
 		paths = append(paths, projects("run_darwin/*")...)
 	}
+	if runtime.GOOS != "windows" {
+		// Programs that call POSIX functions, such as pipe.
+		unix, _ := filepath.Glob("run_unix/*.vx")
+		paths = append(paths, unix...)
+	}
 	for _, path := range paths {
 		name := strings.TrimSuffix(filepath.Base(path), ".vx")
 		base := strings.TrimSuffix(path, ".vx")
@@ -171,8 +176,10 @@ func TestExamples(t *testing.T) {
 			if in, err := os.ReadFile(base + ".in"); err == nil {
 				stress.Stdin = bytes.NewReader(in)
 			}
+			var stressErr bytes.Buffer
+			stress.Stderr = &stressErr
 			if got, err := stress.Output(); err != nil || !bytes.Equal(got, want) {
-				t.Errorf("under VEX_GC_STRESS: %v\n--- got\n%s", err, got)
+				t.Errorf("under VEX_GC_STRESS: %v\n--- got\n%s--- standard error\n%s", err, got, stressErr.Bytes())
 			}
 		})
 	}
@@ -261,5 +268,32 @@ func TestErrors(t *testing.T) {
 				t.Errorf("errors differ\n--- got\n%s\n--- want\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 			}
 		})
+	}
+}
+
+// Checks that a plain callback C calls from a thread of its own stops the
+// program with a message, rather than running Vex code on that thread.
+func TestCallbackOnWrongThread(t *testing.T) {
+	if _, err := cc.Command(); err != nil {
+		t.Skip(err)
+	}
+	src, opts, err := compileProgram("run/ccallbacks")
+	if err != nil {
+		t.Fatalf("compile errors:\n%v", err)
+	}
+	exe := filepath.Join(t.TempDir(), "ccallbacks")
+	if err := cc.CompileWith(src, exe, opts); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd := exec.Command(exe, "--wrong-thread")
+	cmd.Stderr = &stderr
+	err = cmd.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("got %v, want exit status 1", err)
+	}
+	if want := "error: C called a callback from a thread of its own; declare the parameter as async fn to queue its calls\n"; stderr.String() != want {
+		t.Errorf("stderr %q, want %q", stderr.String(), want)
 	}
 }

@@ -1,0 +1,8 @@
+libcurl available: true
+GET /hello -> 200: hello, request 42
+POST /echo -> 200: POST application/json from vex-http/0.1: {"item": "pen", "count": 3}
+GET /missing -> 404
+GET /big: the response is larger than 1000 bytes
+GET /slow: timed out
+port 1: couldn't connect
+background GET /slow -> 200: done after 300 ms, ticked meanwhile: true
