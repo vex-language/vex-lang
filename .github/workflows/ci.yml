@@ -148,6 +148,7 @@ jobs:
   macos:
     name: net (macos-latest)
     runs-on: macos-latest
+    timeout-minutes: 15
     env:
       CC: clang
     steps:
@@ -156,7 +157,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Test vex:net, vex:mqtt, vex:http, vex:sqlite, vex:storage and the event loop
-        run: go test -count=1 -run 'TestNet|TestExamples/(net_|mqtt_|http_|async|sqlite|storage)' ./tests
+        run: go test -count=1 -timeout 10m -run 'TestNet|TestExamples/(net_|mqtt_|http_|async|sqlite|storage)' ./tests
 
   microcontroller:
     name: microcontroller (qemu, renode)
