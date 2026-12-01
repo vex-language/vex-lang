@@ -1259,6 +1259,7 @@ fn helper() {}                          // private to models
   - `vex:gpio`: digital pins, edge events as a stream and PWM on Linux boards such as the Raspberry Pi (see [Devices](#devices))
   - `vex:i2c`, `vex:spi` and `vex:serial`: I²C buses and SPI devices on Linux, and serial ports on Linux and macOS (see [Devices](#devices))
   - `vex:net`: TCP connections and listeners, UDP sockets and TLS clients on the event loop, and the `NetError` enum (see [Networking](#networking))
+  - `vex:mqtt`: an MQTT 3.1.1 client over TCP or TLS, with messages as a stream, and the `MqttError` enum (see [MQTT](#mqtt))
   - `vex:os`: `args()`, `env`, `setEnv`, `exit`, `cwd`, `run` (a shell command, printing to the terminal; returns its exit status) and `output` (returns what it printed; throws on a non-zero status), `stdout` and `stderr`, writers with `write(text)`, `writeln(text)` and `flush()`, and `target` and `arch`, the system the program is built for (see [Platform conditionals](#platform-conditionals))
 
 On Windows, `os.run` and `os.output` run the command with `cmd` instead of `sh`, and `os.output` gives its lines ending in `\n`. Arguments, environment variables, file names and console output are UTF-8 there too, and files are read and written byte for byte. Setting an environment variable to `""` with `os.setEnv` keeps it, empty, for the program and the commands it runs.
@@ -1677,6 +1678,62 @@ async fn echo(client: net.Socket) {
 - **Limits.** TLS servers aren't built in yet: put a TLS-terminating proxy in front of a `Listener`, or keep TLS for clients. Apple's Secure Transport and SChannel as used here negotiate TLS 1.2, OpenSSL up to TLS 1.3. Client certificates and certificate pinning aren't offered yet, and a certificate for an IP address is checked on Linux and macOS but may be refused on Windows. A socket belongs to the isolate that opened it.
 - On Linux a write to a connection the other end closed throws `reset` instead of ending the program with `SIGPIPE`: `vex:net` ignores that signal unless the program set its own handler.
 - CI tests echo servers and clients, many clients at once, a transfer larger than the socket buffers, timeouts, UDP, and TLS against a local server with a certificate made by the test, on Linux, macOS and Windows and under the GC stress mode and ThreadSanitizer.
+
+### MQTT
+
+`vex:mqtt` is an MQTT 3.1.1 client on top of `vex:net`, for boards that publish readings and take commands through a broker such as Mosquitto. It keeps the connection alive with pings and, when it is lost, opens it again, subscribes again and resends what the broker hadn't acknowledged.
+
+```swift
+import "vex:mqtt"
+import "vex:os"
+
+async fn main() throws {
+    let client = mqtt.Client(
+        host: "broker.local",
+        tls: true,                               // port 8883 unless port: is given
+        clientId: "kitchen-sensor",
+        username: "sensor",
+        password: os.env("MQTT_PASSWORD"),
+        keepAlive: 30,
+        cleanSession: false,
+        will: mqtt.Message(topic: "kitchen/online", payload: "false".toBytes(), qos: 1, retain: true),
+    )
+    try await client.connect()
+    try await client.subscribe("kitchen/commands/#", qos: 1)
+    try await client.publish("kitchen/online", "true".toBytes(), qos: 1, retain: true)
+
+    for await m in client.messages {             // Stream<mqtt.Message>
+        println("{m.topic}: {m.payload.decodeUtf8() ?? ""}")
+        if m.topic == "kitchen/commands/stop" {
+            break
+        }
+    }
+    await client.disconnect()
+}
+```
+
+| Declaration | What it is for |
+|---|---|
+| `mqtt.Client(host:, port: nil, tls: false, clientId: "", username: nil, password: nil, keepAlive: 60, cleanSession: true, will: nil, caFile: nil, verifyCertificate: true, timeoutMs: 30000, reconnect: true)` | A client; nothing is sent until `connect`. `port` nil is 1883, or 8883 with `tls`; `caFile` and `verifyCertificate` are passed to [`net.connectTls`](#networking) |
+| `await c.connect()` | Opens the connection and waits for the broker to accept it, within `timeoutMs`; `c.sessionPresent` tells whether the broker kept an earlier session |
+| `await c.publish(topic, payload, qos: 0, retain: false)` | QoS 0 returns once the message is written; QoS 1 and 2 return when the broker has acknowledged it (PUBACK, or PUBREC, PUBREL and PUBCOMP) |
+| `await c.subscribe(filter, qos: 0)`, `await c.unsubscribe(filter)` | Subscribes to a filter with the wildcards `+` (one level) and `#` (the rest), giving the QoS the broker granted; throws `rejected` when it refuses |
+| `c.messages` | A `Stream<Message>` of what arrives, ending at `disconnect` or when the connection is lost for good |
+| `c.status`, `c.isConnected` | A `Stream<Status>` of `connected`, `reconnecting(attempt:, error:)` and `disconnected`, ending at `disconnect`; changes before the first read of `status` aren't kept. `isConnected` tells whether the client is connected now |
+| `await c.disconnect()` | Sends DISCONNECT, so the broker drops the will, and closes the connection |
+| `mqtt.Message(topic:, payload:, qos: 0, retain: false)` | A message; received ones also have `duplicate`, set when the broker sent it before |
+| `mqtt.topicMatches(filter, topic)` | Whether a filter matches a topic, as the broker decides it |
+| `mqtt.Packet`, `p.encode()`, `mqtt.Packet.decode(bytes)` | The packets themselves, for bridges and test brokers: `decode` gives the packet and its length, `nil` while the bytes hold only part of it, and throws `protocol` for a malformed one |
+
+`MqttError` has the cases `refused(code:)` (the CONNACK return code: 4 for a bad user name or password, 5 when not authorized), `rejected(filter:)`, `protocol(message:)` for a malformed packet or one the broker shouldn't send, `invalid(reason:)` for arguments that can't be sent, such as a topic with a wildcard or a QoS of 3, `network(error:)` with the [`NetError`](#networking), `timeout`, `connectionLost(reason:)` and `closed`, for a client that isn't connected.
+
+- **Keep-alive.** When nothing was sent for `keepAlive` seconds the client sends PINGREQ, and counts the connection as lost when no PINGRESP comes within half that time. 0 turns pings off.
+- **Reconnects.** A lost connection is opened again after a delay that starts near 1 second and doubles up to 60, with jitter, until it works or `disconnect` is called; `status` shows each attempt. When the broker kept no session, the client subscribes again to every filter it holds. QoS 1 and 2 publishes the broker hadn't acknowledged are sent again, marked as duplicates, and `publish` and `subscribe` called during an outage wait for the connection. With `reconnect: false` a lost connection ends `messages`, and what waits throws `connectionLost`. The first `connect` doesn't retry: it throws.
+- **Acknowledgements.** A received QoS 1 or 2 message is acknowledged once the reader takes it from `messages`, so a program that stops before gets it again from a broker that keeps its session. QoS 2 messages are given once, even when the broker sends them again. A QoS 0 message being written when the connection drops is lost, as QoS 0 allows.
+- Waiting for an acknowledgement has no limit of its own; use [`time.timeout`](#cancellation-and-timeouts) around `publish` for one.
+- Packet ids are chosen by the client, skipping those still in flight. Packets from the broker are checked as the specification asks, and a malformed one closes the connection, which then reconnects, rather than stopping the program.
+- **Limits.** MQTT 5 (properties, reason codes, shared subscriptions), client certificates and WebSockets aren't built in yet. Messages are kept in memory only, so a program that restarts doesn't resend what it published before.
+- CI tests the client against a small broker written in Vex in the test program (credentials, QoS 0, 1 and 2 both ways, retained messages, wills, keep-alive, reconnects, resends and malformed packets), the packet codec against the specification's layouts, TLS against a test broker with a certificate made for the test, and against Mosquitto where it is installed, as on Linux in CI. These run on Linux, macOS and Windows and under GC stress and ThreadSanitizer.
 
 ## C functions
 
