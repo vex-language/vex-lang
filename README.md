@@ -695,7 +695,7 @@ try await s.writeString("HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n")
 println(try await s.readLine() ?? "")
 ```
 
-**HTTP.** `vex:http` is an HTTP/1.1 client written in Vex on `vex:net`: `http.get` and `http.post` for one request, and an `http.Client` that keeps connections open per host, follows redirects, applies a timeout and streams large downloads. Responses carry the status, case-insensitive headers and the body as bytes, text or JSON.
+**HTTP.** `vex:http` is an HTTP/1.1 client written in Vex on `vex:net`: `http.get` and `http.post` for one request, and an `http.Client` that keeps connections open per host, follows redirects, applies a timeout and streams large downloads. Responses carry the status, case-insensitive headers and the body as bytes, text or JSON, and gzip bodies are decoded on the way in. `vex:compress` is the gzip, zlib and deflate codec behind it, for files and data of your own.
 
 ```swift
 let r = try await http.get("https://api.example.com/todos/1")

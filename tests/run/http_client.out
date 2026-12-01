@@ -19,6 +19,11 @@ HTTP/1.0: 200 OK "ok"
 204: 204 No Content ""
 interim: 200 OK "after interim"
 latin1: Grüße café a�b
+accept-encoding: gzip none none identity
+gzip pieces: true first member, second member false
+gzip empty: true 0
+gzip garbage: error: the body can't be decompressed: corrupt compressed data: not gzip data
+deflate kept: false deflate zlib
 GET /echo?i=0; user-agent=test/1; host=127.0.0.1:PORT; x-default=d; body=
 GET /echo?i=1; user-agent=test/1; host=127.0.0.1:PORT; x-default=d; body=
 GET /echo?i=2; user-agent=test/1; host=127.0.0.1:PORT; x-default=d; body=

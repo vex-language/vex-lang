@@ -4,8 +4,10 @@
 /// whole response. A [Client] keeps connections open between requests,
 /// follows redirects and applies a timeout; [Client.stream] gives a large
 /// body in pieces as it arrives. Responses come back whatever their
-/// status: only failures to get one throw an [HttpError].
+/// status: only failures to get one throw an [HttpError]. Bodies sent
+/// with gzip are decoded, as browsers do.
 
+import "vex:compress"
 import "vex:json" as jsonlib
 import "vex:net"
 
@@ -23,6 +25,9 @@ pub enum HttpError {
     protocol(reason: string)
     /// The server redirected more than [Client.maxRedirects] times.
     tooManyRedirects(url: string, limit: int)
+    /// A gzipped body can't be decoded, with the
+    /// [compress.CompressError] behind it.
+    decompression(error: compress.CompressError)
 
     /// Returns a message that describes the failure.
     fn toString() -> string => match self {
@@ -32,6 +37,7 @@ pub enum HttpError {
         timeout => "the request timed out"
         protocol(r) => "HTTP protocol error: {r}"
         tooManyRedirects(u, n) => "more than {n} redirects, the last to {u}"
+        decompression(e) => "the body can't be decompressed: {e}"
     }
 }
 
@@ -66,6 +72,9 @@ pub struct Response {
     pub let body = Bytes()
     /// The URL the response came from, after any redirects.
     pub let url: string = ""
+    /// Whether the body came gzipped and was decoded, with
+    /// `Content-Encoding` and `Content-Length` left out of [headers].
+    pub let decompressed: bool = false
 
     /// Whether the status is from 200 to 299.
     pub get isSuccess -> bool => status >= 200 && status < 300

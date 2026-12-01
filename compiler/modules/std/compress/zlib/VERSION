@@ -1,0 +1,9 @@
+zlib 1.3.2, from https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz
+SHA-256 of the archive: bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16
+
+The .c and .h files and LICENSE are the archive's, unmodified: those
+inflate and deflate need, without the gz file functions, the examples
+and the build files. The build gives inffast.h, inflate.h and
+inftrees.h include guards as it writes them out, since the glue
+includes every .c file into one translation unit. zlib is under the
+zlib license, in LICENSE, which asks nothing of programs built with it.
