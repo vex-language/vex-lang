@@ -191,6 +191,7 @@ vex build --traces app.vx   # runtime errors list the calls that led to them
 vex build --target linux-arm64 --sysroot ~/sysroots/linux-arm64 app.vx  # build for another system
 vex run --sanitize=address,undefined app.vx  # stop at memory errors and undefined behaviour
 vex get https://github.com/ann/charts  # add a package from git and lock it in package.lock
+vex bind c sqlite3.h --prefix sqlite3_,SQLITE_ -o sqlite.vx  # Vex declarations for a C header
 vex repl                    # type lines of Vex and see their results
 vex doctor                  # check the C compiler, git, Xcode and Android tools
 vex lsp                     # the language server that editors start
@@ -486,6 +487,14 @@ extern const BUFSIZ: int                     // read from C when built
 
 on_tap(button, fn() => println("tapped"))
 export fn vex_frame(t: float) -> int => render(t)
+```
+
+`vex bind c` writes these declarations from a C header, read through clang's syntax tree: functions, opaque and plain structs, unions, enums, bitfields, `#define` constants and callbacks, keeping C's names, with a comment listing whatever it can't express. A `bind` entry in `package.toml` writes the file again on build whenever the header changes:
+
+```toml
+[c]
+sources = ["native/geom.c"]
+bind = [{ header = "native/geom.h", prefix = "geom_", out = "geom.vx" }]
 ```
 
 **Closures.** Functions without a name, written like `fn` declarations. They capture variables by reference, and a trailing block passes one as the last argument.
