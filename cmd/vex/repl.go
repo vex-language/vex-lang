@@ -6,13 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"testing/fstest"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
 	"github.com/vex-language/vex-lang/compiler/cc"
@@ -20,6 +18,7 @@ import (
 	"github.com/vex-language/vex-lang/compiler/diag"
 	"github.com/vex-language/vex-lang/compiler/lexer"
 	"github.com/vex-language/vex-lang/compiler/modules"
+	"github.com/vex-language/vex-lang/compiler/packages"
 	"github.com/vex-language/vex-lang/compiler/parser"
 	"github.com/vex-language/vex-lang/compiler/types"
 )
@@ -41,8 +40,11 @@ Functions, types and imports are only checked. Programs read no input, and
 a line that fails is forgotten. A later definition of a function or type
 replaces the earlier one, also for the earlier lines that run again; a
 variable can't be declared twice, so assign to it or start over with
-:reset. Standard library modules and the modules of the current folder can
-be imported.
+:reset.
+
+Imports work as in the main file of the project around the current folder,
+the nearest folder above it with a package.toml, or else of the current
+folder: standard library modules, folders, and the project's packages.
 `
 
 // Where the REPL reads its input, replaced in tests.
@@ -100,8 +102,16 @@ type session struct {
 	values int
 	runs   int
 
-	// The folder imports of local modules are found in.
-	dir string
+	// The path the program is loaded from: a file in the folder of the
+	// project around the current folder, or in the current folder, so
+	// imports resolve as they do for that folder's main file.
+	file string
+
+	// The packages the project's `package:` imports name.
+	packages map[string]*modules.Package
+
+	// Matches the place of a runtime error in the program.
+	location *regexp.Regexp
 
 	// The folder programs are built in.
 	tmp string
@@ -130,7 +140,12 @@ func runRepl(args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	defer os.RemoveAll(tmp)
-	s := &session{dir: dir, tmp: tmp, stdout: stdout, stderr: stderr, color: useColor(stderr)}
+	root := replRoot(dir)
+	pkgs, err := packages.Resolve(root, stderr)
+	if err != nil {
+		report(nil, err, stderr)
+	}
+	s := &session{file: filepath.Join(root, replFile), packages: pkgs, tmp: tmp, stdout: stdout, stderr: stderr, color: useColor(stderr)}
 	fmt.Fprintf(stdout, "Vex %s. Type :help for help.\n", version)
 	in := bufio.NewReader(replStdin)
 	for {
@@ -596,24 +611,24 @@ func (s *session) source(kept []*replEntry, next *replEntry) (string, *lineMap) 
 	return b.String(), m
 }
 
-// An overlay of the program being tried on the current folder, so its
-// local modules can be imported.
-type replFS struct {
-	base fs.FS
-	file fstest.MapFS
-}
-
-func (r replFS) Open(name string) (fs.File, error) {
-	if name == replFile {
-		return r.file.Open(name)
+// Returns the folder of the project holding [dir], the nearest folder
+// with a project file, or [dir] itself when there is none.
+func replRoot(dir string) string {
+	for d := dir; ; {
+		if info, err := os.Stat(filepath.Join(d, modules.ProjectFile)); err == nil && !info.IsDir() {
+			return d
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return dir
+		}
+		d = parent
 	}
-	return r.base.Open(name)
 }
 
 // Loads the program [src] without checking it.
 func (s *session) load(src string) (*modules.Program, error) {
-	fsys := replFS{base: os.DirFS(s.dir), file: fstest.MapFS{replFile: {Data: []byte(src)}}}
-	return modules.LoadFS(fsys, replFile, replFile, false)
+	return modules.LoadWith(s.file, modules.Options{Packages: s.packages, Overlay: map[string]string{s.file: src}})
 }
 
 // Builds and checks the program of [kept] and [next], reporting problems.
@@ -649,7 +664,7 @@ func (s *session) warnings(list diag.List, lines *lineMap) {
 // Moves [d] from the generated program to the input it came from.
 // Returns false for a problem in a line the REPL wrote.
 func (s *session) relocate(d diag.Diagnostic, lines *lineMap) (diag.Diagnostic, bool) {
-	if d.File != nil && d.File.Name != replFile {
+	if d.File != nil && d.File.Name != s.file {
 		return d, true
 	}
 	e, line := lines.at(d.Pos.Line)
@@ -731,14 +746,16 @@ func (s *session) execute(prog *modules.Program, info *types.Info, lines *lineMa
 	return code == exitOK
 }
 
-// Matches the place of a runtime error in the generated program.
-var replLocation = regexp.MustCompile(regexp.QuoteMeta(replFile) + `:(\d+)`)
-
 // Rewrites the places in [line] of a runtime error to the inputs they
 // came from.
 func (s *session) rewriteLocation(line string, lines *lineMap) string {
-	return replLocation.ReplaceAllStringFunc(line, func(m string) string {
-		n, _ := strconv.Atoi(m[len(replFile)+1:])
+	if s.location == nil {
+		// The program's path, longest form first, or its bare name.
+		names := []string{regexp.QuoteMeta(s.file), regexp.QuoteMeta(filepath.ToSlash(s.file)), regexp.QuoteMeta(replFile)}
+		s.location = regexp.MustCompile(`(?:` + strings.Join(names, "|") + `):(\d+)`)
+	}
+	return s.location.ReplaceAllStringFunc(line, func(m string) string {
+		n, _ := strconv.Atoi(m[strings.LastIndexByte(m, ':')+1:])
 		e, at := lines.at(n)
 		switch {
 		case e == nil:

@@ -142,6 +142,20 @@ func TestLoadFile(t *testing.T) {
 	}
 }
 
+func TestLoadFileAtRoot(t *testing.T) {
+	fsys := fstest.MapFS{
+		"hello.vx":   {Data: []byte("import \"lib\"\nfn main() {}\n")},
+		"lib/lib.vx": {Data: []byte("pub fn f() {}\n")},
+	}
+	if _, err := LoadFS(fsys, "hello.vx", "hello.vx", false); err != nil {
+		t.Fatal(err)
+	}
+	fsys["hello.vx"] = &fstest.MapFile{Data: []byte("import \"../lib\"\nfn main() {}\n")}
+	if _, err := LoadFS(fsys, "hello.vx", "hello.vx", false); err == nil || !strings.Contains(err.Error(), "outside the project") {
+		t.Errorf("import above the root: %v", err)
+	}
+}
+
 func TestParseProject(t *testing.T) {
 	tests := []struct {
 		src, want string

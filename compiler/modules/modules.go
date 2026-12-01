@@ -517,6 +517,15 @@ func LoadStd(name string) (*Module, error) {
 	return m, nil
 }
 
+// Reports whether folder [dir] is [base] or inside it. A [base] of "."
+// holds every folder that doesn't climb out with "..".
+func inside(dir, base string) bool {
+	if base == "." {
+		return dir != ".." && !strings.HasPrefix(dir, "../")
+	}
+	return dir == base || strings.HasPrefix(dir+"/", base+"/")
+}
+
 var validName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Finds the modules imported by each file of [m].
@@ -554,7 +563,7 @@ func (l *loader) resolveImports(m *Module) {
 					l.errorAt(imp, "", "the standard library can only import vex: modules")
 					continue
 				}
-				if base := m.scope.base; !strings.HasPrefix(dir+"/", base+"/") && dir != base {
+				if !inside(dir, m.scope.base) {
 					l.errorAt(imp, "", "'%s' is outside the %s", d.Path, m.scope.kind())
 					continue
 				}
