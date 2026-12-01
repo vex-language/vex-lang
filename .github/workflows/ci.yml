@@ -44,6 +44,8 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test -count=1 ./...
+        env:
+          VEX_DAP_REQUIRED: ${{ matrix.cc == 'clang' && '1' || '' }}
 
   armv7:
     name: run programs (linux-armv7, qemu)

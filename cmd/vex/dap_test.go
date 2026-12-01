@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
@@ -48,6 +49,16 @@ fn main() {
     println("sum = {p.sum()}")
 }
 `
+
+// Skips a test that lldb can't run here, unless $VEX_DAP_REQUIRED is
+// set, as on CI, where it fails instead.
+func dapSkip(t *testing.T, format string, args ...any) {
+	t.Helper()
+	if os.Getenv("VEX_DAP_REQUIRED") != "" {
+		t.Fatalf(format, args...)
+	}
+	t.Skipf(format, args...)
+}
 
 // A client that drives the debug adapter with scripted requests.
 type dapClient struct {
@@ -199,7 +210,7 @@ func TestDAP(t *testing.T) {
 		t.Skip("the debug adapter's test needs lldb on macOS or Linux")
 	}
 	if _, err := exec.LookPath("lldb"); err != nil {
-		t.Skip("no lldb to debug with")
+		dapSkip(t, "no lldb to debug with")
 	}
 	path := writeFile(t, dapProgram)
 	c := newDAPClient(t)
@@ -209,7 +220,7 @@ func TestDAP(t *testing.T) {
 	}
 	if r := c.request("launch", map[string]any{"program": path}); r["success"] != true {
 		if msg := fmt.Sprint(r["message"]); strings.Contains(msg, "Python") {
-			t.Skipf("lldb can't debug here: %s", msg)
+			dapSkip(t, "lldb can't debug here: %s", msg)
 		}
 		t.Fatalf("launch: %v", r["message"])
 	}
@@ -223,7 +234,7 @@ func TestDAP(t *testing.T) {
 	if r := c.request("configurationDone", nil); r["success"] != true {
 		// The system may not let lldb run programs, as on a Mac without
 		// developer mode.
-		t.Skipf("lldb can't run the program here: %v", r["message"])
+		dapSkip(t, "lldb can't run the program here: %v", r["message"])
 	}
 
 	thread, reason := c.stopped()
@@ -336,17 +347,17 @@ func TestDAPPause(t *testing.T) {
 		t.Skip("pausing needs lldb on macOS or Linux")
 	}
 	if _, err := exec.LookPath("lldb"); err != nil {
-		t.Skip("no lldb to debug with")
+		dapSkip(t, "no lldb to debug with")
 	}
 	path := writeFile(t, "fn main() {\n    var count = 0\n    while true {\n        count += 1\n    }\n}\n")
 	c := newDAPClient(t)
 	c.ok("initialize", map[string]any{"adapterID": "vex"})
 	if r := c.request("launch", map[string]any{"program": path, "stopOnEntry": true}); r["success"] != true {
-		t.Skipf("lldb can't debug here: %v", r["message"])
+		dapSkip(t, "lldb can't debug here: %v", r["message"])
 	}
 	c.event("initialized")
 	if r := c.request("configurationDone", nil); r["success"] != true {
-		t.Skipf("lldb can't run the program here: %v", r["message"])
+		dapSkip(t, "lldb can't run the program here: %v", r["message"])
 	}
 	thread, reason := c.stopped()
 	if names, _ := c.stack(thread); reason != "entry" || len(names) != 1 || names[0] != "main:1" {
