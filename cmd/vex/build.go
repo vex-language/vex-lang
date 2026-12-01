@@ -217,14 +217,23 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		}
 		*out = filepath.Join(*out, name)
 	}
-	*out = sys.Executable(*out)
+	// A board's program is an ELF file, or a UF2 file for its boot loader
+	// when the output ends in .uf2.
+	uf2 := sys.Freestanding() && strings.EqualFold(filepath.Ext(*out), ".uf2")
+	if uf2 && !sys.HasUF2() {
+		fmt.Fprintf(stderr, "vex: %s has no UF2 boot loader; write an ELF file instead\n", sys)
+		return exitUsage
+	}
+	if !uf2 {
+		*out = sys.Executable(*out)
+	}
 	if msg := checkOutput(*out, sources); msg != "" {
 		fmt.Fprintf(stderr, "vex: %s\n", msg)
 		return exitUsage
 	}
 	if opts.Debug {
 		keep := *out
-		if sys.OS == "windows" {
+		if sys.OS == "windows" || uf2 {
 			keep = strings.TrimSuffix(keep, filepath.Ext(keep))
 		}
 		opts.KeepC = keep + ".c"
@@ -239,11 +248,27 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		// back at the file stay right.
 		src += keptCMarker
 	}
-	if err := cc.CompileWith(src, *out, opts); err != nil {
+	exe := *out
+	if uf2 {
+		dir, err := os.MkdirTemp("", "vex-uf2-")
+		if err != nil {
+			fmt.Fprintf(stderr, "vex: %v\n", err)
+			return exitError
+		}
+		defer os.RemoveAll(dir)
+		exe = filepath.Join(dir, name+".elf")
+	}
+	if err := cc.CompileWith(src, exe, opts); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
 	}
-	if flash, ram, err := cc.ImageSize(*out); err == nil && sys.Freestanding() {
+	if uf2 {
+		if err := cc.WriteUF2(exe, *out, sys); err != nil {
+			fmt.Fprintf(stderr, "vex: %v\n", err)
+			return exitError
+		}
+	}
+	if flash, ram, err := cc.ImageSize(exe); err == nil && sys.Freestanding() {
 		fmt.Fprintf(stdout, "Built %s for %s: %d KB of flash, %d KB of RAM\n", *out, sys, (flash+1023)/1024, (ram+1023)/1024)
 	} else if sys != cc.Host() {
 		fmt.Fprintf(stdout, "Built %s for %s\n", *out, sys)
