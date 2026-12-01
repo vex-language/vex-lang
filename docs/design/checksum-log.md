@@ -13,10 +13,10 @@ Both are built on a shared, read-only package cache. This page describes all thr
 |---|---|
 | Where | `VEX_CACHE`, or `vex/pkg` in the system's cache folder: `~/Library/Caches/vex/pkg` on macOS, `$XDG_CACHE_HOME/vex/pkg` (`~/.cache/vex/pkg`) on Linux, `%LocalAppData%\vex\pkg` on Windows |
 | Layout | `<repository>[/<folder>]@<version>/` holds the package's files, `…@<version>.info` the commit and hash recorded at download, `…@<version>.lock` the download lock; `.sumdb/<log>/latest` the newest verified tree head of each checksum log |
-| Clearing | `vex clean --cache` removes every package and keeps `.sumdb` |
+| Clearing | `vex clean --packages` removes every package and keeps `.sumdb` |
 
 - **Once per version.** Each version is stored once, shared by every project, keyed by its repository without the URL scheme and its version, such as `github.com/ann/charts@0.3.1`. Local repositories go under `local/`.
-- **Read-only.** Files are written with mode 0444 (0555 when git marks them executable) and folders 0555, so an editor or a build can't change a dependency by accident. Windows gets the read-only flag on files only, since it ignores the flag on folders but won't remove a folder that has it. That is why the cache is cleared with `vex clean --cache` rather than by hand.
+- **Read-only.** Files are written with mode 0444 (0555 when git marks them executable) and folders 0555, so an editor or a build can't change a dependency by accident. Windows gets the read-only flag on files only, since it ignores the flag on folders but won't remove a folder that has it. That is why the cache is cleared with `vex clean --packages` rather than by hand.
 - **Exact bytes.** The files are read from git's objects (`git ls-tree` and `git cat-file --batch` on a shallow bare clone), not from a checkout, so `core.autocrlf` and `.gitattributes` line-ending rules can't make Windows store other bytes than macOS. Symbolic links and submodules are left out. Paths that can't be files on every system stop the download: two names that differ only in case, `..`, `.git`, Windows device names such as `con`, and characters Windows forbids.
 - **Safe for parallel builds.** A download holds an OS file lock on `<version>.lock` (`flock` on Unix, `LockFileEx` on Windows); others wait and then use its result. The files go into a temporary folder in the cache, which is renamed into place, and `<version>.info` is written last, also by rename. A folder without `.info`, left by a build that was stopped, is removed and downloaded again. Readers that find `.info` need no lock.
 - **Offline.** A build reads only the lock file and the cache. Once a project's packages are cached it builds with no network, and a missing repository doesn't matter.
@@ -38,7 +38,7 @@ One line per file, two spaces between hash and path, paths relative to the packa
 
 `package.lock` keeps `version`, `commit` and `hash` for each package. On every fetch:
 
-- A version the lock file holds must hash to its `hash`. Otherwise the build stops, names both hashes and the folder, and says the files were changed or the tag moved, with `vex clean --cache` to download again.
+- A version the lock file holds must hash to its `hash`. Otherwise the build stops, names both hashes and the folder, and says the files were changed or the tag moved, with `vex clean --packages` to download again.
 - A version new to the lock file (only `vex get` adds those) must hash to what `.info` recorded at download, so a cached copy changed before it was locked is caught, and is then checked against the checksum log.
 
 ## The checksum log
@@ -120,7 +120,7 @@ A lookup tells the log which package version is being added, though not by which
 
 Built:
 
-- The cache, its locking, the read-only layout and `vex clean --cache` (`compiler/packages/cache.go`, `compiler/filelock`).
+- The cache, its locking, the read-only layout and `vex clean --packages` (`compiler/packages/cache.go`, `compiler/filelock`).
 - Lock file verification on every fetch (`compiler/packages/packages.go`).
 - The note format, tree hashing, proof generation and checking, the client, and a minimal reference server that keeps its records in memory and appends them to a file (`compiler/sumdb`). Tests run it on loopback with local git repositories as packages, including tampered answers, a log signed by another key, and forked tree heads of the same, larger and smaller size.
 - A command for the server and for making keys (`tools/sumdb`).

@@ -111,7 +111,7 @@ func (r *resolver) fetch(s source, v version) (*fetched, error) {
 		if e.hash != hash {
 			return nil, fmt.Errorf("%s %s doesn't match %s:\n  locked hash: %s\n  found hash:  %s\n"+
 				"Either the files in %s were changed, or tag %s now points to other code.\n"+
-				"Run 'vex clean --cache' to download it again. If the tag really changed, check the new code, then remove its entry from %s and run 'vex get'.",
+				"Run 'vex clean --packages' to download it again. If the tag really changed, check the new code, then remove its entry from %s and run 'vex get'.",
 				s, v, LockFile, e.hash, hash, dir, s.tag(v), LockFile)
 		}
 		if commit == "" {
@@ -119,7 +119,7 @@ func (r *resolver) fetch(s source, v version) (*fetched, error) {
 		}
 	} else {
 		if hash != info.hash {
-			return nil, fmt.Errorf("the files of %s %s in %s were changed after they were downloaded.\nRun 'vex clean --cache' to download them again.", s, v, dir)
+			return nil, fmt.Errorf("the files of %s %s in %s were changed after they were downloaded.\nRun 'vex clean --packages' to download them again.", s, v, dir)
 		}
 		if err := r.checkLog(s, v, dir, hash); err != nil {
 			return nil, err
