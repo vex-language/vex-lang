@@ -140,10 +140,15 @@ pub struct Decoder {
     handle: Handle? = nil
     failure: CompressError? = nil
     finished = false
+    // The stream's state when [finish] closed the handle.
+    ended = false
 
     /// Whether the input so far holds a whole stream: for gzip, at least
     /// one whole member.
     pub get isDone -> bool {
+        if finished {
+            return ended
+        }
         if let h = handle {
             return cDone(h)
         }
@@ -189,6 +194,7 @@ pub struct Decoder {
             throw e
         }
         let done = isDone
+        ended = done
         finished = true
         if let h = handle {
             h.close()

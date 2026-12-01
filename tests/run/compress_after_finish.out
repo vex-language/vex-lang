@@ -1,0 +1,10 @@
+false
+hello
+true
+Format.gzip
+0
+finish: the compressed data ends early
+false
+finish: the compressed data ends early
+false
+Format.zlib 9 true
