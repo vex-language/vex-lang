@@ -242,6 +242,59 @@ flags = ["-DNAME=\"x, y\"", "-Inative", "-O3", "-Wall", "-Wno-unused", "-fvisibi
 	}
 }
 
+func TestProjectBind(t *testing.T) {
+	src := `[package]
+name = "app"
+
+[c]
+bind = [
+    { header = "native/geom.h", prefix = "geom_", out = "geom.vx" },
+    { header = "sqlite3.h", prefix = ["sqlite3_", "SQLITE_"], out = "db/sqlite.vx" }, # system header
+]
+headers = ["native/geom.h"]
+`
+	p, errs := ParseProject(diag.NewFile("package.toml", src))
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if got := fmt.Sprintf("%q %q", p.CBinds, p.CHeaders); got != `[{"native/geom.h" ["geom_"] "geom.vx"} {"sqlite3.h" ["sqlite3_" "SQLITE_"] "db/sqlite.vx"}] ["native/geom.h"]` {
+		t.Errorf("got %s", got)
+	}
+	fsys := fstest.MapFS{
+		"app/package.toml": {Data: []byte(src)},
+		"app/main.vx":      {Data: []byte("fn main() {}\n")},
+	}
+	prog, err := LoadFS(fsys, "app", "app", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprintf("%q", prog.CHeaders); got != `["native/geom.h" "sqlite3.h"]` {
+		t.Errorf("headers %s", got)
+	}
+
+	tests := []struct{ src, want string }{
+		{"[c]\nbind = \"x.h\"\n", "2:8: the value of 'bind' must be a list of tables such as { header = \"lib.h\", out = \"lib.vx\" }"},
+		{"[c]\nbind = [{ header = \"x.h\" }]\n", "2:8: a bind entry needs a header and an out file"},
+		{"[c]\nbind = [{ header = \"x.c\", out = \"x.vx\" }]\n", "2:8: the header of a bind entry must name a header such as \"native/lib.h\""},
+		{"[c]\nbind = [{ header = \"x.h\", out = \"../x.vx\" }]\n", "2:8: the out of a bind entry must be a .vx file inside the project, such as \"lib.vx\""},
+		{"[c]\nbind = [{ header = \"x.h\", out = \"x.go\" }]\n", "2:8: the out of a bind entry must be a .vx file inside the project, such as \"lib.vx\""},
+		{"[c]\nbind = [{ header = \"x.h\", out = \"x.vx\", colour = \"red\" }]\n", "2:8: unknown key 'colour' in a bind entry; use header, prefix and out"},
+		{"[c]\nbind = [{ header = \"x.h\" out = \"x.vx\" }]\n", "2:8: separate the keys of a bind entry with commas"},
+		{"[c.linux]\nbind = []\n", "2:1: 'bind' goes in [c], not [c.linux]"},
+	}
+	for _, tt := range tests {
+		_, errs := ParseProject(diag.NewFile("package.toml", "[package]\nname = \"app\"\n"+tt.src))
+		var got []string
+		for _, d := range errs {
+			d.Pos.Line -= 2
+			got = append(got, d.Error())
+		}
+		if strings.Join(got, "\n") != tt.want {
+			t.Errorf("%q:\n got %q\nwant %q", tt.src, strings.Join(got, "\n"), tt.want)
+		}
+	}
+}
+
 func TestCHeaderPaths(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "native"), 0o755); err != nil {
