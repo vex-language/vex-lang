@@ -1,0 +1,19 @@
+// A task cancelled inside a loop over a list leaves the list to change in
+// place again.
+import "vex:time"
+
+async fn walk(xs: [int]) {
+    for x in xs {
+        await time.sleep(x)
+    }
+}
+
+async fn main() {
+    var xs = [1, 2, 3]
+    let t = walk(xs)
+    t.cancel()
+    xs.push(4)
+    await time.sleep(5)
+    xs[0] = 9
+    println(xs)
+}
