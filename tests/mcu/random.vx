@@ -1,0 +1,15 @@
+// Draws from vex:random's shared generator, which the board seeds, and
+// from a seeded one, which gives the same values everywhere.
+import "vex:random"
+
+fn main() {
+    var rolls: [int] = []
+    for _ in 0..100 {
+        rolls.push(random.nextInt(1..=6))
+    }
+    println("rolls in range {rolls.all(fn(r) => r >= 1 && r <= 6)}")
+    let f = random.nextFloat()
+    println("float in range {f >= 0.0 && f < 1.0}")
+    let fixed = random.Random(seed: 42)
+    println("seeded {fixed.nextInt(0..1000)} {fixed.nextInt(0..1000)}")
+}

@@ -88,6 +88,8 @@ extern uint32_t __data_load[], __data_start[], __data_end[], __bss_start[], __bs
 #define ADC_START_ONCE (1u << 2)
 #define ADC_READY (1u << 8)
 
+#define ROSC_RANDOMBIT 0x4006001c
+
 #define NVIC_ISER 0xe000e100
 
 static void vx_unreset(uint32_t bits) {
@@ -270,6 +272,21 @@ double vx_board_temperature(void) {
     while (!(VX_REG(ADC_CS) & ADC_READY)) {}
     double volts = (VX_REG(ADC_RESULT) & 0xfff) * 3.3 / 4096;
     return 27 - (volts - 0.706) / 0.001721;
+}
+
+// --- Random seed ---
+
+// Returns 64 bits for `vex:random`'s seed, from the ring oscillator's
+// random bit mixed with the timer. The oscillator runs apart from the
+// system clock, so its bit is noisy, though not uniform; the generator
+// mixes the seed before use.
+uint64_t vx_board_random_seed(void) {
+    uint64_t seed = vx_board_micros();
+    for (int i = 0; i < 128; i++) {
+        seed = (seed << 1 | seed >> 63) ^ (VX_REG(ROSC_RANDOMBIT) & 1);
+        for (volatile int d = 0; d < 4; d++) {}
+    }
+    return seed;
 }
 
 // --- Startup ---
