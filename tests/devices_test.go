@@ -231,7 +231,8 @@ func TestPeripheralEncoding(t *testing.T) {
     CHECK(!(tio.c_lflag & (ICANON | ECHO)));
     CHECK(!(tio.c_oflag & OPOST));
     EQ(cfgetospeed(&tio), B115200);
-    EQ(tio.c_cc[VMIN], 0);
+    EQ(tio.c_cc[VMIN], 1);
+    EQ(tio.c_cc[VTIME], 0);
     CHECK(vxh_serial_termios(&tio, 9600, 8, 2, 1, 2));
     EQ(tio.c_cflag & CSIZE, CS8);
     CHECK(tio.c_cflag & PARODD);
@@ -240,6 +241,26 @@ func TestPeripheralEncoding(t *testing.T) {
     CHECK(tio.c_iflag & IXON);
     EQ(cfgetispeed(&tio), B9600);
     CHECK(!vxh_serial_termios(&tio, 12345, 8, 0, 1, 0));
+
+    // Reads with nothing waiting return 0 even when another program has
+    // set a minimum of 0 bytes, and -2 only after a hang-up.
+    int64_t pty = vxh_serial_open_pty();
+    CHECK(pty >= 0);
+    int64_t dev = vxh_serial_open(vxh_serial_peer(pty), 9600, 8, 0, 1, 0);
+    CHECK(dev >= 0);
+    uint8_t b[8];
+    EQ(vxh_serial_read(dev, b, 8), 0);
+    CHECK(tcgetattr((int)dev, &tio) == 0);
+    tio.c_cc[VMIN] = 0;
+    CHECK(tcsetattr((int)dev, TCSANOW, &tio) == 0);
+    EQ(vxh_serial_read(dev, b, 8), 0);
+    EQ(vxh_serial_write(pty, (const uint8_t *)"hi", 2), 2);
+    struct pollfd p = {(int)dev, POLLIN, 0};
+    CHECK(poll(&p, 1, 1000) == 1);
+    EQ(vxh_serial_read(dev, b, 8), 2);
+    vxh_serial_close(pty);
+    EQ(vxh_serial_read(dev, b, 8), -2);
+    vxh_serial_close(dev);
 #endif
 `))
 	})
