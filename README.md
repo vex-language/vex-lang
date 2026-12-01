@@ -789,7 +789,7 @@ To compare speed with Go, `bench/run.sh` builds the programs in [bench](bench) i
 | 4 | v0.4 | iOS backend with UIKit widgets | Planned |
 | 5 | v0.5 | Android backend with native views | Planned |
 | 6 | v0.6 | Hot reload, language server, VS Code and JetBrains plugins, debugger, formatter | In progress: 9 of 12 tasks (language server, formatter, `vex new`, line info, REPL, debug adapter, VS Code extension, snippets, JetBrains plugin) |
-| 7 | v0.7+ | Navigation, sockets and TLS, HTTP, storage, packages | In progress: 5 of 10 tasks (sockets and TLS, TLS servers, HTTP client, SQLite and storage, package cache and checksums) |
+| 7 | v0.7+ | Navigation, sockets and TLS, HTTP, storage, packages | In progress: 7 of 12 tasks (sockets and TLS, TLS servers, HTTP client, SQLite and storage, package cache and checksums, compression, build cache cleanup) |
 | 8 | v0.8 | Animation, custom drawing, shaders and 3D | Planned |
 | 9 | v0.9 | Devices and IoT: Raspberry Pi-class boards, GPIO, I²C, SPI, MQTT, microcontrollers | Done |
 
