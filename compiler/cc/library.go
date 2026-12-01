@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 // A C library the standard library keeps as source, such as SQLite's
@@ -61,6 +62,7 @@ func libraryObject(command []string, origin Origin, target Target, cross crossAr
 	mu.(*sync.Mutex).Lock()
 	defer mu.(*sync.Mutex).Unlock()
 	if info, err := os.Stat(obj); err == nil && info.Size() > 0 {
+		markUsed(obj, info, time.Now())
 		return obj, nil
 	}
 
@@ -101,17 +103,18 @@ func libraryObject(command []string, origin Origin, target Target, cross crossAr
 	return obj, nil
 }
 
-// Returns the folder that keeps compiled libraries, creating it, or ""
-// when there is none to use; replaced in tests.
+// Returns the folder that keeps compiled libraries, creating it and
+// trimming it once a day, or "" when there is none to use; replaced in
+// tests.
 var buildCache = func() string {
-	base, err := os.UserCacheDir()
+	dir, err := BuildCacheDir()
 	if err != nil {
 		return ""
 	}
-	dir := filepath.Join(base, "vex", "build")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return ""
 	}
+	trimOnce.Do(func() { trimBuildCache(dir, time.Now()) })
 	return dir
 }
 
