@@ -1,9 +1,18 @@
 200 text/plain hello from go
-GET /request HTTP/1.1, query "a b", user agent vex-http/1, accept-encoding none, host is the server's: true
+GET /request HTTP/1.1, query "a b", user agent vex-http/1, accept-encoding gzip, host is the server's: true
 POST got 1048576 bytes (length 1048576), sum 693041, type application/octet-stream
 PUT got 6 bytes (length 6), sum 795, type text/plain; charset=utf-8
 chunked one two three
-gzip 1f8b true
+true nil nil true
+true chunked piece 0. piece 1. piece 2. p 490
+streamed gzip true 4194304 772158 nil
+gzip-corrupt: the body can't be decompressed: corrupt compressed data: the gzip checksum doesn't match
+gzip-corrupt streamed: the body can't be decompressed: corrupt compressed data: the gzip checksum doesn't match
+gzip-truncated: the body can't be decompressed: the compressed data ends early
+gzip-truncated streamed: the body can't be decompressed: the compressed data ends early
+false gzip 1f8b
+true
+false gzip 1f8b
 go 3 ["x", "y"]
 streamed 4194304 4194304 772158 nil
 connections opened after the first, for 6 requests: 0

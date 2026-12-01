@@ -19,8 +19,7 @@ async fn main() throws {
     let hello = try await client.get("{base}/hello")
     println(hello.status, hello.headers["content-type"], hello.text())
 
-    // What the server received: no Accept-Encoding, since the client
-    // can't decompress.
+    // What the server received, asking for gzip.
     println((try await client.get("{base}/request?q=a%20b")).text())
 
     // Bodies: Go reads them by their Content-Length.
@@ -35,9 +34,44 @@ async fn main() throws {
     let chunked = try await client.get("{base}/chunked")
     println(chunked.headers["transfer-encoding"] ?? "no Transfer-Encoding in the fields", chunked.text())
 
-    // A gzip body comes as it is, with its Content-Encoding.
+    // Gzip bodies are decoded, with Content-Length and chunked framing.
     let gz = try await client.get("{base}/gzip")
-    println(gz.headers["content-encoding"], gz.body[0..2].toHex(), gz.body.len > 10)
+    println(gz.decompressed, gz.headers["content-encoding"], gz.headers["content-length"], gz.text() == "compressed ".repeat(100))
+    let gzChunked = try await client.get("{base}/gzip-chunked")
+    println(gzChunked.decompressed, gzChunked.headers["transfer-encoding"], gzChunked.text().substring(0, 28), gzChunked.body.len)
+    let gzBig = try await client.stream(http.Request(url: "{base}/gzip-big"))
+    var gzTotal = 0
+    var gzSum = 0
+    for await piece in gzBig.body {
+        for b in piece {
+            gzSum = (gzSum + b) % 1000003
+        }
+        gzTotal += piece.len
+    }
+    println("streamed gzip", gzBig.decompressed, gzTotal, gzSum, gzBig.error)
+
+    // Damaged and cut-off gzip bodies fail.
+    for path in ["gzip-corrupt", "gzip-truncated"] {
+        try await client.get("{base}/{path}") catch e {
+            println("{path}: {e}")
+        }
+        let s = try await client.stream(http.Request(url: "{base}/{path}"))
+        var got = 0
+        for await piece in s.body {
+            got += piece.len
+        }
+        println("{path} streamed: {s.error}")
+    }
+
+    // Asking for an encoding, or turning decoding off, gives the bytes as
+    // they came.
+    let own = try await client.get("{base}/gzip", headers: ["Accept-Encoding": "gzip"])
+    println(own.decompressed, own.headers["content-encoding"], own.body[0..2].toHex())
+    let raw = http.Client(decompress: false)
+    println((try await raw.get("{base}/request")).text().contains("accept-encoding none"))
+    let plain = try await raw.get("{base}/gzip")
+    println(plain.decompressed, plain.headers["content-encoding"], plain.body[0..2].toHex())
+    raw.close()
 
     // JSON into a Codable struct.
     let info: Info = try (try await client.get("{base}/json")).decode()

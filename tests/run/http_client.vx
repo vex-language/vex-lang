@@ -1,7 +1,8 @@
 // HTTP clients against a small server in this program, on loopback:
 // methods, bodies, headers, Content-Length and chunked bodies, keep-alive,
-// redirects, streaming, timeouts and malformed responses.
+// redirects, streaming, gzip bodies, timeouts and malformed responses.
 // stress: 20
+import "vex:compress"
 import "vex:http"
 import "vex:net"
 import "vex:time"
@@ -97,6 +98,39 @@ struct Server {
             await time.sleep(5)
             await write(c, "7\r\n, chunk\r\nA\r\ned world!\n\r\n0\r\nTrailer: x\r\n\r\n")
             return true
+        }
+        if path == "/accept" {
+            return await send(c, r.method, "200 OK", ["X-Accept": r.headers["accept-encoding"] ?? "none"], "ok".toBytes())
+        }
+        if path == "/gzip-pieces" {
+            // Two gzip members, sent in chunks of 3 bytes.
+            let data = compress.encode("first member, ".toBytes())
+            data.append(compress.encode("second member".toBytes(), level: 9))
+            await write(c, "HTTP/1.1 200 OK\r\nContent-Encoding: GZIP\r\nTransfer-Encoding: chunked\r\n\r\n")
+            var i = 0
+            while i < data.len {
+                let end = if i + 3 < data.len { i + 3 } else { data.len }
+                await write(c, "{end - i}\r\n")
+                try await c.write(data[i..end]) catch {
+                    return false
+                }
+                await write(c, "\r\n")
+                i = end
+            }
+            await write(c, "0\r\n\r\n")
+            return true
+        }
+        if path == "/gzip-empty" {
+            await write(c, "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
+            return true
+        }
+        if path == "/gzip-garbage" {
+            let data = compress.encode("valid start".toBytes())
+            data.append("garbage".toBytes())
+            return await send(c, r.method, "200 OK", ["Content-Encoding": "gzip"], data)
+        }
+        if path == "/deflate" {
+            return await send(c, r.method, "200 OK", ["Content-Encoding": "deflate"], compress.encode("zlib".toBytes(), format: .zlib))
         }
         if path == "/until-close" {
             await write(c, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nread until the end")
@@ -273,6 +307,21 @@ async fn main() throws {
     await show("interim", http.get("{base}/interim"))
     let l = try await http.get("{base}/latin1")
     println("latin1:", l.reason, l.headers["x-name"], l.text())
+
+    // Gzip: asked for unless the request names an encoding or a range,
+    // or is a HEAD request; decoded across chunks and members.
+    let a = try await http.get("{base}/accept")
+    let ah = try await http.head("{base}/accept")
+    let ar = try await http.get("{base}/accept", headers: ["Range": "bytes=0-1"])
+    let aid = try await http.get("{base}/accept", headers: ["accept-encoding": "identity"])
+    println("accept-encoding:", a.headers["x-accept"], ah.headers["x-accept"], ar.headers["x-accept"], aid.headers["x-accept"])
+    let gp = try await http.get("{base}/gzip-pieces")
+    println("gzip pieces:", gp.decompressed, gp.text(), gp.headers.contains("content-encoding"))
+    let ge = try await http.get("{base}/gzip-empty")
+    println("gzip empty:", ge.decompressed, ge.body.len)
+    await show("gzip garbage", http.get("{base}/gzip-garbage"))
+    let df = try await http.get("{base}/deflate")
+    println("deflate kept:", df.decompressed, df.headers["content-encoding"], (try compress.decode(df.body, format: .zlib)).decodeUtf8())
 
     // One client keeps its connection and the server sees one.
     let before = s.connections

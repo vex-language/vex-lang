@@ -61,6 +61,44 @@ func httpHandler(conns *atomic.Int64, other *string) http.Handler {
 		io.WriteString(z, strings.Repeat("compressed ", 100))
 		z.Close()
 	})
+	mux.HandleFunc("/gzip-chunked", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		z := gzip.NewWriter(w)
+		for i := range 50 {
+			fmt.Fprintf(z, "piece %d. ", i)
+			z.Flush()
+			w.(http.Flusher).Flush()
+		}
+		z.Close()
+	})
+	mux.HandleFunc("/gzip-big", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		z := gzip.NewWriter(w)
+		data := make([]byte, 4<<20)
+		for i := range data {
+			data[i] = byte(i * 7)
+		}
+		z.Write(data)
+		z.Close()
+	})
+	mux.HandleFunc("/gzip-corrupt", func(w http.ResponseWriter, r *http.Request) {
+		var b bytes.Buffer
+		z := gzip.NewWriter(&b)
+		io.WriteString(z, strings.Repeat("damaged ", 100))
+		z.Close()
+		data := b.Bytes()
+		data[len(data)-5] ^= 0xff
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Write(data)
+	})
+	mux.HandleFunc("/gzip-truncated", func(w http.ResponseWriter, r *http.Request) {
+		var b bytes.Buffer
+		z := gzip.NewWriter(&b)
+		io.WriteString(z, strings.Repeat("cut short ", 100))
+		z.Close()
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Write(b.Bytes()[:b.Len()/2])
+	})
 	mux.HandleFunc("/json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"name": "go", "count": 3, "tags": ["x", "y"]}`)

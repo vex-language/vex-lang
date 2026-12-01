@@ -45,6 +45,20 @@ pub struct Headers {
         values.push(value)
     }
 
+    /// Removes every field called [name], whatever its case.
+    fn remove(name: string) {
+        let key = name.lower()
+        var i = keys.len - 1
+        while i >= 0 {
+            if keys[i] == key {
+                names.remove(at: i)
+                keys.remove(at: i)
+                values.remove(at: i)
+            }
+            i -= 1
+        }
+    }
+
     /// The fields as names and values, with the names as they came.
     pub get entries -> [(string, string)] {
         var out: [(string, string)] = []
