@@ -2,8 +2,14 @@
 circle GeomKind.circle 12.0
 true false
 circle of area 12.0
+freed 1
 GeomPoint(x: 2, y: 2) GeomPoint(x: 6, y: 2) 128 1 1
 rect true 12.0
+freed 2
+1 true
+0
+3.0
+freed 3
 1.0 true
 13 46
 8 shapes=3

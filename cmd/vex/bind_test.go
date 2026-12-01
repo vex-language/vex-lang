@@ -41,6 +41,14 @@ func TestBindCommand(t *testing.T) {
 	if src, _ := os.ReadFile(outFile); !strings.Contains(string(src), "pub extern fn lib_get() -> int32\n") {
 		t.Errorf("wrote:\n%s", src)
 	}
+	os.WriteFile(filepath.Join(dir, "inc", "db.h"), []byte("typedef struct db db;\nint db_open(const char *path, db **out);\nvoid db_close(db *d);\n"), 0o644)
+	code, out, errOut = runCLI("bind", "c", filepath.Join(dir, "inc", "db.h"), "--release", "db=db_close")
+	if code != exitOK || !strings.Contains(out, "pub extern type Db as \"db\" release \"db_close\"\n") || !strings.Contains(out, "pub extern fn db_open(path: string, out: Pointer<Db>) -> int32\n") {
+		t.Errorf("--release: code %d, stderr %q, output:\n%s", code, errOut, out)
+	}
+	if code, _, errOut := runCLI("bind", "c", "db.h", "--release", "db"); code != exitUsage || !strings.Contains(errOut, "--release takes type=function") {
+		t.Errorf("bad --release: code %d, stderr %q", code, errOut)
+	}
 	if code, _, errOut := runCLI("bind", "c", "missing_header.h"); code != exitError || !strings.Contains(errOut, "missing_header.h") {
 		t.Errorf("missing header: code %d, stderr %q", code, errOut)
 	}

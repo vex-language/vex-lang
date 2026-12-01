@@ -4,9 +4,9 @@
 fn main() {
     println(GEOM_VERSION, GEOM_MAX_SHAPES, GEOM_SCALE, GEOM_FLAG_BIT, GEOM_ALIGN_RIGHT)
 
-    // Opaque structs are extern types, freed by hand.
+    // Opaque structs are extern types, released by geom_free.
     if let circle = geom_circle(2.0) {
-        defer { geom_free(circle) }
+        defer { circle.close() }
         println(geom_name(circle), geom_kind_of(circle), geom_area(circle))
         println(geom_contains(circle, GeomPoint(x: 1, y: 1)), geom_contains(circle, GeomPoint(x: 2, y: 2)))
         if let text = geom_describe(circle) {
@@ -14,6 +14,7 @@ fn main() {
             text.free()
         }
     }
+    println("freed", geom_freed())
 
     // Structs passed by value, with arrays and bitfields.
     let r = GeomRect(size: GeomPoint(x: 10, y: 6), rgba: [255, 128, 0, 255], visible: 1)
@@ -21,8 +22,21 @@ fn main() {
     println(inner.origin, inner.size, inner.rgba[1], inner.visible, inner.layer)
     if let box = geom_rect_shape(inner) {
         println(geom_name(box), geom_kind_of(box) == .rect, geom_area(box))
-        geom_free(box)
+        box.close()
+        box.close() // closing again does nothing
     }
+    println("freed", geom_freed())
+
+    // Out-parameters of extern types.
+    let out = Pointer<GeomShape>(count: 1)
+    println(geom_make(-1.0, out), out[0] == nil)
+    println(geom_make(1.0, out))
+    if let made = out[0] {
+        println(geom_area(made))
+        made.close()
+    }
+    out.free()
+    println("freed", geom_freed())
 
     // Unions share their bytes.
     let v = geom_value_of(1.0)
