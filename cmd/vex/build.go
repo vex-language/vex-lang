@@ -36,6 +36,9 @@ func loadWith(opts modules.Options, target string, stderr io.Writer) (*modules.P
 		return nil, nil, report(nil, err, stderr)
 	}
 	opts.Packages = pkgs
+	if err := updateBindings(target, stderr); err != nil {
+		return nil, nil, report(nil, err, stderr)
+	}
 	prog, err := modules.LoadWith(target, opts)
 	if prog != nil {
 		warn(prog.Warnings(), stderr)

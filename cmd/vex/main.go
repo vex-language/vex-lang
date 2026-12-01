@@ -91,6 +91,7 @@ func init() {
 		{"test", "[file or folder] [flags]", "Run the program's tests", runTest,
 			"Flags:\n  -filter text      run only the tests whose names contain text\n" +
 				"  -timeout seconds  fail a test that runs longer (default 30)\n" + modeHelp},
+		{"bind", "c <header> [flags]", "Write Vex declarations for a C header", runBind, bindHelp},
 		{"get", "[flags] [repo[@version]]...", "Add dependencies and lock their versions", runGet, getHelp},
 		{"repl", "", "Type lines of Vex and see their results", runRepl, replHelp},
 		{"fmt", "[--check] [paths | -]", "Format source files", runFmt, fmtHelp},
