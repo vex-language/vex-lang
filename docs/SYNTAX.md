@@ -1570,6 +1570,8 @@ async fn main() throws {
 
 `extern fn` declares a function written in C. It has no body, and `as "name"` calls it under a different C name. It can be `pub`, so a module can wrap C code behind Vex names, the way `vex:math` does.
 
+[Wrapping a C library](guides/c-interop.md) shows how these pieces fit together, step by step, in complete SQLite and libcurl wrappers.
+
 ```swift
 extern fn strlen(s: string) -> int
 extern fn getenv(name: string) -> string?

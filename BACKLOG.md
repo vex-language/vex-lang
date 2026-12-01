@@ -189,7 +189,7 @@ Goal: wrapping a large C library is mostly generated, not written by hand, and t
 - [x] **V-192** Variadic C functions such as `printf` and `open`, using C's default argument promotions (S)
 - [x] **V-193** Callbacks, next steps: struct, `Bytes` and pointer parameters, and callbacks that C calls from its own threads, queued onto the isolate that owns them (M)
 - [x] **V-194** `vex bind c`: generates Vex declarations from C headers through clang's AST, filtered by name prefix, and a `bind` entry in the `[c]` section of `package.toml` that regenerates them on build (L)
-- [ ] **V-195** C interop guide with worked SQLite and libcurl wrappers, built and run in CI (S)
+- [x] **V-195** C interop guide with worked SQLite and libcurl wrappers, built and run in CI (S)
 
 ---
 
