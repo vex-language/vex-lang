@@ -1,0 +1,6 @@
+extern fn strlen(p: Pointer<uint8>?) -> int
+
+fn main() {
+    println("before the crash")
+    println(strlen(nil))
+}
