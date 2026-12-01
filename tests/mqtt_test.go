@@ -164,11 +164,9 @@ func TestNetMqttMosquitto(t *testing.T) {
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
-	conf := filepath.Join(t.TempDir(), "mosquitto.conf")
-	if err := os.WriteFile(conf, []byte("listener "+strconv.Itoa(port)+" 127.0.0.1\nallow_anonymous true\npersistence false\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	broker := exec.Command(bin, "-c", conf)
+	// Without a config file, which AppArmor may keep it from reading,
+	// Mosquitto listens on loopback only and allows anonymous clients.
+	broker := exec.Command(bin, "-p", strconv.Itoa(port))
 	var log bytes.Buffer
 	broker.Stdout = &log
 	broker.Stderr = &log
