@@ -1,0 +1,1138 @@
+/// An MQTT 3.1.1 client over TCP or TLS, on the event loop.
+///
+/// A [Client] connects to a broker, publishes at QoS 0, 1 and 2,
+/// subscribes to topic filters and gives the messages that arrive as a
+/// stream. It sends pings to keep the connection alive and, when the
+/// connection is lost, opens it again with growing delays, subscribing
+/// again and resending what the broker hadn't acknowledged. [Packet]
+/// encodes and decodes the packets themselves, for bridges, brokers and
+/// tests.
+
+import "vex:net"
+import "vex:random"
+import "vex:time"
+
+/// The largest remaining length a packet can have.
+let maxLength = 268435455
+
+/// A message published to a topic, or received from one.
+pub struct Message: Equatable {
+    /// The topic, such as `kitchen/temperature`.
+    pub let topic: string
+    /// The bytes of the message.
+    pub let payload: Bytes
+    /// The quality of service: 0 at most once, 1 at least once, 2 exactly
+    /// once.
+    pub let qos: int = 0
+    /// Whether the broker keeps the message for later subscribers.
+    pub let retain: bool = false
+    /// Whether the message was sent before, for received messages.
+    pub let duplicate: bool = false
+}
+
+/// Why an MQTT operation failed.
+pub enum MqttError {
+    /// The broker refused the connection with a CONNACK return code: 1 for
+    /// an unsupported protocol version, 2 for a client id it rejects, 3
+    /// when the service is unavailable, 4 for a bad user name or password
+    /// and 5 when the client isn't authorized.
+    refused(code: int)
+    /// The broker refused a subscription to the filter.
+    rejected(filter: string)
+    /// The other end broke the protocol, such as with a malformed packet.
+    protocol(message: string)
+    /// An argument can't be sent, such as a topic with a wildcard.
+    invalid(reason: string)
+    /// The connection itself failed.
+    network(error: net.NetError)
+    /// The broker didn't accept the connection in time.
+    timeout
+    /// The connection was lost and the client doesn't reconnect.
+    connectionLost(reason: string)
+    /// The client isn't connected, or [Client.disconnect] was called.
+    closed
+
+    /// Returns a message that describes the failure.
+    fn toString() -> string => match self {
+        refused(c) => "the broker refused the connection: {refusal(c)}"
+        rejected(f) => "the broker refused the subscription to {f}"
+        protocol(m) => "MQTT protocol error: {m}"
+        invalid(r) => r
+        network(e) => "{e}"
+        timeout => "the broker didn't answer in time"
+        connectionLost(r) => "the connection was lost: {r}"
+        closed => "the client isn't connected"
+    }
+}
+
+/// Returns what a CONNACK return [code] means.
+fn refusal(code: int) -> string => match code {
+    1 => "unacceptable protocol version"
+    2 => "client id rejected"
+    3 => "server unavailable"
+    4 => "bad user name or password"
+    5 => "not authorized"
+    _ => "return code {code}"
+}
+
+/// A change in a [Client]'s connection.
+pub enum Status {
+    /// The broker accepted the connection.
+    connected
+    /// The connection was lost, and the client tries again after a delay.
+    reconnecting(attempt: int, error: MqttError)
+    /// The client disconnected, or gave up after losing the connection.
+    disconnected
+}
+
+/// Returns whether [filter], which may hold the wildcards `+` and `#`,
+/// matches [topic]. `+` matches one level and `#`, the last level, matches
+/// any number of them, the parent included: `home/#` matches `home` and
+/// `home/kitchen/light`. Topics starting with `$` match only filters that
+/// start with `$` too.
+pub fn topicMatches(filter: string, topic: string) -> bool {
+    if topic.startsWith("$") && (filter.startsWith("+") || filter.startsWith("#")) {
+        return false
+    }
+    let f = filter.split("/")
+    let t = topic.split("/")
+    for i, part in f {
+        if part == "#" {
+            return true
+        }
+        if i >= t.len || (part != "+" && part != t[i]) {
+            return false
+        }
+    }
+    return f.len == t.len
+}
+
+/// Throws unless [topic] can be published to.
+fn checkTopic(topic: string) throws(MqttError) {
+    if topic.isEmpty {
+        throw .invalid(reason: "a topic can't be empty")
+    }
+    if topic.contains("+") || topic.contains("#") {
+        throw .invalid(reason: "the topic {topic} has a wildcard, which only filters can have")
+    }
+    try checkText(topic, "topic")
+}
+
+/// Throws unless [filter] is a valid topic filter.
+fn checkFilter(filter: string) throws(MqttError) {
+    if filter.isEmpty {
+        throw .invalid(reason: "a topic filter can't be empty")
+    }
+    let levels = filter.split("/")
+    for i, level in levels {
+        if level.contains("#") && (level != "#" || i != levels.len - 1) {
+            throw .invalid(reason: "in the filter {filter}, # must be the whole last level")
+        }
+        if level.contains("+") && level != "+" {
+            throw .invalid(reason: "in the filter {filter}, + must be a whole level")
+        }
+    }
+    try checkText(filter, "topic filter")
+}
+
+/// Throws unless [text] fits an MQTT string.
+fn checkText(text: string, what: string) throws(MqttError) {
+    if text.contains("\u{0}") {
+        throw .invalid(reason: "the {what} contains a NUL character")
+    }
+    if text.toBytes().len > 65535 {
+        throw .invalid(reason: "the {what} is longer than 65535 bytes")
+    }
+}
+
+/// Throws unless [qos] is 0, 1 or 2.
+fn checkQos(qos: int) throws(MqttError) {
+    if qos < 0 || qos > 2 {
+        throw .invalid(reason: "QoS must be 0, 1 or 2, not {qos}")
+    }
+}
+
+/// An MQTT control packet. [encode] gives its bytes and [Packet.decode]
+/// reads one back, checking it as the specification asks.
+pub enum Packet: Equatable {
+    /// Opens a session. A [will] is published by the broker when the
+    /// connection ends without a [disconnect].
+    connect(clientId: string, username: string?, password: Bytes?, keepAlive: int, cleanSession: bool, will: Message?)
+    /// Answers [connect]; a [code] of 0 accepts it.
+    connack(sessionPresent: bool, code: int)
+    /// Carries a message; [id] is 0 for QoS 0.
+    publish(message: Message, id: int)
+    /// Acknowledges a QoS 1 publish.
+    puback(id: int)
+    /// Receives a QoS 2 publish, the first of its three acknowledgements.
+    pubrec(id: int)
+    /// Releases a QoS 2 publish.
+    pubrel(id: int)
+    /// Completes a QoS 2 publish.
+    pubcomp(id: int)
+    /// Subscribes to topic filters, each with the QoS asked for.
+    subscribe(id: int, filters: [(string, int)])
+    /// Answers [subscribe] with the QoS granted to each filter, or 0x80
+    /// when it was refused.
+    suback(id: int, codes: [int])
+    /// Unsubscribes from topic filters.
+    unsubscribe(id: int, filters: [string])
+    /// Answers [unsubscribe].
+    unsuback(id: int)
+    /// Asks the broker to show it is still there.
+    pingreq
+    /// Answers [pingreq].
+    pingresp
+    /// Ends the session cleanly, so the broker drops the will.
+    disconnect
+
+    /// Returns the bytes of the packet. Strings and lists must fit the
+    /// protocol's limits, as the [Client] checks before sending.
+    pub fn encode() -> Bytes {
+        let body = Bytes()
+        match self {
+            connect(id, user, pass, keepAlive, clean, will) => {
+                putString(body, "MQTT")
+                body.push(4)
+                var flags = 0
+                if clean {
+                    flags |= 0x02
+                }
+                if let w = will {
+                    flags |= 0x04 | w.qos << 3
+                    if w.retain {
+                        flags |= 0x20
+                    }
+                }
+                if pass != nil {
+                    flags |= 0x40
+                }
+                if user != nil {
+                    flags |= 0x80
+                }
+                body.push(flags)
+                putShort(body, keepAlive)
+                putString(body, id)
+                if let w = will {
+                    putString(body, w.topic)
+                    putBinary(body, w.payload)
+                }
+                if let u = user {
+                    putString(body, u)
+                }
+                if let p = pass {
+                    putBinary(body, p)
+                }
+                return frame(1, 0, body)
+            }
+            connack(present, code) => {
+                body.push(if present { 1 } else { 0 })
+                body.push(code)
+                return frame(2, 0, body)
+            }
+            publish(m, id) => {
+                putString(body, m.topic)
+                if m.qos > 0 {
+                    putShort(body, id)
+                }
+                body.append(m.payload)
+                var flags = m.qos << 1
+                if m.duplicate {
+                    flags |= 0x08
+                }
+                if m.retain {
+                    flags |= 0x01
+                }
+                return frame(3, flags, body)
+            }
+            puback(id) => return idFrame(4, 0, id)
+            pubrec(id) => return idFrame(5, 0, id)
+            pubrel(id) => return idFrame(6, 2, id)
+            pubcomp(id) => return idFrame(7, 0, id)
+            subscribe(id, filters) => {
+                putShort(body, id)
+                for (f, q) in filters {
+                    putString(body, f)
+                    body.push(q)
+                }
+                return frame(8, 2, body)
+            }
+            suback(id, codes) => {
+                putShort(body, id)
+                for c in codes {
+                    body.push(c)
+                }
+                return frame(9, 0, body)
+            }
+            unsubscribe(id, filters) => {
+                putShort(body, id)
+                for f in filters {
+                    putString(body, f)
+                }
+                return frame(10, 2, body)
+            }
+            unsuback(id) => return idFrame(11, 0, id)
+            pingreq => return frame(12, 0, body)
+            pingresp => return frame(13, 0, body)
+            disconnect => return frame(14, 0, body)
+        }
+    }
+
+    /// Returns the packet at the start of [data] and how many bytes it
+    /// takes, or nil when [data] doesn't hold all of it yet. Throws
+    /// [MqttError.protocol] for a malformed packet.
+    pub static fn decode(data: Bytes) throws(MqttError) -> (Packet, int)? {
+        if data.len < 2 {
+            return nil
+        }
+        let kind = data[0] >> 4
+        let flags = data[0] & 0x0f
+        var length = 0
+        var scale = 1
+        var i = 1
+        while true {
+            if i == 5 {
+                throw .protocol(message: "the remaining length takes more than 4 bytes")
+            }
+            if i >= data.len {
+                return nil
+            }
+            let b = data[i]
+            length += (b & 0x7f) * scale
+            scale *= 128
+            i += 1
+            if b & 0x80 == 0 {
+                break
+            }
+        }
+        if data.len < i + length {
+            return nil
+        }
+        let r = Reader(data: data, pos: i, end: i + length)
+        let fixed = if kind == 6 || kind == 8 || kind == 10 { 2 } else { 0 }
+        if kind != 3 && flags != fixed {
+            throw .protocol(message: "packet type {kind} has the flags {flags}, not {fixed}")
+        }
+        var p = Packet.disconnect
+        match kind {
+            1 => p = try r.connect()
+            2 => {
+                let ack = try r.byte()
+                if ack & 0xfe != 0 {
+                    throw .protocol(message: "CONNACK has reserved flags set")
+                }
+                let code = try r.byte()
+                p = Packet.connack(sessionPresent: ack == 1, code: code)
+            }
+            3 => {
+                let qos = (flags >> 1) & 3
+                if qos == 3 {
+                    throw .protocol(message: "PUBLISH has QoS 3")
+                }
+                let topic = try r.text()
+                if topic.isEmpty || topic.contains("+") || topic.contains("#") {
+                    throw .protocol(message: "PUBLISH to the topic \"{topic}\", which isn't a topic name")
+                }
+                let id = if qos > 0 { try r.id() } else { 0 }
+                p = Packet.publish(message: Message(topic: topic, payload: r.rest(), qos: qos, retain: flags & 1 == 1, duplicate: flags & 8 == 8), id: id)
+            }
+            4 => p = Packet.puback(id: try r.id())
+            5 => p = Packet.pubrec(id: try r.id())
+            6 => p = Packet.pubrel(id: try r.id())
+            7 => p = Packet.pubcomp(id: try r.id())
+            8 => {
+                let id = try r.id()
+                var filters: [(string, int)] = []
+                while !r.atEnd {
+                    let f = try r.text()
+                    try checkFilter(f) catch {
+                        throw .protocol(message: "SUBSCRIBE to \"{f}\", which isn't a topic filter")
+                    }
+                    let q = try r.byte()
+                    if q > 2 {
+                        throw .protocol(message: "SUBSCRIBE asks for QoS {q}")
+                    }
+                    filters.push((f, q))
+                }
+                if filters.isEmpty {
+                    throw .protocol(message: "SUBSCRIBE has no topic filters")
+                }
+                p = Packet.subscribe(id: id, filters: filters)
+            }
+            9 => {
+                let id = try r.id()
+                var codes: [int] = []
+                while !r.atEnd {
+                    let c = try r.byte()
+                    if c > 2 && c != 0x80 {
+                        throw .protocol(message: "SUBACK has the return code {c}")
+                    }
+                    codes.push(c)
+                }
+                p = Packet.suback(id: id, codes: codes)
+            }
+            10 => {
+                let id = try r.id()
+                var filters: [string] = []
+                while !r.atEnd {
+                    filters.push(try r.text())
+                }
+                if filters.isEmpty {
+                    throw .protocol(message: "UNSUBSCRIBE has no topic filters")
+                }
+                p = Packet.unsubscribe(id: id, filters: filters)
+            }
+            11 => p = Packet.unsuback(id: try r.id())
+            12 => p = Packet.pingreq
+            13 => p = Packet.pingresp
+            14 => p = Packet.disconnect
+            _ => throw .protocol(message: "unknown packet type {kind}")
+        }
+        if !r.atEnd {
+            throw .protocol(message: "packet type {kind} is longer than its contents")
+        }
+        return (p, i + length)
+    }
+}
+
+/// Returns a packet of [kind] with [flags] and [body] after its fixed
+/// header.
+fn frame(kind: int, flags: int, body: Bytes) -> Bytes {
+    let out = Bytes([kind << 4 | flags])
+    var n = body.len
+    while true {
+        var b = n % 128
+        n /= 128
+        if n > 0 {
+            b |= 0x80
+        }
+        out.push(b)
+        if n == 0 {
+            break
+        }
+    }
+    out.append(body)
+    return out
+}
+
+/// Returns a packet whose body is just a packet [id].
+fn idFrame(kind: int, flags: int, id: int) -> Bytes {
+    let body = Bytes()
+    putShort(body, id)
+    return frame(kind, flags, body)
+}
+
+fn putShort(out: Bytes, n: int) {
+    out.push(n >> 8 & 0xff)
+    out.push(n & 0xff)
+}
+
+fn putBinary(out: Bytes, data: Bytes) {
+    putShort(out, data.len)
+    out.append(data)
+}
+
+fn putString(out: Bytes, text: string) {
+    putBinary(out, text.toBytes())
+}
+
+/// Reads the fields of one packet's body, from [pos] up to [end].
+struct Reader {
+    let data: Bytes
+    pos: int
+    let end: int
+
+    get atEnd -> bool => pos >= end
+
+    fn byte() throws(MqttError) -> int {
+        if pos >= end {
+            throw .protocol(message: "a packet ends early")
+        }
+        pos += 1
+        return data[pos - 1]
+    }
+
+    fn short() throws(MqttError) -> int {
+        let high = try byte()
+        return high << 8 | try byte()
+    }
+
+    /// Reads a packet id, which can't be 0.
+    fn id() throws(MqttError) -> int {
+        let id = try short()
+        if id == 0 {
+            throw .protocol(message: "a packet id is 0")
+        }
+        return id
+    }
+
+    fn binary() throws(MqttError) -> Bytes {
+        let n = try short()
+        if pos + n > end {
+            throw .protocol(message: "a string runs past the end of its packet")
+        }
+        pos += n
+        return data[pos - n..pos]
+    }
+
+    /// Reads a UTF-8 string, which can't hold a NUL character.
+    fn text() throws(MqttError) -> string {
+        guard let s = (try binary()).decodeUtf8() else {
+            throw .protocol(message: "a string isn't valid UTF-8")
+        }
+        if s.contains("\u{0}") {
+            throw .protocol(message: "a string contains a NUL character")
+        }
+        return s
+    }
+
+    fn rest() -> Bytes {
+        let out = data[pos..end]
+        pos = end
+        return out
+    }
+
+    /// Reads the variable header and payload of a CONNECT packet.
+    fn connect() throws(MqttError) -> Packet {
+        let name = try text()
+        let level = try byte()
+        if name != "MQTT" || level != 4 {
+            throw .protocol(message: "CONNECT for protocol {name} level {level}, not MQTT 3.1.1")
+        }
+        let flags = try byte()
+        let hasWill = flags & 0x04 != 0
+        let willQos = flags >> 3 & 3
+        if flags & 1 != 0 || willQos == 3 || (!hasWill && flags & 0x38 != 0) || (flags & 0xc0 == 0x40) {
+            throw .protocol(message: "CONNECT has the flags {flags}")
+        }
+        let keepAlive = try short()
+        let id = try text()
+        var will: Message? = nil
+        if hasWill {
+            let topic = try text()
+            will = Message(topic: topic, payload: try binary(), qos: willQos, retain: flags & 0x20 != 0)
+        }
+        let user: string? = if flags & 0x80 != 0 { try text() } else { nil }
+        let pass: Bytes? = if flags & 0x40 != 0 { try binary() } else { nil }
+        return .connect(clientId: id, username: user, password: pass, keepAlive: keepAlive, cleanSession: flags & 0x02 != 0, will: will)
+    }
+}
+
+/// A one-time signal that one task waits on and another fires.
+struct Signal {
+    ctrl = StreamController<int>()
+
+    fn fire(value: int) {
+        if !ctrl.isClosed {
+            ctrl.add(value)
+            ctrl.close()
+        }
+    }
+
+    fn cancel() {
+        if !ctrl.isClosed {
+            ctrl.close()
+        }
+    }
+
+    /// Returns the value fired, or nil when the signal was cancelled.
+    async fn wait() -> int? {
+        for await v in ctrl.stream {
+            return v
+        }
+        return nil
+    }
+
+    /// Returns whether the signal fired or was cancelled, for timeouts.
+    async fn done() -> bool {
+        return await wait() != nil
+    }
+}
+
+/// Bytes waiting to be written, and the signal to fire once they are.
+struct Outbound {
+    let data: Bytes
+    let written: Signal?
+}
+
+/// One network connection to the broker, with the queue of what to write
+/// to it.
+struct Connection {
+    let socket: net.Socket
+    /// Bytes read with the CONNACK that belong to later packets.
+    let leftover: Bytes
+    queue = StreamController<Outbound>()
+    unwritten: [Signal] = []
+    /// When the unanswered ping was sent, in milliseconds, or 0.
+    pingSentAt = 0
+
+    fn send(data: Bytes) {
+        if !queue.isClosed {
+            queue.add(Outbound(data: data, written: nil))
+        }
+    }
+
+    /// Queues [data] and returns a signal that fires once it is written,
+    /// or is cancelled when the connection closes first.
+    fn sendAndSignal(data: Bytes) -> Signal {
+        let s = Signal()
+        if queue.isClosed {
+            s.cancel()
+        } else {
+            unwritten.push(s)
+            queue.add(Outbound(data: data, written: s))
+        }
+        return s
+    }
+
+    fn close() {
+        if !queue.isClosed {
+            queue.close()
+        }
+        socket.close()
+        for s in unwritten {
+            s.cancel()
+        }
+        unwritten = []
+    }
+}
+
+/// A packet sent and waiting for the broker's acknowledgement, resent
+/// after a reconnect.
+struct Pending {
+    packet: Packet
+    /// For a QoS 2 publish, whether PUBREC came and PUBREL was sent.
+    released = false
+    let done = Signal()
+}
+
+/// A received message and the packet id to acknowledge once it is read.
+struct Delivery {
+    let message: Message
+    let id: int
+}
+
+enum State { idle, connected, reconnecting, closed }
+
+/// Returns the milliseconds of the monotonic clock.
+fn millis() -> int => time.nanos() / 1000000
+
+/// An MQTT client. Setting it up sends nothing; [connect] opens the
+/// connection.
+pub struct Client {
+    /// The broker's host name or address.
+    pub let host: string
+    /// The broker's port; nil picks 1883, or 8883 with [tls].
+    pub let port: int? = nil
+    /// Whether to connect over TLS.
+    pub let tls: bool = false
+    /// The id the broker knows this client by. An empty id asks the broker
+    /// to make one up, which needs [cleanSession].
+    pub let clientId: string = ""
+    /// The user name to log in with, if the broker asks for one.
+    pub let username: string? = nil
+    /// The password to log in with.
+    pub let password: string? = nil
+    /// The seconds between pings when nothing else is sent; 0 sends none.
+    pub let keepAlive: int = 60
+    /// Whether the broker starts a new session on each connection rather
+    /// than keeping subscriptions and undelivered messages.
+    pub let cleanSession: bool = true
+    /// The message the broker publishes when the connection ends without
+    /// [disconnect].
+    pub let will: Message? = nil
+    /// A PEM file of more certificates to trust for TLS, such as a private
+    /// CA's.
+    pub let caFile: string? = nil
+    /// Whether TLS checks the broker's certificate; false suits tests
+    /// only.
+    pub let verifyCertificate: bool = true
+    /// The milliseconds that opening the connection and the broker's
+    /// answer may take; 0 waits as long as the system does.
+    pub let timeoutMs: int = 30000
+    /// Whether a lost connection is opened again.
+    pub let reconnect: bool = true
+
+    /// Whether the broker kept a session from an earlier connection.
+    pub private(set) sessionPresent = false
+    state = State.idle
+    conn: Connection? = nil
+    supervisor: Future<void>? = nil
+    failure: MqttError? = nil
+    lastSent = 0
+    nextId = 1
+    pending: [int: Pending] = [:]
+    /// Received QoS 2 packet ids, each with whether it was read yet.
+    received: [int: bool] = [:]
+    subscriptions: [string: int] = [:]
+    waiting: [Signal] = []
+    incoming = StreamController<Delivery>()
+    statuses: StreamController<Status>? = nil
+
+    /// Whether the client is connected to the broker now.
+    pub get isConnected -> bool => state == .connected
+
+    /// The messages that arrive for the subscriptions, for `for await`.
+    /// QoS 1 and 2 messages are acknowledged once read, so the broker
+    /// sends them again if the program stops before. The stream ends at
+    /// [disconnect], or when the connection is lost for good.
+    pub get messages -> Stream<Message> => deliver()
+
+    /// The changes of the connection, for a status light or a log.
+    /// Changes before the first read of [status] aren't kept.
+    pub get status -> Stream<Status> {
+        if let s = statuses {
+            if !s.isClosed {
+                return s.stream
+            }
+        }
+        let s = StreamController<Status>()
+        statuses = s
+        return s.stream
+    }
+
+    async fn deliver() -> Stream<Message> {
+        for await d in incoming.stream {
+            defer { acknowledge(d) }
+            yield d.message
+        }
+    }
+
+    fn acknowledge(d: Delivery) {
+        if d.message.qos == 1 {
+            conn?.send(Packet.puback(id: d.id).encode())
+        } else if d.message.qos == 2 {
+            received[d.id] = true
+            conn?.send(Packet.pubrec(id: d.id).encode())
+        }
+    }
+
+    fn emit(s: Status) {
+        if let c = statuses {
+            if !c.isClosed {
+                c.add(s)
+            }
+        }
+    }
+
+    /// Connects to the broker and waits for it to accept. Afterwards the
+    /// client keeps the connection open, pinging and reconnecting, until
+    /// [disconnect].
+    pub async fn connect() throws(MqttError) {
+        if state == .connected || state == .reconnecting {
+            throw .invalid(reason: "the client is already connected")
+        }
+        if keepAlive < 0 || keepAlive > 65535 {
+            throw .invalid(reason: "keepAlive must be 0 to 65535 seconds, not {keepAlive}")
+        }
+        try checkText(clientId, "client id")
+        if let w = will {
+            try checkTopic(w.topic)
+            try checkQos(w.qos)
+        }
+        if incoming.isClosed {
+            incoming = StreamController<Delivery>()
+        }
+        failure = nil
+        let c = try await open()
+        start(c)
+        supervisor = supervise(c)
+    }
+
+    /// Opens a connection and waits for the broker's CONNACK.
+    async fn open() throws(MqttError) -> Connection {
+        if timeoutMs <= 0 {
+            return try await handshake()
+        }
+        guard let c = try await time.timeout(handshake(), timeoutMs) else {
+            throw .timeout
+        }
+        return c
+    }
+
+    async fn handshake() throws(MqttError) -> Connection {
+        let p = port ?? if tls { 8883 } else { 1883 }
+        let s = if tls {
+            try await net.connectTls(host, p, timeoutMs: 0, caFile: caFile, verifyCertificate: verifyCertificate) catch e {
+                throw .network(error: e)
+            }
+        } else {
+            try await net.connect(host, p, timeoutMs: 0) catch e {
+                throw .network(error: e)
+            }
+        }
+        var made = false
+        defer {
+            if !made {
+                s.close()
+            }
+        }
+        let hello = Packet.connect(clientId: clientId, username: username, password: password?.toBytes(), keepAlive: keepAlive, cleanSession: cleanSession, will: will)
+        try await s.write(hello.encode()) catch e {
+            throw .network(error: e)
+        }
+        let buf = Bytes()
+        while true {
+            if let got = try Packet.decode(buf) {
+                let (packet, n) = got
+                match packet {
+                    connack(present, code) => {
+                        if code != 0 {
+                            throw .refused(code: code)
+                        }
+                        sessionPresent = present
+                    }
+                    _ => throw .protocol(message: "the broker sent {packet.name} before CONNACK")
+                }
+                made = true
+                return Connection(socket: s, leftover: buf[n..])
+            }
+            let more = try await s.read() catch e {
+                throw .network(error: e)
+            }
+            if more.isEmpty {
+                throw .connectionLost(reason: "the broker closed the connection before CONNACK")
+            }
+            buf.append(more)
+        }
+    }
+
+    /// Makes [c] the connection, subscribing again when the broker kept no
+    /// session and resending what wasn't acknowledged.
+    fn start(c: Connection) {
+        conn = c
+        state = .connected
+        lastSent = millis()
+        if !sessionPresent {
+            received = [:]
+            if !subscriptions.isEmpty {
+                var filters: [(string, int)] = []
+                for f, q in subscriptions {
+                    filters.push((f, q))
+                }
+                c.send(Packet.subscribe(id: newId(), filters: filters).encode())
+            }
+        }
+        for id, p in pending {
+            let again = match p.packet {
+                publish(_, _) when p.released => Packet.pubrel(id: id)
+                publish(m, _) => Packet.publish(message: m.copy(duplicate: true), id: id)
+                _ => p.packet
+            }
+            c.send(again.encode())
+        }
+        for w in waiting {
+            w.fire(1)
+        }
+        waiting = []
+        emit(.connected)
+    }
+
+    /// Keeps the connection running, opening it again when it is lost.
+    async fn supervise(first: Connection) {
+        var c = first
+        while true {
+            let why = await run(c)
+            c.close()
+            conn = nil
+            if !reconnect {
+                failure = .connectionLost(reason: "{why}")
+                finish()
+                return
+            }
+            state = .reconnecting
+            var error = why
+            var attempt = 0
+            while true {
+                attempt += 1
+                emit(.reconnecting(attempt: attempt, error: error))
+                await time.sleep(backoff(attempt))
+                let next: Connection? = try await open() catch e {
+                    error = e
+                    nil
+                }
+                if let n = next {
+                    c = n
+                    start(c)
+                    break
+                }
+            }
+        }
+    }
+
+    /// Returns the milliseconds to wait before reconnect [attempt]: from
+    /// half to all of 1 second doubled each time, up to 60 seconds.
+    fn backoff(attempt: int) -> int {
+        let base = if attempt > 6 { 60000 } else { 1000 << (attempt - 1) }
+        return base / 2 + random.nextInt(0..=base / 2)
+    }
+
+    /// Runs the reading, writing and pinging of [c], returning why the
+    /// first of them stopped.
+    async fn run(c: Connection) -> MqttError {
+        var tasks = [readLoop(c), writeLoop(c)]
+        if keepAlive > 0 {
+            tasks.push(pingLoop(c))
+        }
+        let why = await any(tasks)
+        for t in tasks {
+            t.cancel()
+        }
+        return why
+    }
+
+    async fn readLoop(c: Connection) -> MqttError {
+        var buf = c.leftover
+        while true {
+            while true {
+                let next = try Packet.decode(buf) catch e {
+                    return e
+                }
+                guard let got = next else {
+                    break
+                }
+                let (packet, n) = got
+                buf = buf[n..]
+                if let e = handle(c, packet) {
+                    return e
+                }
+            }
+            let more = try await c.socket.read() catch e {
+                return .network(error: e)
+            }
+            if more.isEmpty {
+                return .connectionLost(reason: "the broker closed the connection")
+            }
+            buf.append(more)
+        }
+    }
+
+    async fn writeLoop(c: Connection) -> MqttError {
+        for await o in c.queue.stream {
+            try await c.socket.write(o.data) catch e {
+                return .network(error: e)
+            }
+            lastSent = millis()
+            if let s = o.written {
+                c.unwritten.remove(at: 0)
+                s.fire(0)
+            }
+        }
+        return .closed
+    }
+
+    async fn pingLoop(c: Connection) -> MqttError {
+        let period = keepAlive * 1000
+        while true {
+            let now = millis()
+            if c.pingSentAt > 0 {
+                let due = c.pingSentAt + period / 2
+                if now >= due {
+                    return .connectionLost(reason: "no answer to a ping")
+                }
+                await time.sleep(due - now)
+            } else if now >= lastSent + period {
+                c.pingSentAt = now
+                c.send(Packet.pingreq.encode())
+            } else {
+                await time.sleep(lastSent + period - now)
+            }
+        }
+    }
+
+    /// Acts on a [packet] from the broker, returning an error when it
+    /// breaks the protocol.
+    fn handle(c: Connection, packet: Packet) -> MqttError? {
+        match packet {
+            publish(m, id) => {
+                if m.qos == 2 {
+                    if let read = received[id] {
+                        if read {
+                            c.send(Packet.pubrec(id: id).encode())
+                        }
+                        return nil
+                    }
+                    received[id] = false
+                }
+                incoming.add(Delivery(message: m, id: id))
+            }
+            puback(id) => {
+                if let p = pending[id] {
+                    if p.packet case publish(m, _) when m.qos == 1 {
+                        pending.remove(id)
+                        p.done.fire(0)
+                    }
+                }
+            }
+            pubrec(id) => {
+                if let p = pending[id] {
+                    if p.packet case publish(m, _) when m.qos == 2 {
+                        p.released = true
+                    }
+                }
+                c.send(Packet.pubrel(id: id).encode())
+            }
+            pubcomp(id) => {
+                if let p = pending[id] {
+                    if p.released {
+                        pending.remove(id)
+                        p.done.fire(0)
+                    }
+                }
+            }
+            pubrel(id) => {
+                received.remove(id)
+                c.send(Packet.pubcomp(id: id).encode())
+            }
+            suback(id, codes) => {
+                if let p = pending[id] {
+                    if p.packet case subscribe(_, filters) {
+                        if codes.len != filters.len {
+                            return .protocol(message: "SUBACK has {codes.len} return codes for {filters.len} filters")
+                        }
+                        for i, (f, q) in filters {
+                            if codes[i] != 0x80 {
+                                subscriptions[f] = q
+                            }
+                        }
+                        pending.remove(id)
+                        p.done.fire(codes[0])
+                    }
+                }
+            }
+            unsuback(id) => {
+                if let p = pending[id] {
+                    if p.packet case unsubscribe(_, filters) {
+                        for f in filters {
+                            subscriptions.remove(f)
+                        }
+                        pending.remove(id)
+                        p.done.fire(0)
+                    }
+                }
+            }
+            pingresp => c.pingSentAt = 0
+            _ => return .protocol(message: "the broker sent {packet.name}")
+        }
+        return nil
+    }
+
+    /// Returns a packet id that no pending packet uses.
+    fn newId() -> int {
+        while true {
+            let id = nextId
+            nextId = if nextId == 65535 { 1 } else { nextId + 1 }
+            if !pending.contains(id) {
+                return id
+            }
+        }
+    }
+
+    /// Returns the connection, waiting while the client reconnects.
+    async fn connection() throws(MqttError) -> Connection {
+        while true {
+            if state == .connected {
+                if let c = conn {
+                    return c
+                }
+            }
+            if state != .reconnecting {
+                throw failure ?? .closed
+            }
+            let w = Signal()
+            waiting.push(w)
+            await w.wait()
+        }
+    }
+
+    /// Sends [packet], waits for its acknowledgement and returns the code
+    /// it carries.
+    async fn exchange(packet: fn(int) -> Packet) throws(MqttError) -> int {
+        let c = try await connection()
+        let id = newId()
+        let p = Pending(packet: packet(id))
+        pending[id] = p
+        c.send(p.packet.encode())
+        guard let code = await p.done.wait() else {
+            throw failure ?? .closed
+        }
+        return code
+    }
+
+    /// Publishes [payload] to [topic]. QoS 0 returns once the message is
+    /// written; QoS 1 and 2 return when the broker has acknowledged it,
+    /// resending it after a reconnect until then. While the client
+    /// reconnects, publishing waits for the connection.
+    pub async fn publish(topic: string, payload: Bytes, qos: int = 0, retain: bool = false) throws(MqttError) {
+        try checkTopic(topic)
+        try checkQos(qos)
+        if payload.len > maxLength - 4 - topic.toBytes().len {
+            throw .invalid(reason: "the payload of {payload.len} bytes is too long for one packet")
+        }
+        let m = Message(topic: topic, payload: payload, qos: qos, retain: retain)
+        if qos == 0 {
+            let c = try await connection()
+            await c.sendAndSignal(Packet.publish(message: m, id: 0).encode()).wait()
+            return
+        }
+        try await exchange(fn(id) => Packet.publish(message: m, id: id))
+    }
+
+    /// Subscribes to [filter], which may hold the wildcards `+` and `#`,
+    /// and returns the QoS the broker granted, which may be lower than
+    /// [qos]. Throws [MqttError.rejected] when the broker refuses.
+    pub async fn subscribe(filter: string, qos: int = 0) throws(MqttError) -> int {
+        try checkFilter(filter)
+        try checkQos(qos)
+        let code = try await exchange(fn(id) => Packet.subscribe(id: id, filters: [(filter, qos)]))
+        if code == 0x80 {
+            throw .rejected(filter: filter)
+        }
+        return code
+    }
+
+    /// Unsubscribes from [filter], as it was given to [subscribe].
+    pub async fn unsubscribe(filter: string) throws(MqttError) {
+        try checkFilter(filter)
+        try await exchange(fn(id) => Packet.unsubscribe(id: id, filters: [filter]))
+    }
+
+    /// Ends the session cleanly, so the broker drops the will, and closes
+    /// the connection. Pending publishes and subscriptions throw
+    /// [MqttError.closed] and [messages] ends.
+    pub async fn disconnect() {
+        if state == .idle || state == .closed {
+            return
+        }
+        if let c = conn {
+            await time.timeout(c.sendAndSignal(Packet.disconnect.encode()).done(), 1000)
+        }
+        supervisor?.cancel()
+        supervisor = nil
+        conn?.close()
+        conn = nil
+        finish()
+    }
+
+    /// Stops the client for good, failing what still waits.
+    fn finish() {
+        state = .closed
+        for _, p in pending {
+            p.done.cancel()
+        }
+        pending = [:]
+        for w in waiting {
+            w.cancel()
+        }
+        waiting = []
+        if !incoming.isClosed {
+            incoming.close()
+        }
+        emit(.disconnected)
+        if let s = statuses {
+            if !s.isClosed {
+                s.close()
+            }
+        }
+    }
+}

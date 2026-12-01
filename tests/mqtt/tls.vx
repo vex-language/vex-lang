@@ -1,0 +1,42 @@
+// An MQTT client over TLS, against the small broker that
+// tests/mqtt_test.go starts on loopback with a certificate made for the
+// test.
+import "vex:mqtt"
+import "vex:os"
+
+async fn main() throws {
+    let port = int(os.env("VEX_MQTT_PORT") ?? "0")
+    let ca = os.env("VEX_MQTT_CA") ?? ""
+
+    let c = mqtt.Client(host: "localhost", port: port, tls: true, clientId: "tls", caFile: ca, keepAlive: 5)
+    try await c.connect()
+    println("connected: {c.isConnected}")
+    println("granted: {try await c.subscribe("echo/#", qos: 1)}")
+    try await c.publish("echo/a", "zero".toBytes())
+    try await c.publish("echo/b", "one".toBytes(), qos: 1)
+    try await c.publish("echo/c", "two".toBytes(), qos: 2)
+    var n = 0
+    for await m in c.messages {
+        println("{m.topic}: {m.payload.decodeUtf8() ?? "?"}")
+        n += 1
+        if n == 3 {
+            break
+        }
+    }
+    await c.disconnect()
+
+    // The system's trust store doesn't know the test's CA.
+    let untrusted = mqtt.Client(host: "localhost", port: port, tls: true, reconnect: false)
+    try await untrusted.connect() catch e {
+        match e {
+            network(error) => {
+                if error case certificate(_) {
+                    println("untrusted: certificate error")
+                } else {
+                    println("unexpected: {e}")
+                }
+            }
+            _ => println("unexpected: {e}")
+        }
+    }
+}

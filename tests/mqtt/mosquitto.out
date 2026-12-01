@@ -1,0 +1,7 @@
+granted: 2
+vex/retained kept qos 1 retain true
+vex/a zero qos 0 retain false
+vex/b one qos 1 retain false
+vex/c two qos 2 retain false
+raw: Bytes(4 bytes: 20 02 00 00)
+vex/will gone qos 1 retain false

@@ -1,0 +1,383 @@
+// MQTT clients against a small broker in this program, on loopback:
+// connecting, credentials, subscriptions, QoS 0, 1 and 2 both ways,
+// retained messages, wills, keep-alive, reconnects and malformed packets.
+import "vex:mqtt"
+import "vex:net"
+import "vex:time"
+
+/// A connected client as the broker sees it.
+struct Session {
+    let number: int
+    let socket: net.Socket
+    id = ""
+    filters: [string: int] = [:]
+    will: mqtt.Message? = nil
+    /// What the broker received from the client, in order.
+    log: [string] = []
+    pings = 0
+}
+
+/// A broker that speaks enough MQTT 3.1.1 for the tests.
+struct Broker {
+    let listener: net.Listener
+    sessions: [Session] = []
+    retained: [string: mqtt.Message] = [:]
+    received2: Set<int> = Set<int>()
+    nextId = 1
+    connections = 0
+    /// Client ids whose pings go unanswered.
+    silent: Set<string> = Set<string>()
+    /// Client ids whose next QoS 1 publish is dropped, with the connection.
+    dropNext: Set<string> = Set<string>()
+    /// Client ids sent a malformed packet after they subscribe.
+    corrupt: Set<string> = Set<string>()
+
+    fn session(id: string) -> Session? {
+        for s in sessions {
+            if s.id == id {
+                return s
+            }
+        }
+        return nil
+    }
+
+    async fn send(s: Session, p: mqtt.Packet) {
+        try await s.socket.write(p.encode()) catch {}
+    }
+
+    /// Delivers [m] to every session subscribed to its topic.
+    async fn route(m: mqtt.Message) {
+        if m.retain {
+            if m.payload.isEmpty {
+                retained.remove(m.topic)
+            } else {
+                retained[m.topic] = m
+            }
+        }
+        for s in sessions {
+            for filter, granted in s.filters {
+                if mqtt.topicMatches(filter, m.topic) {
+                    await deliver(s, m.copy(retain: false), granted)
+                    break
+                }
+            }
+        }
+    }
+
+    async fn deliver(s: Session, m: mqtt.Message, granted: int) {
+        let qos = if m.qos < granted { m.qos } else { granted }
+        var id = 0
+        if qos > 0 {
+            id = nextId
+            nextId += 1
+        }
+        await send(s, .publish(message: m.copy(qos: qos, duplicate: false), id: id))
+    }
+
+    async fn serve() {
+        for await c in listener.connections() {
+            serveClient(c)
+        }
+    }
+
+    async fn serveClient(socket: net.Socket) {
+        connections += 1
+        let s = Session(number: connections, socket: socket)
+        sessions.push(s)
+        var clean = false
+        var buf = Bytes()
+        defer {
+            socket.close()
+            sessions.removeWhere { it.number == s.number }
+        }
+        while true {
+            while true {
+                let got = try mqtt.Packet.decode(buf) catch e {
+                    s.log.push("malformed: {e}")
+                    return
+                }
+                guard let next = got else {
+                    break
+                }
+                let (packet, n) = next
+                buf = buf[n..]
+                if await handle(s, packet) {
+                    clean = true
+                    return
+                }
+                if !socket.isOpen {
+                    break
+                }
+            }
+            let more = try? await socket.read()
+            guard let data = more else {
+                break
+            }
+            if data.isEmpty {
+                break
+            }
+            buf.append(data)
+        }
+        if !clean {
+            if let w = s.will {
+                await route(w)
+            }
+        }
+    }
+
+    /// Acts on [packet] from [s], returning whether it ends the session
+    /// cleanly.
+    async fn handle(s: Session, packet: mqtt.Packet) -> bool {
+        match packet {
+            connect(id, user, pass, _, _, will) => {
+                s.log.push("connect {id} user {user ?? "-"}")
+                if user != nil && pass != "secret".toBytes() {
+                    await send(s, .connack(sessionPresent: false, code: 4))
+                    s.socket.close()
+                    return false
+                }
+                s.id = id
+                s.will = will
+                await send(s, .connack(sessionPresent: false, code: 0))
+            }
+            subscribe(id, filters) => {
+                var codes: [int] = []
+                for (f, q) in filters {
+                    if f.startsWith("forbidden/") {
+                        codes.push(0x80)
+                    } else {
+                        let granted = if f.startsWith("low/") { 0 } else { q }
+                        s.filters[f] = granted
+                        codes.push(granted)
+                    }
+                }
+                s.log.push("subscribe {filters}")
+                await send(s, .suback(id: id, codes: codes))
+                for (f, _) in filters {
+                    for _, m in retained {
+                        if mqtt.topicMatches(f, m.topic) {
+                            await deliver(s, m, s.filters[f] ?? 0)
+                        }
+                    }
+                }
+                if corrupt.contains(s.id) {
+                    try await s.socket.write(Bytes([0x30, 0x03, 0x00, 0x01, 0x23])) catch {}
+                }
+            }
+            unsubscribe(id, filters) => {
+                for f in filters {
+                    s.filters.remove(f)
+                }
+                s.log.push("unsubscribe {filters}")
+                await send(s, .unsuback(id: id))
+            }
+            publish(m, id) => {
+                s.log.push("publish {m.topic} qos {m.qos} retain {m.retain} dup {m.duplicate}")
+                if m.qos == 1 && dropNext.remove(s.id) {
+                    s.socket.close()
+                    return false
+                }
+                if m.qos == 2 {
+                    await send(s, .pubrec(id: id))
+                    if !received2.insert(id) {
+                        return false
+                    }
+                } else if m.qos == 1 {
+                    await send(s, .puback(id: id))
+                }
+                await route(m)
+            }
+            pubrel(id) => {
+                received2.remove(id)
+                s.log.push("pubrel")
+                await send(s, .pubcomp(id: id))
+            }
+            puback(_) => s.log.push("puback")
+            pubrec(id) => {
+                s.log.push("pubrec")
+                await send(s, .pubrel(id: id))
+            }
+            pubcomp(_) => s.log.push("pubcomp")
+            pingreq => {
+                s.pings += 1
+                if !silent.contains(s.id) {
+                    await send(s, .pingresp)
+                }
+            }
+            disconnect => {
+                s.log.push("disconnect")
+                return true
+            }
+            _ => s.log.push("unexpected {packet.name}")
+        }
+        return false
+    }
+}
+
+/// Waits until [ready] gives true, for at most 10 seconds.
+async fn until(what: string, ready: fn() -> bool) {
+    var waited = 0
+    while !ready() {
+        if waited >= 10000 {
+            println("timed out waiting for {what}")
+            return
+        }
+        await time.sleep(10)
+        waited += 10
+    }
+}
+
+/// Reads the messages of [c] into [into], one line each.
+async fn collect(c: mqtt.Client, into: [string]) {
+    for await m in c.messages {
+        into.push("{m.topic} {m.payload.decodeUtf8() ?? "?"} qos {m.qos} retain {m.retain}")
+    }
+    into.push("end")
+}
+
+async fn statuses(c: mqtt.Client, into: [string]) {
+    for await s in c.status {
+        into.push("{s}")
+    }
+}
+
+async fn main() throws {
+    let broker = Broker(listener: try await net.listen("127.0.0.1", 0))
+    let server = broker.serve()
+    let port = broker.listener.address.port
+
+    // Credentials the broker refuses.
+    let wrong = mqtt.Client(host: "127.0.0.1", port: port, clientId: "wrong", username: "u", password: "guess")
+    try await wrong.connect() catch e {
+        println("wrong password: {e}")
+    }
+    try await wrong.publish("x", Bytes()) catch e {
+        println("publish before connecting: {e}")
+    }
+
+    // A publisher leaves a retained message before anyone subscribes.
+    let publisher = mqtt.Client(host: "127.0.0.1", port: port, clientId: "pub", username: "u", password: "secret")
+    try await publisher.connect()
+    println("publisher connected: {publisher.isConnected}, session present: {publisher.sessionPresent}")
+    try await publisher.publish("sensors/temp", "21".toBytes(), qos: 1, retain: true)
+
+    // A subscriber gets the retained message, then QoS 0, 1 and 2.
+    let sub = mqtt.Client(host: "127.0.0.1", port: port, clientId: "sub")
+    try await sub.connect()
+    var got: [string] = []
+    let reading = collect(sub, got)
+    println("granted: {try await sub.subscribe("sensors/#", qos: 2)}")
+    println("granted: {try await sub.subscribe("low/+", qos: 2)}")
+    try await sub.subscribe("forbidden/x", qos: 1) catch e {
+        println(e)
+    }
+    try await sub.subscribe("bad/#/x") catch e {
+        println(e)
+    }
+    try await publisher.publish("sensors/#", Bytes()) catch e {
+        println(e)
+    }
+    try await publisher.publish("sensors/a", Bytes(), qos: 3) catch e {
+        println(e)
+    }
+    await until("the retained message") { got.len >= 1 }
+    try await publisher.publish("sensors/a", "zero".toBytes())
+    try await publisher.publish("sensors/b", "one".toBytes(), qos: 1)
+    try await publisher.publish("sensors/c", "two".toBytes(), qos: 2)
+    try await publisher.publish("low/d", "lowered".toBytes(), qos: 2)
+    try await publisher.publish("other/e", "unseen".toBytes(), qos: 1)
+    await until("four more messages") { got.len >= 5 }
+    try await sub.unsubscribe("sensors/#")
+    try await publisher.publish("sensors/f", "after unsubscribe".toBytes(), qos: 1)
+    try await publisher.publish("low/g", "still subscribed".toBytes())
+    await until("the last message") { got.len >= 6 }
+    try await publisher.publish("sensors/temp", Bytes(), qos: 1, retain: true)
+    println("retained left: {broker.retained.len}")
+
+    // Wills: a raw connection cut without DISCONNECT, and a client that
+    // drops the connection after a malformed packet.
+    try await sub.subscribe("status/#", qos: 1)
+    let raw = try await net.connect("127.0.0.1", port)
+    let will = mqtt.Message(topic: "status/raw", payload: "gone".toBytes(), qos: 1)
+    try await raw.write(mqtt.Packet.connect(clientId: "raw", username: nil, password: nil, keepAlive: 0, cleanSession: true, will: will).encode())
+    println("raw: {try await raw.readExactly(4)}")
+    raw.close()
+    await until("the raw client's will") { got.len >= 7 }
+
+    broker.corrupt.insert("bad")
+    let bad = mqtt.Client(host: "127.0.0.1", port: port, clientId: "bad", reconnect: false, will: mqtt.Message(topic: "status/bad", payload: "lost".toBytes(), qos: 1))
+    var badStatus: [string] = []
+    let badWatch = statuses(bad, badStatus)
+    try await bad.connect()
+    try await bad.subscribe("nothing/here")
+    await until("the malformed client's will") { got.len >= 8 }
+    await badWatch
+    println("bad: {badStatus}, connected: {bad.isConnected}")
+    try await bad.publish("x", Bytes()) catch e {
+        println("bad publishes: {e}")
+    }
+
+    // A clean disconnect sends no will.
+    let polite = mqtt.Client(host: "127.0.0.1", port: port, clientId: "polite", will: mqtt.Message(topic: "status/polite", payload: "unseen".toBytes()))
+    try await polite.connect()
+    await polite.disconnect()
+    await polite.disconnect()
+
+    // Keep-alive pings, and a reconnect when they go unanswered, with
+    // the subscription made again on the new session.
+    let pinger = mqtt.Client(host: "127.0.0.1", port: port, clientId: "pinger", keepAlive: 1)
+    var pingStatus: [string] = []
+    let pingWatch = statuses(pinger, pingStatus)
+    try await pinger.connect()
+    var pingGot: [string] = []
+    let pingReading = collect(pinger, pingGot)
+    try await pinger.subscribe("pinger/#", qos: 1)
+    await time.sleep(2300)
+    let firstPings = broker.session("pinger")?.pings ?? 0
+    println("pings in 2.3 seconds: {firstPings >= 1 && firstPings <= 3}")
+    broker.silent.insert("pinger")
+    await until("the reconnect") { pingStatus.len >= 3 }
+    broker.silent.remove("pinger")
+    await until("the subscription made again") { broker.session("pinger")?.filters?.len == 1 }
+    try await publisher.publish("pinger/hello", "again".toBytes(), qos: 1)
+    await until("a message after the reconnect") { pingGot.len >= 1 }
+    if let log = broker.session("pinger")?.log {
+        println("pinger log: {log[0..2]}")
+    }
+
+    // A QoS 1 publish whose connection drops is sent again, marked as a
+    // duplicate, once the client has reconnected.
+    let resend = mqtt.Client(host: "127.0.0.1", port: port, clientId: "resend")
+    try await resend.connect()
+    broker.dropNext.insert("resend")
+    try await resend.publish("sensors/r", "kept".toBytes(), qos: 1)
+    println("resend log: {broker.session("resend")?.log}")
+    await resend.disconnect()
+
+    let acks = ["puback", "pubrec", "pubrel", "pubcomp"]
+    println("subscriber acks: {broker.session("sub")?.log?.filter { acks.contains(it) }}")
+    println("publisher log:")
+    for line in broker.session("pub")?.log ?? [] {
+        println("  {line}")
+    }
+
+    await pinger.disconnect()
+    await pingReading
+    await pingWatch
+    await bad.disconnect()
+    await publisher.disconnect()
+    await sub.disconnect()
+    await reading
+    try await sub.publish("x", Bytes()) catch e {
+        println("after disconnect: {e}")
+    }
+
+    for line in got {
+        println(line)
+    }
+    println("pinger got: {pingGot}")
+    println("pinger status: {pingStatus}")
+    broker.listener.close()
+    await server
+    println("done")
+}

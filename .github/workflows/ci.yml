@@ -26,8 +26,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Install OpenSSL headers for vex:crypto, and SQLite and libcurl for examples/c
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev libsqlite3-dev libcurl4-openssl-dev ${{ matrix.cc }}
+      - name: Install OpenSSL headers for vex:crypto, and SQLite and libcurl for examples/c, and Mosquitto for vex:mqtt
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev libsqlite3-dev libcurl4-openssl-dev mosquitto ${{ matrix.cc }}
       - name: Set up the linux-arm64 and linux-armv7 cross builds
         if: matrix.cc == 'clang' && runner.arch == 'X64'
         run: |
@@ -140,10 +140,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libssl-dev
       - name: Test generated programs under ASan and UBSan
         run: go test -count=1 ./compiler/codegen ./tests
-      - name: Test async, isolates and sockets under TSan
+      - name: Test async, isolates, sockets and MQTT under TSan
         env:
           VEX_CFLAGS: -fsanitize=thread -g
-        run: go test -count=1 -run 'TestExamples/(async|isolates|net_)|TestNet' ./tests
+        run: go test -count=1 -run 'TestExamples/(async|isolates|net_|mqtt_)|TestNet' ./tests
 
   macos:
     name: net (macos-latest)
@@ -155,8 +155,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Test vex:net and the event loop
-        run: go test -count=1 -run 'TestNet|TestExamples/(net_|async)' ./tests
+      - name: Test vex:net, vex:mqtt and the event loop
+        run: go test -count=1 -run 'TestNet|TestExamples/(net_|mqtt_|async)' ./tests
 
   devices:
     name: devices (ubuntu, simulated)

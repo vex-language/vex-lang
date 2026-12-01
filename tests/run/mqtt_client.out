@@ -1,0 +1,44 @@
+wrong password: the broker refused the connection: bad user name or password
+publish before connecting: the client isn't connected
+publisher connected: true, session present: false
+granted: 2
+granted: 0
+the broker refused the subscription to forbidden/x
+in the filter bad/#/x, # must be the whole last level
+the topic sensors/# has a wildcard, which only filters can have
+QoS must be 0, 1 or 2, not 3
+retained left: 0
+raw: Bytes(4 bytes: 20 02 00 00)
+bad: ["Status.connected", "Status.disconnected"], connected: false
+bad publishes: the connection was lost: MQTT protocol error: PUBLISH to the topic "#", which isn't a topic name
+pings in 2.3 seconds: true
+pinger log: ["connect pinger user -", "subscribe [(\"pinger/#\", 1)]"]
+resend log: ["connect resend user -", "publish sensors/r qos 1 retain false dup true"]
+subscriber acks: ["puback", "puback", "pubrec", "pubcomp", "puback", "puback"]
+publisher log:
+  connect pub user u
+  publish sensors/temp qos 1 retain true dup false
+  publish sensors/a qos 0 retain false dup false
+  publish sensors/b qos 1 retain false dup false
+  publish sensors/c qos 2 retain false dup false
+  pubrel
+  publish low/d qos 2 retain false dup false
+  pubrel
+  publish other/e qos 1 retain false dup false
+  publish sensors/f qos 1 retain false dup false
+  publish low/g qos 0 retain false dup false
+  publish sensors/temp qos 1 retain true dup false
+  publish pinger/hello qos 1 retain false dup false
+after disconnect: the client isn't connected
+sensors/temp 21 qos 1 retain true
+sensors/a zero qos 0 retain false
+sensors/b one qos 1 retain false
+sensors/c two qos 2 retain false
+low/d lowered qos 0 retain false
+low/g still subscribed qos 0 retain false
+status/raw gone qos 1 retain false
+status/bad lost qos 1 retain false
+end
+pinger got: ["pinger/hello again qos 1 retain false", "end"]
+pinger status: ["Status.connected", "Status.reconnecting(attempt: 1, error: the connection was lost: no answer to a ping)", "Status.connected", "Status.disconnected"]
+done

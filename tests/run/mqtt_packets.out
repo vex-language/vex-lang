@@ -1,0 +1,78 @@
+encode:
+  100e00044d5154540402003c00026964
+  101900044d51545404ec000a000163000177000178000175000170
+  20020100
+  33090003612f62000a6869
+  3c070003612f620102
+  300400017430
+  40020001 50020002 62020005 7002ffff
+  820e00010003612f230100032b2f6202
+  900400010180
+  a20700030003612f23 b0020003
+  c000 d000 e000
+remaining length:
+  127: 1 bytes, starting 7f00017400, decodes: true
+  128: 2 bytes, starting 8001000174, decodes: true
+  16383: 2 bytes, starting ff7f000174, decodes: true
+  16384: 3 bytes, starting 8080010001, decodes: true
+  2097151: 3 bytes, starting ffff7f0001, decodes: true
+  2097152: 4 bytes, starting 8080800100, decodes: true
+  30ffffff7f: incomplete
+  30ffffffff01: MQTT protocol error: the remaining length takes more than 4 bytes
+  3080: incomplete
+round trips:
+  connect: same true, length true
+  connect: same true, length true
+  connack: same true, length true
+  publish: same true, length true
+  subscribe: same true, length true
+  suback: same true, length true
+  unsubscribe: same true, length true
+  pubrel: same true, length true
+  pingresp: same true, length true
+two packets and a part:
+  Packet.puback(id: 1)
+  Packet.pingresp
+  left: 700200
+malformed:
+  0000: MQTT protocol error: unknown packet type 0
+  f000: MQTT protocol error: unknown packet type 15
+  8006000100016100: MQTT protocol error: packet type 8 has the flags 0, not 2
+  8206000100016103: MQTT protocol error: SUBSCRIBE asks for QoS 3
+  8206000100012300: Packet.subscribe(id: 1, filters: [("#", 0)]) in 8 bytes
+  820700010002612300: MQTT protocol error: SUBSCRIBE to "a#", which isn't a topic filter
+  82020001: MQTT protocol error: SUBSCRIBE has no topic filters
+  3603000161: MQTT protocol error: PUBLISH has QoS 3
+  300300012b: MQTT protocol error: PUBLISH to the topic "+", which isn't a topic name
+  30040002c328: MQTT protocol error: a string isn't valid UTF-8
+  3003000100: MQTT protocol error: a string contains a NUL character
+  3003000561: MQTT protocol error: a string runs past the end of its packet
+  3203000161: MQTT protocol error: a packet ends early
+  32050001610000: MQTT protocol error: a packet id is 0
+  20020200: MQTT protocol error: CONNACK has reserved flags set
+  40020000: MQTT protocol error: a packet id is 0
+  4003000100: MQTT protocol error: packet type 4 is longer than its contents
+  60020001: MQTT protocol error: packet type 6 has the flags 0, not 2
+  c00100: MQTT protocol error: packet type 12 is longer than its contents
+  9003000103: MQTT protocol error: SUBACK has the return code 3
+  a2020001: MQTT protocol error: UNSUBSCRIBE has no topic filters
+  100c00044d5154540502003c0000: MQTT protocol error: CONNECT for protocol MQTT level 5, not MQTT 3.1.1
+  100c00044d5149730402003c0000: MQTT protocol error: CONNECT for protocol MQIs level 4, not MQTT 3.1.1
+  100c00044d5154540442003c0000: MQTT protocol error: CONNECT has the flags 66
+  100c00044d5154540403003c0000: MQTT protocol error: CONNECT has the flags 3
+  100c00044d5154540422003c0000: MQTT protocol error: CONNECT has the flags 34
+topics:
+  a/b ~ a/b: true
+  a/b ~ a/c: false
+  a/+ ~ a/b: true
+  a/+ ~ a/b/c: false
+  a/# ~ a: true
+  a/# ~ a/b/c: true
+  # ~ a/b: true
+  +/+ ~ /b: true
+  + ~ /b: false
+  a/+/c ~ a//c: true
+  # ~ $SYS/load: false
+  +/load ~ $SYS/load: false
+  $SYS/# ~ $SYS/load: true
+  a/b/# ~ a/b/: true
