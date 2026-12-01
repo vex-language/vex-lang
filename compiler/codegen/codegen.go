@@ -375,7 +375,11 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 		g.testMain()
 	case main != nil && main.Async:
 		g.line("    vx_future *f = sp_fn_main();")
-		g.line("    vx_loop();")
+		if main.Throws != nil {
+			g.line("    vx_loop_main(f);")
+		} else {
+			g.line("    vx_loop();")
+		}
 		line := info.FileOf[main.Decl]<<lineBits | main.Decl.Pos().Line
 		g.line("    if (f->state == 0) vx_fail(%d, \"main waits for a future that can never complete, since nothing is left to run\");", line)
 		if main.Throws != nil {

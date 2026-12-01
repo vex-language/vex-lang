@@ -6937,6 +6937,12 @@ static void vx_loop(void) {
     while (vx_poll() >= 0 && (vx_tasks_len > 0 || vx_remote_len > 0 || vx_listeners > 0)) vx_idle();
 }
 
+// Runs the loop for an async main whose future is [f], stopping as soon
+// as main fails so that its error isn't held back by tasks still pending.
+static void vx_loop_main(vx_future *f) {
+    while (f->state != 2 && vx_poll() >= 0 && f->state != 2 && (vx_tasks_len > 0 || vx_remote_len > 0 || vx_listeners > 0)) vx_idle();
+}
+
 // Runs tasks and timers until [f] is settled, for `run` in code that isn't
 // async, and returns its error, or NULL.
 static void *vx_run(vx_future *f, int line) {

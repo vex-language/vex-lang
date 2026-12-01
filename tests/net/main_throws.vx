@@ -1,0 +1,21 @@
+// main throws while a server task still waits to accept on an open
+// listener; the error must stop the program anyway.
+import "vex:net"
+import "vex:time"
+
+async fn serve(l: net.Listener) {
+    while true {
+        let c = try await l.accept() catch {
+            return
+        }
+        c.close()
+    }
+}
+
+async fn main() throws {
+    let l = try await net.listen("127.0.0.1", 0)
+    let _server = serve(l)
+    await time.sleep(20)
+    println("serving")
+    throw Error("startup failed")
+}

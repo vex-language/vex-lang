@@ -1,0 +1,40 @@
+// vex:compress: a decoder's state can still be read after finish().
+import "vex:compress"
+
+fn main() {
+    let data = compress.encode("hello".toBytes())
+    let d = compress.Decoder()
+    println(d.isDone)
+    let text = try d.add(data) catch e {
+        println("error: {e}")
+        return
+    }
+    println(text.decodeUtf8() ?? "")
+    try d.finish() catch e {
+        println("error: {e}")
+        return
+    }
+    println(d.isDone)
+    println(d.format)
+
+    let cut = compress.Decoder()
+    let part = try cut.add(data[0..4]) catch e {
+        println("error: {e}")
+        return
+    }
+    println(part.len)
+    try cut.finish() catch e {
+        println("finish: {e}")
+    }
+    println(cut.isDone)
+
+    let empty = compress.Decoder()
+    try empty.finish() catch e {
+        println("finish: {e}")
+    }
+    println(empty.isDone)
+
+    let enc = compress.Encoder(format: .zlib, level: 9)
+    let tail = enc.finish()
+    println("{enc.format} {enc.level} {tail.len > 0}")
+}
