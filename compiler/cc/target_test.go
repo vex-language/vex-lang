@@ -20,21 +20,21 @@ func TestParseTarget(t *testing.T) {
 }
 
 func TestTargetNames(t *testing.T) {
-	arm := Target{"linux", "arm64"}
+	arm := Target{OS: "linux", Arch: "arm64"}
 	if got := arm.SysrootVar(); got != "VEX_SYSROOT_LINUX_ARM64" {
 		t.Errorf("SysrootVar() = %q", got)
 	}
 	if got := arm.triple(); got != "aarch64-unknown-linux-musl" {
 		t.Errorf("triple() = %q", got)
 	}
-	armv7 := Target{"linux", "armv7"}
+	armv7 := Target{OS: "linux", Arch: "armv7"}
 	if got := armv7.SysrootVar(); got != "VEX_SYSROOT_LINUX_ARMV7" {
 		t.Errorf("SysrootVar() = %q", got)
 	}
 	if got := armv7.triple(); got != "armv7-unknown-linux-musleabihf" {
 		t.Errorf("triple() = %q", got)
 	}
-	win := Target{"windows", "x64"}
+	win := Target{OS: "windows", Arch: "x64"}
 	if got := win.Executable("app"); got != "app.exe" {
 		t.Errorf("Executable(app) for Windows = %q", got)
 	}
@@ -51,7 +51,7 @@ func TestHostNeedsNoCrossArgs(t *testing.T) {
 }
 
 func TestMacTargetsNeedAMac(t *testing.T) {
-	other := Target{"macos", "x64"}
+	other := Target{OS: "macos", Arch: "x64"}
 	if Host() == other {
 		other.Arch = "arm64"
 	}
@@ -85,9 +85,9 @@ func fakeSysroot(t *testing.T) (dir, builtins string) {
 }
 
 func TestLinuxCrossArgs(t *testing.T) {
-	arm := Target{"linux", "arm64"}
+	arm := Target{OS: "linux", Arch: "arm64"}
 	if Host() == arm {
-		arm = Target{"linux", "x64"}
+		arm = Target{OS: "linux", Arch: "x64"}
 	}
 	// A compiler that can't be run has no builtins of its own.
 	missing := []string{filepath.Join(t.TempDir(), "no-clang")}
@@ -129,9 +129,9 @@ func TestLinuxCrossArgs(t *testing.T) {
 }
 
 func TestFindsBundledSysroot(t *testing.T) {
-	arm := Target{"linux", "arm64"}
+	arm := Target{OS: "linux", Arch: "arm64"}
 	if Host() == arm {
-		arm = Target{"linux", "x64"}
+		arm = Target{OS: "linux", Arch: "x64"}
 	}
 	vex, clang := fakeSDK(t)
 	runningAs(t, vex)
@@ -166,7 +166,7 @@ func TestFindsBundledSysroot(t *testing.T) {
 // Finds the builtins of 32-bit ARM where Alpine's compiler-rt package
 // puts them, named for the hard-float ABI.
 func TestArmv7CrossArgs(t *testing.T) {
-	armv7 := Target{"linux", "armv7"}
+	armv7 := Target{OS: "linux", Arch: "armv7"}
 	dir, aarch64 := fakeSysroot(t)
 	builtins := filepath.Join(filepath.Dir(aarch64), "libclang_rt.builtins-armhf.a")
 	os.Rename(aarch64, builtins)
@@ -191,7 +191,7 @@ func TestCrossBuildsRejectSanitizers(t *testing.T) {
 	}
 	dir, _ := fakeSysroot(t)
 	err := CompileWith("int main(void) { return 0; }", filepath.Join(t.TempDir(), "out"), Options{
-		Target: Target{"linux", "arm64"}, Sysroot: dir, Sanitize: []string{"address"},
+		Target: Target{OS: "linux", Arch: "arm64"}, Sysroot: dir, Sanitize: []string{"address"},
 	})
 	if err == nil || !strings.Contains(err.Error(), "sanitizers can't be built") {
 		t.Errorf("got %v", err)
@@ -199,7 +199,7 @@ func TestCrossBuildsRejectSanitizers(t *testing.T) {
 }
 
 func TestCrossFailure(t *testing.T) {
-	arm := Target{"linux", "arm64"}
+	arm := Target{OS: "linux", Arch: "arm64"}
 	linux := crossArgs{sysroot: "/sr"}
 	tests := []struct {
 		target Target
@@ -209,7 +209,7 @@ func TestCrossFailure(t *testing.T) {
 		{arm, "gcc: error: unrecognized command-line option '--target=aarch64-unknown-linux-musl'", "needs clang"},
 		{arm, "clang: error: invalid linker name in argument '-fuse-ld=lld'", "needs the lld linker"},
 		{arm, "ld.lld: error: unable to find library -lcrypto", "static libcrypto for linux-arm64 in the sysroot /sr"},
-		{Target{"windows", "x64"}, "fatal error: 'ctype.h' file not found", "the clang of LLVM-MinGW"},
+		{Target{OS: "windows", Arch: "x64"}, "fatal error: 'ctype.h' file not found", "the clang of LLVM-MinGW"},
 		{arm, "ld.lld: error: undefined symbol: vx_missing", ""},
 	}
 	for _, tt := range tests {

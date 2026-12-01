@@ -82,6 +82,16 @@ func TestBuildTargetErrors(t *testing.T) {
 	}
 }
 
+func TestBuildHeapErrors(t *testing.T) {
+	path := writeFile(t, "fn main() {}\n")
+	if code, _, errOut := runCLI("build", path, "--heap=64k"); code != exitUsage || !strings.Contains(errOut, "--heap is for microcontroller targets") {
+		t.Errorf("host: code %d, stderr %q", code, errOut)
+	}
+	if code, _, errOut := runCLI("build", path, "--target=rp2040", "--heap=lots"); code != exitUsage || !strings.Contains(errOut, `invalid size "lots"`) {
+		t.Errorf("bad size: code %d, stderr %q", code, errOut)
+	}
+}
+
 // Cross-compiles [crossProgram] to Linux on [arch] with the sysroot named
 // by the target's environment variable, checks it is a static program for
 // [machine], and runs it under the first of [emulators] installed. With

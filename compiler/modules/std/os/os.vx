@@ -119,14 +119,6 @@ pub let stdout = Writer(fd: 1)
 /// `eprint` writes.
 pub let stderr = Writer(fd: 2)
 
-/// An operating system a program can be built for. `os.target` is the one
-/// the program is built for.
-pub enum Target {
-    macos, linux, windows
-}
-
-/// A processor architecture a program can be built for. `os.arch` is the
-/// one the program is built for; `armv7` is 32-bit ARM.
-pub enum Arch {
-    arm64, x64, armv7
-}
+// `Target` and `Arch`, and the constants `target` and `arch`, come from
+// the compiler, which writes them for the system the program is built
+// for.

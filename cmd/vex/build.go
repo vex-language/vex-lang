@@ -158,9 +158,10 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	traces := fs.Bool("traces", false, "list the calls that led to a runtime error")
 	targetName := fs.String("target", "", "the system to build for, such as linux-arm64")
 	sysroot := fs.String("sysroot", "", "the folder with the C library of a Linux target")
+	heap := fs.String("heap", "", "the heap of a microcontroller build, such as 64k")
 	mode := addModeFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--target os-arch] [--sysroot dir] [--traces] [--debug] [--sanitize=list]")
+		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--target os-arch] [--sysroot dir] [--heap size] [--traces] [--debug] [--sanitize=list]")
 	}
 	// Accept the flag after the file name too: vex build app.vx -o app.
 	var files []string
@@ -202,7 +203,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	}
 	opts := prog.CCOptions()
 	opts.Sysroot = *sysroot
-	if !mode.apply(&opts, stderr) {
+	if !mode.apply(&opts, stderr) || !applyHeap(*heap, sys, &opts, stderr) {
 		return exitUsage
 	}
 	sources := append(slices.Clip(prog.Sources), opts.Sources...)
@@ -242,7 +243,9 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
 	}
-	if sys != cc.Host() {
+	if flash, ram, err := cc.ImageSize(*out); err == nil && sys.Freestanding() {
+		fmt.Fprintf(stdout, "Built %s for %s: %d KB of flash, %d KB of RAM\n", *out, sys, (flash+1023)/1024, (ram+1023)/1024)
+	} else if sys != cc.Host() {
 		fmt.Fprintf(stdout, "Built %s for %s\n", *out, sys)
 	} else {
 		fmt.Fprintf(stdout, "Built %s\n", *out)
@@ -251,6 +254,26 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "Kept the C code in %s\n", opts.KeepC)
 	}
 	return exitOK
+}
+
+// Sets the heap of a microcontroller build for [sys] from the --heap
+// flag [heap], reporting a bad size or another target to [stderr].
+// Returns false when it fails.
+func applyHeap(heap string, sys cc.Target, opts *cc.Options, stderr io.Writer) bool {
+	if heap == "" {
+		return true
+	}
+	if !sys.Freestanding() {
+		fmt.Fprintln(stderr, "vex: --heap is for microcontroller targets, such as --target rp2040")
+		return false
+	}
+	n, err := cc.ParseSize(heap)
+	if err != nil {
+		fmt.Fprintf(stderr, "vex: %v\n", err)
+		return false
+	}
+	opts.Heap = n
+	return true
 }
 
 func runRun(args []string, stdout, stderr io.Writer) int {
