@@ -141,7 +141,7 @@ func (p *Program) CCOptions() cc.Options {
 
 // The standard library modules that reach devices through C files of
 // their own.
-var hardwareModules = []string{"gpio"}
+var hardwareModules = []string{"gpio", "i2c", "serial", "spi"}
 
 // Adds the `.c` files of the standard library folder [dir] to [opts].
 func addC(opts *cc.Options, dir string) {

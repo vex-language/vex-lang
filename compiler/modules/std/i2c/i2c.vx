@@ -1,0 +1,176 @@
+/// Talking to sensors, displays and other chips on an I²C bus, on Linux.
+///
+/// A bus is a device file such as `/dev/i2c-1`, and a [Device] is one
+/// address on it. Plain transfers use the kernel's I2C_RDWR; the register
+/// functions use SMBus transfers, which every adapter supports. On other
+/// systems programs still build, and opening a bus throws an Error saying
+/// that I2C needs Linux.
+
+extern fn cError() -> string as "vxh_i2c_error"
+extern fn cOpen(path: string) -> int as "vxh_i2c_open"
+extern fn cTransfer(fd: int, address: int, out: Bytes, into: Bytes) -> int as "vxh_i2c_transfer"
+extern fn cSmbus(fd: int, address: int, read: bool, size: int, register: int, value: int, block: Bytes) -> int as "vxh_smbus"
+extern fn cClose(fd: int) as "vxh_i2c_close"
+
+// The SMBus transfer sizes.
+const quick = 0
+const byte = 1
+const byteData = 2
+const wordData = 3
+const blockData = 8
+
+/// An I²C bus, such as `/dev/i2c-1`.
+pub struct Bus {
+    fd: int
+    /// The path of the bus's device file.
+    pub let path: string
+
+    /// Opens bus [number], `/dev/i2c-1` unless another is named; on a
+    /// Raspberry Pi bus 1 is the one on the header.
+    pub static fn open(number: int = 1) throws -> Bus => try Bus.openPath("/dev/i2c-{number}")
+
+    /// Opens the bus at [path].
+    pub static fn openPath(path: string) throws -> Bus {
+        if path.contains("\u{0}") {
+            throw Error("can't use the path {path.replace("\u{0}", "\\0")}: it contains a NUL character")
+        }
+        let fd = cOpen(path)
+        if fd < 0 {
+            throw Error("can't open {path}: {cError()}")
+        }
+        return Bus(fd: fd, path: path)
+    }
+
+    /// Returns the device at the 7-bit [address], from 0x03 to 0x77.
+    /// Nothing is sent until the device is used.
+    pub fn device(address: int) throws -> Device {
+        if address < 0x03 || address > 0x77 {
+            throw Error("I2C addresses are from 0x03 to 0x77, not {address}")
+        }
+        return Device(bus: self, address: address)
+    }
+
+    /// Returns the addresses where a device answers, as `i2cdetect` shows
+    /// them.
+    pub fn scan() throws -> [int] {
+        try checkOpen()
+        var found: [int] = []
+        for address in 0x08..0x78 {
+            if cSmbus(fd, address, true, byte, 0, 0, Bytes()) >= 0 {
+                found.push(address)
+            }
+        }
+        return found
+    }
+
+    /// Gives the bus back.
+    pub fn close() {
+        cClose(fd)
+        fd = -1
+    }
+
+    fn checkOpen() throws {
+        if fd < 0 {
+            throw Error("{path} is closed")
+        }
+    }
+}
+
+/// A device at one address of a [Bus].
+pub struct Device {
+    /// The bus the device is on.
+    pub let bus: Bus
+    /// The device's 7-bit address.
+    pub let address: int
+
+    /// Sends [data] to the device.
+    pub fn write(data: Bytes) throws {
+        try transfer(data, Bytes())
+    }
+
+    /// Returns [count] bytes read from the device.
+    pub fn read(count: int) throws -> Bytes {
+        let into = Bytes(count: count)
+        try transfer(Bytes(), into)
+        return into
+    }
+
+    /// Sends [data], then reads [count] bytes after a repeated start, in
+    /// one transfer, as reading a register of most chips needs.
+    pub fn writeRead(data: Bytes, count: int) throws -> Bytes {
+        let into = Bytes(count: count)
+        try transfer(data, into)
+        return into
+    }
+
+    /// Returns the byte in [register], by an SMBus read.
+    pub fn readRegister(register: int) throws -> int => try smbus(true, byteData, register, 0, Bytes())
+
+    /// Sets [register] to the byte [value], by an SMBus write.
+    pub fn writeRegister(register: int, value: int) throws {
+        try checkByte(value, "value")
+        try smbus(false, byteData, register, value, Bytes())
+    }
+
+    /// Returns the 16-bit word in [register], low byte first as SMBus
+    /// sends it.
+    pub fn readRegister16(register: int) throws -> int => try smbus(true, wordData, register, 0, Bytes())
+
+    /// Sets [register] to the 16-bit word [value], low byte first.
+    pub fn writeRegister16(register: int, value: int) throws {
+        if value < 0 || value > 0xffff {
+            throw Error("a 16-bit register holds 0 to 65535, not {value}")
+        }
+        try smbus(false, wordData, register, value, Bytes())
+    }
+
+    /// Returns [count] bytes, at most 32, from the registers starting at
+    /// [register].
+    pub fn readRegisters(register: int, count: int) throws -> Bytes {
+        if count < 1 || count > 32 {
+            throw Error("a block read takes 1 to 32 bytes, not {count}")
+        }
+        let into = Bytes(count: count)
+        let n = try smbus(true, blockData, register, 0, into)
+        return into[0..n]
+    }
+
+    /// Writes [data], at most 32 bytes, to the registers starting at
+    /// [register].
+    pub fn writeRegisters(register: int, data: Bytes) throws {
+        if data.len < 1 || data.len > 32 {
+            throw Error("a block write takes 1 to 32 bytes, not {data.len}")
+        }
+        try smbus(false, blockData, register, 0, data)
+    }
+
+    fn transfer(out: Bytes, into: Bytes) throws {
+        try bus.checkOpen()
+        if out.len > 65535 || into.len > 65535 {
+            throw Error("an I2C transfer moves at most 65535 bytes")
+        }
+        if cTransfer(bus.fd, address, out, into) < 0 {
+            throw Error("can't talk to {hex(address)} on {bus.path}: {cError()}")
+        }
+    }
+
+    fn smbus(read: bool, size: int, register: int, value: int, block: Bytes) throws -> int {
+        try bus.checkOpen()
+        try checkByte(register, "register")
+        let r = cSmbus(bus.fd, address, read, size, register, value, block)
+        if r < 0 {
+            throw Error("can't {if read { "read" } else { "write" }} register {hex(register)} of {hex(address)} on {bus.path}: {cError()}")
+        }
+        return r
+    }
+}
+
+/// Throws unless [n] fits in a byte.
+fn checkByte(n: int, what: string) throws {
+    if n < 0 || n > 255 {
+        throw Error("a {what} is a byte, 0 to 255, not {n}")
+    }
+}
+
+/// Returns [n] as `0x` and two hex digits, as addresses are written.
+fn hex(n: int) -> string => "0x" + Bytes([n & 0xff]).toHex()

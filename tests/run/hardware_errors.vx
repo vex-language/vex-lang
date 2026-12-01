@@ -1,0 +1,37 @@
+import "vex:i2c"
+import "vex:serial"
+import "vex:spi"
+
+fn show(label: string, f: fn() throws) {
+    try f() catch e {
+        println("{label}: {e.message}")
+    }
+}
+
+fn main() {
+    show("i2c") {
+        let _ = try i2c.Bus.openPath("/dev/i2c-missing")
+    }
+    show("i2c bus") {
+        let _ = try i2c.Bus.open(99)
+    }
+    show("spi") {
+        let _ = try spi.Device.open(bus: 9, chipSelect: 1)
+    }
+    show("spi mode") {
+        let _ = try spi.Device.open(mode: 4)
+    }
+    show("spi bits") {
+        let _ = try spi.Device.open(bitsPerWord: 0)
+    }
+    show("serial") {
+        let _ = try serial.Port.open("/dev/missing-port", baud: 9600)
+    }
+    show("serial baud") {
+        let _ = try serial.Port.open("/dev/missing-port", baud: 0)
+    }
+    show("nul") {
+        let _ = try serial.Port.open("/dev/tty\u{0}USB0")
+    }
+    println(serial.Parity.even.rawValue, serial.FlowControl.hardware)
+}

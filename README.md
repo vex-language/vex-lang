@@ -667,7 +667,7 @@ let usage = """
 let number = r"\d+\.\d+"
 ```
 
-**Devices.** `vex:gpio` drives the pins of Linux boards such as the Raspberry Pi through the kernel's GPIO character device: inputs and outputs with pull resistors and active-low wiring, button presses as a stream that waits without polling, and hardware PWM. On macOS and Windows the same programs build, and opening a pin throws `GPIO needs Linux`.
+**Devices.** `vex:gpio` drives the pins of Linux boards such as the Raspberry Pi through the kernel's GPIO character device: inputs and outputs with pull resistors and active-low wiring, button presses as a stream that waits without polling, and hardware PWM. `vex:i2c` and `vex:spi` reach chips on I²C and SPI buses, and `vex:serial` reads serial ports on Linux and macOS as they deliver bytes, without blocking. On macOS and Windows the same programs build, and opening a pin, bus or device throws `GPIO needs Linux` (or its I2C and SPI counterparts).
 
 ```swift
 let led = try gpio.outputPin(17)
