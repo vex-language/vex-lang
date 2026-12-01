@@ -111,6 +111,15 @@ def launch_cmd(req):
     signals.SetShouldStop(sigint, True)
     signals.SetShouldSuppress(sigint, True)
     signals.SetShouldNotify(sigint, True)
+    if req.get("stopAtMain"):
+        bp = t.BreakpointCreateByName("fn_main")
+        bp.SetOneShot(True)
+        p.Continue()
+        st = status()
+        if st["state"] == "stopped":
+            st["stop"]["reason"] = "entry"
+            st["stop"].pop("breakpoints", None)
+        return st
     return status()
 
 

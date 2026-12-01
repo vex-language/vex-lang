@@ -28,14 +28,14 @@ Launch arguments:
   args              the program's arguments
   cwd               the folder it runs in
   env               more environment variables, e.g. {"DEBUG": "1"}
-  stopOnEntry       stop before the program starts
+  stopOnEntry       stop at the start of main
 
 It needs lldb with Python, such as that of Xcode's command line tools on
 macOS or the lldb package on Linux; VEX_LLDB names another one. Pausing a
 running program isn't supported on Windows.
 
-In VS Code's launch.json, with an extension that registers the "vex"
-debug type to run 'vex dap':
+In VS Code, the Vex extension (editors/vscode) registers the "vex" debug
+type; a launch.json configuration:
 
   { "type": "vex", "request": "launch", "name": "Debug",
     "program": "${workspaceFolder}/main.vx" }

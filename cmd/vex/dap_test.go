@@ -341,14 +341,18 @@ func TestDAPPause(t *testing.T) {
 	path := writeFile(t, "fn main() {\n    var count = 0\n    while true {\n        count += 1\n    }\n}\n")
 	c := newDAPClient(t)
 	c.ok("initialize", map[string]any{"adapterID": "vex"})
-	if r := c.request("launch", map[string]any{"program": path}); r["success"] != true {
+	if r := c.request("launch", map[string]any{"program": path, "stopOnEntry": true}); r["success"] != true {
 		t.Skipf("lldb can't debug here: %v", r["message"])
 	}
 	c.event("initialized")
 	if r := c.request("configurationDone", nil); r["success"] != true {
 		t.Skipf("lldb can't run the program here: %v", r["message"])
 	}
-	c.event("process")
+	thread, reason := c.stopped()
+	if names, _ := c.stack(thread); reason != "entry" || len(names) != 1 || names[0] != "main:1" {
+		t.Fatalf("stopped on entry for %s at %v", reason, names)
+	}
+	c.ok("continue", map[string]any{"threadId": thread})
 	time.Sleep(200 * time.Millisecond)
 	// Breakpoints set while the program runs take effect without a stop.
 	bps := c.ok("setBreakpoints", map[string]any{"source": map[string]any{"path": path}, "breakpoints": []any{}})
@@ -356,7 +360,7 @@ func TestDAPPause(t *testing.T) {
 		t.Errorf("breakpoints: %v", bps)
 	}
 	c.ok("pause", map[string]any{"threadId": 1})
-	thread, reason := c.stopped()
+	thread, reason = c.stopped()
 	if reason != "pause" {
 		t.Errorf("stopped for %s, want pause", reason)
 	}

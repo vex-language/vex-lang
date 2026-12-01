@@ -339,7 +339,7 @@ func (s *session) handleConfigurationDone(m *message) {
 		return
 	}
 	s.out = out
-	req := map[string]any{"cmd": "launch", "args": s.launch.Args, "cwd": s.launch.Cwd, "env": s.launch.Env, "stdout": stdout, "stderr": stderr}
+	req := map[string]any{"cmd": "launch", "args": s.launch.Args, "cwd": s.launch.Cwd, "env": s.launch.Env, "stdout": stdout, "stderr": stderr, "stopAtMain": s.launch.StopOnEntry}
 	var st status
 	if err := s.db.call(req, &st); err != nil {
 		s.w.respond(m, nil, "can't start the program: "+err.Error())
@@ -357,7 +357,6 @@ func (s *session) handleConfigurationDone(m *message) {
 		return
 	}
 	if s.launch.StopOnEntry {
-		st.Stop.Reason = "entry"
 		s.report(st)
 		return
 	}
