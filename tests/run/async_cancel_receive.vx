@@ -1,0 +1,64 @@
+// A cancelled channel receive leaves its message to the next receiver.
+import "vex:isolate"
+import "vex:time"
+
+async fn waiter(c: Channel<int>) -> int {
+    return await c.receive() ?? -1
+}
+
+async fn cancelFuture() {
+    let c = Channel<int>()
+    let f = c.receive()
+    f.cancel()
+    c.send(1)
+    c.close()
+    println(await c.receive() ?? -1)
+}
+
+async fn cancelTask() {
+    let c = Channel<int>()
+    let t = waiter(c)
+    await time.sleep(1)
+    t.cancel()
+    c.send(2)
+    c.close()
+    println(await c.receive() ?? -1)
+}
+
+// The message was already sent to the receive when it is cancelled.
+async fn cancelAfterSend() {
+    let c = Channel<int>()
+    let done = Channel<int>()
+    let f = c.receive()
+    isolate.spawn(fn() {
+        c.send(3)
+        done.send(1)
+    })
+    done.receiveSync()
+    f.cancel()
+    c.close()
+    println(await c.receive() ?? -1)
+}
+
+// The isolate that cancelled its receive has ended before the send.
+async fn cancelInIsolate() {
+    let c = Channel<int>()
+    let done = Channel<int>()
+    isolate.spawn(fn() {
+        let f = c.receive()
+        f.cancel()
+        done.send(1)
+    })
+    await done.receive()
+    await time.sleep(20)
+    c.send(4)
+    c.close()
+    println(await c.receive() ?? -1)
+}
+
+async fn main() {
+    await cancelFuture()
+    await cancelTask()
+    await cancelAfterSend()
+    await cancelInIsolate()
+}
