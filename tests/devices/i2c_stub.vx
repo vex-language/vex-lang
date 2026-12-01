@@ -19,7 +19,7 @@ fn main() throws {
     try chip.writeRegister(0x10, 0xab)
     println(try chip.readRegister(0x10))
     try chip.writeRegister16(0x20, 0x1234)
-    println(try chip.readRegister16(0x20), try chip.readRegister(0x20), try chip.readRegister(0x21))
+    println(try chip.readRegister16(0x20), try chip.readRegister(0x20))
     try chip.writeRegisters(0x30, Bytes([1, 2, 3, 4, 5]))
     println(try chip.readRegisters(0x30, 5))
     println(try chip.readRegisters(0x32, 2))

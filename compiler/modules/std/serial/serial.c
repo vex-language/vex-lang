@@ -38,6 +38,8 @@ const char *vxh_serial_error(void) { return vxh_err; }
 
 static void vxh_fail(const char *msg) { snprintf(vxh_err, sizeof vxh_err, "%s", msg); }
 
+#ifndef _WIN32
+
 static void vxh_fail_errno(void) {
     int e = errno;
     const char *hint = "";
@@ -45,8 +47,6 @@ static void vxh_fail_errno(void) {
     else if (e == EBUSY) hint = " (another program has the port open)";
     snprintf(vxh_err, sizeof vxh_err, "%s%s", strerror(e), hint);
 }
-
-#ifndef _WIN32
 
 // Returns the speed_t of [baud], or 0 when termios has no constant for it.
 static speed_t vxh_speed(int64_t baud) {

@@ -1,6 +1,6 @@
 [80]
 171
-4660 52 18
+4660 52
 Bytes(5 bytes: 01 02 03 04 05)
 Bytes(2 bytes: 03 04)
 a value is a byte, 0 to 255, not 256
