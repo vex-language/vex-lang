@@ -24,7 +24,15 @@ func setup(t *testing.T) {
 	}
 	t.Setenv("GIT_CONFIG_GLOBAL", config)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("VEX_CACHE", filepath.Join(t.TempDir(), "cache"))
+	useCache(t, filepath.Join(t.TempDir(), "cache"))
+}
+
+// Points the package cache at [dir] for the rest of the test, and removes
+// its read-only folders afterwards.
+func useCache(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("VEX_CACHE", dir)
+	t.Cleanup(func() { removeTree(dir) })
 }
 
 // A git repository for tests: a working copy and the bare repository it
@@ -288,13 +296,19 @@ func TestTamperedCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := filepath.Join(pkgs["lib"].Dir, "lib.vx")
-	os.WriteFile(file, []byte("pub fn evil() {}\n"), 0o644)
+	if err := os.WriteFile(file, []byte("pub fn evil() {}\n"), 0o644); err == nil {
+		t.Error("a cached file can be written")
+	}
+	os.Chmod(file, 0o644)
+	if err := os.WriteFile(file, []byte("pub fn evil() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Resolve(app, io.Discard); err == nil || !strings.Contains(err.Error(), "lib.git 0.1.0 doesn't match package.lock") {
 		t.Errorf("changed file: %v", err)
 	}
 
 	// The tag now points to other code: downloading it again is rejected too.
-	os.RemoveAll(pkgs["lib"].Dir)
+	removeTree(pkgs["lib"].Dir)
 	lib.release("v0.1.0", map[string]string{"lib.vx": "pub fn other() {}\n"})
 	if _, err := Resolve(app, io.Discard); err == nil || !strings.Contains(err.Error(), "tag v0.1.0 now points to other code") {
 		t.Errorf("moved tag: %v", err)
@@ -373,7 +387,7 @@ func TestDownloadMissing(t *testing.T) {
 	if err := Get(app, nil, "", io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("VEX_CACHE", filepath.Join(t.TempDir(), "fresh"))
+	useCache(t, filepath.Join(t.TempDir(), "fresh"))
 	var log strings.Builder
 	if _, err := Resolve(app, &log); err != nil {
 		t.Fatal(err)

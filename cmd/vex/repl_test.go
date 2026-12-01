@@ -237,7 +237,7 @@ func TestReplImportsPackages(t *testing.T) {
 	os.WriteFile(config, nil, 0o644)
 	t.Setenv("GIT_CONFIG_GLOBAL", config)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("VEX_CACHE", filepath.Join(t.TempDir(), "cache"))
+	useCache(t)
 	url := gitRepo(t, "v0.1.0", map[string]string{
 		"package.toml": "[package]\nname = \"shout\"\n",
 		"shout.vx":     "pub fn shout(s: string) -> string => s + \"!\"\n",

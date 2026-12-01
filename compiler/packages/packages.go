@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/modules"
+	"github.com/vex-language/vex-lang/compiler/sumdb"
 )
 
 // Finds, downloads and checks versions of packages for one project.
@@ -25,6 +26,9 @@ type resolver struct {
 
 	versions map[string][]version
 	fetched  map[string]*fetched
+
+	// The checksum log, opened on first use.
+	sums *sumdb.Client
 }
 
 // One version of a package, in the cache and checked.
@@ -86,43 +90,39 @@ func (r *resolver) lowest(s source, min version) (version, error) {
 }
 
 // Returns version [v] of [s], downloading it into the cache when missing,
-// and checks it against the lock file.
+// and checks its files against the lock file. A version the lock file
+// doesn't hold yet is checked against the checksum log instead.
 func (r *resolver) fetch(s source, v version) (*fetched, error) {
 	id := s.id(r.root)
 	key := id + "@" + v.String()
 	if f := r.fetched[key]; f != nil {
 		return f, nil
 	}
-	dir := filepath.Join(r.cache, filepath.FromSlash(key))
-	commit := ""
-	if _, err := os.Stat(dir); err == nil {
-		data, _ := os.ReadFile(dir + ".commit")
-		commit = strings.TrimSpace(string(data))
-	} else {
-		fmt.Fprintf(r.log, "Downloading %s %s\n", s, v)
-		if err := os.MkdirAll(r.cache, 0o755); err != nil {
-			return nil, err
-		}
-		if commit, err = download(s, v, r.root, dir, r.cache); err != nil {
-			return nil, err
-		}
-		if err := writeFile(dir+".commit", commit+"\n"); err != nil {
-			return nil, err
-		}
+	dir, info, err := cached(r.cache, s, v, r.root, r.log)
+	if err != nil {
+		return nil, err
 	}
 	hash, err := hashDir(dir)
 	if err != nil {
 		return nil, err
 	}
+	commit := info.commit
 	if e := r.lock[id]; e != nil && e.version == v {
 		if e.hash != hash {
 			return nil, fmt.Errorf("%s %s doesn't match %s:\n  locked hash: %s\n  found hash:  %s\n"+
 				"Either the files in %s were changed, or tag %s now points to other code.\n"+
-				"Delete that folder to download it again. If the tag really changed, check the new code, then remove its entry from %s and run 'vex get'.",
+				"Run 'vex clean --cache' to download it again. If the tag really changed, check the new code, then remove its entry from %s and run 'vex get'.",
 				s, v, LockFile, e.hash, hash, dir, s.tag(v), LockFile)
 		}
 		if commit == "" {
 			commit = e.commit
+		}
+	} else {
+		if hash != info.hash {
+			return nil, fmt.Errorf("the files of %s %s in %s were changed after they were downloaded.\nRun 'vex clean --cache' to download them again.", s, v, dir)
+		}
+		if err := r.checkLog(s, v, dir, hash); err != nil {
+			return nil, err
 		}
 	}
 	m, err := readManifest(dir)
