@@ -176,8 +176,10 @@ func TestExamples(t *testing.T) {
 			if in, err := os.ReadFile(base + ".in"); err == nil {
 				stress.Stdin = bytes.NewReader(in)
 			}
+			var stressErr bytes.Buffer
+			stress.Stderr = &stressErr
 			if got, err := stress.Output(); err != nil || !bytes.Equal(got, want) {
-				t.Errorf("under VEX_GC_STRESS: %v\n--- got\n%s", err, got)
+				t.Errorf("under VEX_GC_STRESS: %v\n--- got\n%s--- standard error\n%s", err, got, stressErr.Bytes())
 			}
 		})
 	}
