@@ -169,3 +169,31 @@ jobs:
         run: go test ./tests -run TestGeneratedPrograms -programs 200
       - name: Run 100 random map programs against a model
         run: go test ./tests -run TestMapOperations -maps 100
+
+  vscode:
+    name: VS Code extension
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Build
+        run: npm run build
+      - name: Test snippets, test output parsing and the grammar
+        run: npm test
+      - name: Package
+        run: npm run package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vex-vscode
+          path: editors/vscode/*.vsix

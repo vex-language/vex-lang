@@ -1,0 +1,299 @@
+>/// Shows literals and comments.
+#^^^ source.vex comment.line.documentation.vex punctuation.definition.comment.vex
+#   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.vex comment.line.documentation.vex
+>
+>// A line comment.
+#^^ source.vex comment.line.double-slash.vex punctuation.definition.comment.vex
+#  ^^^^^^^^^^^^^^^^ source.vex comment.line.double-slash.vex
+>/* A block comment /* that nests */ too. */
+#^^ source.vex comment.block.vex punctuation.definition.comment.begin.vex
+#  ^^^^^^^^^^^^^^^^^ source.vex comment.block.vex
+#                   ^^ source.vex comment.block.vex comment.block.vex punctuation.definition.comment.begin.vex
+#                     ^^^^^^^^^^^^ source.vex comment.block.vex comment.block.vex
+#                                 ^^ source.vex comment.block.vex comment.block.vex punctuation.definition.comment.end.vex
+#                                   ^^^^^^ source.vex comment.block.vex
+#                                         ^^ source.vex comment.block.vex punctuation.definition.comment.end.vex
+>
+>/// Returns a greeting for [name], as in `greet("Ann")`.
+#^^^ source.vex comment.line.documentation.vex punctuation.definition.comment.vex
+#   ^^^^^^^^^^^^^^^^^^^^^^^^ source.vex comment.line.documentation.vex
+#                           ^ source.vex comment.line.documentation.vex punctuation.definition.reference.begin.vex
+#                            ^^^^ source.vex comment.line.documentation.vex variable.other.reference.vex
+#                                ^ source.vex comment.line.documentation.vex punctuation.definition.reference.end.vex
+#                                 ^^^^^^^^ source.vex comment.line.documentation.vex
+#                                         ^^^^^^^^^^^^^^ source.vex comment.line.documentation.vex markup.inline.raw.vex
+#                                                       ^ source.vex comment.line.documentation.vex
+>fn greet(name: string) -> string {
+#^^ source.vex storage.type.function.vex
+#  ^ source.vex
+#   ^^^^^ source.vex entity.name.function.vex
+#        ^^^^^ source.vex
+#             ^ source.vex punctuation.separator.colon.vex
+#              ^ source.vex
+#               ^^^^^^ source.vex support.type.primitive.vex
+#                     ^^ source.vex
+#                       ^^ source.vex keyword.operator.arrow.vex
+#                         ^ source.vex
+#                          ^^^^^^ source.vex support.type.primitive.vex
+#                                ^^^ source.vex
+>    return "Hi {name}, {name.len:04} letters\t\"quoted\" \{ \u{1F600}"
+#^^^^ source.vex
+#    ^^^^^^ source.vex keyword.control.vex
+#          ^ source.vex
+#           ^ source.vex string.quoted.double.vex punctuation.definition.string.begin.vex
+#            ^^^ source.vex string.quoted.double.vex
+#               ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex punctuation.section.interpolation.begin.vex
+#                ^^^^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex
+#                    ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex punctuation.section.interpolation.end.vex
+#                     ^^ source.vex string.quoted.double.vex
+#                       ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex punctuation.section.interpolation.begin.vex
+#                        ^^^^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex
+#                            ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex punctuation.accessor.vex
+#                             ^^^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex
+#                                ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex punctuation.separator.format-spec.vex
+#                                 ^^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex constant.other.format-spec.vex
+#                                   ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex punctuation.section.interpolation.end.vex
+#                                    ^^^^^^^^ source.vex string.quoted.double.vex
+#                                            ^^ source.vex string.quoted.double.vex constant.character.escape.vex
+#                                              ^^ source.vex string.quoted.double.vex constant.character.escape.vex
+#                                                ^^^^^^ source.vex string.quoted.double.vex
+#                                                      ^^ source.vex string.quoted.double.vex constant.character.escape.vex
+#                                                        ^ source.vex string.quoted.double.vex
+#                                                         ^^ source.vex string.quoted.double.vex constant.character.escape.vex
+#                                                           ^ source.vex string.quoted.double.vex
+#                                                            ^^^^^^^^^ source.vex string.quoted.double.vex constant.character.escape.unicode.vex
+#                                                                     ^ source.vex string.quoted.double.vex punctuation.definition.string.end.vex
+>}
+#^^ source.vex
+>
+>fn help(name: string) -> string {
+#^^ source.vex storage.type.function.vex
+#  ^ source.vex
+#   ^^^^ source.vex entity.name.function.vex
+#       ^^^^^ source.vex
+#            ^ source.vex punctuation.separator.colon.vex
+#             ^ source.vex
+#              ^^^^^^ source.vex support.type.primitive.vex
+#                    ^^ source.vex
+#                      ^^ source.vex keyword.operator.arrow.vex
+#                        ^ source.vex
+#                         ^^^^^^ source.vex support.type.primitive.vex
+#                               ^^^ source.vex
+>    return """
+#^^^^ source.vex
+#    ^^^^^^ source.vex keyword.control.vex
+#          ^ source.vex
+#           ^^^ source.vex string.quoted.triple.vex punctuation.definition.string.begin.vex
+>        Usage: vex <command>
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.vex string.quoted.triple.vex
+>          run    build and run "{name}" \
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.vex string.quoted.triple.vex
+#                                ^ source.vex string.quoted.triple.vex meta.embedded.interpolation.vex punctuation.section.interpolation.begin.vex
+#                                 ^^^^ source.vex string.quoted.triple.vex meta.embedded.interpolation.vex source.vex
+#                                     ^ source.vex string.quoted.triple.vex meta.embedded.interpolation.vex punctuation.section.interpolation.end.vex
+#                                      ^^ source.vex string.quoted.triple.vex
+#                                        ^ source.vex string.quoted.triple.vex constant.character.escape.vex
+>        joined
+#^^^^^^^^^^^^^^^ source.vex string.quoted.triple.vex
+>        """
+#^^^^^^^^ source.vex string.quoted.triple.vex
+#        ^^^ source.vex string.quoted.triple.vex punctuation.definition.string.end.vex
+>}
+#^^ source.vex
+>
+>fn main() {
+#^^ source.vex storage.type.function.vex
+#  ^ source.vex
+#   ^^^^ source.vex entity.name.function.vex
+#       ^^^^^ source.vex
+>    let count = 1_000_000
+#^^^^ source.vex
+#    ^^^ source.vex storage.type.vex
+#       ^ source.vex
+#        ^^^^^ source.vex variable.other.declaration.vex
+#             ^ source.vex
+#              ^ source.vex keyword.operator.assignment.vex
+#               ^ source.vex
+#                ^^^^^^^^^ source.vex constant.numeric.integer.vex
+>    let mask = 0xFF | 0b1010 | 0o17
+#^^^^ source.vex
+#    ^^^ source.vex storage.type.vex
+#       ^ source.vex
+#        ^^^^ source.vex variable.other.declaration.vex
+#            ^ source.vex
+#             ^ source.vex keyword.operator.assignment.vex
+#              ^ source.vex
+#               ^^^^ source.vex constant.numeric.hex.vex
+#                   ^ source.vex
+#                    ^ source.vex keyword.operator.bitwise.vex
+#                     ^ source.vex
+#                      ^^^^^^ source.vex constant.numeric.binary.vex
+#                            ^ source.vex
+#                             ^ source.vex keyword.operator.bitwise.vex
+#                              ^ source.vex
+#                               ^^^^ source.vex constant.numeric.octal.vex
+>    let ratio = 2.5e-3 + 1.0
+#^^^^ source.vex
+#    ^^^ source.vex storage.type.vex
+#       ^ source.vex
+#        ^^^^^ source.vex variable.other.declaration.vex
+#             ^ source.vex
+#              ^ source.vex keyword.operator.assignment.vex
+#               ^ source.vex
+#                ^^^^^^ source.vex constant.numeric.float.vex
+#                      ^ source.vex
+#                       ^ source.vex keyword.operator.arithmetic.vex
+#                        ^ source.vex
+#                         ^^^ source.vex constant.numeric.float.vex
+>    let pattern = r"\d+\.\d+{x}"
+#^^^^ source.vex
+#    ^^^ source.vex storage.type.vex
+#       ^ source.vex
+#        ^^^^^^^ source.vex variable.other.declaration.vex
+#               ^ source.vex
+#                ^ source.vex keyword.operator.assignment.vex
+#                 ^ source.vex
+#                  ^^ source.vex string.quoted.double.raw.vex punctuation.definition.string.begin.vex
+#                    ^^^^^^^^^^^ source.vex string.quoted.double.raw.vex
+#                               ^ source.vex string.quoted.double.raw.vex punctuation.definition.string.end.vex
+>    let body = r"""
+#^^^^ source.vex
+#    ^^^ source.vex storage.type.vex
+#       ^ source.vex
+#        ^^^^ source.vex variable.other.declaration.vex
+#            ^ source.vex
+#             ^ source.vex keyword.operator.assignment.vex
+#              ^ source.vex
+#               ^^^^ source.vex string.quoted.triple.raw.vex punctuation.definition.string.begin.vex
+>        {"name": "{not interpolated}"}
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.vex string.quoted.triple.raw.vex
+>        """
+#^^^^^^^^ source.vex string.quoted.triple.raw.vex
+#        ^^^ source.vex string.quoted.triple.raw.vex punctuation.definition.string.end.vex
+>    let label = "{if count == 1 { "item" } else { "items" }}"
+#^^^^ source.vex
+#    ^^^ source.vex storage.type.vex
+#       ^ source.vex
+#        ^^^^^ source.vex variable.other.declaration.vex
+#             ^ source.vex
+#              ^ source.vex keyword.operator.assignment.vex
+#               ^ source.vex
+#                ^ source.vex string.quoted.double.vex punctuation.definition.string.begin.vex
+#                 ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex punctuation.section.interpolation.begin.vex
+#                  ^^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex keyword.control.vex
+#                    ^^^^^^^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex
+#                           ^^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex keyword.operator.comparison.vex
+#                             ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex
+#                              ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex constant.numeric.integer.vex
+#                               ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex
+#                                ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex punctuation.section.block.begin.vex
+#                                 ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex
+#                                  ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex string.quoted.double.vex punctuation.definition.string.begin.vex
+#                                   ^^^^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex string.quoted.double.vex
+#                                       ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex string.quoted.double.vex punctuation.definition.string.end.vex
+#                                        ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex
+#                                         ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex punctuation.section.block.end.vex
+#                                          ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex
+#                                           ^^^^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex keyword.control.vex
+#                                               ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex
+#                                                ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex punctuation.section.block.begin.vex
+#                                                 ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex
+#                                                  ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex string.quoted.double.vex punctuation.definition.string.begin.vex
+#                                                   ^^^^^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex string.quoted.double.vex
+#                                                        ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex string.quoted.double.vex punctuation.definition.string.end.vex
+#                                                         ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex
+#                                                          ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex punctuation.section.block.end.vex
+#                                                           ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex punctuation.section.interpolation.end.vex
+#                                                            ^ source.vex string.quoted.double.vex punctuation.definition.string.end.vex
+>    println(greet("Ann"), help("app"), mask, ratio, pattern, body, label)
+#^^^^ source.vex
+#    ^^^^^^^ source.vex entity.name.function.call.vex
+#           ^ source.vex
+#            ^^^^^ source.vex entity.name.function.call.vex
+#                 ^ source.vex
+#                  ^ source.vex string.quoted.double.vex punctuation.definition.string.begin.vex
+#                   ^^^ source.vex string.quoted.double.vex
+#                      ^ source.vex string.quoted.double.vex punctuation.definition.string.end.vex
+#                       ^ source.vex
+#                        ^ source.vex punctuation.separator.comma.vex
+#                         ^ source.vex
+#                          ^^^^ source.vex entity.name.function.call.vex
+#                              ^ source.vex
+#                               ^ source.vex string.quoted.double.vex punctuation.definition.string.begin.vex
+#                                ^^^ source.vex string.quoted.double.vex
+#                                   ^ source.vex string.quoted.double.vex punctuation.definition.string.end.vex
+#                                    ^ source.vex
+#                                     ^ source.vex punctuation.separator.comma.vex
+#                                      ^^^^^ source.vex
+#                                           ^ source.vex punctuation.separator.comma.vex
+#                                            ^^^^^^ source.vex
+#                                                  ^ source.vex punctuation.separator.comma.vex
+#                                                   ^^^^^^^^ source.vex
+#                                                           ^ source.vex punctuation.separator.comma.vex
+#                                                            ^^^^^ source.vex
+#                                                                 ^ source.vex punctuation.separator.comma.vex
+#                                                                  ^^^^^^^^ source.vex
+>    for i in 0..5 {
+#^^^^ source.vex
+#    ^^^ source.vex keyword.control.vex
+#       ^^^ source.vex
+#          ^^ source.vex keyword.control.vex
+#            ^ source.vex
+#             ^ source.vex constant.numeric.integer.vex
+#              ^^ source.vex keyword.operator.range.vex
+#                ^ source.vex constant.numeric.integer.vex
+#                 ^^^ source.vex
+>        println("{i:>3} {m(i) ?? 0:03}")
+#^^^^^^^^ source.vex
+#        ^^^^^^^ source.vex entity.name.function.call.vex
+#               ^ source.vex
+#                ^ source.vex string.quoted.double.vex punctuation.definition.string.begin.vex
+#                 ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex punctuation.section.interpolation.begin.vex
+#                  ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex
+#                   ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex punctuation.separator.format-spec.vex
+#                    ^^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex constant.other.format-spec.vex
+#                      ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex punctuation.section.interpolation.end.vex
+#                       ^ source.vex string.quoted.double.vex
+#                        ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex punctuation.section.interpolation.begin.vex
+#                         ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex entity.name.function.call.vex
+#                          ^^^^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex
+#                              ^^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex keyword.operator.optional.vex
+#                                ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex
+#                                 ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex constant.numeric.integer.vex
+#                                  ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex punctuation.separator.format-spec.vex
+#                                   ^^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex source.vex constant.other.format-spec.vex
+#                                     ^ source.vex string.quoted.double.vex meta.embedded.interpolation.vex punctuation.section.interpolation.end.vex
+#                                      ^ source.vex string.quoted.double.vex punctuation.definition.string.end.vex
+#                                       ^^ source.vex
+>    }
+#^^^^^^ source.vex
+>}
+#^^ source.vex
+>
+>fn m(i: int) -> int? => if i > 2 { i } else { nil }
+#^^ source.vex storage.type.function.vex
+#  ^ source.vex
+#   ^ source.vex entity.name.function.vex
+#    ^^ source.vex
+#      ^ source.vex punctuation.separator.colon.vex
+#       ^ source.vex
+#        ^^^ source.vex support.type.primitive.vex
+#           ^^ source.vex
+#             ^^ source.vex keyword.operator.arrow.vex
+#               ^ source.vex
+#                ^^^ source.vex support.type.primitive.vex
+#                   ^ source.vex keyword.operator.optional.vex
+#                    ^ source.vex
+#                     ^^ source.vex keyword.operator.arrow.vex
+#                       ^ source.vex
+#                        ^^ source.vex keyword.control.vex
+#                          ^^^ source.vex
+#                             ^ source.vex keyword.operator.comparison.vex
+#                              ^ source.vex
+#                               ^ source.vex constant.numeric.integer.vex
+#                                ^^^^^^^ source.vex
+#                                       ^^^^ source.vex keyword.control.vex
+#                                           ^^^ source.vex
+#                                              ^^^ source.vex constant.language.nil.vex
+#                                                 ^^^ source.vex
+>

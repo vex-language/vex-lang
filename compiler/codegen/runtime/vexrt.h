@@ -383,6 +383,7 @@ struct vx_task {
     const char *origin;       // the function that started it, for traces
     int origin_line;
     bool gen;                 // a generator's body, run by the task that asks for values
+    uint64_t id;              // unique in its isolate; the main task's is 0
     void *asan_fake;
     const void *asan_bottom;
     size_t asan_size;
@@ -1549,18 +1550,38 @@ static void vx_repr_leave(const void *p) {
 
 // --- Startup ---
 
+#ifdef _WIN32
+// Windows commits the whole of a task's stack up front, so it stays small.
+#define VX_TASK_STACK ((size_t)1 << 20)
+#define VX_TASK_STACK_TEXT "1 MB"
+#else
+// A page of a task's stack takes memory only once it is used.
+#define VX_TASK_STACK ((size_t)4 << 20)
+#define VX_TASK_STACK_TEXT "4 MB"
+#endif
+
 static const char vx_overflow_msg[] = "error: stack overflow: too many nested function calls, "
                                       "probably a function that calls itself without stopping\n";
+static const char vx_task_overflow_msg[] = "error: stack overflow: too many nested function calls for a task's "
+                                           VX_TASK_STACK_TEXT " stack, probably a function that calls itself without stopping\n";
 // Printing a struct shows the structs it holds by calling itself, so a
 // long chain of them, such as a linked list, can run out of stack.
 static const char vx_overflow_print_msg[] = "error: stack overflow while printing a value nested too deeply, "
                                             "such as a long linked list; print its parts in a loop instead\n";
 
-// Writes the message for running out of stack to standard error.
-static void vx_overflow_report(void) {
+// Writes the message for running out of stack to standard error, naming
+// the task's stack when [in_task] is set.
+static void vx_overflow_report(bool in_task) {
     fflush(stdout);
-    const char *msg = vx_repr_count > 0 ? vx_overflow_print_msg : vx_overflow_msg;
-    size_t len = vx_repr_count > 0 ? sizeof(vx_overflow_print_msg) - 1 : sizeof(vx_overflow_msg) - 1;
+    const char *msg = vx_overflow_msg;
+    size_t len = sizeof(vx_overflow_msg) - 1;
+    if (vx_repr_count > 0) {
+        msg = vx_overflow_print_msg;
+        len = sizeof(vx_overflow_print_msg) - 1;
+    } else if (in_task) {
+        msg = vx_task_overflow_msg;
+        len = sizeof(vx_task_overflow_msg) - 1;
+    }
 #ifdef _WIN32
     DWORD n;
     WriteFile(GetStdHandle(STD_ERROR_HANDLE), msg, (DWORD)len, &n, NULL);
@@ -1587,7 +1608,7 @@ static LONG WINAPI vx_on_fault(EXCEPTION_POINTERS *e) {
     uintptr_t guard = vx_cur && vx_cur->stack ? (uintptr_t)vx_cur->stack + VX_STACK_GUARD - VX_GUARD_PAGE : 0;
     bool task_guard = code == STATUS_GUARD_PAGE_VIOLATION && guard && addr >= guard && addr < guard + VX_GUARD_PAGE;
     if (code != EXCEPTION_STACK_OVERFLOW && !task_guard) return EXCEPTION_CONTINUE_SEARCH;
-    vx_overflow_report();
+    vx_overflow_report(vx_cur && vx_cur->stack);
     _exit(1);
 }
 
@@ -1614,7 +1635,7 @@ static void vx_on_fault(int sig, siginfo_t *info, void *ctx) {
     uintptr_t addr = (uintptr_t)info->si_addr, base = (uintptr_t)vx_stack_base;
     bool task_guard = vx_cur && vx_cur->stack && addr >= (uintptr_t)vx_cur->stack && addr < (uintptr_t)vx_cur->stack + VX_STACK_GUARD;
     if (task_guard || ((!vx_cur || vx_cur == &vx_main_task) && addr < base && base - addr <= vx_stack_limit + ((size_t)1 << 20))) {
-        vx_overflow_report();
+        vx_overflow_report(task_guard);
         _exit(1);
     }
     // Anything else is a real crash: let it happen as usual.
@@ -5704,8 +5725,6 @@ void __sanitizer_finish_switch_fiber(void *fake_stack_save, const void **bottom_
 void __asan_unpoison_memory_region(const volatile void *addr, size_t size);
 #endif
 
-#define VX_TASK_STACK ((size_t)256 << 10)
-
 #ifdef _WIN32
 // Returns a new task stack of [size] bytes, starting with VX_STACK_GUARD,
 // or NULL.
@@ -5816,10 +5835,13 @@ void vx_task_main(vx_task *t) {
 
 static void vx_future_own(struct vx_future *f, vx_task *t);
 
+static VX_TLS uint64_t vx_task_ids;
+
 // Returns a task that will run [entry] with [arg] when first resumed.
 static vx_task *vx_task_make(void (*entry)(void *), void *arg) {
     vx_task *t = calloc(1, sizeof(vx_task));
     if (!t) vx_out_of_memory();
+    t->id = ++vx_task_ids;
     t->size = VX_TASK_STACK;
     if (vx_spare_len > 0) {
         t->stack = vx_spare_stacks[--vx_spare_len];
@@ -5878,6 +5900,8 @@ typedef struct vx_future {
     vx_task *waiters;
     vx_task *task;            // the task that settles it, while it runs
     void *err;
+    void *chan;               // the channel it waits on for a message, while it does
+    uint64_t owner;           // the id of the task that asked the channel
     int64_t size;
     _Alignas(16) char value[];
 } vx_future;
@@ -5941,8 +5965,51 @@ static void vx_future_fail(vx_future *f, void *err) {
     vx_future_settle(f, 2);
 }
 
-static void vx_remote_remove(vx_future *f);
+// Futures waiting for a message from another isolate. They are kept
+// alive until it arrives.
+static VX_TLS vx_future **vx_remote;
+static VX_TLS size_t vx_remote_len, vx_remote_cap;
+
+static void vx_remote_add(vx_future *f) {
+    if (vx_remote_len == vx_remote_cap) vx_remote = vx_grow(vx_remote, &vx_remote_cap, sizeof(vx_future *));
+    vx_remote[vx_remote_len++] = f;
+}
+
+// Takes [f] off the futures waiting for a message, returning whether it
+// was there.
+static bool vx_remote_remove(vx_future *f) {
+    for (size_t i = 0; i < vx_remote_len; i++) {
+        if (vx_remote[i] == f) {
+            vx_remote[i] = vx_remote[--vx_remote_len];
+            return true;
+        }
+    }
+    return false;
+}
+
+// Cancelled futures whose message is still to come. They are kept alive
+// until it arrives, but don't keep the isolate's loop running.
+static VX_TLS vx_future **vx_orphans;
+static VX_TLS size_t vx_orphans_len, vx_orphans_cap;
+
+static void vx_orphan_add(vx_future *f) {
+    if (vx_orphans_len == vx_orphans_cap) vx_orphans = vx_grow(vx_orphans, &vx_orphans_cap, sizeof(vx_future *));
+    vx_orphans[vx_orphans_len++] = f;
+}
+
+static void vx_orphan_remove(vx_future *f) {
+    for (size_t i = 0; i < vx_orphans_len; i++) {
+        if (vx_orphans[i] == f) {
+            vx_orphans[i] = vx_orphans[--vx_orphans_len];
+            return;
+        }
+    }
+}
+
 static void vx_timer_remove(vx_future *f);
+static void vx_cancel(vx_future *f);
+static bool vx_chan_unwait(void *c, vx_future *f);
+static bool vx_drain(void);
 
 // Cancels task [t] and the tasks it started: its future is cancelled now,
 // and the task stops at its next await. A waiting task wakes to stop.
@@ -5961,6 +6028,16 @@ static void vx_task_cancel(vx_task *t) {
         t->parked = NULL;
         vx_ready(t);
     }
+    // The channel receives it asked for are cancelled with it, so their
+    // messages go to other receivers.
+    for (size_t i = 0; i < vx_remote_len;) {
+        vx_future *f = vx_remote[i];
+        if (f->chan && f->owner == t->id && f->state == 0) {
+            vx_cancel(f);
+            continue;
+        }
+        i++;
+    }
     for (size_t i = 0; i < vx_tasks_len; i++) {
         if (vx_tasks[i]->parent == t) vx_task_cancel(vx_tasks[i]);
     }
@@ -5974,9 +6051,15 @@ static void vx_cancel(vx_future *f) {
         vx_task_cancel(f->task);
         return;
     }
-    vx_remote_remove(f);
     vx_timer_remove(f);
     vx_future_settle(f, 3);
+    // A message already on its way still names [f], which is kept until
+    // it arrives; a receive taken back from its channel gets none.
+    if (!vx_remote_remove(f) || (f->chan && vx_chan_unwait(f->chan, f))) return;
+    vx_orphan_add(f);
+    // A channel posts under its lock, so its message is already here, and
+    // goes back to the channel now.
+    if (f->chan) vx_drain();
 }
 
 // Finishes the running task [t], which never runs again.
@@ -5998,12 +6081,19 @@ static void vx_stop(void) {
     vx_task_end(t);
 }
 
+// Marks the running task as stopped, as [vx_stop] does, but returns, so
+// that generated code unwinds, running its deferred blocks. The task ends
+// once its function returns.
+static void vx_unwind(void) {
+    if (!vx_cur->cancelled) vx_task_cancel(vx_cur);
+}
+
 // Waits until [f] is settled in any way, letting other tasks run
-// meanwhile. A cancelled task stops here.
-static void vx_wait_settled(vx_future *f) {
+// meanwhile. Returns false, without waiting, once the task is cancelled.
+static bool vx_wait_until(vx_future *f) {
     for (;;) {
-        if (vx_cur->cancelled) vx_stop();
-        if (f->state != 0) return;
+        if (vx_cur->cancelled) return false;
+        if (f->state != 0) return true;
         if (vx_cur == &vx_main_task) {
             fflush(stdout);
             fputs("error: await outside a task\n", stderr);
@@ -6016,18 +6106,41 @@ static void vx_wait_settled(vx_future *f) {
     }
 }
 
+// Waits until [f] is settled in any way, letting other tasks run
+// meanwhile. A cancelled task stops here.
+static void vx_wait_settled(vx_future *f) {
+    if (!vx_wait_until(f)) vx_stop();
+}
+
+static void vx_awaited_cancelled(void) {
+    if (vx_cur == &vx_main_task) {
+        fflush(stdout);
+        fputs("error: awaited a cancelled task\n", stderr);
+        exit(1);
+    }
+}
+
 // Waits until [f] is settled, letting other tasks run meanwhile, and
 // returns its error, or NULL when it is done. A cancelled task stops here,
 // and so does one whose future was cancelled.
 static void *vx_await(vx_future *f) {
     vx_wait_settled(f);
     if (f->state == 3) {
-        if (vx_cur == &vx_main_task) {
-            fflush(stdout);
-            fputs("error: awaited a cancelled task\n", stderr);
-            exit(1);
-        }
+        vx_awaited_cancelled();
         vx_stop();
+    }
+    return f->state == 2 ? f->err : NULL;
+}
+
+// Like [vx_await], for an await in generated code: a cancelled task, and
+// one whose future was cancelled, returns NULL with vx_cur->cancelled set
+// and unwinds.
+static void *vx_await_user(vx_future *f) {
+    if (!vx_wait_until(f)) return NULL;
+    if (f->state == 3) {
+        vx_awaited_cancelled();
+        vx_unwind();
+        return NULL;
     }
     return f->state == 2 ? f->err : NULL;
 }
@@ -6090,25 +6203,6 @@ static vx_timer vx_timer_pop(void) {
     return top;
 }
 
-// Futures waiting for a message from another isolate. They are kept
-// alive until it arrives.
-static VX_TLS vx_future **vx_remote;
-static VX_TLS size_t vx_remote_len, vx_remote_cap;
-
-static void vx_remote_add(vx_future *f) {
-    if (vx_remote_len == vx_remote_cap) vx_remote = vx_grow(vx_remote, &vx_remote_cap, sizeof(vx_future *));
-    vx_remote[vx_remote_len++] = f;
-}
-
-static void vx_remote_remove(vx_future *f) {
-    for (size_t i = 0; i < vx_remote_len; i++) {
-        if (vx_remote[i] == f) {
-            vx_remote[i] = vx_remote[--vx_remote_len];
-            return;
-        }
-    }
-}
-
 // --- Generators ---
 
 // The iterator of a generator. Its body runs as a task from the first
@@ -6124,6 +6218,7 @@ typedef struct vx_gen {
     size_t slot;              // its place in vx_gens, while it has a task
     int line;                 // the generator function's, for errors
     bool done, running, scanned;
+    bool closing;             // set once a loop left it early, so its body unwinds
 } vx_gen;
 
 static VX_TLS vx_gen **vx_gens;
@@ -6182,6 +6277,22 @@ static bool vx_gen_next(vx_gen *g, void *out) {
 // Gives the generator's caller the value that its body stored in out.
 static void vx_gen_yield(void) { vx_suspend(); }
 
+// Ends the iterator [it], which a for loop leaves, if it is a generator
+// paused at a yield: its body unwinds from there, running its deferred
+// blocks.
+static void vx_gen_close(void *it) {
+    for (size_t i = 0; i < vx_gens_len; i++) {
+        vx_gen *g = vx_gens[i];
+        if (g != it) continue;
+        if (g->running || g->done) return;
+        g->closing = true;
+        g->running = true;
+        vx_resume(g->task);
+        g->running = false;
+        return;
+    }
+}
+
 static bool vx_is_marked(const void *p) {
     char *start;
     size_t size;
@@ -6221,6 +6332,7 @@ static void vx_gens_sweep(void) {
 static void vx_async_mark(void) {
     for (size_t i = 0; i < vx_timers_len; i++) vx_mark_range((const char *)&vx_timers[i].future, (const char *)(&vx_timers[i].future + 1));
     if (vx_remote) vx_mark_range((const char *)vx_remote, (const char *)(vx_remote + vx_remote_len));
+    if (vx_orphans) vx_mark_range((const char *)vx_orphans, (const char *)(vx_orphans + vx_orphans_len));
 }
 
 // Returns a future that completes after [ms] milliseconds.
@@ -6235,14 +6347,20 @@ static vx_future *vx_sleep(int64_t ms) {
     return f;
 }
 
-static bool vx_drain(void);
+// Reports whether the running code is outside async code: on the main
+// task, or in generators that code there asked for values.
+static bool vx_outside_tasks(void) {
+    vx_task *t = vx_cur;
+    while (t->gen) t = t->caller;
+    return t == &vx_main_task;
+}
 
 // Runs every task that is ready, and completes the timers that are due,
 // until nothing more can run now. Returns the milliseconds until the next
 // timer, or -1 when nothing is pending. Platform code with its own run
 // loop calls it as vex_poll.
 static int64_t vx_poll(void) {
-    if (vx_cur != &vx_main_task) return 0;
+    if (!vx_outside_tasks()) return 0;
     for (;;) {
         vx_drain();
         int64_t now = vx_time_ns();
@@ -6272,7 +6390,7 @@ static void vx_loop(void) {
 // Runs tasks and timers until [f] is settled, for `run` in code that isn't
 // async, and returns its error, or NULL.
 static void *vx_run(vx_future *f, int line) {
-    if (vx_cur != &vx_main_task) vx_fail(line, "run can't be used inside async code; use await");
+    if (!vx_outside_tasks()) vx_fail(line, "run can't be used inside async code; use await");
     while (f->state == 0) {
         if (vx_poll() < 0 && f->state == 0) vx_fail(line, "run: the future can never complete, since nothing is left to run");
         if (f->state == 0) vx_idle();
@@ -6345,22 +6463,18 @@ static void vx_stream_close(vx_stream *s) {
 }
 
 // Gives [value] from the body of a stream function, and waits until the
-// reader has taken it.
+// reader has taken it, or the task is cancelled and unwinds.
 static void vx_stream_yield(vx_stream *s, const void *value) {
     vx_list_push(s->queue, value);
     vx_stream_wake(&s->reader);
-    while (s->queue->len > 0) {
-        if (vx_cur->cancelled) vx_stop();
-        vx_stream_park(&s->producer);
-    }
-    if (vx_cur->cancelled) vx_stop();
+    while (s->queue->len > 0 && !vx_cur->cancelled) vx_stream_park(&s->producer);
 }
 
 // Takes the next value of [s] into [out], waiting for it. Returns false
-// once the stream has ended.
+// once the stream has ended, or once the task is cancelled and unwinds.
 static bool vx_stream_next(vx_stream *s, void *out, int line) {
     for (;;) {
-        if (vx_cur->cancelled) vx_stop();
+        if (vx_cur->cancelled) return false;
         if (s->queue->len > 0) {
             int64_t esz = s->queue->esz;
             memcpy(out, s->queue->data, (size_t)esz);
@@ -6690,6 +6804,8 @@ static void vx_post(vx_inbox *to, vx_future *f, char *buf, void (*fill)(const ch
     vx_mutex_unlock(&to->mu);
 }
 
+static void vx_chan_return(void *c, char *buf);
+
 // Completes the futures of the messages that have arrived. Returns
 // whether there were any.
 static bool vx_drain(void) {
@@ -6701,19 +6817,28 @@ static bool vx_drain(void) {
     bool any = m != NULL;
     while (m) {
         vx_msg *next = m->next;
-        if (m->failed) {
-            void *err = NULL;
-            m->fill(m->buf, &err);
-            vx_future_fail(m->f, err);
-        } else {
-            if (m->buf && m->fill) {
-                m->fill(m->buf, m->f->value);
-            } else if (m->f->size > 0) {
-                memset(m->f->value, 0, (size_t)m->f->size);
+        if (m->f->state != 0) {
+            // A cancelled receive gives its message back to the channel.
+            if (m->f->chan && m->buf) {
+                vx_chan_return(m->f->chan, m->buf);
+                m->buf = NULL;
             }
-            vx_future_settle(m->f, 1);
+            vx_orphan_remove(m->f);
+        } else {
+            if (m->failed) {
+                void *err = NULL;
+                m->fill(m->buf, &err);
+                vx_future_fail(m->f, err);
+            } else {
+                if (m->buf && m->fill) {
+                    m->fill(m->buf, m->f->value);
+                } else if (m->f->size > 0) {
+                    memset(m->f->value, 0, (size_t)m->f->size);
+                }
+                vx_future_settle(m->f, 1);
+            }
+            vx_remote_remove(m->f);
         }
-        vx_remote_remove(m->f);
         free(m->buf);
         free(m);
         m = next;
@@ -6753,6 +6878,7 @@ static void vx_heap_free(void) {
     free(vx_tasks);
     free(vx_timers);
     free(vx_remote);
+    free(vx_orphans);
     free(vx_repr_set);
     if (vx_h.mixed_len > 0) free(vx_h.mixed);
     for (int i = 0; i < vx_spare_len; i++) vx_stack_free(vx_spare_stacks[i], VX_TASK_STACK);
@@ -6776,6 +6902,14 @@ static void vx_isolate_body(vx_start *s) {
     vx_dec d = {s->buf, NULL, 0, 0};
     s->entry(&d, s->parent, s->f);
     vx_loop();
+    // Messages still to come for cancelled futures name this isolate's
+    // inbox and heap, which stay until they arrive.
+    while (vx_orphans_len > 0) {
+        vx_mutex_lock(&vx_self->mu);
+        while (!vx_self->head) vx_cond_wait(&vx_self->cv, &vx_self->mu);
+        vx_mutex_unlock(&vx_self->mu);
+        vx_drain();
+    }
 }
 
 static void *vx_isolate_main(void *p) {
@@ -6909,6 +7043,51 @@ static void vx_chan_send(vx_chan *c, vx_enc *e, int line) {
     vx_mutex_unlock(&c->mu);
 }
 
+// Takes the receive of future [f] off channel [p], returning false when a
+// message is already on its way to it.
+static bool vx_chan_unwait(void *p, vx_future *f) {
+    vx_chan *c = p;
+    vx_mutex_lock(&c->mu);
+    vx_waiter *prev = NULL, *w = c->waiters;
+    while (w && w->f != f) {
+        prev = w;
+        w = w->next;
+    }
+    if (w) {
+        if (prev) {
+            prev->next = w->next;
+        } else {
+            c->waiters = w->next;
+        }
+        if (c->waiters_tail == w) c->waiters_tail = prev;
+        free(w);
+    }
+    vx_mutex_unlock(&c->mu);
+    return w != NULL;
+}
+
+// Gives the message [buf], sent to a receive that was cancelled, back to
+// channel [p] as its next message.
+static void vx_chan_return(void *p, char *buf) {
+    vx_chan *c = p;
+    vx_mutex_lock(&c->mu);
+    vx_waiter *w = c->waiters;
+    if (w) {
+        c->waiters = w->next;
+        if (!c->waiters) c->waiters_tail = NULL;
+        vx_post(w->to, w->f, buf, w->fill, false);
+        free(w);
+    } else {
+        vx_queued *q = malloc(sizeof(vx_queued));
+        if (!q) vx_out_of_memory();
+        *q = (vx_queued){c->head, buf};
+        c->head = q;
+        if (!c->tail) c->tail = q;
+        vx_cond_signal(&c->cv);
+    }
+    vx_mutex_unlock(&c->mu);
+}
+
 // Takes the oldest waiting message; the channel is locked.
 static char *vx_chan_take(vx_chan *c) {
     vx_queued *q = c->head;
@@ -6937,6 +7116,8 @@ static vx_future *vx_chan_receive(vx_chan *c, void (*fill)(const char *, void *)
         vx_waiter *w = malloc(sizeof(vx_waiter));
         if (!w) vx_out_of_memory();
         *w = (vx_waiter){NULL, vx_self, f, fill};
+        f->chan = c;
+        f->owner = vx_cur->id;
         if (c->waiters_tail) {
             c->waiters_tail->next = w;
         } else {
@@ -6985,8 +7166,9 @@ static int64_t vx_cores(void) {
 
 #ifdef _WIN32
 // Runs test [i] of [fns] in a child process, which shares [*marked], and
-// returns its exit status, or -1 when it can't start.
-static int64_t vx_test_child(int i, HANDLE marked) {
+// returns its exit status, -1 when it can't start, or -2 when it runs
+// longer than [secs] seconds and is stopped.
+static int64_t vx_test_child(int i, HANDLE marked, int64_t secs) {
     char spec[64];
     snprintf(spec, sizeof spec, "%d:%llu", i, (unsigned long long)(uintptr_t)marked);
     SetEnvironmentVariableA("VEX_TEST_CHILD", spec);
@@ -7001,19 +7183,47 @@ static int64_t vx_test_child(int i, HANDLE marked) {
     SetEnvironmentVariableA("VEX_TEST_CHILD", NULL);
     if (!started) return -1;
     DWORD code = 1;
-    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD ms = secs >= 4000000 ? INFINITE : (DWORD)(secs * 1000);
+    bool late = WaitForSingleObject(pi.hProcess, ms) == WAIT_TIMEOUT;
+    if (late) {
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, INFINITE);
+    }
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-    return code;
+    return late ? -2 : (int64_t)code;
+}
+#else
+// Waits for the test in child process [pid] to end, storing how in
+// [status], and returns false when it runs longer than [secs] seconds and
+// is stopped.
+static bool vx_test_wait(pid_t pid, int *status, int64_t secs) {
+    int64_t deadline = vx_time_ns() + secs * 1000000000;
+    long nap = 1000000;
+    for (;;) {
+        pid_t done = waitpid(pid, status, WNOHANG);
+        if (done == pid || (done < 0 && errno != EINTR)) return true;
+        if (vx_time_ns() >= deadline) {
+            kill(pid, SIGKILL);
+            while (waitpid(pid, status, 0) < 0 && errno == EINTR) {}
+            return false;
+        }
+        struct timespec ts = {0, nap};
+        nanosleep(&ts, NULL);
+        if (nap < 20000000) nap *= 2;
+    }
 }
 #endif
 
 // Runs the [n] tests [fns], named [names], whose names contain the text
-// given as the program's first argument, and prints a summary. Returns the
-// exit status: 1 when a test failed.
+// given as the program's first argument, and prints a summary. A test that
+// runs longer than the seconds given as the second argument, 30 by
+// default, fails. Returns the exit status: 1 when a test failed.
 static int vx_test_run(int n, const char *const names[], void (*const fns[])(void)) {
     const char *filter = vx_argc > 1 ? vx_argv[1] : "";
+    int64_t secs = vx_argc > 2 ? atoll(vx_argv[2]) : 0;
+    if (secs <= 0) secs = 30;
 #ifdef _WIN32
     const char *child = getenv("VEX_TEST_CHILD");
     if (child) {
@@ -7045,7 +7255,15 @@ static int vx_test_run(int n, const char *const names[], void (*const fns[])(voi
         fflush(stdout);
         fflush(stderr);
 #ifdef _WIN32
-        int64_t code = vx_test_child(i, shared);
+        int64_t code = vx_test_child(i, shared, secs);
+        if (code == -2) {
+            // The text a stopped test printed last was still in its buffer.
+            vx_set_open(0);
+            failed++;
+            if (!*vx_test_marked) printf("\u2717 %s\n", names[i]);
+            printf("  timed out after %lld second%s\n", (long long)secs, secs == 1 ? "" : "s");
+            continue;
+        }
         if (code < 0) {
             fprintf(stderr, "error: can't start the test: Windows error %lu\n", GetLastError());
             return 1;
@@ -7078,7 +7296,14 @@ static int vx_test_run(int n, const char *const names[], void (*const fns[])(voi
             _exit(*vx_test_marked ? 1 : 0);
         }
         int status = 0;
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        if (!vx_test_wait(pid, &status, secs)) {
+            // The text a stopped test printed last was still in its buffer.
+            vx_set_open(0);
+            failed++;
+            if (!*vx_test_marked) printf("\u2717 %s\n", names[i]);
+            printf("  timed out after %lld second%s\n", (long long)secs, secs == 1 ? "" : "s");
+            continue;
+        }
         vx_end_line();
         if (WIFEXITED(status) && WEXITSTATUS(status) == 0 && !*vx_test_marked) {
             printf("\u2713 %s\n", names[i]);

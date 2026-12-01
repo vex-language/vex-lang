@@ -1,0 +1,70 @@
+import "vex:time"
+
+const maxUsers = 100
+
+typedef Handler = fn(int) throws -> bool
+
+enum Shape: Equatable {
+    circle(radius: float)
+    rect(width: float, height: float)
+    empty
+
+    fn area() -> float => match self {
+        circle(r) => 3.14 * r * r
+        rect(w, h) => w * h
+        empty => 0.0
+    }
+}
+
+interface Named {
+    fn name() -> string
+}
+
+pub struct User: Named {
+    pub id: int
+    _nick: string = ""
+
+    get nick -> string => _nick
+    set nick(v: string) {
+        _nick = v
+    }
+
+    fn name() -> string => "user {id}"
+
+    operator ==(other: User) -> bool => id == other.id
+
+    static fn guest() -> User => User(id: 0)
+}
+
+extension string {
+    fn shout() -> string => upper() + "!"
+}
+
+async fn fetch(url: string) throws -> string {
+    await time.sleep(10)
+    return "page of {url}"
+}
+
+fn find(users: [User], id: int) -> User? {
+    outer: for u in users {
+        guard u.id >= 0 else {
+            continue outer
+        }
+        if let n = int.parse(u.name()), n == id {
+            return u
+        }
+    }
+    return nil
+}
+
+test "finds a user" throws {
+    let users = [User(id: 1), User.guest()]
+    expect(find(users, 1) == nil)
+    let page = try run(fetch("a.com"))
+    let named: Named = users[0]
+    expect(page.len > 0 && named is User && users.len < maxUsers)
+}
+
+fn main() {
+    println(User.guest().name().shout(), Shape.empty.area())
+}
