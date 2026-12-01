@@ -37,11 +37,12 @@ Press F5 in a `.vx` file to debug it without a `launch.json`, or add a configura
   "name": "Debug Vex program",
   "program": "${file}",
   "args": [],
-  "cwd": "${workspaceFolder}"
+  "cwd": "${workspaceFolder}",
+  "env": {}
 }
 ```
 
-`program` is a `.vx` file or a project folder. The extension starts `vex dap` and talks to it over standard input and output.
+`program` is a `.vx` file or a project folder; `env` adds environment variables and `stopOnEntry` stops at the start of `main`. The extension starts `vex dap` and talks to it over standard input and output.
 
 ## Tasks
 

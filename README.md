@@ -224,15 +224,15 @@ file-types = ["vx"]
 language-servers = ["vex"]
 ```
 
-`vex dap` is a debug adapter: any editor that speaks the Debug Adapter Protocol starts it to debug a program. It builds the program with `--debug` and runs it under lldb (it needs lldb with Python: Xcode's command line tools on macOS, the `lldb` package on Linux, or the one `VEX_LLDB` names). Breakpoints are set by `.vx` line, stepping goes from statement to statement, the call stack shows Vex function names such as `Cart.add` with their `.vx` lines, and variables show Vex values, such as `[1, 2, 3]`, `["ann": 31]` or `Point(x: 1, y: 2)`, with the fields of structs and the elements of lists below them. Watch expressions take a variable, its fields and list elements (`cart.items[0].price`), and the program's output shows in the debug console. A launch takes `program` (a `.vx` file or project folder), `args`, `cwd`, `env` and `stopOnEntry`.
+`vex dap` is a debug adapter: any editor that speaks the Debug Adapter Protocol starts it to debug a program. It builds the program with `--debug` and runs it under lldb (it needs lldb with Python: Xcode's command line tools on macOS, the `lldb` package on Linux, or the one `VEX_LLDB` names). Breakpoints are set by `.vx` line, stepping goes from statement to statement, the call stack shows Vex function names such as `Cart.add` with their `.vx` lines, and variables show Vex values, such as `[1, 2, 3]`, `["ann": 31]` or `Point(x: 1, y: 2)`, with the fields of structs and the elements of lists below them. Watch expressions take a variable, its fields and list elements (`cart.items[0].price`), and the program's output shows in the debug console. A launch takes `program` (a `.vx` file or project folder), `args`, `cwd`, `env` and `stopOnEntry`, which stops at the start of `main`.
 
-In VS Code, an extension registers the `vex` debug type with a `debuggers` contribution whose adapter runs `vex dap` (`"program": "vex", "args": ["dap"]`); then `launch.json` holds:
+In VS Code, [Vex for VS Code](editors/vscode) registers the `vex` debug type, so F5 debugs the open file, or `launch.json` holds:
 
 ```json
 {
     "version": "0.2.0",
     "configurations": [
-        { "type": "vex", "request": "launch", "name": "Debug", "program": "${workspaceFolder}/main.vx" }
+        { "type": "vex", "request": "launch", "name": "Debug", "program": "${workspaceFolder}/main.vx", "env": { "DEBUG": "1" } }
     ]
 }
 ```
