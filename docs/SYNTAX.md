@@ -1802,6 +1802,8 @@ var taps = 0
 on_tap(button, fn(n: int) { taps = taps + n })
 ```
 
+The function C calls is declared with Vex's own copy of each extern struct and with `void *` for extern types, so clang's `-fsanitize=function` reports calls to callbacks that take them: build that C code without it, or mark the calling function `__attribute__((no_sanitize("function")))`.
+
 C may keep the context and call it later. The closure stays alive until C passes the context to `vex_release`, which it declares as `void vex_release(void *ctx);`. A `fn(...)` callback must be called on the thread that runs the Vex isolate that passed it; a call from another thread stops the program with a message.
 
 **Callbacks from other threads.** A parameter written `async fn(...)` takes a callback that C may call from any thread, such as a worker thread or a network library's own. Each call copies what C passed (strings and `Bytes` included) and is queued onto the event loop of the isolate that passed the closure, where it runs as a task, so the closure can `await` and use the isolate's variables as usual. C gets control back at once, so these callbacks return nothing.

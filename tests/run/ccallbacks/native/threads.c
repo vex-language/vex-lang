@@ -9,6 +9,14 @@
 
 void vex_release(void *ctx);
 
+// The callbacks get Vex's own copy of the point layout, a struct type of
+// another name, which -fsanitize=function would report on every call.
+#if defined(__clang__)
+#define ANY_FN __attribute__((no_sanitize("function")))
+#else
+#define ANY_FN
+#endif
+
 typedef struct {
     int32_t x, y;
 } point;
@@ -22,9 +30,9 @@ typedef struct {
 } job;
 
 #ifdef _WIN32
-static DWORD WINAPI worker(LPVOID p) {
+ANY_FN static DWORD WINAPI worker(LPVOID p) {
 #else
-static void *worker(void *p) {
+ANY_FN static void *worker(void *p) {
 #endif
     job *j = p;
     char text[32];
@@ -80,13 +88,13 @@ void run_worker(int32_t times, void (*cb)(void *, int64_t, const char *, point),
 }
 
 // Calls back with a struct, bytes and a pointer, on the calling thread.
-void visit(point p, const uint8_t *data, int64_t len, int32_t *counts,
+ANY_FN void visit(point p, const uint8_t *data, int64_t len, int32_t *counts,
     void (*cb)(void *, point, const uint8_t *, int64_t, int32_t *), void *ctx) {
     cb(ctx, p, data, len, counts);
     cb(ctx, (point){p.y, p.x}, NULL, 0, counts);
 }
 
-point transform(point p, point (*f)(void *, point), void *ctx) { return f(ctx, p); }
+ANY_FN point transform(point p, point (*f)(void *, point), void *ctx) { return f(ctx, p); }
 
 // Calls a plain callback from another thread, which stops the program.
 static void (*bad_cb)(void *, int64_t);
