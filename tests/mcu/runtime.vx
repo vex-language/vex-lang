@@ -1,0 +1,67 @@
+import "vex:time"
+
+struct Node {
+    value: int
+    next: Node?
+}
+
+fn churn(rounds: int) -> int {
+    var total = 0
+    for r in 0..rounds {
+        var head: Node? = nil
+        for i in 0..200 {
+            head = Node(value: i, next: head)
+        }
+        var n = head
+        while let node = n {
+            total += node.value
+            n = node.next
+        }
+        let words = ["alpha", "beta", "gamma"].map(fn(w) => w.upper() + "{r}")
+        total += words.len
+    }
+    return total
+}
+
+fn evens(limit: int) -> Iterable<int> {
+    for i in 0..limit {
+        if i % 2 == 0 {
+            yield i
+        }
+    }
+}
+
+async fn worker(name: string, ms: int, times: int) -> int {
+    for i in 0..times {
+        await time.sleep(ms)
+        println("{name} tick {i}")
+    }
+    return times
+}
+
+enum Shape {
+    circle(r: float)
+    square(side: float)
+}
+
+fn area(s: Shape) -> float => match s {
+    circle(r) => 3.141592653589793 * r * r
+    square(side) => side * side
+}
+
+async fn main() {
+    println("churn {churn(50)}")
+    var m: [string: int] = [:]
+    for i in 0..100 {
+        m["k{i % 10}"] = (m["k{i % 10}"] ?? 0) + i
+    }
+    println("map {m["k3"] ?? -1} {m.len}")
+    println("evens {evens(10).toList()}")
+    println("floats {0.1 + 0.2} {1.0 / 3.0} {2.5e-8} {1e21} {area(.circle(r: 2.0))} {area(.square(side: 1.5))}")
+    let start = time.nanos()
+    let a = worker("a", 30, 3)
+    let b = worker("b", 50, 2)
+    let total = await a + await b
+    let ms = (time.nanos() - start) / 1000000
+    println("tasks done {total}, slept enough {ms >= 100}")
+}

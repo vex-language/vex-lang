@@ -158,6 +158,44 @@ jobs:
       - name: Test vex:net, vex:mqtt, vex:http, vex:sqlite, vex:storage and the event loop
         run: go test -count=1 -run 'TestNet|TestExamples/(net_|mqtt_|http_|async|sqlite|storage)' ./tests
 
+  microcontroller:
+    name: microcontroller (qemu, renode)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install clang, lld, llvm-ar and QEMU
+        run: sudo apt-get update -q && sudo apt-get install -y clang lld llvm qemu-system-arm
+      - name: Cache the builtins for ARMv6-M
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/sysroot-armv6m
+          key: armv6m-builtins-${{ hashFiles('tools/mcu-sysroot.sh') }}
+      - name: Build the builtins for ARMv6-M
+        run: |
+          test -f "$RUNNER_TEMP/sysroot-armv6m/lib/libclang_rt.builtins-armv6m.a" || tools/mcu-sysroot.sh "$RUNNER_TEMP/sysroot-armv6m"
+          echo "VEX_SYSROOT_ARMV6M=$RUNNER_TEMP/sysroot-armv6m" >> "$GITHUB_ENV"
+      - name: Run tests/mcu on the board QEMU emulates
+        run: go test -count=1 -v -run 'TestMicrocontroller' ./tests
+        env:
+          VEX_MCU_REQUIRED: '1'
+      - name: Install Renode
+        run: |
+          curl -fsSL https://github.com/renode/renode/releases/download/v1.17.1/renode-1.17.1.linux-portable.tar.gz | tar -xzf - -C "$RUNNER_TEMP"
+          echo "RENODE=$(echo "$RUNNER_TEMP"/renode_*/renode)" >> "$GITHUB_ENV"
+      - name: Blink and read the sensor on an emulated RP2040
+        run: |
+          go run ./cmd/vex build --target rp2040 -o "$RUNNER_TEMP/blink.elf" examples/mcu/blink.vx
+          tools/renode-rp2040.sh "$RUNNER_TEMP/blink.elf" "$RUNNER_TEMP/rp2040-models" | tee "$RUNNER_TEMP/uart.txt"
+          grep -qx 'led off toggles 6' "$RUNNER_TEMP/uart.txt"
+          grep -qx 'temperature 2[0-9]\.[0-9] C' "$RUNNER_TEMP/uart.txt"
+          grep -qx 'done' "$RUNNER_TEMP/uart.txt"
+
   devices:
     name: devices (ubuntu, simulated)
     runs-on: ubuntu-latest
