@@ -344,8 +344,8 @@ static VX_TLS int64_t vx_fs_entry_count;
 // The text read by the last vx_json_scan, which its events point into.
 static VX_TLS const char *vx_json_src;
 
-// Closures handed to C as callback contexts. They stay alive, since C
-// may keep them, until C passes the context to vex_release.
+// The contexts of closures handed to C as callbacks. They stay alive,
+// since C may keep them, until C passes the context to vex_release.
 static VX_TLS void **vx_kept;
 
 // The globals holding the program's constants, built by the main thread
@@ -359,6 +359,10 @@ static VX_TLS const char *vx_vars_lo;
 static const struct vx_root *vx_vars_parts;
 static size_t vx_vars_len;
 static VX_TLS size_t vx_kept_len, vx_kept_cap;
+// The async fn callbacks C may still call, which keep the event loop
+// waiting until vex_release lets them go.
+static VX_TLS int64_t vx_listeners;
+
 
 // A task: async work running on its own stack. The program's own stack
 // is the main task. A task that isn't running keeps its registers on its
@@ -1373,34 +1377,6 @@ static inline void *vx_alloc(size_t n) { return vx_alloc_t(n, 1, 8); }
 
 // Allocates an object of [n] bytes laid out as [mask].
 static inline void *vx_alloc_obj(size_t n, uint64_t mask) { return vx_alloc_t(n, mask, n); }
-
-// Returns a context for passing closure [f] to C, kept alive until C
-// passes it to vex_release.
-__attribute__((unused))
-static void *vx_keep_fn(vx_fn f) {
-    vx_fn *box = vx_alloc_obj(sizeof(vx_fn), VX_PM_FN);
-    *box = f;
-    for (size_t i = 0; i < vx_kept_len; i++) {
-        if (!vx_kept[i]) {
-            vx_kept[i] = box;
-            return box;
-        }
-    }
-    if (vx_kept_len == vx_kept_cap) vx_kept = vx_grow(vx_kept, &vx_kept_cap, sizeof(void *));
-    vx_kept[vx_kept_len++] = box;
-    return box;
-}
-
-// Lets the collector free the callback context [ctx] once C no longer
-// needs it. C code declares it as void vex_release(void *ctx).
-void vex_release(void *ctx) {
-    for (size_t i = 0; i < vx_kept_len; i++) {
-        if (vx_kept[i] == ctx) {
-            vx_kept[i] = NULL;
-            return;
-        }
-    }
-}
 
 // Allocates [n] bytes that never hold pointers, such as string text.
 static inline void *vx_alloc_atomic(size_t n) { return vx_alloc_t(n, 0, 1); }
@@ -6357,7 +6333,7 @@ static int64_t vx_poll(void) {
         vx_resume(t);
     }
     // While only other isolates can wake it, ask to be polled again soon.
-    if (vx_timers_len == 0) return vx_remote_len > 0 ? 10 : -1;
+    if (vx_timers_len == 0) return vx_remote_len > 0 || vx_listeners > 0 ? 10 : -1;
     int64_t wait = vx_timers[0].at - vx_time_ns();
     return wait <= 0 ? 0 : wait / 1000000 + (wait % 1000000 != 0);
 }
@@ -6366,10 +6342,11 @@ int64_t vex_poll(void) { return vx_poll(); }
 
 static void vx_idle(void);
 
-// Runs tasks and timers until nothing is pending. Once no task is alive,
-// timers left behind, such as those of cancelled tasks, can wake nothing.
+// Runs tasks and timers until nothing is pending, and while C may still
+// call an async fn callback. Once no task is alive, timers left behind,
+// such as those of cancelled tasks, can wake nothing.
 static void vx_loop(void) {
-    while (vx_poll() >= 0 && (vx_tasks_len > 0 || vx_remote_len > 0)) vx_idle();
+    while (vx_poll() >= 0 && (vx_tasks_len > 0 || vx_remote_len > 0 || vx_listeners > 0)) vx_idle();
 }
 
 // Runs tasks and timers until [f] is settled, for `run` in code that isn't
@@ -6757,6 +6734,10 @@ typedef struct vx_msg {
     char *buf;
     void (*fill)(const char *, void *);
     bool failed;
+    // For a call that C made to a callback from another thread, or for
+    // releasing its context: what runs, with the context and [buf].
+    void (*run)(void *, char *);
+    void *ctx;
 } vx_msg;
 
 typedef struct {
@@ -6793,6 +6774,102 @@ static void vx_post(vx_inbox *to, vx_future *f, char *buf, void (*fill)(const ch
     vx_mutex_unlock(&to->mu);
 }
 
+// --- Callbacks ---
+
+// A closure handed to C as a callback's context. It stays alive, since C
+// may keep it, until C passes it to vex_release.
+typedef struct {
+    vx_fn fn;
+    vx_inbox *owner;          // of the isolate that made it
+    bool queued;              // an async fn, whose calls are queued
+} vx_cb_ctx;
+
+// Returns a context for passing closure [f] to C, kept alive until C
+// passes it to vex_release. When [queued] is set, the calls C makes are
+// queued onto this isolate's event loop, which waits for them meanwhile.
+__attribute__((unused))
+static void *vx_keep_fn(vx_fn f, bool queued) {
+    vx_cb_ctx *c = vx_alloc_obj(sizeof(vx_cb_ctx), VX_FIELD(vx_cb_ctx, fn, VX_PM_FN));
+    c->fn = f;
+    c->owner = vx_self;
+    c->queued = queued;
+    vx_listeners += queued;
+    for (size_t i = 0; i < vx_kept_len; i++) {
+        if (!vx_kept[i]) {
+            vx_kept[i] = c;
+            return c;
+        }
+    }
+    if (vx_kept_len == vx_kept_cap) vx_kept = vx_grow(vx_kept, &vx_kept_cap, sizeof(void *));
+    vx_kept[vx_kept_len++] = c;
+    return c;
+}
+
+// Returns the closure of the context [ctx], for a call C makes on the
+// thread of the isolate that owns it; another thread stops the program.
+__attribute__((unused))
+static vx_fn vx_cb_fn(void *ctx) {
+    vx_cb_ctx *c = ctx;
+    if (c->owner != vx_self) {
+        fputs("error: C called a callback from a thread of its own; declare the parameter as async fn to queue its calls\n", stderr);
+        _Exit(1);
+    }
+    return c->fn;
+}
+
+// Queues, onto the isolate owning the context [ctx], a call of [run] with
+// [buf], a copy of what C passed, which the isolate frees. Any thread may
+// call it, and none of it touches the heap.
+__attribute__((unused))
+static void vx_cb_post(void *ctx, void (*run)(void *, char *), char *buf) {
+    vx_cb_ctx *c = ctx;
+    vx_msg *m = calloc(1, sizeof(vx_msg));
+    if (!m) vx_out_of_memory();
+    m->buf = buf;
+    m->run = run;
+    m->ctx = ctx;
+    vx_mutex_lock(&c->owner->mu);
+    if (c->owner->tail) {
+        c->owner->tail->next = m;
+    } else {
+        c->owner->head = m;
+    }
+    c->owner->tail = m;
+    vx_cond_signal(&c->owner->cv);
+    vx_mutex_unlock(&c->owner->mu);
+}
+
+// Returns a copy of [n] bytes at [p] in memory of its own, for a queued
+// call, or NULL for NULL.
+__attribute__((unused))
+static char *vx_cb_copy(const void *p, size_t n) {
+    if (!p) return NULL;
+    char *q = malloc(n ? n : 1);
+    if (!q) vx_out_of_memory();
+    memcpy(q, p, n);
+    return q;
+}
+
+static void vx_cb_forget(void *ctx, char *buf) {
+    (void)buf;
+    for (size_t i = 0; i < vx_kept_len; i++) {
+        if (vx_kept[i] == ctx) {
+            vx_kept[i] = NULL;
+            vx_listeners -= ((vx_cb_ctx *)ctx)->queued;
+            return;
+        }
+    }
+}
+
+// Lets the collector free the callback context [ctx] once C no longer
+// needs it, and the event loop stop waiting for its calls. C code declares
+// it as void vex_release(void *ctx), and may call it from any thread.
+void vex_release(void *ctx) {
+    vx_cb_ctx *c = ctx;
+    if (c->owner == vx_self) vx_cb_forget(ctx, NULL);
+    else vx_cb_post(ctx, vx_cb_forget, NULL);
+}
+
 // Completes the futures of the messages that have arrived. Returns
 // whether there were any.
 static bool vx_drain(void) {
@@ -6804,6 +6881,13 @@ static bool vx_drain(void) {
     bool any = m != NULL;
     while (m) {
         vx_msg *next = m->next;
+        if (m->run) {
+            m->run(m->ctx, m->buf);
+            free(m->buf);
+            free(m);
+            m = next;
+            continue;
+        }
         if (m->failed) {
             void *err = NULL;
             m->fill(m->buf, &err);
@@ -6835,7 +6919,7 @@ static void vx_idle(void) {
             // arithmetic in range.
             if (wait > 86400 * (int64_t)1000000000) wait = 86400 * (int64_t)1000000000;
             if (wait > 0) vx_cond_wait_ns(&vx_self->cv, &vx_self->mu, wait);
-        } else if (vx_remote_len > 0) {
+        } else if (vx_remote_len > 0 || vx_listeners > 0) {
             vx_cond_wait(&vx_self->cv, &vx_self->mu);
         }
     }

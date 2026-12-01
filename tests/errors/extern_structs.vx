@@ -28,7 +28,6 @@ extern fn printf(format: string, ...) -> int32
 // error: 9:9: lists can't be fields of an extern struct, since C structs have a fixed size
 // error: 12:15: extern struct 'Loop' contains itself, so C could never lay it out
 // error: 13:16: Bad2? can't be passed to C
-// error: 14:17: C can't pass Bad2 to a callback
 // error: 15:9: fixed-size arrays can only be fields of an extern struct
 // error: 19:29: argument 'x': expected int, found float
 // error: 20:18: Bad2 is an extern struct, so it can't be passed through '...'
