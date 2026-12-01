@@ -21,6 +21,10 @@ class Vex < Formula
       url "https://github.com/vex-language/vex-lang/releases/download/v{{VERSION}}/vex-sdk-{{VERSION}}-linux-x64.tar.xz"
       sha256 "{{SHA256_LINUX_X64}}"
     end
+    on_arm do
+      url "https://github.com/vex-language/vex-lang/releases/download/v{{VERSION}}/vex-sdk-{{VERSION}}-linux-arm64.tar.xz"
+      sha256 "{{SHA256_LINUX_ARM64}}"
+    end
   end
 
   def install

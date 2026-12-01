@@ -147,14 +147,17 @@ func crossFor(command []string, t Target, sysroot string) (crossArgs, error) {
 }
 
 // Returns the arguments of a static build for Linux target [t] with musl
-// from [sysroot], or from the sysroot named by the target's environment
-// variable. The startup files, the C library and compiler-rt's builtins
+// from [sysroot], else from the sysroot named by the target's environment
+// variable, else from the one bundled with the SDK. The startup files, the C library and compiler-rt's builtins
 // are named here rather than left to clang, which looks for the builtins
 // only among its own files, where few installations have them for other
 // systems.
 func linuxArgs(command []string, t Target, sysroot string) (crossArgs, error) {
 	if sysroot == "" {
 		sysroot = os.Getenv(t.SysrootVar())
+	}
+	if exe, err := executable(); sysroot == "" && err == nil {
+		sysroot = BundledSysroot(exe, t)
 	}
 	if sysroot == "" {
 		return crossArgs{}, fmt.Errorf("building for %s needs a sysroot with musl's headers and static libraries for it; name its folder with --sysroot or $%s (see vex help build)", t, t.SysrootVar())

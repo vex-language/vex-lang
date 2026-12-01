@@ -16,6 +16,8 @@ jobs:
             cc: clang
           - os: ubuntu-latest
             cc: gcc
+          - os: ubuntu-24.04-arm
+            cc: clang
     runs-on: ${{ matrix.os }}
     env:
       CC: ${{ matrix.cc }}
@@ -25,9 +27,9 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install OpenSSL headers for vex:crypto, and SQLite and libcurl for examples/c
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev libsqlite3-dev libcurl4-openssl-dev
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev libsqlite3-dev libcurl4-openssl-dev ${{ matrix.cc }}
       - name: Set up the linux-arm64 and linux-armv7 cross builds
-        if: matrix.cc == 'clang'
+        if: matrix.cc == 'clang' && runner.arch == 'X64'
         run: |
           sudo apt-get update -q && sudo apt-get install -y lld qemu-user
           for target in linux-arm64 linux-armv7; do
