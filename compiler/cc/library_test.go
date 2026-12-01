@@ -1,7 +1,6 @@
 package cc
 
 import (
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -67,9 +66,6 @@ func TestLibraryWithoutCache(t *testing.T) {
 	}
 	if err := exec.Command(out).Run(); err != nil {
 		t.Errorf("running the program: %v", err)
-	}
-	if _, err := os.Stat(out); err != nil {
-		t.Error(err)
 	}
 }
 
