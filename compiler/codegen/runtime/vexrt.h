@@ -6568,6 +6568,23 @@ static vx_future *vx_fd_wait(int64_t fd, bool write) {
     return f;
 }
 
+// Completes the futures of every task waiting for [fd] and stops watching
+// it. It is called just before [fd] is closed: the system may give the
+// same number to the next descriptor opened, and a waiter left behind
+// would then watch that one instead. The woken tasks find their handle
+// closed.
+static void vx_fd_closed(int64_t fd) {
+    size_t kept = 0;
+    for (size_t i = 0; i < vx_fd_waiters_len; i++) {
+        if (vx_fd_waiters[i].fd == fd) {
+            vx_future_settle(vx_fd_waiters[i].future, 1);
+        } else {
+            vx_fd_waiters[kept++] = vx_fd_waiters[i];
+        }
+    }
+    vx_fd_waiters_len = kept;
+}
+
 // Waits up to [ms] milliseconds, or without end for -1, until one of the
 // descriptors being waited for is ready, and completes the futures of
 // those that are. An error or hang-up counts as ready, so the reader sees

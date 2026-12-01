@@ -1,0 +1,70 @@
+// A task waiting on a socket that another task closes wakes with
+// `closed`, even when the next socket opened takes the same descriptor.
+// stress: 20
+import "vex:net"
+import "vex:time"
+
+async fn readOnce(s: net.Socket) -> string {
+    let data = try await s.read() catch e {
+        return "read: {e}"
+    }
+    return "read {data.len} bytes"
+}
+
+async fn acceptOnce(l: net.Listener) -> string {
+    let c = try await l.accept() catch e {
+        return "accept: {e}"
+    }
+    c.close()
+    return "accepted"
+}
+
+async fn receiveOnce(u: net.UdpSocket) -> string {
+    let d = try await u.receive() catch e {
+        return "receive: {e}"
+    }
+    return "received {d.data.len} bytes"
+}
+
+/// Opens sockets that stay quiet, one of which likely reuses the
+/// descriptor just closed.
+async fn quietSockets() throws(net.NetError) -> [net.Listener] {
+    var out: [net.Listener] = []
+    for _ in 0..3 {
+        out.push(try await net.listen("127.0.0.1", 0))
+    }
+    return out
+}
+
+async fn main() throws {
+    let l = try await net.listen("127.0.0.1", 0)
+    let ends = try await all([l.accept(), net.connect("127.0.0.1", l.address.port)])
+
+    let reading = readOnce(ends[1])
+    await time.sleep(20)
+    ends[1].close()
+    let quiet = try await quietSockets()
+    println(await time.timeout(reading, 2000) ?? "read still waiting")
+
+    let other = try await net.listen("127.0.0.1", 0)
+    let accepting = acceptOnce(other)
+    await time.sleep(20)
+    other.close()
+    let quiet2 = try await quietSockets()
+    println(await time.timeout(accepting, 2000) ?? "accept still waiting")
+
+    let u = try await net.bind("127.0.0.1", 0)
+    let receiving = receiveOnce(u)
+    await time.sleep(20)
+    u.close()
+    let quiet3 = try await quietSockets()
+    println(await time.timeout(receiving, 2000) ?? "receive still waiting")
+
+    for group in [quiet, quiet2, quiet3] {
+        for q in group {
+            q.close()
+        }
+    }
+    ends[0].close()
+    l.close()
+}

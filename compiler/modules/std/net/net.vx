@@ -37,6 +37,7 @@ extern fn cUdpFromPort(h: Handle) -> int as "vxh_udp_from_port"
 extern fn cTlsStart(h: Handle, name: string, caFile: string?, verify: bool) -> int as "vxh_tls_start"
 extern fn cTlsHandshake(h: Handle) -> int as "vxh_tls_handshake"
 extern fn cWait(fd: int, write: bool) -> Future<void> as "vx_fd_wait"
+extern fn cClosing(fd: int) as "vx_fd_closed"
 
 // The results of the C side besides counts.
 let eof = -2
@@ -310,6 +311,7 @@ pub struct Socket {
     /// Reading or writing afterwards throws [NetError.closed].
     pub fn close() {
         if let s = h {
+            cClosing(cFd(s))
             s.close()
         }
         h = nil
@@ -430,6 +432,7 @@ pub struct Listener {
     /// already accepted stay open.
     pub fn close() {
         if let s = h {
+            cClosing(cFd(s))
             s.close()
         }
         h = nil
@@ -518,6 +521,7 @@ pub struct UdpSocket {
     /// Closes the socket.
     pub fn close() {
         if let s = h {
+            cClosing(cFd(s))
             s.close()
         }
         h = nil
