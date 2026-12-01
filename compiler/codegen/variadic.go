@@ -29,7 +29,7 @@ func (g *gen) variadicCall(f *types.Func, args []ast.Expr, cs []string) string {
 			continue
 		}
 		if ft, ok := t.(*types.FuncType); ok {
-			cargs = append(cargs, g.variadicTrampoline(f, i, ft), "vx_keep_fn("+name+")")
+			cargs = append(cargs, g.variadicTrampoline(f, i, ft), keepFn(ft, name))
 			continue
 		}
 		if bytes := bytesArgs(t, name); bytes != nil {

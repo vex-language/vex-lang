@@ -1,0 +1,14 @@
+# A Vex HTTP client over the system's libcurl. http/curl.vx declares the
+# libcurl functions by hand, native/glue.c adapts its callbacks, and the
+# http module is the API programs use.
+[package]
+name = "curl"
+version = "0.1.0"
+
+[c]
+sources = ["native/glue.c"]
+headers = ["curl/curl.h"]
+libs = ["curl"]
+
+[c.linux]
+libs = ["pthread"]

@@ -314,6 +314,10 @@ type Handle struct {
 
 	// The C name it is shown with: [Decl]'s `as` name, or [Name].
 	CName string
+
+	// The C function that releases a value once it is unreachable or
+	// closed, or empty when C keeps ownership.
+	Release string
 }
 
 // Returns the type's name.
@@ -695,7 +699,7 @@ func Identical(a, b Type) bool {
 		return ok && Identical(a.Elem, b.Elem)
 	case *Pointer:
 		b, ok := b.(*Pointer)
-		return ok && a.Name == b.Name
+		return ok && a.Name == b.Name && a.Handle == b.Handle
 	case *Stream:
 		b, ok := b.(*Stream)
 		return ok && a.Controller == b.Controller && Identical(a.Elem, b.Elem)

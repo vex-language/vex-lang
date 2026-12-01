@@ -1,0 +1,56 @@
+// Callbacks that take extern structs, Bytes and pointers, and async fn
+// callbacks that C calls from threads of its own, queued onto the event
+// loop of the isolate that passed them.
+
+import "vex:os"
+
+extern struct Point {
+    x: int32
+    y: int32
+}
+
+extern fn start_worker(times: int32, onTick: async fn(int, string, Point))
+extern fn run_worker(times: int32, onTick: async fn(int, string, Point))
+extern fn transform(p: Point, f: fn(Point) -> Point) -> Point
+extern fn call_from_thread(f: fn(int))
+extern fn visit(p: Point, data: Bytes, counts: Pointer<int32>, f: fn(Point, Bytes?, Pointer<int32>))
+
+fn main() {
+    // Struct, Bytes and pointer parameters, on this thread.
+    let counts = Pointer<int32>(count: 2)
+    visit(Point(x: 1, y: 2), Bytes([7, 8, 9]), counts, fn(p: Point, data: Bytes?, c: Pointer<int32>) {
+        c[0] += 1
+        if let d = data {
+            println(p, d.len, d[2])
+        } else {
+            println(p, "no bytes")
+        }
+    })
+    println(counts[0])
+    counts.free()
+    println(transform(Point(x: 3, y: 4), fn(p: Point) => Point(x: p.y, y: p.x * 10)))
+    if os.args().contains("--wrong-thread") {
+        call_from_thread(fn(i: int) { println("unreachable", i) })
+    }
+
+    // Calls from another thread wait for this isolate's event loop. C
+    // waits for its thread here, so every call is queued before main ends.
+    var sum = 0
+    run_worker(4, fn(i: int, text: string, p: Point) {
+        sum += p.x
+        if i == 3 {
+            println("run_worker", sum, text)
+        }
+    })
+    println("queued until main ends:", sum)
+
+    // The event loop keeps running until C releases the callback, which
+    // its thread does after its last call.
+    var ticks: [string] = []
+    start_worker(5, fn(i: int, text: string, p: Point) {
+        ticks.push("{i} {text} {p.y}")
+        if ticks.len == 5 {
+            println(ticks)
+        }
+    })
+}

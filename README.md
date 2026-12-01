@@ -192,6 +192,7 @@ vex build --target linux-arm64 --sysroot ~/sysroots/linux-arm64 app.vx  # build 
 vex deploy app.vx pi@raspberrypi.local -- --verbose  # build for a board, copy it there with scp, run it with ssh
 vex run --sanitize=address,undefined app.vx  # stop at memory errors and undefined behaviour
 vex get https://github.com/ann/charts  # add a package from git and lock it in package.lock
+vex bind c sqlite3.h --prefix sqlite3_,SQLITE_ -o sqlite.vx  # Vex declarations for a C header
 vex repl                    # type lines of Vex and see their results
 vex doctor                  # check the C compiler, git, Xcode and Android tools
 vex lsp                     # the language server that editors start
@@ -234,6 +235,29 @@ name = "vex"
 scope = "source.vex"
 file-types = ["vx"]
 language-servers = ["vex"]
+```
+
+`vex dap` is a debug adapter: any editor that speaks the Debug Adapter Protocol starts it to debug a program. It builds the program with `--debug` and runs it under lldb (it needs lldb with Python: Xcode's command line tools on macOS, the `lldb` package on Linux, or the one `VEX_LLDB` names). Breakpoints are set by `.vx` line, stepping goes from statement to statement, the call stack shows Vex function names such as `Cart.add` with their `.vx` lines, and variables show Vex values, such as `[1, 2, 3]`, `["ann": 31]` or `Point(x: 1, y: 2)`, with the fields of structs and the elements of lists below them. Watch expressions take a variable, its fields and list elements (`cart.items[0].price`), and the program's output shows in the debug console. A launch takes `program` (a `.vx` file or project folder), `args`, `cwd`, `env` and `stopOnEntry`, which stops at the start of `main`.
+
+In VS Code, [Vex for VS Code](editors/vscode) registers the `vex` debug type, so F5 debugs the open file, or `launch.json` holds:
+
+```json
+{
+    "version": "0.2.0",
+    "configurations": [
+        { "type": "vex", "request": "launch", "name": "Debug", "program": "${workspaceFolder}/main.vx", "env": { "DEBUG": "1" } }
+    ]
+}
+```
+
+In Neovim with nvim-dap:
+
+```lua
+local dap = require('dap')
+dap.adapters.vex = { type = 'executable', command = 'vex', args = { 'dap' } }
+dap.configurations.vex = {
+  { type = 'vex', request = 'launch', name = 'Debug', program = '${file}' },
+}
 ```
 
 **Hello, world**
@@ -476,7 +500,7 @@ fn main() {
 }
 ```
 
-**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, functions such as `printf` take `...`, C pointers get their own types, `Pointer<int32>` reads and writes C buffers, `Bytes` reach C without a copy, C structs and unions pass by value, C enums, bitfields and `#define` constants have their own declarations, closures can be passed as callbacks, and C can call `export fn` functions. A project can build its own C and Objective-C files.
+**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, functions such as `printf` take `...`, C pointers get their own types, which can name the C function that releases them once unreachable or closed, `Pointer<int32>` reads and writes C buffers, `Bytes` reach C without a copy, C structs and unions pass by value, C enums, bitfields and `#define` constants have their own declarations, closures can be passed as callbacks, which C may call from its own threads as `async fn`, and C can call `export fn` functions. A project can build its own C and Objective-C files.
 
 ```swift
 extern fn getenv(name: string) -> string?
@@ -488,6 +512,12 @@ extern fn squares(n: int32) -> Pointer<int32>
 printf("%s has %lld items\n", "cart", 3)
 let p = squares(4)
 p[1] = 10
+
+extern type Db as "sqlite3" release "sqlite3_close"   // released when unreachable
+extern fn db_open(path: string) -> Db?
+if let db = db_open("app.db") {
+    defer { db.close() }                     // or released now
+}
 
 extern type View as "UIView"
 extern fn on_tap(view: View, handler: fn())
@@ -501,6 +531,16 @@ extern const BUFSIZ: int                     // read from C when built
 on_tap(button, fn() => println("tapped"))
 export fn vex_frame(t: float) -> int => render(t)
 ```
+
+`vex bind c` writes these declarations from a C header, read through clang's syntax tree: functions, opaque and plain structs, unions, enums, bitfields, `#define` constants and callbacks, keeping C's names, with a comment listing whatever it can't express. A `bind` entry in `package.toml` writes the file again on build whenever the header changes:
+
+```toml
+[c]
+sources = ["native/geom.c"]
+bind = [{ header = "native/geom.h", prefix = "geom_", out = "geom.vx" }]
+```
+
+[Wrapping a C library](docs/guides/c-interop.md) walks from one `extern fn` to a complete wrapper, with worked SQLite and libcurl examples in [examples/c](examples/c).
 
 **Closures.** Functions without a name, written like `fn` declarations. They capture variables by reference, and a trailing block passes one as the last argument.
 
@@ -663,6 +703,8 @@ go test ./...
 ```
 
 This includes golden tests: every program in [examples](examples) and [tests/run](tests/run) is compiled and run, and its output must match its `.out` file (with `.in` as keyboard input, if present, and `.windows.out` instead on Windows for a program whose output names the system). Each program also runs with the garbage collector forced to collect far more often than usual, to catch memory freed too early. Each program in [tests/errors](tests/errors) must fail with exactly the errors listed in its `// error:` comments. After an intended change to an example's output, refresh the `.out` files with `go test ./tests -update`.
+
+The C library wrappers in [examples/c](examples/c) run too when SQLite and libcurl are installed (`apt install libsqlite3-dev libcurl4-openssl-dev` on Linux; macOS has both), the curl one against a local HTTP server; they are skipped otherwise, and on Windows. CI sets `VEX_C_LIBS_REQUIRED=1`, which makes a missing library fail instead.
 
 Deeper checks, which CI runs on every pull request on Linux with clang and gcc (run them locally on macOS before merging). On Windows, CI builds `vex` and runs the suite, the random programs and the random map programs with clang from a pinned [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw) release; the sanitizer and fuzzing runs stay on Linux:
 

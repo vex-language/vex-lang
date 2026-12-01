@@ -32,6 +32,10 @@ type Project struct {
 	// or "native/config.h".
 	CHeaders []string
 
+	// C headers whose declarations `vex bind c` writes to .vx files, from
+	// the `bind` entries of [c].
+	CBinds []CBind
+
 	// The C code for one target only, from sections such as [c.macos],
 	// by the name of the target.
 	CTargets map[string]*Project
@@ -51,6 +55,25 @@ type Deploy struct {
 
 	// The folder on the board the program is copied into.
 	Dir string
+}
+
+// A `bind` entry of the [c] section: a C header whose declarations are
+// written to a .vx file, again whenever the header changes.
+type CBind struct {
+	// The header, by a path inside the project or a name the C compiler
+	// finds, such as "sqlite3.h".
+	Header string
+
+	// The prefixes of the C names to bind; empty to bind what the header
+	// itself declares.
+	Prefixes []string
+
+	// The .vx file to write, relative to the project.
+	Out string
+
+	// The release functions of extern types, by the C type's name, such
+	// as "sqlite3_close" for "sqlite3".
+	Release map[string]string
 }
 
 var (
@@ -147,7 +170,7 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 		vcol := col + strings.Index(line, val)
 		if strings.HasPrefix(val, "[") {
 			// A list may continue over the following lines.
-			for !strings.Contains(stripQuoted(val), "]") && i+1 < len(lines) {
+			for depth(stripQuoted(val)) > 0 && i+1 < len(lines) {
 				i++
 				next += len(lines[i]) + 1
 				val += " " + strings.TrimSpace(stripComment(strings.TrimSuffix(lines[i], "\r")))
@@ -174,6 +197,19 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 					proj.CTargets[section[2:]] = &Project{}
 				}
 				dst = proj.CTargets[section[2:]]
+			}
+			if key == "bind" {
+				if section != "c" {
+					fail(col, len(key), "move it to [c]", "'bind' goes in [c], not [%s]", section)
+					continue
+				}
+				binds, msg := parseBinds(val)
+				if msg != "" {
+					fail(vcol, 1, `bind = [{ header = "native/lib.h", prefix = "lib_", out = "lib.vx" }]`, "%s", msg)
+					continue
+				}
+				proj.CBinds = binds
+				continue
 			}
 			list, ok := parseList(val)
 			if !ok {
@@ -218,7 +254,7 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 			case "headers":
 				dst.CHeaders = list
 			default:
-				fail(col, len(key), "known keys are sources, libs, frameworks, flags and headers", "unknown key '%s' in [%s]", key, section)
+				fail(col, len(key), "known keys are sources, libs, frameworks, flags, headers and bind", "unknown key '%s' in [%s]", key, section)
 			}
 			continue
 		}
@@ -296,6 +332,236 @@ func parseList(val string) ([]string, bool) {
 		rest = strings.TrimSpace(rest[1:])
 	}
 	return out, true
+}
+
+// Returns how many more `[` and `{` than `]` and `}` [s] has.
+func depth(s string) int {
+	n := 0
+	for _, r := range s {
+		switch r {
+		case '[', '{':
+			n++
+		case ']', '}':
+			n--
+		}
+	}
+	return n
+}
+
+// Parses the `bind` entries of [c], a list of inline tables such as
+// `[{ header = "lib.h", prefix = "lib_", out = "lib.vx" }]`, where prefix
+// may also be a list. Returns a message saying what is wrong, or "".
+func parseBinds(val string) ([]CBind, string) {
+	const form = "the value of 'bind' must be a list of tables such as { header = \"lib.h\", out = \"lib.vx\" }"
+	if len(val) < 2 || val[0] != '[' || val[len(val)-1] != ']' {
+		return nil, form
+	}
+	var out []CBind
+	rest := strings.TrimSpace(val[1 : len(val)-1])
+	for rest != "" {
+		if rest[0] != '{' {
+			return nil, form
+		}
+		end := closing(rest)
+		if end < 0 {
+			return nil, form
+		}
+		b, msg := parseBind(strings.TrimSpace(rest[1:end]))
+		if msg != "" {
+			return nil, msg
+		}
+		out = append(out, b)
+		rest = strings.TrimSpace(rest[end+1:])
+		if rest == "" {
+			break
+		}
+		if rest[0] != ',' {
+			return nil, form
+		}
+		rest = strings.TrimSpace(rest[1:])
+	}
+	return out, ""
+}
+
+// Returns the index of the `}` closing the table [s] starts, or -1.
+func closing(s string) int {
+	in := false
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch {
+		case in && s[i] == '\\':
+			i++
+		case s[i] == '"':
+			in = !in
+		case !in && s[i] == '{':
+			depth++
+		case !in && s[i] == '}':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+var cIdent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// Parses the `release` table of a bind entry, such as
+// `{ sqlite3 = "sqlite3_close" }`, whose keys and values are C names.
+func parseRelease(s string) (map[string]string, string) {
+	const msg = "release must be a table of C type names and their release functions, such as { sqlite3 = \"sqlite3_close\" }"
+	out := map[string]string{}
+	s = strings.TrimSpace(s)
+	for s != "" {
+		key, rest, ok := strings.Cut(s, "=")
+		key = strings.Trim(strings.TrimSpace(key), `"`)
+		rest = strings.TrimSpace(rest)
+		val := firstString(rest)
+		if !ok || !cIdent.MatchString(key) || len(val) < 2 || val[0] != '"' || val[len(val)-1] != '"' || !cIdent.MatchString(val[1:len(val)-1]) {
+			return nil, msg
+		}
+		out[key] = val[1 : len(val)-1]
+		rest = strings.TrimSpace(rest[len(val):])
+		if rest != "" {
+			if rest[0] != ',' {
+				return nil, msg
+			}
+			rest = strings.TrimSpace(rest[1:])
+		}
+		s = rest
+	}
+	return out, ""
+}
+
+// Parses the inside of one `bind` table.
+func parseBind(s string) (CBind, string) {
+	var b CBind
+	for s != "" {
+		key, rest, ok := strings.Cut(s, "=")
+		if !ok {
+			return b, "expected key = value in a bind entry"
+		}
+		key, rest = strings.TrimSpace(key), strings.TrimSpace(rest)
+		var vals []string
+		if strings.HasPrefix(rest, "{") {
+			end := closing(rest)
+			if key != "release" || end < 0 {
+				return b, fmt.Sprintf("the value of '%s' must be a string or a list of strings", key)
+			}
+			rel, msg := parseRelease(rest[1:end])
+			if msg != "" {
+				return b, msg
+			}
+			b.Release = rel
+			rest = strings.TrimSpace(rest[end+1:])
+			if rest != "" {
+				if rest[0] != ',' {
+					return b, "separate the keys of a bind entry with commas"
+				}
+				rest = strings.TrimSpace(rest[1:])
+			}
+			s = rest
+			continue
+		}
+		if strings.HasPrefix(rest, "[") {
+			end := strings.Index(stripQuotedKeep(rest), "]")
+			if end < 0 {
+				return b, "unterminated list in a bind entry"
+			}
+			list, ok := parseList(rest[:end+1])
+			if !ok {
+				return b, fmt.Sprintf("the value of '%s' must be a string or a list of strings", key)
+			}
+			vals, rest = list, rest[end+1:]
+		} else {
+			list, ok := parseList("[" + firstString(rest) + "]")
+			if !ok || len(list) != 1 {
+				return b, fmt.Sprintf("the value of '%s' must be a string in quotes", key)
+			}
+			vals, rest = list, rest[len(firstString(rest)):]
+		}
+		switch key {
+		case "header":
+			if len(vals) != 1 || !strings.HasSuffix(vals[0], ".h") || strings.Contains(vals[0], "\\") || strings.ContainsAny(vals[0], "\"<>") {
+				return b, "the header of a bind entry must name a header such as \"native/lib.h\""
+			}
+			b.Header = vals[0]
+		case "release":
+			return b, "release must be a table of C type names and their release functions, such as { sqlite3 = \"sqlite3_close\" }"
+		case "prefix":
+			// "a_,B_" names two prefixes, as --prefix does.
+			for _, v := range vals {
+				for _, p := range strings.Split(v, ",") {
+					if p = strings.TrimSpace(p); p != "" {
+						b.Prefixes = append(b.Prefixes, p)
+					}
+				}
+			}
+		case "out":
+			o := ""
+			if len(vals) == 1 {
+				o = vals[0]
+			}
+			if path.Ext(o) != ".vx" || path.IsAbs(o) || strings.Contains(o, "\\") || strings.HasPrefix(path.Clean(o), "..") {
+				return b, "the out of a bind entry must be a .vx file inside the project, such as \"lib.vx\""
+			}
+			b.Out = o
+		default:
+			return b, fmt.Sprintf("unknown key '%s' in a bind entry; use header, prefix, out and release", key)
+		}
+		rest = strings.TrimSpace(rest)
+		if rest != "" {
+			if rest[0] != ',' {
+				return b, "separate the keys of a bind entry with commas"
+			}
+			rest = strings.TrimSpace(rest[1:])
+		}
+		s = rest
+	}
+	if b.Header == "" || b.Out == "" {
+		return b, "a bind entry needs a header and an out file"
+	}
+	return b, ""
+}
+
+// Returns the quoted string [s] starts with, quotes included, or [s]
+// when it doesn't start with one.
+func firstString(s string) string {
+	if s == "" || s[0] != '"' {
+		return s
+	}
+	for i := 1; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '"':
+			return s[:i+1]
+		}
+	}
+	return s
+}
+
+// Returns [s] with the text inside quotes replaced by spaces, so indexes
+// still match.
+func stripQuotedKeep(s string) string {
+	b := []byte(s)
+	in := false
+	for i := 0; i < len(b); i++ {
+		switch {
+		case in && b[i] == '\\':
+			b[i] = ' '
+			if i+1 < len(b) {
+				i++
+				b[i] = ' '
+			}
+		case b[i] == '"':
+			in = !in
+		case in:
+			b[i] = ' '
+		}
+	}
+	return string(b)
 }
 
 // Returns [s] without the text inside quotes.

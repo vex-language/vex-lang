@@ -142,6 +142,20 @@ func TestLoadFile(t *testing.T) {
 	}
 }
 
+func TestLoadFileAtRoot(t *testing.T) {
+	fsys := fstest.MapFS{
+		"hello.vx":   {Data: []byte("import \"lib\"\nfn main() {}\n")},
+		"lib/lib.vx": {Data: []byte("pub fn f() {}\n")},
+	}
+	if _, err := LoadFS(fsys, "hello.vx", "hello.vx", false); err != nil {
+		t.Fatal(err)
+	}
+	fsys["hello.vx"] = &fstest.MapFile{Data: []byte("import \"../lib\"\nfn main() {}\n")}
+	if _, err := LoadFS(fsys, "hello.vx", "hello.vx", false); err == nil || !strings.Contains(err.Error(), "outside the project") {
+		t.Errorf("import above the root: %v", err)
+	}
+}
+
 func TestParseProject(t *testing.T) {
 	tests := []struct {
 		src, want string
@@ -228,6 +242,63 @@ flags = ["-DNAME=\"x, y\"", "-Inative", "-O3", "-Wall", "-Wno-unused", "-fvisibi
 		{"[c.bsd]\nlibs = []\n", "1:1: unknown target 'bsd'"},
 		{"[c]\nlibs = [\"z\"]\nlibs = []\n", "3:1: 'libs' is already set on line 4"},
 		{"[c]\nlibs = [\"z\"\n", "2:8: the value of 'libs' must be a list of strings"},
+	}
+	for _, tt := range tests {
+		_, errs := ParseProject(diag.NewFile("package.toml", "[package]\nname = \"app\"\n"+tt.src))
+		var got []string
+		for _, d := range errs {
+			d.Pos.Line -= 2
+			got = append(got, d.Error())
+		}
+		if strings.Join(got, "\n") != tt.want {
+			t.Errorf("%q:\n got %q\nwant %q", tt.src, strings.Join(got, "\n"), tt.want)
+		}
+	}
+}
+
+func TestProjectBind(t *testing.T) {
+	src := `[package]
+name = "app"
+
+[c]
+bind = [
+    { header = "native/geom.h", prefix = "geom_", out = "geom.vx" },
+    { header = "sqlite3.h", prefix = ["sqlite3_", "SQLITE_"], out = "db/sqlite.vx" }, # system header
+    { header = "z.h", prefix = "z_, Z_", out = "z.vx", release = { z_stream = "z_end", "z_file" = "z_close" } },
+]
+headers = ["native/geom.h"]
+`
+	p, errs := ParseProject(diag.NewFile("package.toml", src))
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if got := fmt.Sprintf("%q %q", p.CBinds, p.CHeaders); got != `[{"native/geom.h" ["geom_"] "geom.vx" map[]} {"sqlite3.h" ["sqlite3_" "SQLITE_"] "db/sqlite.vx" map[]} {"z.h" ["z_" "Z_"] "z.vx" map["z_file":"z_close" "z_stream":"z_end"]}] ["native/geom.h"]` {
+		t.Errorf("got %s", got)
+	}
+	fsys := fstest.MapFS{
+		"app/package.toml": {Data: []byte(src)},
+		"app/main.vx":      {Data: []byte("fn main() {}\n")},
+	}
+	prog, err := LoadFS(fsys, "app", "app", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprintf("%q", prog.CHeaders); got != `["native/geom.h" "sqlite3.h" "z.h"]` {
+		t.Errorf("headers %s", got)
+	}
+
+	tests := []struct{ src, want string }{
+		{"[c]\nbind = \"x.h\"\n", "2:8: the value of 'bind' must be a list of tables such as { header = \"lib.h\", out = \"lib.vx\" }"},
+		{"[c]\nbind = [{ header = \"x.h\" }]\n", "2:8: a bind entry needs a header and an out file"},
+		{"[c]\nbind = [{ header = \"x.c\", out = \"x.vx\" }]\n", "2:8: the header of a bind entry must name a header such as \"native/lib.h\""},
+		{"[c]\nbind = [{ header = \"x.h\", out = \"../x.vx\" }]\n", "2:8: the out of a bind entry must be a .vx file inside the project, such as \"lib.vx\""},
+		{"[c]\nbind = [{ header = \"x.h\", out = \"x.go\" }]\n", "2:8: the out of a bind entry must be a .vx file inside the project, such as \"lib.vx\""},
+		{"[c]\nbind = [{ header = \"x.h\", out = \"x.vx\", colour = \"red\" }]\n", "2:8: unknown key 'colour' in a bind entry; use header, prefix, out and release"},
+		{"[c]\nbind = [{ header = \"x.h\" out = \"x.vx\" }]\n", "2:8: separate the keys of a bind entry with commas"},
+		{"[c]\nbind = [{ header = \"x.h\", out = \"x.vx\", release = \"x_free\" }]\n", "2:8: release must be a table of C type names and their release functions, such as { sqlite3 = \"sqlite3_close\" }"},
+		{"[c]\nbind = [{ header = \"x.h\", out = \"x.vx\", release = { x = \"not a name\" } }]\n", "2:8: release must be a table of C type names and their release functions, such as { sqlite3 = \"sqlite3_close\" }"},
+		{"[c]\nbind = [{ header = \"x.h\", out = \"x.vx\", prefix = { a = \"b\" } }]\n", "2:8: the value of 'prefix' must be a string or a list of strings"},
+		{"[c.linux]\nbind = []\n", "2:1: 'bind' goes in [c], not [c.linux]"},
 	}
 	for _, tt := range tests {
 		_, errs := ParseProject(diag.NewFile("package.toml", "[package]\nname = \"app\"\n"+tt.src))

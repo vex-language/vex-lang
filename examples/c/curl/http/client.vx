@@ -1,0 +1,151 @@
+/// A failed request.
+pub enum HttpError {
+    couldntConnect(message: string)
+    timedOut(message: string)
+    tooLarge(limit: int)
+    failed(code: int, message: string)
+
+    /// Returns a description of the failure.
+    pub fn message() -> string => match self {
+        couldntConnect(m) => m
+        timedOut(m) => m
+        tooLarge(limit) => "the response is larger than {limit} bytes"
+        failed(_, m) => m
+    }
+}
+
+/// Returns the [HttpError] for the libcurl result [code].
+fn errorFor(code: int, limit: int) -> HttpError {
+    let message = curl_easy_strerror(code)
+    if code == CURLE_COULDNT_CONNECT {
+        return .couldntConnect(message: message)
+    } else if code == CURLE_OPERATION_TIMEDOUT {
+        return .timedOut(message: message)
+    } else if code == CURLE_WRITE_ERROR {
+        // The write callback stopped the transfer.
+        return .tooLarge(limit: limit)
+    }
+    return .failed(code: code, message: message)
+}
+
+/// The status and body of an HTTP response.
+pub struct Response {
+    pub let status: int
+    pub let body: Bytes
+
+    /// The body as text, or "" when it isn't UTF-8.
+    pub get text -> string => body.decodeUtf8() ?? ""
+}
+
+var initialized = false
+
+/// Sets up libcurl once, before the first handle or thread uses it.
+fn setUp() {
+    if !initialized {
+        curl_global_init(CURL_GLOBAL_DEFAULT)
+        initialized = true
+    }
+}
+
+/// Returns libcurl's version line.
+pub fn version() -> string {
+    setUp()
+    return curl_version()
+}
+
+/// An HTTP client that reuses one connection between requests.
+pub struct Client {
+    handle: Easy
+    /// How long a whole request may take, in milliseconds.
+    pub timeoutMs: int = 10000
+    /// The most bytes of a response body to accept.
+    pub maxBytes: int = 1048576
+    pub userAgent: string = "vex-http/0.1"
+
+    /// Returns a new client.
+    pub static fn create() throws(HttpError) -> Client {
+        setUp()
+        guard let handle = curl_easy_init() else {
+            throw .failed(code: -1, message: "libcurl couldn't create a handle")
+        }
+        return Client(handle: handle)
+    }
+
+    /// Sends a GET request to [url] with the extra [headers], each written
+    /// as `Name: value`.
+    pub fn get(url: string, headers: [string] = []) throws(HttpError) -> Response {
+        return try send(url, headers, nil)
+    }
+
+    /// Sends a POST request to [url] with [body].
+    pub fn post(url: string, body: string, headers: [string] = []) throws(HttpError) -> Response {
+        return try send(url, headers, body)
+    }
+
+    fn send(url: string, headers: [string], body: string?) throws(HttpError) -> Response {
+        // Options stay set between transfers, so start from scratch.
+        curl_easy_reset(handle)
+        curl_easy_setopt(handle, CURLOPT_URL, url)
+        curl_easy_setopt(handle, CURLOPT_USERAGENT, userAgent)
+        curl_easy_setopt(handle, CURLOPT_TIMEOUT_MS, timeoutMs)
+        // Timeouts without signals, which a program with threads can't use.
+        curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1)
+        if let body {
+            // libcurl copies the body, so it needn't outlive this call.
+            curl_easy_setopt(handle, CURLOPT_COPYPOSTFIELDS, body)
+        }
+        var list: HeaderList? = nil
+        for h in headers {
+            list = curl_slist_append(list, h)
+        }
+        // libcurl reads the list during the transfer, so it is freed after.
+        defer { list?.close() }
+        if let list {
+            curl_easy_setopt(handle, CURLOPT_HTTPHEADER, list)
+        }
+
+        let received = Bytes()
+        let limit = maxBytes
+        let code = glue_perform(handle) { data in
+            if received.len + data.len > limit {
+                return 0 // fewer bytes than given stops the transfer
+            }
+            received.append(data)
+            return data.len
+        }
+        if code != CURLE_OK {
+            throw errorFor(code, limit)
+        }
+        return Response(status: glue_status(handle), body: received)
+    }
+
+    /// Releases the connection now rather than when it is collected.
+    pub fn close() {
+        handle.close()
+    }
+}
+
+/// The outcome of a download made on another thread.
+struct Outcome {
+    code: int
+    status: int
+    body: Bytes
+}
+
+/// Downloads [url] on a thread of libcurl's own while this isolate keeps
+/// running other tasks.
+pub async fn fetchInBackground(url: string, timeoutMs: int = 10000) throws(HttpError) -> Response {
+    setUp()
+    let outcomes = StreamController<Outcome>()
+    glue_fetch_in_background(url, timeoutMs, fn(code: int, status: int, body: Bytes) {
+        outcomes.add(Outcome(code: code, status: status, body: body))
+        outcomes.close()
+    })
+    for await o in outcomes.stream {
+        if o.code != CURLE_OK {
+            throw errorFor(o.code, 0)
+        }
+        return Response(status: o.status, body: o.body)
+    }
+    throw .failed(code: -1, message: "the download ended without a result")
+}
