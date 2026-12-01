@@ -1,0 +1,31 @@
+extern fn strlen(s: string) -> int
+extern fn next() -> int as "counter_next"
+extern fn printf(format: string, ...) -> int32
+extern type Db as "sqlite3"
+extern const EOF: int32
+
+extern struct Pixel {
+    rgba: [4 of uint8]
+    weight: float32
+}
+
+extern enum Mode {
+    read = 1
+    write = 2
+}
+
+extern union Value {
+    i: int
+    d: float
+}
+
+export fn vex_frame(t: float) -> int {
+    let p = Pointer<int32>(count: 3)
+    p[0] = int(t) &+ 1
+    p.free()
+    return strlen("x")
+}
+
+fn main() {
+    println(vex_frame(1.5), Mode.read, Value().i)
+}
