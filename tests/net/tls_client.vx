@@ -1,0 +1,62 @@
+// Connects over TLS to the echo server that tests/net_test.go starts on
+// loopback, with a certificate for localhost made for the test.
+import "vex:net"
+import "vex:os"
+
+async fn main() throws {
+    let port = int(os.env("VEX_TLS_PORT") ?? "0")
+    let ca = os.env("VEX_TLS_CA") ?? ""
+
+    // Trusting the test's CA, with the name checked.
+    let s = try await net.connectTls("localhost", port, caFile: ca)
+    try await s.writeString("hello over tls\n")
+    println(try await s.readLine() ?? "nil")
+
+    // A large transfer, both ways at once.
+    let big = Bytes(count: 1 << 20)
+    for i in 0..big.len {
+        big[i] = i % 251
+    }
+    let sending = s.write(big)
+    let back = try await s.readExactly(big.len)
+    try await sending
+    println("echoed {back.len} bytes, same: {back == big}")
+    s.close()
+
+    // The system's trust store doesn't know the test's CA.
+    try await net.connectTls("localhost", port) catch e {
+        match e {
+            certificate(_) => println("untrusted: certificate error")
+            _ => println("unexpected: {e}")
+        }
+    }
+
+    // The certificate isn't for another name.
+    try await net.connectTls("localhost", port, serverName: "example.com", caFile: ca) catch e {
+        match e {
+            certificate(_) => println("wrong name: certificate error")
+            _ => println("unexpected: {e}")
+        }
+    }
+
+    // Without verification any certificate is accepted.
+    let insecure = try await net.connectTls("127.0.0.1", port, verifyCertificate: false)
+    try await insecure.writeString("insecure\n")
+    println(try await insecure.readLine() ?? "nil")
+    insecure.close()
+
+    // A CA file that doesn't exist.
+    try await net.connectTls("localhost", port, caFile: "no-such-ca.pem") catch e {
+        match e {
+            tls(_) => println("missing CA file: tls error")
+            _ => println("unexpected: {e}")
+        }
+    }
+
+    // A server that never answers the handshake.
+    let silent = try await net.listen("127.0.0.1", 0)
+    try await net.connectTls("127.0.0.1", silent.address.port, timeoutMs: 200, verifyCertificate: false) catch e {
+        println("silent server: {e}")
+    }
+    silent.close()
+}

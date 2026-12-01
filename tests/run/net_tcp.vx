@@ -1,0 +1,133 @@
+// TCP on loopback: an echo server and its clients in one program.
+// stress: 20
+import "vex:net"
+import "vex:time"
+
+async fn serve(l: net.Listener) {
+    for await c in l.connections() {
+        echo(c)
+    }
+}
+
+async fn echo(c: net.Socket) {
+    for await data in c.incoming() {
+        try await c.write(data) catch {
+            break
+        }
+    }
+    c.close()
+}
+
+async fn client(port: int, id: int) throws(net.NetError) -> string {
+    let s = try await net.connect("127.0.0.1", port)
+    defer { s.close() }
+    var replies: [string] = []
+    for i in 0..3 {
+        try await s.writeString("client {id} line {i}\n")
+        replies.push(try await s.readLine() ?? "nil")
+    }
+    return replies.join(", ")
+}
+
+/// Sends [size] bytes in one write and reads them back slowly, so the
+/// writer has to wait for the reader.
+async fn bulk(port: int, size: int) throws(net.NetError) {
+    let s = try await net.connect("127.0.0.1", port)
+    defer { s.close() }
+    let data = Bytes(count: size)
+    for i in 0..size {
+        data[i] = (i * 7) % 256
+    }
+    let sending = s.write(data)
+    let back = Bytes()
+    var pauses = 0
+    while back.len < size {
+        let piece = try await s.read()
+        if piece.isEmpty {
+            break
+        }
+        back.append(piece)
+        if pauses < 5 {
+            await time.sleep(20)
+            pauses += 1
+        }
+    }
+    try await sending
+    println("bulk: {back.len} bytes, same: {back == data}")
+}
+
+async fn main() throws {
+    let l = try await net.listen("127.0.0.1", 0)
+    println("listening on {l.address.host}, port chosen: {l.address.port > 0}")
+    let server = serve(l)
+
+    // One client, with the addresses of both ends.
+    let s = try await net.connect("127.0.0.1", l.address.port)
+    println(s.remoteAddress == l.address, s.localAddress.host, s.isOpen)
+    try await s.writeString("hello\r\n")
+    println(try await s.readLine() ?? "nil")
+    try await s.write(Bytes([1, 2, 3]))
+    println(try await s.readExactly(3))
+    s.close()
+    println(s.isOpen)
+    try await s.writeString("late") catch e {
+        println("after close: {e}")
+    }
+
+    // Clients at once, each answered in its own task.
+    let replies = try await all([client(l.address.port, 1), client(l.address.port, 2), client(l.address.port, 3)])
+    for r in replies {
+        println(r)
+    }
+
+    // More than the socket buffers hold, so writing waits for reading.
+    try await bulk(l.address.port, 8 << 20)
+
+    // A read that times out leaves the connection usable.
+    let quiet = try await net.connect("localhost", l.address.port)
+    let nothing = try await time.timeout(quiet.read(), 50)
+    println("read timed out: {nothing == nil}")
+    try await quiet.writeString("still here\n")
+    println(try await quiet.readLine() ?? "nil")
+
+    // The server closes its end: reads see the end of the stream.
+    let one = try await net.listen("localhost", 0)
+    let pair = all([one.accept(), net.connect("localhost", one.address.port)])
+    let ends = try await pair
+    ends[0].close()
+    println("end of stream: {(try await ends[1].read()).isEmpty}")
+    try await ends[1].readExactly(1) catch e {
+        println(e)
+    }
+    ends[1].close()
+
+    // Nothing listens on a closed listener's port.
+    let port = one.address.port
+    one.close()
+    try await net.connect("127.0.0.1", port) catch e {
+        match e {
+            refused(a) => println("refused by {a == "127.0.0.1:{port}"}")
+            _ => println("unexpected: {e}")
+        }
+    }
+
+    // Another listener can't take a port in use.
+    try await net.listen("127.0.0.1", l.address.port) catch e {
+        match e {
+            addressInUse(_) => println("address in use")
+            _ => println("unexpected: {e}")
+        }
+    }
+
+    println(try await net.lookup("127.0.0.1"))
+    println(try await net.lookup("::1"))
+    println(net.Address(host: "::1", port: 80), net.Address(host: "10.0.0.1", port: 8080))
+    try await net.connect("127.0.0.1", 70000) catch e {
+        println(e)
+    }
+
+    quiet.close()
+    l.close()
+    await server
+    println("done")
+}

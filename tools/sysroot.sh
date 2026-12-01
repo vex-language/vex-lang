@@ -1,7 +1,7 @@
 #!/bin/sh
 # Makes a sysroot for cross builds to Linux from Alpine's packages: musl's
 # headers and static libraries, compiler-rt's builtins and OpenSSL's
-# libcrypto, for `vex build --target linux-arm64 --sysroot <dir>`.
+# libcrypto and libssl, for `vex build --target linux-arm64 --sysroot <dir>`.
 #
 #   tools/sysroot.sh <linux-arm64|linux-armv7|linux-x64> <dir>
 set -eu
@@ -27,6 +27,6 @@ for pkg in musl-dev compiler-rt openssl-dev openssl-libs-static; do
 	rm "$2/$file"
 done
 rm -f "$2"/.PKGINFO "$2"/.SIGN.* "$2"/.pre-* "$2"/.post-* "$2"/.trigger
-for f in usr/lib/crt1.o usr/lib/libc.a usr/lib/libcrypto.a usr/include/openssl/evp.h usr/lib/llvm*/lib/clang/*/lib/linux/libclang_rt.builtins-$rt.a; do
+for f in usr/lib/crt1.o usr/lib/libc.a usr/lib/libcrypto.a usr/lib/libssl.a usr/include/openssl/evp.h usr/include/openssl/ssl.h usr/lib/llvm*/lib/clang/*/lib/linux/libclang_rt.builtins-$rt.a; do
 	[ -f "$2"/$f ] || { echo "error: unpacking left out $f" >&2; exit 1; }
 done
