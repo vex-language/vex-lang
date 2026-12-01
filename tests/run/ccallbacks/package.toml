@@ -5,6 +5,3 @@ name = "ccallbacks"
 # that C calls from threads of its own.
 [c]
 sources = ["native/threads.c"]
-
-[c.linux]
-libs = ["pthread"]
