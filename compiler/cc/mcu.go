@@ -247,6 +247,8 @@ func mcuFailure(target Target, b board, heap int, output string) string {
 		sym := strings.TrimPrefix(m[1], "_")
 		var what string
 		switch {
+		case target.Board == "rp2040" && strings.HasPrefix(sym, "vx_board_"):
+			return fmt.Sprintf("%s has no %s; vex:rp2040 drives its pins, ADC, PWM and UART, such as rp2040.temperature() for the temperature sensor", b.about, sym)
 		case sym == "vx_board_temperature":
 			return fmt.Sprintf("%s has no temperature sensor that vex can read (vx_board_temperature)", b.about)
 		case strings.HasPrefix(sym, "vx_board_"):
@@ -262,7 +264,11 @@ func mcuFailure(target Target, b board, heap int, output string) string {
 		}
 	}
 	if len(needs) > 0 {
-		return fmt.Sprintf("%s has no operating system, so the program can't use %s", target, strings.Join(needs, " or "))
+		msg := fmt.Sprintf("%s has no operating system, so the program can't use %s", target, strings.Join(needs, " or "))
+		if target.Board == "rp2040" && slices.Contains(needs, "reading standard input") {
+			msg += "; await rp2040.Uart(number: 0).readLine() from vex:rp2040 reads a line from the console"
+		}
+		return msg
 	}
 	if undefinedSymbol.MatchString(output) {
 		return fmt.Sprintf("linking failed: a C function named by an extern isn't defined; add its source or library to the [c] section of package.toml\n%s", output)

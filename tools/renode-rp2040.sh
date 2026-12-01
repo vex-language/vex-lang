@@ -4,16 +4,21 @@
 # writes to UART0. It needs Renode (https://renode.io) and the RP2040
 # models of github.com/matgla/Renode_RP2040 (MIT), which it clones into
 # <models dir> when missing. The models' PIO is left out: it needs a native
-# library that isn't built for every system, and Vex doesn't use it.
+# library that isn't built for every system, and Vex doesn't use it. Two
+# gaps in the models are filled for the run: the ADC's FIFO interrupt is
+# connected, and plain memory stands in for PWM, which has no model, so a
+# program reads back what it set.
 #
-# Each <time>:<pin>=<0|1> after the seconds drives an input pin to a level
-# at that many seconds of virtual time, in order, such as 1.5:15=0 to press
-# a button between GP15 and ground.
+# Steps after the seconds happen at that many seconds of virtual time, in
+# order: <time>:<pin>=<0|1> drives an input pin to a level, such as 1.5:15=0
+# to press a button between GP15 and ground; <time>:adc<n>=<volts> sets
+# the voltage of ADC channel n; <time>:uart=<text> types text and a newline
+# into UART0.
 #
-#   RENODE=/path/to/renode tools/renode-rp2040.sh <program.elf> <models dir> [seconds [time:pin=level ...]]
+#   RENODE=/path/to/renode tools/renode-rp2040.sh <program.elf> <models dir> [seconds [step ...]]
 set -eu
 
-[ $# -ge 2 ] || { echo "usage: $0 <program.elf> <models dir> [seconds [time:pin=level ...]]" >&2; exit 2; }
+[ $# -ge 2 ] || { echo "usage: $0 <program.elf> <models dir> [seconds [step ...]]" >&2; exit 2; }
 renode=${RENODE:-renode}
 commit=2c8c124d51e78472f3b45ad2e363cec0c1859818
 elf=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
@@ -28,7 +33,17 @@ if [ ! -d "$models/.git" ]; then
 fi
 models=$(cd "$models" && pwd)
 awk '/^piocpu[01]:/ { skip = 1 } skip && /^$/ { skip = 0; next } !skip' "$models/cores/rp2040.repl" > "$models/cores/rp2040_nopio.repl"
-grep -v -e 'pio/rp2040_pio.cs' -e 'PioSimPathExtension' -e 'piosim_path' "$models/cores/initialize_peripherals_source.resc" > "$models/cores/init_nopio.resc"
+cat >> "$models/cores/rp2040_nopio.repl" <<'REPL'
+
+adc:
+    IRQ -> nvic0@22
+
+pwm: Memory.MappedMemory @ sysbus 0x40050000
+    size: 0x1000
+REPL
+sed 's/public GPIO IRQ;/public GPIO IRQ { get; } = new GPIO();/' "$models/emulation/peripherals/adc/rp2040_adc.cs" > "$models/emulation/peripherals/adc/rp2040_adc_irq.cs"
+grep -v -e 'pio/rp2040_pio.cs' -e 'PioSimPathExtension' -e 'piosim_path' "$models/cores/initialize_peripherals_source.resc" |
+	sed 's#adc/rp2040_adc.cs#adc/rp2040_adc_irq.cs#' > "$models/cores/init_nopio.resc"
 sed 's#../cores/rp2040.repl#../cores/rp2040_nopio.repl#' "$models/boards/raspberry_pico.repl" > "$models/boards/pico_nopio.repl"
 
 work=$(mktemp -d)
@@ -45,12 +60,20 @@ sysbus.cpu0 VectorTableOffset 0x00000000
 sysbus.cpu1 VectorTableOffset 0x00000000
 uart0 CreateFileBackend @$work/uart.txt true
 RESC
-# Runs up to each change of a pin, makes it, then runs to the end.
+# Runs up to each step, takes it, then runs to the end.
 printf '%s\n' "$@" | awk -F'[:=]' -v end="$seconds" '
+	BEGIN { for (i = 32; i < 127; i++) code[sprintf("%c", i)] = i }
 	NF == 3 {
 		if ($1 > now) printf "emulation RunFor \"%.6f\"\n", $1 - now
 		if ($1 > now) now = $1
-		printf "sysbus.gpio OnGPIO %d %s\n", $2, ($3 == "1" ? "true" : "false")
+		if ($2 == "uart") {
+			for (i = 1; i <= length($3); i++) printf "uart0 WriteChar %d\n", code[substr($3, i, 1)]
+			print "uart0 WriteChar 10"
+		} else if ($2 ~ /^adc/) {
+			printf "sysbus.adc SetDefaultVoltageOnChannel %d %s\n", substr($2, 4), $3
+		} else {
+			printf "sysbus.gpio OnGPIO %d %s\n", $2, ($3 == "1" ? "true" : "false")
+		}
 	}
 	END {
 		if (end > now) printf "emulation RunFor \"%.6f\"\n", end - now

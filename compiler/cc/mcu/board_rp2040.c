@@ -1,8 +1,8 @@
 // The RP2040 of the Raspberry Pi Pico: its Cortex-M0+ runs at 125 MHz from
 // the 12 MHz crystal, the microsecond timer keeps time and wakes the core,
 // UART0 on GP0 (TX) and GP1 (RX) at 115200 baud is the console, GP25 is the
-// Pico's LED, and ADC input 4 is the temperature sensor. Linked with
-// rp2040.ld after boot2, the 256 bytes the boot ROM runs first.
+// Pico's LED. Linked with rp2040.ld after boot2, the 256 bytes the boot ROM
+// runs first. The ADC, PWM and pins are driven by `vex:rp2040`, in Vex.
 
 #include "vexmcu.h"
 
@@ -24,6 +24,7 @@ extern uint32_t __data_load[], __data_start[], __data_end[], __bss_start[], __bs
 #define RESET_PADS_BANK0 (1u << 8)
 #define RESET_PLL_SYS (1u << 12)
 #define RESET_PLL_USB (1u << 13)
+#define RESET_PWM (1u << 14)
 #define RESET_TIMER (1u << 21)
 #define RESET_UART0 (1u << 22)
 
@@ -61,14 +62,6 @@ extern uint32_t __data_load[], __data_start[], __data_end[], __bss_start[], __bs
 #define IO_BANK0 0x40014000
 #define GPIO_CTRL(n) (IO_BANK0 + 8 * (n) + 4)
 #define FUNC_UART 2
-#define FUNC_SIO 5
-
-#define SIO 0xd0000000
-#define SIO_GPIO_IN (SIO + 0x04)
-#define SIO_GPIO_OUT (SIO + 0x10)
-#define SIO_GPIO_OUT_SET (SIO + 0x14)
-#define SIO_GPIO_OUT_CLR (SIO + 0x18)
-#define SIO_GPIO_OE_SET (SIO + 0x24)
 
 #define UART0 0x40034000
 #define UART_DR (UART0 + 0x00)
@@ -77,16 +70,12 @@ extern uint32_t __data_load[], __data_start[], __data_end[], __bss_start[], __bs
 #define UART_FBRD (UART0 + 0x28)
 #define UART_LCR_H (UART0 + 0x2c)
 #define UART_CR (UART0 + 0x30)
+#define UART_ICR (UART0 + 0x44)
 #define UART_FR_TXFF (1u << 5)
+#define UART_FR_RXFE (1u << 4)
 #define UART_FR_BUSY (1u << 3)
 
-#define ADC 0x4004c000
-#define ADC_CS (ADC + 0x00)
-#define ADC_RESULT (ADC + 0x04)
-#define ADC_EN (1u << 0)
-#define ADC_TS_EN (1u << 1)
-#define ADC_START_ONCE (1u << 2)
-#define ADC_READY (1u << 8)
+#define ROSC_RANDOMBIT 0x4006001c
 
 #define NVIC_ISER 0xe000e100
 
@@ -131,7 +120,7 @@ static void vx_clocks_init(void) {
 
 void vx_board_init(void) {
     vx_clocks_init();
-    vx_unreset(RESET_IO_BANK0 | RESET_PADS_BANK0 | RESET_UART0 | RESET_TIMER | RESET_ADC);
+    vx_unreset(RESET_IO_BANK0 | RESET_PADS_BANK0 | RESET_UART0 | RESET_TIMER | RESET_ADC | RESET_PWM);
     VX_REG(GPIO_CTRL(0)) = FUNC_UART;
     VX_REG(GPIO_CTRL(1)) = FUNC_UART;
     // 125 MHz / (16 * 115200) = 67 + 52/64.
@@ -174,6 +163,7 @@ void vx_timer_irq(void) { VX_REG(TIMER_INTR) = 1; }
 const uint32_t vx_board_irqs = 0x03fffffe;
 
 #define IO_IRQ_BANK0 13
+#define UART0_IRQ 20
 #define IO_INTR(i) (IO_BANK0 + 0xf0 + 4 * (i))
 #define IO_PROC0_INTS(i) (IO_BANK0 + 0x120 + 4 * (i))
 #define IO_EDGES 0xccccccccu
@@ -183,12 +173,27 @@ const uint32_t vx_board_irqs = 0x03fffffe;
 // the upper two.
 static volatile uint32_t vx_gpio_edges[4];
 
-// Clears the alarms' flags, and records and clears the pins' edges, so
-// neither stays masked. A level interrupt of a pin can only be cleared by
-// changing the pin, so it masks IO_IRQ_BANK0.
+// The bytes UART0 received that code hasn't taken yet: the interrupt moves
+// them here from the 32-byte FIFO, so input typed while no task reads
+// isn't lost. When it is full, later bytes are dropped.
+static volatile uint8_t vx_uart_rx[256];
+static volatile uint32_t vx_uart_head, vx_uart_tail;
+
+// Clears the alarms' flags, records and clears the pins' edges, and moves
+// UART0's input to [vx_uart_rx], so none stays masked. A level interrupt
+// of a pin can only be cleared by changing the pin, so it masks
+// IO_IRQ_BANK0.
 __attribute__((no_instrument_function)) bool vx_board_irq_ack(int irq) {
     if (irq >= 1 && irq <= 3) {
         VX_REG(TIMER_INTR) = 1u << irq;
+        return true;
+    }
+    if (irq == UART0_IRQ) {
+        while (!(VX_REG(UART_FR) & UART_FR_RXFE)) {
+            uint8_t c = (uint8_t)VX_REG(UART_DR);
+            if (vx_uart_head - vx_uart_tail < sizeof vx_uart_rx) vx_uart_rx[vx_uart_head++ % sizeof vx_uart_rx] = c;
+        }
+        VX_REG(UART_ICR) = (1u << 4) | (1u << 6) | (1u << 10); // receive, timeout, overrun
         return true;
     }
     if (irq != IO_IRQ_BANK0) return false;
@@ -227,25 +232,6 @@ static void vx_check_pin(int64_t pin) {
     }
 }
 
-void vx_board_gpio_output(int64_t pin) {
-    vx_check_pin(pin);
-    VX_REG(SIO_GPIO_OUT_CLR) = 1u << pin;
-    VX_REG(SIO_GPIO_OE_SET) = 1u << pin;
-    VX_REG(GPIO_CTRL(pin)) = FUNC_SIO;
-}
-
-void vx_board_gpio_write(int64_t pin, bool on) {
-    vx_check_pin(pin);
-    if (on) VX_REG(SIO_GPIO_OUT_SET) = 1u << pin;
-    else VX_REG(SIO_GPIO_OUT_CLR) = 1u << pin;
-}
-
-// Reads back what an output pin drives.
-bool vx_board_gpio_read(int64_t pin) {
-    vx_check_pin(pin);
-    return VX_REG(SIO_GPIO_OUT) >> pin & 1;
-}
-
 // Returns the edges of [pin] that interrupts recorded since the last call,
 // 1 for falling and 2 for rising, and forgets them.
 int64_t vx_board_gpio_edges(int64_t pin) {
@@ -258,18 +244,37 @@ int64_t vx_board_gpio_edges(int64_t pin) {
     return edges;
 }
 
-// --- Temperature ---
+// --- UART input ---
 
-// Returns the chip's temperature in degrees Celsius, from the sensor on
-// ADC input 4: 0.706 V at 27 degrees, falling 1.721 mV a degree, with the
-// 3.3 V supply as the reference.
-double vx_board_temperature(void) {
-    VX_REG(ADC_CS) = ADC_EN | ADC_TS_EN | (4u << 12);
-    while (!(VX_REG(ADC_CS) & ADC_READY)) {}
-    VX_SET(ADC_CS) = ADC_START_ONCE;
-    while (!(VX_REG(ADC_CS) & ADC_READY)) {}
-    double volts = (VX_REG(ADC_RESULT) & 0xfff) * 3.3 / 4096;
-    return 27 - (volts - 0.706) / 0.001721;
+// Returns the next byte UART0 received, or -1 when none is waiting.
+int64_t vx_board_uart_read(void) {
+    int64_t c = -1;
+    __asm__ volatile("cpsid i" : : : "memory");
+    if (vx_uart_head != vx_uart_tail) c = vx_uart_rx[vx_uart_tail++ % sizeof vx_uart_rx];
+    else if (!(VX_REG(UART_FR) & UART_FR_RXFE)) c = (uint8_t)VX_REG(UART_DR);
+    __asm__ volatile("cpsie i" : : : "memory");
+    return c;
+}
+
+// Writes byte [c] to UART0, as `println` does.
+void vx_board_uart_put(int64_t c) {
+    char b = (char)c;
+    vx_board_write(1, &b, 1);
+}
+
+// --- Random seed ---
+
+// Returns 64 bits for `vex:random`'s seed, from the ring oscillator's
+// random bit mixed with the timer. The oscillator runs apart from the
+// system clock, so its bit is noisy, though not uniform; the generator
+// mixes the seed before use.
+uint64_t vx_board_random_seed(void) {
+    uint64_t seed = vx_board_micros();
+    for (int i = 0; i < 128; i++) {
+        seed = (seed << 1 | seed >> 63) ^ (VX_REG(ROSC_RANDOMBIT) & 1);
+        for (volatile int d = 0; d < 4; d++) {}
+    }
+    return seed;
 }
 
 // --- Startup ---
