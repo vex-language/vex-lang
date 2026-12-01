@@ -680,10 +680,11 @@ for await press in try button.edges(.rising, debounceMs: 10) {
 }
 ```
 
-**Networking.** `vex:net` opens TCP connections and listeners, UDP sockets and TLS clients, all waiting on the event loop, so one program serves many clients without threads. TLS checks certificates and names against the system's trust store, through each system's own stack: OpenSSL on Linux, Secure Transport on macOS and SChannel on Windows. Failures are a `NetError` enum.
+**Networking.** `vex:net` opens TCP connections and listeners, UDP sockets, and TLS clients and servers, all waiting on the event loop, so one program serves many clients without threads. TLS checks certificates and names against the system's trust store, through each system's own stack: OpenSSL on Linux, Secure Transport on macOS and SChannel on Windows. Failures are a `NetError` enum.
 
 ```swift
 let listener = try await net.listen("127.0.0.1", 0)
+let secure = try await net.listenTls("", 8443, certificateFile: "cert.pem", keyFile: "key.pem")
 let s = try await net.connectTls("example.com", 443, timeoutMs: 5000)
 try await s.writeString("HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n")
 println(try await s.readLine() ?? "")

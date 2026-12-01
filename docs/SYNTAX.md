@@ -1258,7 +1258,7 @@ fn helper() {}                          // private to models
   - `vex:crypto`: hashes, HMAC, key derivation, secure random bytes and UUIDs, encryption with `seal` and `open`, and Ed25519, X25519 and P-256 keys (see [Cryptography](#cryptography))
   - `vex:gpio`: digital pins, edge events as a stream and PWM on Linux boards such as the Raspberry Pi (see [Devices](#devices))
   - `vex:i2c`, `vex:spi` and `vex:serial`: I²C buses and SPI devices on Linux, and serial ports on Linux and macOS (see [Devices](#devices))
-  - `vex:net`: TCP connections and listeners, UDP sockets and TLS clients on the event loop, and the `NetError` enum (see [Networking](#networking))
+  - `vex:net`: TCP connections and listeners, UDP sockets, and TLS clients and servers on the event loop, and the `NetError` enum (see [Networking](#networking))
   - `vex:mqtt`: an MQTT 3.1.1 client over TCP or TLS, with messages as a stream, and the `MqttError` enum (see [MQTT](#mqtt))
   - `vex:os`: `args()`, `env`, `setEnv`, `exit`, `cwd`, `run` (a shell command, printing to the terminal; returns its exit status) and `output` (returns what it printed; throws on a non-zero status), `stdout` and `stderr`, writers with `write(text)`, `writeln(text)` and `flush()`, and `target` and `arch`, the system the program is built for (see [Platform conditionals](#platform-conditionals))
 
@@ -1616,7 +1616,7 @@ async fn main() throws {
 
 ## Networking
 
-`vex:net` opens TCP connections and listeners, UDP sockets and TLS client connections. Every call that waits is async: other tasks and timers keep running until the socket is ready, so one program can serve many clients without threads. Errors are a `net.NetError` enum.
+`vex:net` opens TCP connections and listeners, UDP sockets, and TLS connections as a client or a server. Every call that waits is async: other tasks and timers keep running until the socket is ready, so one program can serve many clients without threads. Errors are a `net.NetError` enum.
 
 ```swift
 import "vex:net"
@@ -1663,6 +1663,7 @@ async fn echo(client: net.Socket) {
 | `await s.write(data)`, `await s.writeString(text)` | Sends everything, waiting while the connection can't take more, so a slow reader slows the writer instead of filling memory |
 | `s.localAddress`, `s.remoteAddress`, `s.isOpen`, `s.close()` | The two ends as `net.Address`; closing, which sends a TLS close notice first |
 | `await net.listen(host, port, backlog: 128)` | A `Listener` on `host`: `"127.0.0.1"` or `"localhost"` for this machine, `""` for every interface, IPv6 and IPv4 |
+| `await net.listenTls(host, port, certificateFile:, keyFile: nil, backlog: 128)` | A `Listener` whose connections are TLS, serving the PEM certificate chain in `certificateFile`, leaf first, with the private key in `keyFile`; one file can hold both |
 | `await l.accept()`, `l.connections()`, `l.address`, `l.close()` | The next connection; a `Stream<Socket>` of them for `for await`; the address, with the port chosen for port 0 |
 | `await net.bind(host, port)` | A `UdpSocket` bound like a listener |
 | `await u.send(data, to: address)`, `await u.receive(max: 65536)` | Sends one datagram; the next one as a `Datagram` with `data` and `from`, cut to `max` bytes |
@@ -1673,11 +1674,21 @@ async fn echo(client: net.Socket) {
 
 - A read with its own deadline uses [`time.timeout`](#cancellation-and-timeouts): `try await time.timeout(s.read(), 1000)` is `nil` when nothing came in time, and the connection stays usable. Cancelling a task stops its pending reads and writes; nothing read is lost.
 - Names that aren't numeric addresses resolve with the system's resolver on a thread of its own, so a slow DNS server doesn't stall the program. A connection is set to send small writes at once (`TCP_NODELAY`).
+- A TLS listener's sockets run their handshake on their first read or write, in the task that serves them, so a client that connects and stays silent holds up only its own task, and a failed handshake throws `tls` there. A key may be PKCS #8 (`BEGIN PRIVATE KEY`), EC (`BEGIN EC PRIVATE KEY`) or RSA (`BEGIN RSA PRIVATE KEY`), unencrypted; files that can't be read, or hold no key, throw `tls` from `listenTls`.
+
+```swift
+let secure = try await net.listenTls("", 8443, certificateFile: "cert.pem", keyFile: "key.pem")
+for await client in secure.connections() {
+    echo(client)                                                 // the same code as for plain TCP
+}
+```
+
 - `caFile` names a PEM file of certificates to trust besides the system's, such as a private CA's or a test's self-signed certificate. `verifyCertificate: false` accepts any certificate and any name, which suits tests only: anyone on the path can then read and change the traffic.
 - TLS uses each system's own stack and trust store: OpenSSL 3's libssl on Linux (with the distribution's CA bundle, or `SSL_CERT_FILE`), Secure Transport on Apple systems and SChannel on Windows. Building a program that imports `vex:net` on Linux needs OpenSSL's development files (`apt install libssl-dev` or `dnf install openssl-devel`); the Linux SDKs bundle them.
-- **Limits.** TLS servers aren't built in yet: put a TLS-terminating proxy in front of a `Listener`, or keep TLS for clients. Apple's Secure Transport and SChannel as used here negotiate TLS 1.2, OpenSSL up to TLS 1.3. Client certificates and certificate pinning aren't offered yet, and a certificate for an IP address is checked on Linux and macOS but may be refused on Windows. A socket belongs to the isolate that opened it.
+- Closing a socket wakes every task waiting to read, write or accept on it, which then throws `closed`, even when the system hands the same descriptor to the next socket opened.
+- **Limits.** Apple's Secure Transport and SChannel as used here negotiate TLS 1.2, OpenSSL up to TLS 1.3. Client certificates, on either side, and certificate pinning aren't offered yet, and a certificate for an IP address is checked on Linux and macOS but may be refused on Windows. A server's key isn't checked against its certificate until a handshake on macOS and Windows, where a wrong key makes every handshake fail; OpenSSL checks it in `listenTls`. On Windows SChannel can only use a key that the system stores, so `listenTls` imports the key into a key container of the user's, named `vex-net-...`, and deletes it once the listener and the connections it accepted are closed or collected; a program killed before then leaves it behind in the user's key store. A socket belongs to the isolate that opened it.
 - On Linux a write to a connection the other end closed throws `reset` instead of ending the program with `SIGPIPE`: `vex:net` ignores that signal unless the program set its own handler.
-- CI tests echo servers and clients, many clients at once, a transfer larger than the socket buffers, timeouts, UDP, and TLS against a local server with a certificate made by the test, on Linux, macOS and Windows and under the GC stress mode and ThreadSanitizer.
+- CI tests echo servers and clients, many clients at once, a transfer larger than the socket buffers, timeouts, UDP, closing a socket that another task waits on, TLS against a local server with a certificate made by the test, and a Vex TLS server, with EC and RSA keys, against Vex and Go clients, on Linux, macOS and Windows and under the GC stress mode and ThreadSanitizer.
 
 ### MQTT
 
