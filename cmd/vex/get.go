@@ -22,8 +22,23 @@ Flags:
   --path folder     the folder of the package, for repositories that hold
                     several packages (tagged camera/v0.2.0)
 
+Each version is downloaded once into a shared, read-only cache. When
+VEX_SUMDB names a checksum log, a public record of the hash every version
+had when it was first fetched, a version new to package.lock is checked
+against it, so a moved tag or a changed download stops it. Builds check
+every package against package.lock and need no network once the cache
+holds them.
+
 Environment:
-  VEX_CACHE         where downloaded packages are kept (default: ~/.vex/pkg)
+  VEX_CACHE         where downloaded packages are kept (default: vex/pkg in
+                    the system's cache folder); vex clean --cache empties it
+  VEX_SUMDB         the checksum log: its verifier key, then optionally a
+                    space and its URL (default: none yet); off turns the
+                    check off
+  VEX_PRIVATE       comma-separated patterns of private repositories, such
+                    as github.com/acme or *.corp.example, never sent to the
+                    checksum log
+  VEX_NOSUMCHECK    patterns of repositories that skip the checksum log
 `
 
 func runGet(args []string, stdout, stderr io.Writer) int {
