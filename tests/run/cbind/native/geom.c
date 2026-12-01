@@ -68,24 +68,24 @@ geom_value geom_value_of(double d) {
     return v;
 }
 
-int64_t geom_sum(const int32_t *values, size_t count) {
+int64_t geom_sum(const int32_t *values, int64_t count) {
     int64_t total = 0;
-    for (size_t i = 0; i < count; i++) {
+    for (int64_t i = 0; i < count; i++) {
         total += values[i];
     }
     return total;
 }
 
-void geom_fill(int32_t *out, size_t count, int32_t value) {
-    for (size_t i = 0; i < count; i++) {
+void geom_fill(int32_t *out, int64_t count, int32_t value) {
+    for (int64_t i = 0; i < count; i++) {
         out[i] = value + (int32_t)i;
     }
 }
 
-int32_t geom_format(char *buf, size_t size, const char *fmt, ...) {
+int32_t geom_format(char *buf, int64_t size, const char *fmt, ...) {
     va_list args;
     va_start(args, fmt);
-    int n = vsnprintf(buf, size, fmt, args);
+    int n = vsnprintf(buf, (size_t)size, fmt, args);
     va_end(args);
     return n;
 }

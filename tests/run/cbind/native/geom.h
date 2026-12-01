@@ -51,9 +51,9 @@ const char *geom_name(const geom_shape *s);
 char *geom_describe(const geom_shape *s);
 geom_rect geom_inset(geom_rect r, int32_t by);
 geom_value geom_value_of(double d);
-int64_t geom_sum(const int32_t *values, size_t count);
-void geom_fill(int32_t *out, size_t count, int32_t value);
-int32_t geom_format(char *buf, size_t size, const char *fmt, ...);
+int64_t geom_sum(const int32_t *values, int64_t count);
+void geom_fill(int32_t *out, int64_t count, int32_t value);
+int32_t geom_format(char *buf, int64_t size, const char *fmt, ...);
 void geom_visit(int64_t count, geom_visit_fn visit, void *ctx);
 
 void geom_bounds(const geom_shape *s, geom_rect *out);

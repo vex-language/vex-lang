@@ -1876,7 +1876,7 @@ pub extern fn geom_visit(s: GeomShape, cb: fn(int))
 - Functions, constants, fields and parameters keep their C names, and types are named in UpperCamelCase (`geom_point` is `GeomPoint`). A name that is a Vex keyword or built-in gets `_` added, and `as "c_name"` keeps the C name.
 - A field holding a pointer to an extern struct, or to a pointer, is a `Pointer<uint8>?` with the C type in a comment beside it.
 - Whatever can't be expressed, such as a pointer to an extern struct or to a pointer, a callback without a context, `long double` or a macro with parameters, is listed at the end of the file, one line per C name with the reason. Nothing is left out without a line.
-- Everything is `pub`, so the file can be a module of its own. Integer types follow the system that generates the file: `long` is `int32` on Windows. Release functions for extern types aren't written yet; wrap the handles by hand.
+- Everything is `pub`, so the file can be a module of its own. Integer types follow the 64-bit system that generates the file: `long` is `int32` on Windows, and `size_t` and `long` are 64 bits elsewhere, so a header for `linux-armv7` should use fixed-size types such as `int64_t`. Release functions for extern types aren't written yet; wrap the handles by hand.
 - The C compiler must be clang: the one `CC` names or the SDK's.
 
 A `bind` entry in the `[c]` section writes the file on build, again whenever the header or a header it includes from the project changes. It is checked by a hash in the file's second line, so a build whose headers are unchanged doesn't run clang. The bound header is also included for the values of the extern constants, and the flags of `[c]` and the target's section are passed to clang. `prefix` can be a string or a list:
