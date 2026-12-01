@@ -217,6 +217,8 @@ On Windows it uses the OpenSSH client that comes with Windows. `vex help deploy`
 
 [Vex for VS Code](editors/vscode) highlights `.vx` files, starts the language server, formats on save, runs, debugs and builds from the editor, lists tests in the Testing view and adds snippets. The snippets, in [editors/snippets](editors/snippets), are shared with other editors.
 
+The [JetBrains plugin](editors/jetbrains) does the same in IntelliJ IDEA, Android Studio, CLion, GoLand and the other JetBrains IDEs from 2025.2 on: highlighting, the language server and the debugger (through the LSP4IJ plugin), run configurations for `vex run` and `vex test` with results in the test runner, and the shared snippets as live templates. Its [README](editors/jetbrains/README.md) explains how to build it and install it from disk.
+
 `vex lsp` is a language server: any editor that speaks the Language Server Protocol starts it and talks to it over standard input and output. It shows errors and warnings as you type, the type and `///` doc comment of a name on hover, goes to definitions (including the standard library's), finds references, renames across the project, completes locals, members after `.`, module names and `vex:` imports, shows a call's parameters, offers quick fixes for compiler hints such as `did you mean 'count'?`, and formats documents as `vex fmt` does, so the editor can format on save. A file in a folder with a `package.toml` is checked with its whole project; any other file on its own. Point the editor at the command `vex lsp` for `.vx` files, e.g. in Neovim:
 
 ```lua
