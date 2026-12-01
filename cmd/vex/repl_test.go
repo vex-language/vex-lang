@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -180,5 +183,79 @@ func TestNeedsMore(t *testing.T) {
 		if got := needsMore(tt.src); got != tt.more {
 			t.Errorf("needsMore(%q) = %v, want %v", tt.src, got, tt.more)
 		}
+	}
+}
+
+// Changes the current folder to [dir] until the test ends.
+func chdir(t *testing.T, dir string) {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(wd) })
+}
+
+func TestReplImportsFolderModules(t *testing.T) {
+	util := "pub fn double(n: int) -> int => n * 2\n"
+	project := t.TempDir()
+	writeProject(t, project, map[string]string{
+		"package.toml": "[package]\nname = \"app\"\n",
+		"main.vx":      "fn main() {}\n",
+		"util/util.vx": util,
+		"src/note.txt": "",
+	})
+	plain := t.TempDir()
+	writeProject(t, plain, map[string]string{"util/util.vx": util})
+	for _, tt := range []struct{ name, dir string }{
+		{"project", project},
+		{"project subfolder", filepath.Join(project, "src")},
+		{"plain folder", plain},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			chdir(t, tt.dir)
+			out, errOut := typeRepl(t, "import \"util\"\nutil.double(21)\n")
+			if errOut != "" {
+				t.Errorf("stderr: %q", errOut)
+			}
+			if got := replLines(out); strings.Join(got, "|") != "42" {
+				t.Errorf("got %q", got)
+			}
+		})
+	}
+}
+
+func TestReplImportsPackages(t *testing.T) {
+	needCC(t)
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not found")
+	}
+	config := filepath.Join(t.TempDir(), "gitconfig")
+	os.WriteFile(config, nil, 0o644)
+	t.Setenv("GIT_CONFIG_GLOBAL", config)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("VEX_CACHE", filepath.Join(t.TempDir(), "cache"))
+	url := gitRepo(t, "v0.1.0", map[string]string{
+		"package.toml": "[package]\nname = \"shout\"\n",
+		"shout.vx":     "pub fn shout(s: string) -> string => s + \"!\"\n",
+	})
+	app := t.TempDir()
+	writeProject(t, app, map[string]string{
+		"package.toml": "[package]\nname = \"app\"\n",
+		"main.vx":      "fn main() {}\n",
+	})
+	chdir(t, app)
+	if code, _, errOut := runCLI("get", url); code != exitOK {
+		t.Fatalf("get: code %d, stderr %q", code, errOut)
+	}
+	out, errOut := typeRepl(t, "import \"package:shout\"\nshout.shout(\"hi\")\n")
+	if errOut != "" {
+		t.Errorf("stderr: %q", errOut)
+	}
+	if got := replLines(out); strings.Join(got, "|") != "hi!" {
+		t.Errorf("got %q", got)
 	}
 }
