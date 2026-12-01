@@ -45,6 +45,15 @@
 // Runtime state is per thread, so each isolate has its own heap and loop.
 #define VX_TLS _Thread_local
 
+// Lets a function call C through a pointer of another type, such as a
+// release function declared as taking void * that C defines with its own
+// pointer type, which -fsanitize=function would report.
+#ifdef __clang__
+#define VX_ANY_FN __attribute__((no_sanitize("function")))
+#else
+#define VX_ANY_FN
+#endif
+
 // Keeps [x] in a register or on the stack up to this point, where the
 // collector sees it.
 #define VX_KEEP(x) __asm__ volatile("" : : "r"(x) : "memory")
@@ -1538,7 +1547,7 @@ static void *vx_res_ptr(void *v) {
 
 // Releases the C pointer the value [v] owns now, rather than when it is
 // collected. Closing it again does nothing.
-__attribute__((unused))
+__attribute__((unused)) VX_ANY_FN
 static void vx_res_close(void *v) {
     vx_res *r = v;
     if (!r || !r->ptr) return;
@@ -1577,6 +1586,7 @@ static void vx_res_sweep(void) {
 
 // Runs the releases queued by collections. A release that leads to
 // another collection leaves its releases to this loop.
+VX_ANY_FN
 static void vx_res_run(void) {
     if (vx_res_running) return;
     vx_res_running = true;
