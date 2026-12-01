@@ -1,0 +1,29 @@
+import "vex:gpio"
+
+fn show(label: string, f: fn() throws) {
+    try f() catch e {
+        println("{label}: {e.message}")
+    }
+}
+
+fn main() {
+    show("missing") {
+        let _ = try gpio.Chip.openPath("/dev/gpiochip-missing")
+    }
+    show("not a chip") {
+        let _ = try gpio.Chip.openPath("/dev/null")
+    }
+    show("nul") {
+        let _ = try gpio.Chip.openPath("/dev/gpio\u{0}chip0")
+    }
+    show("pin") {
+        let _ = try gpio.outputPin(17, chip: 999)
+    }
+    show("pwm range") {
+        let _ = try gpio.Pwm.open(chip: -1)
+    }
+    show("pwm") {
+        let _ = try gpio.Pwm.open(chip: 999, channel: 2)
+    }
+    println(gpio.Bias.pullUp.rawValue, gpio.Edge.falling, gpio.Drive.openDrain.name, gpio.Polarity.inversed.rawValue)
+}

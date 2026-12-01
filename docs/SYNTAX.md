@@ -1256,6 +1256,7 @@ fn helper() {}                          // private to models
   - `vex:regex`: `compile(pattern)`, which throws for a pattern that isn't valid, giving a `Regex` with `matches`, `hasMatch`, `find`, `findAll`, `replace`, `replaceFirst` and `split`, and `escape(text)` (see [Regular expressions](#regular-expressions))
   - `vex:random`: `nextInt(range)` (`random.nextInt(1..=6)` rolls a die; stepped and reversed ranges work), `nextFloat()` from 0.0 up to 1.0, `nextBool()`, `pick(items)`, a `T?` that is `nil` for an empty list, and `shuffle(items)` in place and `shuffled(items)`, also written `xs.shuffle()` and `xs.shuffled()`. These use a generator seeded by the system, one per isolate. `random.Random(seed: 42)` has the same methods and gives the same values on every run, for tests. Neither is for passwords or keys; use `vex:crypto`
   - `vex:crypto`: hashes, HMAC, key derivation, secure random bytes and UUIDs, encryption with `seal` and `open`, and Ed25519, X25519 and P-256 keys (see [Cryptography](#cryptography))
+  - `vex:gpio`: digital pins, edge events as a stream and PWM on Linux boards such as the Raspberry Pi (see [Devices](#devices))
   - `vex:os`: `args()`, `env`, `setEnv`, `exit`, `cwd`, `run` (a shell command, printing to the terminal; returns its exit status) and `output` (returns what it printed; throws on a non-zero status), `stdout` and `stderr`, writers with `write(text)`, `writeln(text)` and `flush()`, and `target` and `arch`, the system the program is built for (see [Platform conditionals](#platform-conditionals))
 
 On Windows, `os.run` and `os.output` run the command with `cmd` instead of `sh`, and `os.output` gives its lines ending in `\n`. Arguments, environment variables, file names and console output are UTF-8 there too, and files are read and written byte for byte. Setting an environment variable to `""` with `os.setEnv` keeps it, empty, for the program and the commands it runs.
@@ -1523,6 +1524,47 @@ Keys have their own [extension types](#extension-types), so a key can't be passe
 - Signatures and boxes are tested in CI against the RFC and NIST test vectors of every primitive and against Google's Wycheproof vectors.
 
 **Limits.** Keys live in `Bytes`, which the garbage collector manages: copies made when bytes are sliced, copied or grown, and the memory of keys no longer used, are not wiped, and may stay in memory until it is reused. Temporary buffers inside the runtime are wiped. For high-value keys, keep them in the platform's keychain or keystore, which a later version will reach. On Apple systems, AES-GCM and HKDF come from CryptoKit through a small Swift file, so building a program that imports `vex:crypto` needs `swiftc` from the Xcode Command Line Tools (`xcode-select --install`). On Linux, building a program that imports `vex:crypto` needs OpenSSL 3's development files (`apt install libssl-dev` or `dnf install openssl-devel`). On Windows they come from CNG (`bcrypt.dll`), so nothing needs installing.
+
+## Devices
+
+`vex:gpio` reaches the pins of Linux boards such as the Raspberry Pi through the kernel's GPIO character device, `/dev/gpiochipN`, so it needs no library and no root once the user is in the `gpio` group. A pin is a line of a chip, requested as an input or an output; inputs report their changes as a [stream](#async), so a program waits for a button without polling and while its other tasks run.
+
+```swift
+import "vex:gpio"
+import "vex:time"
+
+async fn main() throws {
+    let led = try gpio.outputPin(17)                       // line 17 of /dev/gpiochip0
+    let button = try gpio.inputPin(27, bias: .pullUp, activeLow: true)
+
+    for await press in try button.edges(.rising, debounceMs: 10) {
+        try led.toggle()
+        println("pressed at {press.timestamp} ns")
+    }
+}
+```
+
+| Declaration | What it is for |
+|---|---|
+| `Chip.open(number: 0)`, `Chip.openPath(path)` | Opens `/dev/gpiochipN` or another chip; `path`, `name`, `label` and `lineCount` describe it |
+| `chip.lineName(line)`, `chip.find(name)` | The board's name for a line, such as `GPIO17`, and the line of a name, `nil` when none has it |
+| `chip.inputPin(line, bias: .asIs, activeLow: false, consumer: "vex")` | Requests a line as an input. `Bias` is `asIs`, `disabled`, `pullUp` or `pullDown` |
+| `chip.outputPin(line, initial: false, drive: .pushPull, activeLow: false, consumer: "vex")` | Requests a line as an output starting at `initial`. `Drive` is `pushPull`, `openDrain` or `openSource` |
+| `gpio.inputPin(line, ..., chip: 0)`, `gpio.outputPin(line, ..., chip: 0)` | The same, opening and closing the chip around the request |
+| `pin.read()`, `pin.write(value)`, `pin.toggle()` | The pin's value as a `bool`; setting and flipping an output |
+| `pin.edges(edge: .both, debounceMs: 0)` | A `Stream<EdgeEvent>` of the input's changes: `Edge` is `rising`, `falling` or `both`, and each event has its `edge`, `line`, `timestamp` (nanoseconds of the monotonic clock) and `sequence` |
+| `pin.close()`, `chip.close()` | Give the line or chip back; closing a pin ends its stream of edges |
+| `Pwm.open(chip: 0, channel: 0)` | A hardware PWM channel of `/sys/class/pwm/pwmchipN`, exported when needed |
+| `pwm.setFrequency(hz)`, `pwm.setPeriod(ns)`, `pwm.setDuty(fraction)`, `pwm.setDutyCycle(ns)` | The wave's period and the part of it at the active level; `period()` and `dutyCycle()` read them back |
+| `pwm.setPolarity(.inversed)`, `pwm.enable()`, `pwm.disable()`, `pwm.isEnabled()`, `pwm.close()` | Polarity is `normal` or `inversed`; closing unexports the channel |
+
+- Every call that touches the device throws an `Error` naming the line or channel and the reason, with a hint for the usual ones: `Permission denied (add the user to the gpio group, or run as root)` and `Device or resource busy (another program or driver holds the line)`.
+- With `activeLow`, `true` means a low level, both for reading and writing, which suits buttons wired to ground and LEDs wired to the supply.
+- `debounceMs` asks the kernel to drop changes shorter than that, in the chip's hardware when it can and otherwise in the kernel. Changes that came while the program was busy are kept by the kernel, 16 at a time per read; a gap in `sequence` shows that some were lost.
+- Leaving a `for await` loop over `edges` stops watching; calling `edges` again sets the line up anew, possibly for other edges.
+- `inputPin` and `outputPin` are named so because `input` is the built-in that reads a line of text.
+- On macOS and Windows programs that import `vex:gpio` build and run, and each open throws `GPIO needs Linux` (`PWM needs Linux`), so code for a board can be checked and tested on a laptop. Test whether the board is there with `os.target == .linux`.
+- The kernel's `gpio-sim` module makes simulated chips for tests: `tools/devsim.sh` in the repository sets one up, as CI does.
 
 ## C functions
 
@@ -1851,6 +1893,7 @@ let separator = match os.target {
 - A Linux target other than the host is built as a static program with musl, by clang and lld, from a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_ARMV7`, `VEX_SYSROOT_LINUX_X64`): a folder with musl's `usr/include` and `usr/lib` (`crt1.o`, `libc.a`), compiler-rt's builtins (`libclang_rt.builtins.a`, found in `usr/lib`, where Alpine's `compiler-rt` package puts it, or as GCC's `libgcc.a`) and, for `vex:crypto`, OpenSSL's headers and static `libcrypto.a`. Alpine's `musl-dev`, `compiler-rt`, `openssl-dev` and `openssl-libs-static` packages for the target unpacked into one folder make one; `tools/sysroot.sh` in the repository does that. On a Mac, Apple's clang compiles for Linux, and lld comes from `brew install lld`.
 - A Mac builds for either Mac processor with the Command Line Tools alone; Mac programs can't be built on other systems. A Windows program from another system needs `CC` set to the clang of LLVM-MinGW.
 - `linux-armv7` is 32-bit ARM with hardware floating point (ARMv7-A with VFPv3, the hard-float ABI), such as a Raspberry Pi 2 or later running a 32-bit system. Programs behave as on 64-bit systems: `int` is still 64 bits, and async functions, generators, isolates and channels all work. What differs is cost and room. Arithmetic on `int` takes two registers, so it is slower, and division more so. A program has about 3 GB of addresses, so one string or list holds at most 2 GB and a larger one stops with out of memory, and each waiting task keeps 256 KB of them for its stack, which allows thousands of tasks at once rather than hundreds of thousands. The collector reads the stack 4 bytes at a time, so a number that happens to look like an address keeps an object alive more often than on 64-bit systems.
+- `vex deploy app.vx pi@raspberrypi.local` builds for a board (`linux-arm64` unless `--target` names another), copies the program there with the system's `scp` and runs it with `ssh`, streaming its output and returning its exit status. A `[deploy]` section in `package.toml` sets `host`, `target` and `dir` (the folder on the board, default `/tmp`), so `vex deploy` alone deploys the project.
 
 ## Closures
 

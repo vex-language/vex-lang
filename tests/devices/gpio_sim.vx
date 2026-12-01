@@ -1,0 +1,103 @@
+// needs: VEX_GPIO_SIM_CHIP
+// A chip of the kernel's gpio-sim module, set up by tools/devsim.sh: line
+// 0 is named led and line 1 button, and the simulator's sysfs files set
+// what inputs read and show what outputs drive.
+import "vex:fs"
+import "vex:gpio"
+import "vex:os"
+import "vex:time"
+
+let sys = os.env("VEX_GPIO_SIM_SYSFS") ?? ""
+
+/// Returns the level the simulator sees on [line].
+fn level(line: int) throws -> string => try fs.read("{sys}/sim_gpio{line}/value").trim()
+
+/// Pulls [line] up or down, as a button or another chip would.
+fn pull(line: int, up: bool) throws {
+    try fs.write("{sys}/sim_gpio{line}/pull", if up { "pull-up" } else { "pull-down" })
+}
+
+/// Pulls line 1 up and down [times] times, every 20 ms.
+async fn press(times: int) throws {
+    for _ in 0..times {
+        await time.sleep(20)
+        try pull(1, up: true)
+        await time.sleep(20)
+        try pull(1, up: false)
+    }
+}
+
+let chipPath = os.env("VEX_GPIO_SIM_CHIP") ?? ""
+
+/// Prints the error [f] throws, with the chip's path as CHIP.
+fn fails(f: fn() throws) {
+    try f() catch e { println(e.message.replace(chipPath, "CHIP")) }
+}
+
+async fn main() throws {
+    let chip = try gpio.Chip.openPath(chipPath)
+    println(chip.label, chip.lineCount)
+    println(try chip.lineName(0), try chip.lineName(1), try chip.lineName(2) == "")
+    println(try chip.find("button"), try chip.find("missing"))
+
+    let led = try chip.outputPin(0, initial: true)
+    println("led {try level(0)}")
+    try led.write(false)
+    println("led {try level(0)}")
+    try led.toggle()
+    println("led {try level(0)} reads {try led.read()}")
+    led.close()
+    fails { try led.write(true) }
+
+    let low = try chip.outputPin(2, initial: true, activeLow: true)
+    println("active low {try level(2)}")
+    low.close()
+
+    try pull(1, up: false)
+    let button = try chip.inputPin(1)
+    try pull(1, up: true)
+    println("button {try button.read()}")
+    try pull(1, up: false)
+    println("button {try button.read()}")
+    fails { try button.write(true) }
+    fails { try chip.inputPin(1).close() }
+    fails { try chip.inputPin(8).close() }
+
+    // The loop waits on the line's descriptor while press runs.
+    let presses = press(2)
+    var count = 0
+    var last = 0
+    for await e in try button.edges() {
+        println("{e.edge.name} line {e.line} event {e.sequence} in order {e.timestamp > last}")
+        last = e.timestamp
+        count += 1
+        if count == 4 {
+            break
+        }
+    }
+    try await presses
+
+    let rising = press(2)
+    count = 0
+    for await e in try button.edges(.rising) {
+        println("{e.edge.name} only")
+        count += 1
+        if count == 2 {
+            break
+        }
+    }
+    try await rising
+
+    // Closing the pin ends its stream.
+    let ended = async fn() {
+        await time.sleep(20)
+        button.close()
+    }
+    let closer = ended()
+    for await e in try button.edges() {
+        println("unexpected {e.edge.name}")
+    }
+    await closer
+    println("stream ended")
+    chip.close()
+}
