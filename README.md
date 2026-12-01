@@ -712,6 +712,18 @@ for await m in client.messages {
 }
 ```
 
+**Local storage.** `vex:storage` keeps settings and small values by key in the app's data folder, like `UserDefaults` or `shared_preferences`, each write saved whole before it returns. `vex:sqlite` is SQLite built into the program, with nothing to install: bound parameters, prepared statements, typed columns, rows decoded into Codable structs and transactions that roll back on a throw.
+
+```swift
+let prefs = try storage.Storage.open("settings")
+try prefs.setBool("darkMode", true)
+let name = try prefs.getString("name") ?? "guest"
+
+let db = try sqlite.Database.open("todos.db")
+try db.execute("INSERT INTO todos (title) VALUES (?)", [.text("write docs")])
+let todos: [Todo] = try db.fetchAll("SELECT * FROM todos WHERE done = 0")
+```
+
 **Built-ins.** `print`, `println`, `input`, `int`, `float`, `str`, `panic` and `assert`.
 
 **Error messages.** The compiler explains mistakes and suggests a fix:

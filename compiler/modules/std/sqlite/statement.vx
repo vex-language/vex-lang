@@ -1,0 +1,244 @@
+import "vex:json"
+
+extern fn cStep(s: Stmt) -> int as "vxsql_step"
+extern fn cReset(s: Stmt) -> int as "vxsql_reset"
+extern fn cClearBindings(s: Stmt) -> int as "vxsql_clear_bindings"
+extern fn cParameterCount(s: Stmt) -> int as "vxsql_parameter_count"
+extern fn cParameterIndex(s: Stmt, name: string) -> int as "vxsql_parameter_index"
+extern fn cBindNull(s: Stmt, i: int) -> int as "vxsql_bind_null"
+extern fn cBindInt(s: Stmt, i: int, v: int) -> int as "vxsql_bind_int"
+extern fn cBindFloat(s: Stmt, i: int, v: float) -> int as "vxsql_bind_float"
+extern fn cBindText(s: Stmt, i: int, v: string) -> int as "vxsql_bind_text"
+extern fn cBindTextBytes(s: Stmt, i: int, v: Bytes) -> int as "vxsql_bind_text_bytes"
+extern fn cBindBlob(s: Stmt, i: int, v: Bytes) -> int as "vxsql_bind_blob"
+extern fn cColumnCount(s: Stmt) -> int as "vxsql_column_count"
+extern fn cColumnName(s: Stmt, i: int) -> string as "vxsql_column_name"
+extern fn cColumnDecltype(s: Stmt, i: int) -> string? as "vxsql_column_decltype"
+extern fn cColumnType(s: Stmt, i: int) -> int as "vxsql_column_type"
+extern fn cColumnInt(s: Stmt, i: int) -> int as "vxsql_column_int"
+extern fn cColumnFloat(s: Stmt, i: int) -> float as "vxsql_column_float"
+extern fn cColumnBytes(s: Stmt, i: int) -> int as "vxsql_column_bytes"
+extern fn cColumnText(s: Stmt, i: int) -> Pointer<uint8>? as "vxsql_column_text"
+extern fn cColumnBlob(s: Stmt, i: int) -> Pointer<uint8>? as "vxsql_column_blob"
+
+/// A compiled SQL statement, run many times with different parameters.
+pub struct Statement {
+    s: Stmt?
+    // Keeps the connection open for as long as the statement is used.
+    db: Database
+    /// The names of the columns its rows have.
+    pub let columns: [string]
+    types: [string]
+
+    static fn wrap(s: Stmt, db: Database) -> Statement {
+        var columns: [string] = []
+        var types: [string] = []
+        for i in 0..cColumnCount(s) {
+            columns.push(cColumnName(s, i))
+            types.push((cColumnDecltype(s, i) ?? "").upper())
+        }
+        return Statement(s: s, db: db, columns: columns, types: types)
+    }
+
+    /// The number of parameters the statement takes.
+    pub get parameterCount -> int => if let st = s { cParameterCount(st) } else { 0 }
+
+    fn handles() throws(SqliteError) -> (Stmt, Handle) {
+        guard let st = s, let h = db.h else {
+            throw .closed
+        }
+        return (st, h)
+    }
+
+    /// Resets the statement to run again and binds [params] to its
+    /// parameters in order. Parameters left out are `NULL`.
+    pub fn bind(params: [Value]) throws(SqliteError) {
+        let (st, h) = try handles()
+        cReset(st)
+        try check(cClearBindings(st), h)
+        let count = cParameterCount(st)
+        if params.len > count {
+            throw .misuse(message: "{params.len} parameters given for {count} placeholders")
+        }
+        for i, p in params {
+            try bindOne(st, h, i + 1, p)
+        }
+    }
+
+    /// Resets the statement to run again and binds each of [params] to the
+    /// parameter of that name, written `:name`, `@name` or `$name` in the
+    /// SQL; the key may leave out the `:`. Parameters left out are `NULL`.
+    pub fn bindNamed(params: [string: Value]) throws(SqliteError) {
+        let (st, h) = try handles()
+        cReset(st)
+        try check(cClearBindings(st), h)
+        for name, p in params {
+            var i = cParameterIndex(st, name)
+            for prefix in [":", "@", "$"] {
+                if i == 0 {
+                    i = cParameterIndex(st, prefix + name)
+                }
+            }
+            if i == 0 {
+                throw .misuse(message: "the statement has no parameter called {name}")
+            }
+            try bindOne(st, h, i, p)
+        }
+    }
+
+    /// Runs the statement to its next row and returns it, or nil once it
+    /// is done.
+    pub fn step() throws(SqliteError) -> Row? {
+        let (st, h) = try handles()
+        let code = cStep(st)
+        if code == done {
+            return nil
+        }
+        if code != row {
+            // The error is kept by the statement until it is reset.
+            cReset(st)
+            try check(code, h)
+        }
+        var values: [Value] = []
+        for i in 0..columns.len {
+            values.push(columnValue(st, i))
+        }
+        return Row(columns: columns, values: values, types: types)
+    }
+
+    /// Binds [params], runs the statement to its end and returns the
+    /// number of rows it inserted, changed or deleted.
+    pub fn run(params: [Value] = []) throws(SqliteError) -> int {
+        try bind(params)
+        while let _ = try step() {}
+        return db.changes
+    }
+
+    /// Binds [params], runs the query and returns every row.
+    pub fn query(params: [Value] = []) throws(SqliteError) -> [Row] {
+        try bind(params)
+        var rows: [Row] = []
+        while let r = try step() {
+            rows.push(r)
+        }
+        return rows
+    }
+
+    /// Resets the statement, so it holds no locks until it runs again.
+    /// Its parameters stay bound.
+    pub fn reset() {
+        if let st = s {
+            cReset(st)
+        }
+    }
+
+    /// Finalizes the statement now rather than when it is collected.
+    /// Closing again does nothing.
+    pub fn close() {
+        if let st = s {
+            s = nil
+            st.close()
+        }
+    }
+}
+
+/// Binds [p] to parameter [i] of [st], a statement of [h].
+fn bindOne(st: Stmt, h: Handle, i: int, p: Value) throws(SqliteError) {
+    let code = match p {
+        null => cBindNull(st, i)
+        integer(v) => cBindInt(st, i, v)
+        real(v) => cBindFloat(st, i, v)
+        text(v) => if v.contains("\u{0}") { cBindTextBytes(st, i, v.toBytes()) } else { cBindText(st, i, v) }
+        blob(v) => cBindBlob(st, i, v)
+    }
+    try check(code, h)
+}
+
+/// One row of a query's result.
+pub struct Row {
+    /// The names of the columns, in the order of the query.
+    pub let columns: [string]
+    /// The values of the columns, in the same order.
+    pub let values: [Value]
+    types: [string]
+
+    fn index(name: string) -> int? {
+        for i, c in columns {
+            if c == name {
+                return i
+            }
+        }
+        return nil
+    }
+
+    /// Returns the value of the column [name], or [Value.null] when the
+    /// row has no such column.
+    pub operator [](name: string) -> Value {
+        guard let i = index(name) else {
+            return .null
+        }
+        return values[i]
+    }
+
+    /// Whether the row has a column called [name].
+    pub fn contains(name: string) -> bool => index(name) != nil
+
+    /// Returns the column [name] as an int, or nil when it is `NULL`,
+    /// missing or not an integer.
+    pub fn getInt(name: string) -> int? => match self[name] {
+        integer(v) => v
+        _ => nil
+    }
+
+    /// Returns the column [name] as a float, reading integers too, or nil
+    /// when it is `NULL`, missing or not a number.
+    pub fn getFloat(name: string) -> float? => match self[name] {
+        integer(v) => float(v)
+        real(v) => v
+        _ => nil
+    }
+
+    /// Returns the column [name] as a bool, true for any integer but 0, or
+    /// nil when it is `NULL`, missing or not an integer.
+    pub fn getBool(name: string) -> bool? => match self[name] {
+        integer(v) => v != 0
+        _ => nil
+    }
+
+    /// Returns the column [name] as a string, or nil when it is `NULL`,
+    /// missing or not text.
+    pub fn getString(name: string) -> string? => match self[name] {
+        text(v) => v
+        _ => nil
+    }
+
+    /// Returns the column [name] as bytes, reading text as its UTF-8
+    /// bytes, or nil when it is `NULL`, missing or a number.
+    pub fn getBytes(name: string) -> Bytes? => match self[name] {
+        blob(v) => v
+        text(v) => v.toBytes()
+        _ => nil
+    }
+
+    /// Returns the row decoded into a [T], each field read from the column
+    /// of its name. Integers in a column declared `BOOLEAN` read as bools,
+    /// text in a column declared `JSON` as the JSON it holds, so it can
+    /// fill lists and structs, and blobs as `Bytes`.
+    pub fn decode<T: Codable>() throws(SqliteError) -> T {
+        var fields: [string: json.Json] = [:]
+        for i, c in columns {
+            fields[c] = jsonValue(values[i], types[i])
+        }
+        return try json.fromJson<T>(.object(fields: fields)) catch e {
+            throw .decoding(error: e)
+        }
+    }
+
+    fn toString() -> string {
+        var parts: [string] = []
+        for i, c in columns {
+            parts.push("{c}: {values[i]}")
+        }
+        return "Row({parts.join(", ")})"
+    }
+}

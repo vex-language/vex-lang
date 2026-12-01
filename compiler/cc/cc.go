@@ -147,6 +147,10 @@ type Options struct {
 	// be included by name.
 	Files []File
 
+	// C libraries the standard library brings along as source, such as
+	// SQLite, each compiled once into an object kept in the build cache.
+	Libraries []Library
+
 	// Linker arguments the standard library needs, such as -lcrypto.
 	LinkArgs []string
 
@@ -265,6 +269,13 @@ func CompileWith(src, out string, opts Options) error {
 				args = append(args, "-L", filepath.Join(strings.TrimSpace(string(sdk)), "usr", "lib", "swift"))
 			}
 		}
+	}
+	for _, lib := range opts.Libraries {
+		obj, err := libraryObject(command, compiler.Origin, target, cross, lib, dir)
+		if err != nil {
+			return err
+		}
+		args = append(args, obj)
 	}
 	for _, s := range opts.Sources {
 		if filepath.Ext(s) == ".m" {

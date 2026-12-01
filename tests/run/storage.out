@@ -1,0 +1,39 @@
+settings true true
+-- typed
+Ann ☕ true -42 0.25 true
+Bytes(3 bytes: 00 80 ff) Bytes(0 bytes)
+nil nil -42.0 nil nil
+default true false
+7 nil half
+-- codable
+Profile(name: "Ann", langs: ["vex", "go"], theme: Theme.dark, avatar: Bytes(2 bytes: 01 02))
+["a", "b"] ["ann": 3]
+5 boss nil
+7 true Bytes(3 bytes: 00 80 ff) nil
+can't decode langs: expected an object, found a list
+nil
+-- keys
+["count", "dark", "empty", "key", "langs", "level", "name", "none", "nothing", "profile", "ratio", "scores", "title"]
+12 false
+invalid store name "rolled back": use letters, digits, '.', '_' and '-'
+1 2
+-- names
+invalid store name "": use letters, digits, '.', '_' and '-'
+invalid store name ".hidden": use letters, digits, '.', '_' and '-'
+invalid store name "a/b": use letters, digits, '.', '_' and '-'
+invalid store name "a\b": use letters, digits, '.', '_' and '-'
+invalid store name "con:x": use letters, digits, '.', '_' and '-'
+invalid store name "NUL.cfg": use letters, digits, '.', '_' and '-'
+ok-name_1.v2 true
+-- folders
+storage
+true true
+true
+true true
+-- shared
+45 15 15 15
+["w0: ok", "w1: ok", "w2: ok"] 64
+-- reopen
+Ann ☕ 7 14
+[]
+49
