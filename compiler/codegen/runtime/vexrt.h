@@ -1773,6 +1773,7 @@ static LONG WINAPI vx_on_crash(EXCEPTION_POINTERS *e) {
         : code == EXCEPTION_ILLEGAL_INSTRUCTION ? " (illegal instruction)"
         : code == EXCEPTION_INT_DIVIDE_BY_ZERO ? " (integer division by zero)"
         : code == EXCEPTION_IN_PAGE_ERROR ? " (in-page error)"
+        : code == EXCEPTION_BREAKPOINT ? " (breakpoint or trap)"
         : "";
     char msg[160];
     int len = snprintf(msg, sizeof msg, "error: the program crashed with exception 0x%08lX%s at address %p\n",
