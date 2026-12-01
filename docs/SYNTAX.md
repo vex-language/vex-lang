@@ -1258,6 +1258,7 @@ fn helper() {}                          // private to models
   - `vex:crypto`: hashes, HMAC, key derivation, secure random bytes and UUIDs, encryption with `seal` and `open`, and Ed25519, X25519 and P-256 keys (see [Cryptography](#cryptography))
   - `vex:gpio`: digital pins, edge events as a stream and PWM on Linux boards such as the Raspberry Pi (see [Devices](#devices))
   - `vex:i2c`, `vex:spi` and `vex:serial`: I²C buses and SPI devices on Linux, and serial ports on Linux and macOS (see [Devices](#devices))
+  - `vex:net`: TCP connections and listeners, UDP sockets and TLS clients on the event loop, and the `NetError` enum (see [Networking](#networking))
   - `vex:os`: `args()`, `env`, `setEnv`, `exit`, `cwd`, `run` (a shell command, printing to the terminal; returns its exit status) and `output` (returns what it printed; throws on a non-zero status), `stdout` and `stderr`, writers with `write(text)`, `writeln(text)` and `flush()`, and `target` and `arch`, the system the program is built for (see [Platform conditionals](#platform-conditionals))
 
 On Windows, `os.run` and `os.output` run the command with `cmd` instead of `sh`, and `os.output` gives its lines ending in `\n`. Arguments, environment variables, file names and console output are UTF-8 there too, and files are read and written byte for byte. Setting an environment variable to `""` with `os.setEnv` keeps it, empty, for the program and the commands it runs.
@@ -1611,6 +1612,71 @@ async fn main() throws {
 - Linux takes the standard speeds from 50 to 4000000 baud; macOS takes any speed the adapter supports.
 - On macOS and Windows, `vex:i2c` and `vex:spi` build and throw `I2C needs Linux` and `SPI needs Linux` when opened. `vex:serial` works on macOS and throws `serial ports need Linux or macOS` on Windows, which has no termios.
 - CI tests I²C against the kernel's `i2c-stub` module (`tools/devsim.sh`) and serial ports through pseudo-terminals; SPI has encoding tests only.
+
+## Networking
+
+`vex:net` opens TCP connections and listeners, UDP sockets and TLS client connections. Every call that waits is async: other tasks and timers keep running until the socket is ready, so one program can serve many clients without threads. Errors are a `net.NetError` enum.
+
+```swift
+import "vex:net"
+
+async fn main() throws {
+    let listener = try await net.listen("127.0.0.1", 8080)      // port 0 lets the system choose
+    serve(listener)
+
+    let s = try await net.connect("127.0.0.1", 8080, timeoutMs: 5000)
+    try await s.writeString("hello\n")
+    println(try await s.readLine() ?? "closed")                 // hello
+    s.close()
+
+    let tls = try await net.connectTls("example.com", 443)       // certificate and name checked
+    try await tls.writeString("HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n")
+    for await chunk in tls.incoming() {
+        print(chunk.decodeUtf8() ?? "")
+    }
+}
+
+async fn serve(listener: net.Listener) {
+    for await client in listener.connections() {
+        echo(client)                                             // each client in a task of its own
+    }
+}
+
+async fn echo(client: net.Socket) {
+    for await data in client.incoming() {
+        try await client.write(data) catch {
+            break
+        }
+    }
+    client.close()
+}
+```
+
+| Declaration | What it is for |
+|---|---|
+| `await net.connect(host, port, timeoutMs: 30000)` | A `Socket` connected to `host`, trying each of its addresses, IPv6 and IPv4, in the order the system prefers. `timeoutMs` covers resolving, connecting and the TLS handshake; 0 waits as long as the system does |
+| `await net.connectTls(host, port, timeoutMs: 30000, serverName: nil, caFile: nil, verifyCertificate: true)` | The same over TLS 1.2 or later, checking that the certificate chains to a trusted root and is for `serverName`, which defaults to `host` |
+| `await s.read(max: 65536)` | The bytes that have arrived, waiting for at least one; empty bytes once the other end has closed |
+| `await s.readExactly(count)`, `await s.readLine()` | Exactly `count` bytes, throwing `endOfStream` when the connection ends first; the next line without its `\n` or `\r\n`, `nil` at the end |
+| `s.incoming()` | A `Stream<Bytes>` of what arrives, ending when either end closes |
+| `await s.write(data)`, `await s.writeString(text)` | Sends everything, waiting while the connection can't take more, so a slow reader slows the writer instead of filling memory |
+| `s.localAddress`, `s.remoteAddress`, `s.isOpen`, `s.close()` | The two ends as `net.Address`; closing, which sends a TLS close notice first |
+| `await net.listen(host, port, backlog: 128)` | A `Listener` on `host`: `"127.0.0.1"` or `"localhost"` for this machine, `""` for every interface, IPv6 and IPv4 |
+| `await l.accept()`, `l.connections()`, `l.address`, `l.close()` | The next connection; a `Stream<Socket>` of them for `for await`; the address, with the port chosen for port 0 |
+| `await net.bind(host, port)` | A `UdpSocket` bound like a listener |
+| `await u.send(data, to: address)`, `await u.receive(max: 65536)` | Sends one datagram; the next one as a `Datagram` with `data` and `from`, cut to `max` bytes |
+| `await net.lookup(host)` | The numeric IPv4 and IPv6 addresses of a name |
+| `net.Address(host:, port:)` | A host and port; prints as `127.0.0.1:80` or `[::1]:80` |
+
+`NetError` has the cases `refused(address:)`, `timeout`, `dnsFailed(host:, reason:)`, `unreachable(address:, reason:)`, `reset`, `addressInUse(address:)`, `closed` (the socket was closed by this program), `endOfStream`, `tls(reason:)`, `certificate(reason:)` and `other(reason:)`; it prints as a sentence, such as `connection refused by 127.0.0.1:8080`.
+
+- A read with its own deadline uses [`time.timeout`](#cancellation-and-timeouts): `try await time.timeout(s.read(), 1000)` is `nil` when nothing came in time, and the connection stays usable. Cancelling a task stops its pending reads and writes; nothing read is lost.
+- Names that aren't numeric addresses resolve with the system's resolver on a thread of its own, so a slow DNS server doesn't stall the program. A connection is set to send small writes at once (`TCP_NODELAY`).
+- `caFile` names a PEM file of certificates to trust besides the system's, such as a private CA's or a test's self-signed certificate. `verifyCertificate: false` accepts any certificate and any name, which suits tests only: anyone on the path can then read and change the traffic.
+- TLS uses each system's own stack and trust store: OpenSSL 3's libssl on Linux (with the distribution's CA bundle, or `SSL_CERT_FILE`), Secure Transport on Apple systems and SChannel on Windows. Building a program that imports `vex:net` on Linux needs OpenSSL's development files (`apt install libssl-dev` or `dnf install openssl-devel`); the Linux SDKs bundle them.
+- **Limits.** TLS servers aren't built in yet: put a TLS-terminating proxy in front of a `Listener`, or keep TLS for clients. Apple's Secure Transport and SChannel as used here negotiate TLS 1.2, OpenSSL up to TLS 1.3. Client certificates and certificate pinning aren't offered yet, and a certificate for an IP address is checked on Linux and macOS but may be refused on Windows. A socket belongs to the isolate that opened it.
+- On Linux a write to a connection the other end closed throws `reset` instead of ending the program with `SIGPIPE`: `vex:net` ignores that signal unless the program set its own handler.
+- CI tests echo servers and clients, many clients at once, a transfer larger than the socket buffers, timeouts, UDP, and TLS against a local server with a certificate made by the test, on Linux, macOS and Windows and under the GC stress mode and ThreadSanitizer.
 
 ## C functions
 

@@ -4,18 +4,7 @@ V-805 asks for an MQTT client with TLS, automatic reconnects and a stream of mes
 
 ## What it needs first
 
-MQTT runs over a TCP connection, usually with TLS on port 8883. The standard library has neither today:
-
-- **No sockets.** No module opens a TCP connection, and the runtime's event loop (`vx_poll` in the runtime) only runs ready tasks and timers. Nothing waits on a file descriptor, so an `await` on a socket read has nothing to wake it.
-- **No TLS.** `vex:crypto` reaches the system's cryptography library (CommonCrypto and CryptoKit, CNG, OpenSSL's libcrypto) but no TLS stack.
-
-So V-805 waits on a networking step that adds:
-
-1. **`vex:net`**: `net.connect(host, port) async throws -> TcpConnection` with `read(max) async throws -> Bytes`, `write(Bytes) async throws` and `close()`, plus a listener for servers and tests. Host names resolve on a worker thread, since `getaddrinfo` blocks.
-2. **I/O in the event loop**: tasks waiting on a socket are parked on a readiness poller, kqueue on Apple systems, epoll on Linux and `WSAPoll` (or IOCP later) on Windows, and the loop sleeps in it until a socket is ready or the next timer is due, in place of the plain sleep it does now. Platform run loops that call `vex_poll` keep working: the poller gets a zero timeout there.
-3. **TLS**: `net.connectTls(host, port, options) async throws -> TcpConnection` built on each system's own stack, as `vex:crypto` is: Network.framework on Apple systems, SChannel on Windows, and OpenSSL 3's libssl on Linux (static in the SDK's sysroot, next to the libcrypto it already ships). Options cover a custom CA file, a client certificate and key, and the server name to verify. Certificates are always verified; there is no switch to turn that off.
-
-That is a step of its own, larger than the MQTT client, and the HTTP client (V-601) needs it too. It should come first, as a new backlog task.
+MQTT runs over a TCP connection, usually with TLS on port 8883. `vex:net` (V-608) provides both: `net.connect` and `net.connectTls` give a `Socket` whose `read`, `readExactly` and `write` wait on the event loop, with a `NetError` enum for failures, and TLS through each system's own stack and trust store, with a `caFile` for a private broker's CA. Client certificates, which some brokers ask for, aren't in `vex:net` yet and would come with this client. See [Networking](../SYNTAX.md#networking).
 
 ## Where the client lives
 
@@ -58,7 +47,7 @@ async fn main() throws {
 - `subscribe` returns the QoS the broker granted, and throws when it refuses. `unsubscribe` mirrors it.
 - `messages` is a `Stream<Message>` with one reader, as streams have. Received QoS 1 messages are acknowledged when the reader takes them, so a slow reader slows the broker instead of filling memory.
 - `status` is a `Stream<mqtt.Status>` of `connected`, `reconnecting(attempt:, error:)` and `disconnected`, for a status light or a log.
-- Errors are a `mqtt.Error` enum: `refused(code)` for CONNACK refusals (bad credentials, unknown client id), `protocol(message)`, and the underlying `net` errors.
+- Errors are a `mqtt.Error` enum: `refused(code)` for CONNACK refusals (bad credentials, unknown client id), `protocol(message)`, and `net(NetError)` for the connection's own failures.
 
 ## Behaviour
 
