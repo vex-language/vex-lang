@@ -700,6 +700,10 @@ func TestErrors(t *testing.T) {
 		{"push type", "", "var xs = [1]\nxs.push(\"a\")", "3:9", "argument 'item': expected int, found string", "parse it with int(...)"},
 		{"len call", "", "let n = \"ab\".len()", "2:14", "len is a property, not a method", "write it without (): .len"},
 		{"unknown string method", "", `let s = "a".uper()`, "2:13", "string has no method 'uper'", "did you mean 'upper'?"},
+
+		// Await outside async code.
+		{"await in local function", "async fn one() -> int => 1", "fn inner() -> int { return await one() }", "3:28", "await is only allowed in async functions", "mark the function async: async fn inner(...)"},
+		{"await in closure", "async fn one() -> int => 1", "let f = fn() -> int { return await one() }", "3:30", "await is only allowed in async closures", "mark the closure async: async fn() { ... }"},
 	}
 	for _, c := range cases {
 		src := "fn main() {\n" + c.body + "\n}\n"

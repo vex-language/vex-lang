@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -442,9 +443,10 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	filter := fs.String("filter", "", "run only the tests whose names contain this text")
+	timeout := fs.Int("timeout", 30, "fail a test that runs longer than this many seconds")
 	mode := addModeFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: vex test [file or folder] [-filter text] [--debug] [--sanitize=list]")
+		fmt.Fprintln(stderr, "Usage: vex test [file or folder] [-filter text] [-timeout seconds] [--debug] [--sanitize=list]")
 	}
 	var files []string
 	for len(args) > 0 {
@@ -457,7 +459,7 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 		files = append(files, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
-	if len(files) > 1 {
+	if len(files) > 1 || *timeout <= 0 {
 		fs.Usage()
 		return exitUsage
 	}
@@ -486,5 +488,5 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	if code, ok := stop.stopped(); ok {
 		return code
 	}
-	return execute(exe, []string{*filter}, stdout, stderr)
+	return execute(exe, []string{*filter, strconv.Itoa(*timeout)}, stdout, stderr)
 }
