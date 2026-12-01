@@ -1,7 +1,7 @@
 // The C side of vex:net: TCP and UDP sockets through BSD sockets and
 // Winsock, host names resolved on a thread of their own, and TLS clients
-// through each system's own stack: OpenSSL's libssl on Linux, Secure
-// Transport on Apple systems and SChannel on Windows.
+// and servers through each system's own stack: OpenSSL's libssl on Linux,
+// Secure Transport on Apple systems and SChannel on Windows.
 //
 // Sockets never block; the Vex side waits for them with the runtime's
 // loop. Reads, writes and handshakes return a count or 0 when done, and
@@ -31,6 +31,7 @@
 #include <wincrypt.h>
 #include <security.h>
 #include <schannel.h>
+#include <ncrypt.h>
 typedef SOCKET vxh_fd;
 #define VXH_BAD INVALID_SOCKET
 #else
@@ -441,7 +442,9 @@ const char *vxh_lookup_host(vxh_lookup *l, int64_t i) { return vxh_addr_host(&l-
 // --- Sockets ---
 
 typedef struct vxh_tls vxh_tls;
+typedef struct vxh_tls_server vxh_tls_server;
 static void vxh_tls_end(vxh_tls *t);
+static void vxh_server_unref(vxh_tls_server *srv);
 
 // A socket: a TCP connection, a listener or a UDP socket, and the TLS
 // session of a connection that has one.
@@ -449,6 +452,8 @@ typedef struct vxh_sock {
     vxh_fd fd;
     int family;
     vxh_tls *tls;
+    vxh_tls_server *server;         // a TLS listener's certificate and key
+    bool handshaking;               // an accepted TLS connection before its handshake
     struct sockaddr_storage from;   // where the last datagram came from
 } vxh_sock;
 
@@ -469,6 +474,7 @@ static vxh_sock *vxh_sock_new(vxh_fd fd, int family) {
 void vxh_sock_free(vxh_sock *s) {
     if (!s) return;
     if (s->tls) vxh_tls_end(s->tls);
+    if (s->server) vxh_server_unref(s->server);
     if (s->fd != VXH_BAD) vxh_close_fd(s->fd);
     free(s);
 }
@@ -556,8 +562,11 @@ vxh_sock *vxh_tcp_listen(vxh_lookup *l, int64_t i, int64_t backlog) {
     return s;
 }
 
+static int64_t vxh_tls_accept(vxh_sock *c, vxh_tls_server *srv);
+
 // Returns the next connection waiting on the listener [s], or NULL with
-// vxh_net_kind 0 when none is waiting yet.
+// vxh_net_kind 0 when none is waiting yet. A TLS listener's connections
+// start their handshake on their first read or write.
 vxh_sock *vxh_accept(vxh_sock *s) {
     for (;;) {
         vxh_fd fd = accept(s->fd, NULL, NULL);
@@ -585,7 +594,12 @@ vxh_sock *vxh_accept(vxh_sock *s) {
 #ifdef SO_NOSIGPIPE
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
 #endif
-        return vxh_sock_new(fd, s->family);
+        vxh_sock *c = vxh_sock_new(fd, s->family);
+        if (c && s->server && vxh_tls_accept(c, s->server) < 0) {
+            vxh_sock_free(c);
+            return NULL;
+        }
+        return c;
     }
 }
 
@@ -643,9 +657,21 @@ static int64_t vxh_raw_write(vxh_fd fd, const uint8_t *data, int64_t n) {
 static int64_t vxh_tls_read(vxh_tls *t, uint8_t *buf, int64_t n);
 static int64_t vxh_tls_write(vxh_tls *t, const uint8_t *data, int64_t n);
 static int64_t vxh_tls_flush(vxh_tls *t);
+int64_t vxh_tls_handshake(vxh_sock *s);
+
+// Runs the server handshake of an accepted TLS connection [s] as far as
+// it can go now, returning 0 once it is done.
+static int64_t vxh_ready(vxh_sock *s) {
+    if (!s->handshaking) return 0;
+    int64_t r = vxh_tls_handshake(s);
+    if (r == 0) s->handshaking = false;
+    return r;
+}
 
 // Reads up to [n] bytes from the connection [s].
 int64_t vxh_read(vxh_sock *s, uint8_t *buf, int64_t n) {
+    int64_t r = vxh_ready(s);
+    if (r != 0) return r;
     return s->tls ? vxh_tls_read(s->tls, buf, n) : vxh_raw_read(s->fd, buf, n);
 }
 
@@ -653,11 +679,17 @@ int64_t vxh_read(vxh_sock *s, uint8_t *buf, int64_t n) {
 // took. Bytes a TLS session took may wait in it until vxh_flush.
 int64_t vxh_write(vxh_sock *s, const uint8_t *data, int64_t n) {
     if (n == 0) return 0;
+    int64_t r = vxh_ready(s);
+    if (r != 0) return r;
     return s->tls ? vxh_tls_write(s->tls, data, n) : vxh_raw_write(s->fd, data, n);
 }
 
 // Sends what the connection [s] holds back.
-int64_t vxh_flush(vxh_sock *s) { return s->tls ? vxh_tls_flush(s->tls) : 0; }
+int64_t vxh_flush(vxh_sock *s) {
+    int64_t r = vxh_ready(s);
+    if (r != 0) return r;
+    return s->tls ? vxh_tls_flush(s->tls) : 0;
+}
 
 // Binds a UDP socket to the [i]th address of [l].
 vxh_sock *vxh_udp_bind(vxh_lookup *l, int64_t i) { return vxh_bind(l, i, SOCK_DGRAM); }
@@ -782,6 +814,31 @@ __attribute__((unused)) static uint8_t *vxh_read_file(const char *path, size_t *
 }
 
 #if VXH_SECURE_TRANSPORT || defined(_WIN32)
+// Decodes the base64 text from [p] to [q] in place, skipping line breaks,
+// and returns the number of bytes now at [p].
+static size_t vxh_base64(char *p, const char *q) {
+    uint8_t *out = (uint8_t *)p;
+    size_t n = 0;
+    uint32_t acc = 0;
+    int bits = 0;
+    for (const char *c = p; c < q; c++) {
+        int v;
+        if (*c >= 'A' && *c <= 'Z') v = *c - 'A';
+        else if (*c >= 'a' && *c <= 'z') v = *c - 'a' + 26;
+        else if (*c >= '0' && *c <= '9') v = *c - '0' + 52;
+        else if (*c == '+') v = 62;
+        else if (*c == '/') v = 63;
+        else continue;
+        acc = acc << 6 | (uint32_t)v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out[n++] = (uint8_t)(acc >> bits);
+        }
+    }
+    return n;
+}
+
 // Calls [add] with the DER bytes of each certificate in the PEM or DER
 // file text [text], returning how many it added, or -1 when [add] failed.
 static int vxh_each_cert(uint8_t *text, size_t size, bool (*add)(void *, const uint8_t *, size_t), void *ctx) {
@@ -793,31 +850,50 @@ static int vxh_each_cert(uint8_t *text, size_t size, bool (*add)(void *, const u
         p += sizeof begin - 1;
         char *q = strstr(p, end);
         if (!q) break;
-        // Decodes the base64 between the markers in place.
-        uint8_t *out = (uint8_t *)p;
-        size_t n = 0;
-        uint32_t acc = 0;
-        int bits = 0;
-        for (char *c = p; c < q; c++) {
-            int v;
-            if (*c >= 'A' && *c <= 'Z') v = *c - 'A';
-            else if (*c >= 'a' && *c <= 'z') v = *c - 'a' + 26;
-            else if (*c >= '0' && *c <= '9') v = *c - '0' + 52;
-            else if (*c == '+') v = 62;
-            else if (*c == '/') v = 63;
-            else continue;
-            acc = acc << 6 | (uint32_t)v;
-            bits += 6;
-            if (bits >= 8) {
-                bits -= 8;
-                out[n++] = (uint8_t)(acc >> bits);
-            }
-        }
-        if (!add(ctx, out, n)) return -1;
+        if (!add(ctx, (uint8_t *)p, vxh_base64(p, q))) return -1;
         count++;
         p = strstr(q + sizeof end - 1, begin);
     }
     return count;
+}
+
+// The forms of a private key in a PEM file.
+enum { VXH_PKCS8, VXH_SEC1, VXH_PKCS1 };
+
+// Finds the first private key in the PEM file text [text] and decodes it
+// in place, setting [*der] and [*n] to its DER bytes. Returns its form,
+// or records why there is none and returns -1.
+static int vxh_pem_key(uint8_t *text, const char *path, uint8_t **der, size_t *n) {
+    static const struct {
+        const char *label;
+        int form;
+    } labels[] = {{"PRIVATE KEY-----", VXH_PKCS8}, {"EC PRIVATE KEY-----", VXH_SEC1}, {"RSA PRIVATE KEY-----", VXH_PKCS1}, {"ENCRYPTED PRIVATE KEY-----", -2}};
+    for (char *p = strstr((char *)text, "-----BEGIN "); p; p = strstr(p + 1, "-----BEGIN ")) {
+        char *label = p + 11;
+        for (size_t i = 0; i < sizeof labels / sizeof *labels; i++) {
+            size_t len = strlen(labels[i].label);
+            if (strncmp(label, labels[i].label, len) != 0) continue;
+            char *body = label + len, *q = strstr(body, "-----END ");
+            if (labels[i].form == -2 || (q && strstr(body, "ENCRYPTED") && strstr(body, "ENCRYPTED") < q)) {
+                snprintf(vxh_err, sizeof vxh_err, "the key in %s is encrypted; give it unencrypted", path);
+                vxh_kind = VXH_K_TLS;
+                return -1;
+            }
+            if (!q) break;
+            *der = (uint8_t *)body;
+            *n = vxh_base64(body, q);
+            return labels[i].form;
+        }
+    }
+    snprintf(vxh_err, sizeof vxh_err, "no private key in %s", path);
+    vxh_kind = VXH_K_TLS;
+    return -1;
+}
+
+// Records that [what] [path] can't be read.
+static void vxh_fail_file(const char *what, const char *path) {
+    snprintf(vxh_err, sizeof vxh_err, "can't read the %s file %s: %s", what, path, errno ? strerror(errno) : "it is empty");
+    vxh_kind = VXH_K_TLS;
 }
 #endif
 
@@ -825,7 +901,14 @@ static int vxh_each_cert(uint8_t *text, size_t size, bool (*add)(void *, const u
 
 struct vxh_tls {
     SSL *ssl;
-    bool closed;
+    vxh_tls_server *srv;    // the listener's, for a server session
+};
+
+// A TLS listener's certificate chain and key, shared with the sessions
+// of the connections it accepted.
+struct vxh_tls_server {
+    SSL_CTX *ctx;
+    int refs;
 };
 
 // Records the TLS failure of [what], with OpenSSL's reason.
@@ -962,7 +1045,7 @@ int64_t vxh_tls_handshake(vxh_sock *s) {
     if (r == 1) return 0;
     int64_t code = vxh_ssl_result(s->tls, r, "the TLS handshake failed");
     if (code == VXH_EOF) {
-        vxh_fail(VXH_K_TLS, "the TLS handshake failed: the server closed the connection");
+        vxh_fail(VXH_K_TLS, s->tls->srv ? "the TLS handshake failed: the client closed the connection" : "the TLS handshake failed: the server closed the connection");
         return VXH_ERROR;
     }
     return code;
@@ -1001,7 +1084,70 @@ static void vxh_tls_end(vxh_tls *t) {
     if (SSL_is_init_finished(t->ssl)) SSL_shutdown(t->ssl);
     SSL_free(t->ssl);
     ERR_clear_error();
+    if (t->srv) vxh_server_unref(t->srv);
     free(t);
+}
+
+// Loads the certificate chain in [cert_file] and the private key in
+// [key_file] for a TLS listener.
+static vxh_tls_server *vxh_server_new(const char *cert_file, const char *key_file) {
+    SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
+    if (!ctx) {
+        vxh_fail_ssl("can't set up TLS");
+        return NULL;
+    }
+    SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
+#ifdef SSL_OP_IGNORE_UNEXPECTED_EOF
+    SSL_CTX_set_options(ctx, SSL_OP_IGNORE_UNEXPECTED_EOF);
+#endif
+    SSL_CTX_set_mode(ctx, SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER | SSL_MODE_ENABLE_PARTIAL_WRITE);
+    char what[200];
+    ERR_clear_error();
+    if (SSL_CTX_use_certificate_chain_file(ctx, cert_file) != 1) {
+        snprintf(what, sizeof what, "can't load the certificate file %s", cert_file);
+    } else if (SSL_CTX_use_PrivateKey_file(ctx, key_file, SSL_FILETYPE_PEM) != 1) {
+        snprintf(what, sizeof what, "can't load the key file %s", key_file);
+    } else if (SSL_CTX_check_private_key(ctx) != 1) {
+        snprintf(what, sizeof what, "the key in %s isn't the certificate's", key_file);
+    } else {
+        vxh_tls_server *srv = calloc(1, sizeof(vxh_tls_server));
+        if (!srv) {
+            SSL_CTX_free(ctx);
+            vxh_fail(VXH_K_OTHER, "out of memory");
+            return NULL;
+        }
+        srv->ctx = ctx;
+        srv->refs = 1;
+        return srv;
+    }
+    vxh_fail_ssl(what);
+    SSL_CTX_free(ctx);
+    return NULL;
+}
+
+static void vxh_server_unref(vxh_tls_server *srv) {
+    if (--srv->refs > 0) return;
+    SSL_CTX_free(srv->ctx);
+    free(srv);
+}
+
+// Starts a TLS server session on the accepted connection [c].
+static int64_t vxh_tls_accept(vxh_sock *c, vxh_tls_server *srv) {
+    SSL *ssl = SSL_new(srv->ctx);
+    vxh_tls *t = ssl ? calloc(1, sizeof(vxh_tls)) : NULL;
+    if (!t) {
+        if (ssl) SSL_free(ssl);
+        vxh_fail_ssl("can't set up TLS");
+        return VXH_ERROR;
+    }
+    SSL_set_fd(ssl, (int)c->fd);
+    SSL_set_accept_state(ssl);
+    t->ssl = ssl;
+    t->srv = srv;
+    srv->refs++;
+    c->tls = t;
+    c->handshaking = true;
+    return 0;
 }
 
 #elif VXH_SECURE_TRANSPORT
@@ -1014,7 +1160,14 @@ struct vxh_tls {
     bool verify;
     int64_t blocked;        // VXH_WANT_READ or VXH_WANT_WRITE, when the socket was
     int sys_error;          // the socket error behind a failed read or write
-    size_t buffered;        // bytes SSLWrite took and holds
+    vxh_tls_server *srv;    // the listener's, for a server session
+};
+
+// A TLS listener's identity, its certificate with its private key, and
+// the rest of its chain, shared with the sessions it accepted.
+struct vxh_tls_server {
+    CFArrayRef certs;
+    int refs;
 };
 
 static OSStatus vxh_st_read(SSLConnectionRef conn, void *data, size_t *len) {
@@ -1177,7 +1330,7 @@ int64_t vxh_tls_handshake(vxh_sock *s) {
             continue;
         }
         if (st == errSSLClosedGraceful || st == errSSLClosedNoNotify) {
-            vxh_fail(VXH_K_TLS, "the TLS handshake failed: the server closed the connection");
+            vxh_fail(VXH_K_TLS, t->srv ? "the TLS handshake failed: the client closed the connection" : "the TLS handshake failed: the server closed the connection");
             return VXH_ERROR;
         }
         vxh_fail_st(t, st, "the TLS handshake failed");
@@ -1196,37 +1349,29 @@ static int64_t vxh_tls_read(vxh_tls *t, uint8_t *buf, int64_t n) {
     return VXH_ERROR;
 }
 
-// Secure Transport takes all of a write it can't send and must be called
-// again, with nothing, until it has sent it; the caller passes the same
-// bytes again meanwhile, so they count once sent.
+// Secure Transport encrypts what it takes into a queue and sends what the
+// socket accepts. Bytes it took count as written even while some of
+// their records wait in the queue; a write that finds the queue still
+// full takes nothing and reports that it would block. vxh_tls_flush
+// sends the rest.
 static int64_t vxh_tls_write(vxh_tls *t, const uint8_t *data, int64_t n) {
     size_t done = 0;
     t->blocked = VXH_WANT_WRITE;
-    if (t->buffered) {
-        OSStatus st = SSLWrite(t->ctx, NULL, 0, &done);
-        if (st == errSSLWouldBlock) return t->blocked;
-        if (st != noErr) {
-            vxh_fail_st(t, st, "writing TLS failed");
-            return VXH_ERROR;
-        }
-        int64_t sent = (int64_t)t->buffered;
-        t->buffered = 0;
-        return sent;
-    }
     OSStatus st = SSLWrite(t->ctx, data, (size_t)n, &done);
-    if (st == noErr) return (int64_t)done;
-    if (st == errSSLWouldBlock) {
-        if (done > 0) return (int64_t)done;
-        t->buffered = (size_t)n;
-        return t->blocked;
-    }
+    if (done > 0) return (int64_t)done;
+    if (st == errSSLWouldBlock || st == noErr) return t->blocked;
     vxh_fail_st(t, st, "writing TLS failed");
     return VXH_ERROR;
 }
 
 static int64_t vxh_tls_flush(vxh_tls *t) {
-    (void)t;
-    return 0;
+    size_t done = 0;
+    t->blocked = VXH_WANT_WRITE;
+    OSStatus st = SSLWrite(t->ctx, NULL, 0, &done);
+    if (st == noErr) return 0;
+    if (st == errSSLWouldBlock) return t->blocked;
+    vxh_fail_st(t, st, "writing TLS failed");
+    return VXH_ERROR;
 }
 
 static void vxh_tls_end(vxh_tls *t) {
@@ -1234,8 +1379,177 @@ static void vxh_tls_end(vxh_tls *t) {
     if (SSLGetSessionState(t->ctx, &state) == noErr && state == kSSLConnected) SSLClose(t->ctx);
     CFRelease(t->ctx);
     if (t->anchors) CFRelease(t->anchors);
+    if (t->srv) vxh_server_unref(t->srv);
     free(t->name);
     free(t);
+}
+
+// Not in the SDK's headers, but exported by Security.framework since
+// macOS 10.5: the one way to pair a certificate with a private key that
+// isn't in a keychain.
+extern SecIdentityRef SecIdentityCreate(CFAllocatorRef allocator, SecCertificateRef certificate, SecKeyRef privateKey);
+
+// Reads the DER element at [*p], before [end]: returns its tag and sets
+// [*body] and [*len] to its contents, moving [*p] past it, or returns -1
+// when it is malformed.
+static int vxh_der(const uint8_t **p, const uint8_t *end, const uint8_t **body, size_t *len) {
+    if (end - *p < 2) return -1;
+    int tag = (*p)[0];
+    size_t n = (*p)[1];
+    const uint8_t *q = *p + 2;
+    if (n & 0x80) {
+        int k = (int)(n & 0x7f);
+        if (k == 0 || k > 4 || end - q < k) return -1;
+        n = 0;
+        while (k-- > 0) n = n << 8 | *q++;
+    }
+    if ((size_t)(end - q) < n) return -1;
+    *body = q;
+    *len = n;
+    *p = q + n;
+    return tag;
+}
+
+// Returns the private key in the DER bytes [der] of the given [form], for
+// the certificate [cert], or NULL when it isn't an RSA or EC key.
+static SecKeyRef vxh_st_key(const uint8_t *der, size_t n, int form, SecCertificateRef cert) {
+    static const uint8_t ec_oid[] = {0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01};
+    static const uint8_t rsa_oid[] = {0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01};
+    const uint8_t *p = der, *body, *v, *alg, *oid;
+    size_t len, vlen, alglen, oidlen;
+    bool ec = form == VXH_SEC1;
+    if (form == VXH_PKCS8) {
+        // PrivateKeyInfo: a version, the algorithm and the key it wraps.
+        if (vxh_der(&p, der + n, &body, &len) != 0x30) return NULL;
+        const uint8_t *q = body, *end = body + len;
+        if (vxh_der(&q, end, &v, &vlen) != 0x02 || vxh_der(&q, end, &alg, &alglen) != 0x30) return NULL;
+        const uint8_t *a = alg;
+        if (vxh_der(&a, alg + alglen, &oid, &oidlen) != 0x06) return NULL;
+        if (oidlen == sizeof ec_oid && memcmp(oid, ec_oid, oidlen) == 0) ec = true;
+        else if (oidlen != sizeof rsa_oid || memcmp(oid, rsa_oid, oidlen) != 0) return NULL;
+        if (vxh_der(&q, end, &der, &n) != 0x04) return NULL;
+    }
+    CFDataRef data = NULL;
+    if (ec) {
+        // ECPrivateKey: a version and the private scalar. The public point
+        // comes from the certificate.
+        p = der;
+        const uint8_t *d;
+        size_t dlen;
+        if (vxh_der(&p, der + n, &body, &len) != 0x30) return NULL;
+        const uint8_t *q = body, *end = body + len;
+        if (vxh_der(&q, end, &v, &vlen) != 0x02 || vxh_der(&q, end, &d, &dlen) != 0x04) return NULL;
+        SecKeyRef pub = SecCertificateCopyKey(cert);
+        CFDataRef point = pub ? SecKeyCopyExternalRepresentation(pub, NULL) : NULL;
+        if (pub) CFRelease(pub);
+        if (!point) return NULL;
+        size_t plen = (size_t)CFDataGetLength(point), half = (plen - 1) / 2;
+        if (plen < 3 || CFDataGetBytePtr(point)[0] != 4 || dlen > half) {
+            CFRelease(point);
+            return NULL;
+        }
+        CFMutableDataRef raw = CFDataCreateMutable(NULL, 0);
+        CFDataAppendBytes(raw, CFDataGetBytePtr(point), (CFIndex)plen);
+        for (size_t i = dlen; i < half; i++) CFDataAppendBytes(raw, (const UInt8 *)"", 1);
+        CFDataAppendBytes(raw, d, (CFIndex)dlen);
+        CFRelease(point);
+        data = raw;
+    } else {
+        data = CFDataCreate(NULL, der, (CFIndex)n);
+    }
+    const void *keys[] = {kSecAttrKeyType, kSecAttrKeyClass};
+    const void *values[] = {ec ? kSecAttrKeyTypeECSECPrimeRandom : kSecAttrKeyTypeRSA, kSecAttrKeyClassPrivate};
+    CFDictionaryRef attrs = CFDictionaryCreate(NULL, keys, values, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    SecKeyRef key = SecKeyCreateWithData(data, attrs, NULL);
+    CFRelease(attrs);
+    CFRelease(data);
+    return key;
+}
+
+static vxh_tls_server *vxh_server_new(const char *cert_file, const char *key_file) {
+    size_t size;
+    errno = 0;
+    uint8_t *text = vxh_read_file(cert_file, &size);
+    if (!text || size == 0) {
+        free(text);
+        vxh_fail_file("certificate", cert_file);
+        return NULL;
+    }
+    CFMutableArrayRef certs = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    int count = vxh_each_cert(text, size, vxh_st_add, certs);
+    free(text);
+    if (count <= 0) {
+        CFRelease(certs);
+        snprintf(vxh_err, sizeof vxh_err, "can't load the certificate file %s: no certificate in it", cert_file);
+        vxh_kind = VXH_K_TLS;
+        return NULL;
+    }
+    errno = 0;
+    text = vxh_read_file(key_file, &size);
+    if (!text || size == 0) {
+        free(text);
+        CFRelease(certs);
+        vxh_fail_file("key", key_file);
+        return NULL;
+    }
+    uint8_t *der;
+    size_t n;
+    int form = vxh_pem_key(text, key_file, &der, &n);
+    SecCertificateRef leaf = (SecCertificateRef)CFArrayGetValueAtIndex(certs, 0);
+    SecKeyRef key = form >= 0 ? vxh_st_key(der, n, form, leaf) : NULL;
+    memset(text, 0, size);
+    free(text);
+    SecIdentityRef id = key ? SecIdentityCreate(NULL, leaf, key) : NULL;
+    if (key) CFRelease(key);
+    if (!id) {
+        if (form >= 0) {
+            snprintf(vxh_err, sizeof vxh_err, "can't load the key file %s: it holds no RSA or EC key for the certificate", key_file);
+            vxh_kind = VXH_K_TLS;
+        }
+        CFRelease(certs);
+        return NULL;
+    }
+    CFArraySetValueAtIndex(certs, 0, id);
+    CFRelease(id);
+    vxh_tls_server *srv = calloc(1, sizeof(vxh_tls_server));
+    if (!srv) {
+        CFRelease(certs);
+        vxh_fail(VXH_K_OTHER, "out of memory");
+        return NULL;
+    }
+    srv->certs = certs;
+    srv->refs = 1;
+    return srv;
+}
+
+static void vxh_server_unref(vxh_tls_server *srv) {
+    if (--srv->refs > 0) return;
+    CFRelease(srv->certs);
+    free(srv);
+}
+
+static int64_t vxh_tls_accept(vxh_sock *c, vxh_tls_server *srv) {
+    vxh_tls *t = calloc(1, sizeof(vxh_tls));
+    if (!t) {
+        vxh_fail(VXH_K_OTHER, "out of memory");
+        return VXH_ERROR;
+    }
+    t->fd = c->fd;
+    t->ctx = SSLCreateContext(NULL, kSSLServerSide, kSSLStreamType);
+    if (!t->ctx || SSLSetCertificate(t->ctx, srv->certs) != noErr) {
+        if (t->ctx) CFRelease(t->ctx);
+        free(t);
+        vxh_fail(VXH_K_TLS, "can't set up TLS");
+        return VXH_ERROR;
+    }
+    SSLSetIOFuncs(t->ctx, vxh_st_read, vxh_st_write);
+    SSLSetConnection(t->ctx, t);
+    SSLSetProtocolVersionMin(t->ctx, kTLSProtocol12);
+    t->srv = srv;
+    srv->refs++;
+    c->tls = t;
+    c->handshaking = true;
+    return 0;
 }
 
 #elif defined(_WIN32)
@@ -1258,6 +1572,18 @@ struct vxh_tls {
     size_t plain_off, plain_len;
     uint8_t *out;                   // bytes to send
     size_t out_off, out_len, out_cap;
+    vxh_tls_server *srv;            // the listener's, for a server session
+};
+
+// A TLS listener's credentials: its certificate, with its private key
+// imported into a key container of its own that is deleted with it,
+// shared with the sessions it accepted.
+struct vxh_tls_server {
+    CredHandle cred;
+    PCCERT_CONTEXT cert;
+    HCERTSTORE store;
+    wchar_t key_name[80];
+    int refs;
 };
 
 static void vxh_fail_sec(SECURITY_STATUS st, const char *what) {
@@ -1353,6 +1679,7 @@ int64_t vxh_tls_start(vxh_sock *s, const char *name, const char *ca_file, bool v
 }
 
 #define VXH_ISC_FLAGS (ISC_REQ_USE_SUPPLIED_CREDS | ISC_REQ_ALLOCATE_MEMORY | ISC_REQ_CONFIDENTIALITY | ISC_REQ_REPLAY_DETECT | ISC_REQ_SEQUENCE_DETECT | ISC_REQ_STREAM)
+#define VXH_ASC_FLAGS (ASC_REQ_ALLOCATE_MEMORY | ASC_REQ_CONFIDENTIALITY | ASC_REQ_REPLAY_DETECT | ASC_REQ_SEQUENCE_DETECT | ASC_REQ_STREAM)
 
 // Checks the server's certificate chain against the system's trust store
 // and the extra anchors, and its name.
@@ -1424,8 +1751,11 @@ static bool vxh_take_token(vxh_tls *t, SecBuffer *b) {
     return ok;
 }
 
+static int64_t vxh_win_accept(vxh_tls *t);
+
 int64_t vxh_tls_handshake(vxh_sock *s) {
     vxh_tls *t = s->tls;
+    if (t->srv) return vxh_win_accept(t);
     if (!t->have_ctx) {
         SecBuffer out = {0, SECBUFFER_TOKEN, NULL};
         SecBufferDesc outd = {SECBUFFER_VERSION, 1, &out};
@@ -1603,7 +1933,9 @@ static void vxh_tls_end(vxh_tls *t) {
             SecBuffer out = {0, SECBUFFER_TOKEN, NULL};
             SecBufferDesc outd = {SECBUFFER_VERSION, 1, &out};
             DWORD attrs = 0;
-            if (InitializeSecurityContextA(&t->cred, &t->ctx, NULL, VXH_ISC_FLAGS, 0, 0, NULL, 0, NULL, &outd, &attrs, NULL) == SEC_E_OK && vxh_take_token(t, &out)) {
+            SECURITY_STATUS st = t->srv ? AcceptSecurityContext(&t->srv->cred, &t->ctx, NULL, VXH_ASC_FLAGS, 0, NULL, &outd, &attrs, NULL)
+                                        : InitializeSecurityContextA(&t->cred, &t->ctx, NULL, VXH_ISC_FLAGS, 0, 0, NULL, 0, NULL, &outd, &attrs, NULL);
+            if (st == SEC_E_OK && vxh_take_token(t, &out)) {
                 vxh_send_queued(t);
             } else if (out.pvBuffer) {
                 FreeContextBuffer(out.pvBuffer);
@@ -1613,9 +1945,241 @@ static void vxh_tls_end(vxh_tls *t) {
     if (t->have_ctx) DeleteSecurityContext(&t->ctx);
     if (t->have_cred) FreeCredentialsHandle(&t->cred);
     if (t->anchors) CertCloseStore(t->anchors, 0);
+    if (t->srv) vxh_server_unref(t->srv);
     free(t->plain);
     free(t->out);
     free(t);
 }
 
+// Runs the server side of the handshake as far as it can go now.
+static int64_t vxh_win_accept(vxh_tls *t) {
+    for (;;) {
+        int64_t r = vxh_send_queued(t);
+        if (r < 0) return r;
+        if (t->done) {
+            SECURITY_STATUS st = QueryContextAttributesA(&t->ctx, SECPKG_ATTR_STREAM_SIZES, &t->sizes);
+            if (st != SEC_E_OK) {
+                vxh_fail_sec(st, "the TLS handshake failed");
+                return VXH_ERROR;
+            }
+            return 0;
+        }
+        if (t->in_len == 0 || t->need_more) {
+            if (t->in_len == sizeof t->in) {
+                vxh_fail(VXH_K_TLS, "the TLS handshake failed: a message is too large");
+                return VXH_ERROR;
+            }
+            r = vxh_raw_read(t->fd, t->in + t->in_len, (int64_t)(sizeof t->in - t->in_len));
+            if (r == VXH_EOF) {
+                vxh_fail(VXH_K_TLS, "the TLS handshake failed: the client closed the connection");
+                return VXH_ERROR;
+            }
+            if (r < 0) return r;
+            t->in_len += (size_t)r;
+            t->need_more = false;
+        }
+        SecBuffer in[2] = {{(unsigned long)t->in_len, SECBUFFER_TOKEN, t->in}, {0, SECBUFFER_EMPTY, NULL}};
+        SecBufferDesc ind = {SECBUFFER_VERSION, 2, in};
+        SecBuffer out = {0, SECBUFFER_TOKEN, NULL};
+        SecBufferDesc outd = {SECBUFFER_VERSION, 1, &out};
+        DWORD attrs = 0;
+        SECURITY_STATUS st = AcceptSecurityContext(&t->srv->cred, t->have_ctx ? &t->ctx : NULL, &ind, VXH_ASC_FLAGS, 0, &t->ctx, &outd, &attrs, NULL);
+        if (st == SEC_E_INCOMPLETE_MESSAGE) {
+            if (out.pvBuffer) FreeContextBuffer(out.pvBuffer);
+            t->need_more = true;
+            continue;
+        }
+        if (st != SEC_E_OK && st != SEC_I_CONTINUE_NEEDED) {
+            if (out.pvBuffer) FreeContextBuffer(out.pvBuffer);
+            vxh_fail_sec(st, "the TLS handshake failed");
+            return VXH_ERROR;
+        }
+        t->have_ctx = true;
+        if (!vxh_take_token(t, &out)) return VXH_ERROR;
+        if (in[1].BufferType == SECBUFFER_EXTRA && in[1].cbBuffer > 0) {
+            memmove(t->in, t->in + t->in_len - in[1].cbBuffer, in[1].cbBuffer);
+            t->in_len = in[1].cbBuffer;
+        } else {
+            t->in_len = 0;
+        }
+        if (st == SEC_E_OK) t->done = true;
+    }
+}
+
+// Records the failure [st] of the key call [what] for [path].
+static void vxh_fail_key(const char *path, const char *what, SECURITY_STATUS st) {
+    char reason[200];
+    snprintf(reason, sizeof reason, "can't load the key file %s: %s", path, what);
+    vxh_fail_sec(st, reason);
+}
+
+// Imports the private key in the PEM file [key_file] into a key
+// container named [srv->key_name] and ties it to [srv->cert].
+static bool vxh_win_key(vxh_tls_server *srv, const char *key_file) {
+    size_t size;
+    errno = 0;
+    uint8_t *text = vxh_read_file(key_file, &size);
+    if (!text || size == 0) {
+        free(text);
+        vxh_fail_file("key", key_file);
+        return false;
+    }
+    uint8_t *der;
+    size_t n;
+    int form = vxh_pem_key(text, key_file, &der, &n);
+    if (form < 0) {
+        free(text);
+        return false;
+    }
+    // CNG imports PKCS #8, which wraps the other forms with the
+    // certificate's algorithm.
+    BYTE *pkcs8 = NULL;
+    DWORD pkcs8_len = 0;
+    if (form != VXH_PKCS8) {
+        CRYPT_PRIVATE_KEY_INFO info = {0};
+        info.Algorithm = srv->cert->pCertInfo->SubjectPublicKeyInfo.Algorithm;
+        info.PrivateKey.cbData = (DWORD)n;
+        info.PrivateKey.pbData = der;
+        if (!CryptEncodeObjectEx(X509_ASN_ENCODING, PKCS_PRIVATE_KEY_INFO, &info, CRYPT_ENCODE_ALLOC_FLAG, NULL, &pkcs8, &pkcs8_len)) {
+            SecureZeroMemory(text, size);
+            free(text);
+            vxh_fail_key(key_file, "it isn't a valid key", (SECURITY_STATUS)GetLastError());
+            return false;
+        }
+        der = pkcs8;
+        n = pkcs8_len;
+    }
+    static volatile LONG counter;
+    char name_a[80];
+    snprintf(name_a, sizeof name_a, "vex-net-%lu-%ld-%llu", (unsigned long)GetCurrentProcessId(), (long)InterlockedIncrement(&counter), (unsigned long long)GetTickCount64());
+    MultiByteToWideChar(CP_UTF8, 0, name_a, -1, srv->key_name, (int)(sizeof srv->key_name / sizeof *srv->key_name));
+    NCRYPT_PROV_HANDLE prov = 0;
+    NCRYPT_KEY_HANDLE key = 0;
+    SECURITY_STATUS st = NCryptOpenStorageProvider(&prov, MS_KEY_STORAGE_PROVIDER, 0);
+    if (st == ERROR_SUCCESS) {
+        NCryptBuffer name = {(ULONG)((wcslen(srv->key_name) + 1) * sizeof(wchar_t)), NCRYPTBUFFER_PKCS_KEY_NAME, srv->key_name};
+        NCryptBufferDesc params = {NCRYPTBUFFER_VERSION, 1, &name};
+        st = NCryptImportKey(prov, 0, NCRYPT_PKCS8_PRIVATE_KEY_BLOB, &params, &key, der, (DWORD)n, NCRYPT_OVERWRITE_KEY_FLAG | NCRYPT_DO_NOT_FINALIZE_FLAG);
+        if (st == ERROR_SUCCESS) st = NCryptFinalizeKey(key, 0);
+    }
+    SecureZeroMemory(text, size);
+    free(text);
+    if (pkcs8) {
+        SecureZeroMemory(pkcs8, pkcs8_len);
+        LocalFree(pkcs8);
+    }
+    if (key) NCryptFreeObject(key);
+    if (prov) NCryptFreeObject(prov);
+    if (st != ERROR_SUCCESS) {
+        srv->key_name[0] = 0;
+        vxh_fail_key(key_file, "it holds no RSA or EC key the system can import", st);
+        return false;
+    }
+    CRYPT_KEY_PROV_INFO info = {0};
+    info.pwszContainerName = srv->key_name;
+    info.pwszProvName = (wchar_t *)MS_KEY_STORAGE_PROVIDER;
+    if (!CertSetCertificateContextProperty(srv->cert, CERT_KEY_PROV_INFO_PROP_ID, 0, &info)) {
+        vxh_fail_key(key_file, "can't tie it to the certificate", (SECURITY_STATUS)GetLastError());
+        return false;
+    }
+    return true;
+}
+
+static void vxh_server_free(vxh_tls_server *srv) {
+    if (srv->cred.dwLower || srv->cred.dwUpper) FreeCredentialsHandle(&srv->cred);
+    if (srv->key_name[0]) {
+        NCRYPT_PROV_HANDLE prov = 0;
+        NCRYPT_KEY_HANDLE key = 0;
+        if (NCryptOpenStorageProvider(&prov, MS_KEY_STORAGE_PROVIDER, 0) == ERROR_SUCCESS && NCryptOpenKey(prov, &key, srv->key_name, 0, 0) == ERROR_SUCCESS) {
+            NCryptDeleteKey(key, 0);
+        }
+        if (prov) NCryptFreeObject(prov);
+    }
+    if (srv->cert) CertFreeCertificateContext(srv->cert);
+    if (srv->store) CertCloseStore(srv->store, 0);
+    free(srv);
+}
+
+static void vxh_server_unref(vxh_tls_server *srv) {
+    if (--srv->refs == 0) vxh_server_free(srv);
+}
+
+static bool vxh_win_add_chain(void *ctx, const uint8_t *der, size_t n) {
+    vxh_tls_server *srv = ctx;
+    return CertAddEncodedCertificateToStore(srv->store, X509_ASN_ENCODING, der, (DWORD)n, CERT_STORE_ADD_ALWAYS, srv->cert ? NULL : &srv->cert);
+}
+
+static vxh_tls_server *vxh_server_new(const char *cert_file, const char *key_file) {
+    vxh_init();
+    vxh_tls_server *srv = calloc(1, sizeof(vxh_tls_server));
+    if (!srv) {
+        vxh_fail(VXH_K_OTHER, "out of memory");
+        return NULL;
+    }
+    srv->refs = 1;
+    size_t size;
+    errno = 0;
+    uint8_t *text = vxh_read_file(cert_file, &size);
+    if (!text || size == 0) {
+        free(text);
+        vxh_fail_file("certificate", cert_file);
+        vxh_server_free(srv);
+        return NULL;
+    }
+    srv->store = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, NULL);
+    int count = srv->store ? vxh_each_cert(text, size, vxh_win_add_chain, srv) : -1;
+    free(text);
+    if (count <= 0 || !srv->cert) {
+        snprintf(vxh_err, sizeof vxh_err, "can't load the certificate file %s: no certificate in it", cert_file);
+        vxh_kind = VXH_K_TLS;
+        vxh_server_free(srv);
+        return NULL;
+    }
+    if (!vxh_win_key(srv, key_file)) {
+        vxh_server_free(srv);
+        return NULL;
+    }
+    SCHANNEL_CRED cred = {0};
+    cred.dwVersion = SCHANNEL_CRED_VERSION;
+    cred.cCreds = 1;
+    cred.paCred = &srv->cert;
+    cred.dwFlags = SCH_USE_STRONG_CRYPTO;
+    cred.grbitEnabledProtocols = SP_PROT_TLS1_2_SERVER;
+    SECURITY_STATUS st = AcquireCredentialsHandleA(NULL, (char *)UNISP_NAME_A, SECPKG_CRED_INBOUND, NULL, &cred, NULL, NULL, &srv->cred, NULL);
+    if (st != SEC_E_OK) {
+        memset(&srv->cred, 0, sizeof srv->cred);
+        vxh_fail_sec(st, "can't use the certificate and key");
+        vxh_server_free(srv);
+        return NULL;
+    }
+    return srv;
+}
+
+static int64_t vxh_tls_accept(vxh_sock *c, vxh_tls_server *srv) {
+    vxh_tls *t = calloc(1, sizeof(vxh_tls));
+    if (t) t->plain = malloc(VXH_TLS_IN);
+    if (!t || !t->plain) {
+        free(t);
+        vxh_fail(VXH_K_OTHER, "out of memory");
+        return VXH_ERROR;
+    }
+    t->fd = c->fd;
+    t->srv = srv;
+    srv->refs++;
+    c->tls = t;
+    c->handshaking = true;
+    return 0;
+}
+
 #endif
+
+// Makes the listener [s] run TLS on the connections it accepts, as a
+// server with the certificate chain in [cert_file] and the private key in
+// [key_file], both PEM files.
+int64_t vxh_tls_serve(vxh_sock *s, const char *cert_file, const char *key_file) {
+    vxh_tls_server *srv = vxh_server_new(cert_file, key_file);
+    if (!srv) return VXH_ERROR;
+    if (s->server) vxh_server_unref(s->server);
+    s->server = srv;
+    return 0;
+}
