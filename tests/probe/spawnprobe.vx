@@ -1,0 +1,16 @@
+import "vex:isolate"
+import "vex:time"
+
+async fn main() {
+    let t0 = time.nanos()
+    await time.sleep(1)
+    let t1 = time.nanos()
+    isolate.spawn(async fn() {
+        let s = time.nanos()
+        await time.sleep(1)
+        let e = time.nanos()
+        println("spawned start {(s - t1) / 1000} us, sleep(1) {(e - s) / 1000} us, total {(e - t1) / 1000} us")
+    })
+    await time.sleep(50)
+    println("main sleep(1) {(t1 - t0) / 1000} us, sleep(50) ends {(time.nanos() - t1) / 1000} us")
+}
