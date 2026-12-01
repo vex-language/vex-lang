@@ -1,0 +1,60 @@
+// Reading a serial port waits for bytes that arrive later, and ends only
+// when the other side hangs up.
+import "vex:serial"
+import "vex:time"
+
+/// Writes each of [parts] to [port], [ms] milliseconds apart.
+async fn sendLater(port: serial.Port, parts: [string], ms: int) throws {
+    for part in parts {
+        await time.sleep(ms)
+        try await port.writeString(part)
+    }
+}
+
+async fn main() throws {
+    let pty = try serial.openPseudoTerminal()
+    let device = try serial.Port.open(pty.path)
+
+    // A read before anything has arrived waits for it.
+    let first = sendLater(pty.port, ["ping"], 100)
+    println(try await device.read())
+    try await first
+
+    // A line written in pieces is read whole.
+    let pieces = sendLater(pty.port, ["tem", "p=2", "1\r", "\nok\n"], 30)
+    println(try await device.readLine() ?? "nil")
+    println(try await device.readLine() ?? "nil")
+    try await pieces
+
+    // The stream keeps going across gaps, and the other side's reads wait
+    // the same way.
+    let gaps = sendLater(device, ["a", "b", "c"], 40)
+    var got = ""
+    for await chunk in pty.port.incoming() {
+        got += chunk.decodeUtf8() ?? "?"
+        if got.len >= 3 {
+            break
+        }
+    }
+    println(got)
+    try await gaps
+
+    // Closing the controlling side hangs up the device, ending a read
+    // that waits, its stream and any later read.
+    let closer = async fn() throws {
+        try await pty.port.writeString("bye\n")
+        let _ = try await pty.port.read()
+        await time.sleep(50)
+        pty.port.close()
+    }
+    let closing = closer()
+    println(try await device.readLine() ?? "nil")
+    try await device.writeString("ack")
+    println(try await device.readLine() ?? "nil")
+    try await closing
+    for await chunk in device.incoming() {
+        println("unexpected", chunk)
+    }
+    println(try await device.read())
+    device.close()
+}
