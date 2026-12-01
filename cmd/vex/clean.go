@@ -5,18 +5,29 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/vex-language/vex-lang/compiler/cc"
 	"github.com/vex-language/vex-lang/compiler/packages"
 )
 
 const cleanHelp = `Flags:
-  --cache           remove every package vex get and builds downloaded
+  --build           remove only the build cache
+  --packages        remove only the downloaded packages (also --cache)
 
-Packages in the cache are read-only and shared by every project, so they
-are removed with this command rather than by hand. Projects download
-what they need again on their next build. The tree heads checked against
-the checksum log are kept.
+Without flags, both caches are removed.
+
+The build cache keeps the C libraries of the standard library, such as
+SQLite and zlib, compiled once for each compiler and target. Builds
+compile what they need again, and remove objects no build has used for
+five days on their own, so it rarely needs clearing.
+
+Packages in the package cache are read-only and shared by every project,
+so they are removed with this command rather than by hand. Projects
+download what they need again on their next build. The tree heads
+checked against the checksum log are kept.
 
 Environment:
+  VEX_BUILD_CACHE   the build cache (default: vex/build in the system's
+                    cache folder)
   VEX_CACHE         the package cache (default: vex/pkg in the system's
                     cache folder)
 `
@@ -24,19 +35,34 @@ Environment:
 func runClean(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("clean", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	build := fs.Bool("build", false, "remove the build cache")
+	pkgs := fs.Bool("packages", false, "remove the downloaded packages")
 	cache := fs.Bool("cache", false, "remove the downloaded packages")
-	fs.Usage = func() { fmt.Fprintln(stderr, "Usage: vex clean --cache") }
+	fs.Usage = func() { fmt.Fprintln(stderr, "Usage: vex clean [--build] [--packages]") }
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
-	if !*cache || fs.NArg() > 0 {
+	if fs.NArg() > 0 {
 		fs.Usage()
 		return exitUsage
 	}
-	dir, err := packages.CleanCache()
-	if err != nil {
-		return report(nil, err, stderr)
+	*pkgs = *pkgs || *cache
+	if !*build && !*pkgs {
+		*build, *pkgs = true, true
 	}
-	fmt.Fprintf(stdout, "Removed the packages in %s\n", dir)
+	if *build {
+		dir, err := cc.CleanBuildCache()
+		if err != nil {
+			return report(nil, err, stderr)
+		}
+		fmt.Fprintf(stdout, "Removed the build cache in %s\n", dir)
+	}
+	if *pkgs {
+		dir, err := packages.CleanCache()
+		if err != nil {
+			return report(nil, err, stderr)
+		}
+		fmt.Fprintf(stdout, "Removed the packages in %s\n", dir)
+	}
 	return exitOK
 }

@@ -128,10 +128,32 @@ func TestPackageImportWithoutDependency(t *testing.T) {
 
 func TestCleanCache(t *testing.T) {
 	useCache(t)
-	if code, out, errOut := runCLI("clean", "--cache"); code != exitOK || !strings.HasPrefix(out, "Removed the packages in ") {
+	build := filepath.Join(t.TempDir(), "build")
+	t.Setenv("VEX_BUILD_CACHE", build)
+	fill := func() {
+		os.MkdirAll(build, 0o755)
+		os.WriteFile(filepath.Join(build, "sqlite-abc.o"), []byte("x"), 0o644)
+	}
+	gone := func() bool {
+		_, err := os.Stat(build)
+		return os.IsNotExist(err)
+	}
+
+	fill()
+	if code, out, errOut := runCLI("clean", "--packages"); code != exitOK || out != "Removed the packages in "+os.Getenv("VEX_CACHE")+"\n" || gone() {
+		t.Errorf("clean --packages: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, errOut := runCLI("clean", "--cache"); code != exitOK || !strings.HasPrefix(out, "Removed the packages in ") || gone() {
 		t.Errorf("clean --cache: code %d, stdout %q, stderr %q", code, out, errOut)
 	}
-	if code, _, errOut := runCLI("clean"); code != exitUsage || !strings.Contains(errOut, "Usage: vex clean --cache") {
-		t.Errorf("clean: code %d, stderr %q", code, errOut)
+	if code, out, errOut := runCLI("clean", "--build"); code != exitOK || out != "Removed the build cache in "+build+"\n" || !gone() {
+		t.Errorf("clean --build: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	fill()
+	if code, out, errOut := runCLI("clean"); code != exitOK || !strings.Contains(out, "build cache") || !strings.Contains(out, "packages") || !gone() {
+		t.Errorf("clean: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, _, errOut := runCLI("clean", "extra"); code != exitUsage || !strings.Contains(errOut, "Usage: vex clean [--build] [--packages]") {
+		t.Errorf("clean extra: code %d, stderr %q", code, errOut)
 	}
 }

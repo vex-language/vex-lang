@@ -31,7 +31,7 @@ holds them.
 
 Environment:
   VEX_CACHE         where downloaded packages are kept (default: vex/pkg in
-                    the system's cache folder); vex clean --cache empties it
+                    the system's cache folder); vex clean --packages empties it
   VEX_SUMDB         the checksum log: its verifier key, then optionally a
                     space and its URL (default: none yet); off turns the
                     check off
