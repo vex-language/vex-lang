@@ -70,6 +70,10 @@ type CBind struct {
 
 	// The .vx file to write, relative to the project.
 	Out string
+
+	// The release functions of extern types, by the C type's name, such
+	// as "sqlite3_close" for "sqlite3".
+	Release map[string]string
 }
 
 var (
@@ -382,17 +386,52 @@ func parseBinds(val string) ([]CBind, string) {
 // Returns the index of the `}` closing the table [s] starts, or -1.
 func closing(s string) int {
 	in := false
+	depth := 0
 	for i := 0; i < len(s); i++ {
 		switch {
 		case in && s[i] == '\\':
 			i++
 		case s[i] == '"':
 			in = !in
+		case !in && s[i] == '{':
+			depth++
 		case !in && s[i] == '}':
-			return i
+			depth--
+			if depth == 0 {
+				return i
+			}
 		}
 	}
 	return -1
+}
+
+var cIdent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// Parses the `release` table of a bind entry, such as
+// `{ sqlite3 = "sqlite3_close" }`, whose keys and values are C names.
+func parseRelease(s string) (map[string]string, string) {
+	const msg = "release must be a table of C type names and their release functions, such as { sqlite3 = \"sqlite3_close\" }"
+	out := map[string]string{}
+	s = strings.TrimSpace(s)
+	for s != "" {
+		key, rest, ok := strings.Cut(s, "=")
+		key = strings.Trim(strings.TrimSpace(key), `"`)
+		rest = strings.TrimSpace(rest)
+		val := firstString(rest)
+		if !ok || !cIdent.MatchString(key) || len(val) < 2 || val[0] != '"' || val[len(val)-1] != '"' || !cIdent.MatchString(val[1:len(val)-1]) {
+			return nil, msg
+		}
+		out[key] = val[1 : len(val)-1]
+		rest = strings.TrimSpace(rest[len(val):])
+		if rest != "" {
+			if rest[0] != ',' {
+				return nil, msg
+			}
+			rest = strings.TrimSpace(rest[1:])
+		}
+		s = rest
+	}
+	return out, ""
 }
 
 // Parses the inside of one `bind` table.
@@ -405,6 +444,26 @@ func parseBind(s string) (CBind, string) {
 		}
 		key, rest = strings.TrimSpace(key), strings.TrimSpace(rest)
 		var vals []string
+		if strings.HasPrefix(rest, "{") {
+			end := closing(rest)
+			if key != "release" || end < 0 {
+				return b, fmt.Sprintf("the value of '%s' must be a string or a list of strings", key)
+			}
+			rel, msg := parseRelease(rest[1:end])
+			if msg != "" {
+				return b, msg
+			}
+			b.Release = rel
+			rest = strings.TrimSpace(rest[end+1:])
+			if rest != "" {
+				if rest[0] != ',' {
+					return b, "separate the keys of a bind entry with commas"
+				}
+				rest = strings.TrimSpace(rest[1:])
+			}
+			s = rest
+			continue
+		}
 		if strings.HasPrefix(rest, "[") {
 			end := strings.Index(stripQuotedKeep(rest), "]")
 			if end < 0 {
@@ -428,8 +487,17 @@ func parseBind(s string) (CBind, string) {
 				return b, "the header of a bind entry must name a header such as \"native/lib.h\""
 			}
 			b.Header = vals[0]
+		case "release":
+			return b, "release must be a table of C type names and their release functions, such as { sqlite3 = \"sqlite3_close\" }"
 		case "prefix":
-			b.Prefixes = vals
+			// "a_,B_" names two prefixes, as --prefix does.
+			for _, v := range vals {
+				for _, p := range strings.Split(v, ",") {
+					if p = strings.TrimSpace(p); p != "" {
+						b.Prefixes = append(b.Prefixes, p)
+					}
+				}
+			}
 		case "out":
 			o := ""
 			if len(vals) == 1 {
@@ -440,7 +508,7 @@ func parseBind(s string) (CBind, string) {
 			}
 			b.Out = o
 		default:
-			return b, fmt.Sprintf("unknown key '%s' in a bind entry; use header, prefix and out", key)
+			return b, fmt.Sprintf("unknown key '%s' in a bind entry; use header, prefix, out and release", key)
 		}
 		rest = strings.TrimSpace(rest)
 		if rest != "" {

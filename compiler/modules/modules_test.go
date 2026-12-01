@@ -264,6 +264,7 @@ name = "app"
 bind = [
     { header = "native/geom.h", prefix = "geom_", out = "geom.vx" },
     { header = "sqlite3.h", prefix = ["sqlite3_", "SQLITE_"], out = "db/sqlite.vx" }, # system header
+    { header = "z.h", prefix = "z_, Z_", out = "z.vx", release = { z_stream = "z_end", "z_file" = "z_close" } },
 ]
 headers = ["native/geom.h"]
 `
@@ -271,7 +272,7 @@ headers = ["native/geom.h"]
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}
-	if got := fmt.Sprintf("%q %q", p.CBinds, p.CHeaders); got != `[{"native/geom.h" ["geom_"] "geom.vx"} {"sqlite3.h" ["sqlite3_" "SQLITE_"] "db/sqlite.vx"}] ["native/geom.h"]` {
+	if got := fmt.Sprintf("%q %q", p.CBinds, p.CHeaders); got != `[{"native/geom.h" ["geom_"] "geom.vx" map[]} {"sqlite3.h" ["sqlite3_" "SQLITE_"] "db/sqlite.vx" map[]} {"z.h" ["z_" "Z_"] "z.vx" map["z_file":"z_close" "z_stream":"z_end"]}] ["native/geom.h"]` {
 		t.Errorf("got %s", got)
 	}
 	fsys := fstest.MapFS{
@@ -282,7 +283,7 @@ headers = ["native/geom.h"]
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprintf("%q", prog.CHeaders); got != `["native/geom.h" "sqlite3.h"]` {
+	if got := fmt.Sprintf("%q", prog.CHeaders); got != `["native/geom.h" "sqlite3.h" "z.h"]` {
 		t.Errorf("headers %s", got)
 	}
 
@@ -292,8 +293,11 @@ headers = ["native/geom.h"]
 		{"[c]\nbind = [{ header = \"x.c\", out = \"x.vx\" }]\n", "2:8: the header of a bind entry must name a header such as \"native/lib.h\""},
 		{"[c]\nbind = [{ header = \"x.h\", out = \"../x.vx\" }]\n", "2:8: the out of a bind entry must be a .vx file inside the project, such as \"lib.vx\""},
 		{"[c]\nbind = [{ header = \"x.h\", out = \"x.go\" }]\n", "2:8: the out of a bind entry must be a .vx file inside the project, such as \"lib.vx\""},
-		{"[c]\nbind = [{ header = \"x.h\", out = \"x.vx\", colour = \"red\" }]\n", "2:8: unknown key 'colour' in a bind entry; use header, prefix and out"},
+		{"[c]\nbind = [{ header = \"x.h\", out = \"x.vx\", colour = \"red\" }]\n", "2:8: unknown key 'colour' in a bind entry; use header, prefix, out and release"},
 		{"[c]\nbind = [{ header = \"x.h\" out = \"x.vx\" }]\n", "2:8: separate the keys of a bind entry with commas"},
+		{"[c]\nbind = [{ header = \"x.h\", out = \"x.vx\", release = \"x_free\" }]\n", "2:8: release must be a table of C type names and their release functions, such as { sqlite3 = \"sqlite3_close\" }"},
+		{"[c]\nbind = [{ header = \"x.h\", out = \"x.vx\", release = { x = \"not a name\" } }]\n", "2:8: release must be a table of C type names and their release functions, such as { sqlite3 = \"sqlite3_close\" }"},
+		{"[c]\nbind = [{ header = \"x.h\", out = \"x.vx\", prefix = { a = \"b\" } }]\n", "2:8: the value of 'prefix' must be a string or a list of strings"},
 		{"[c.linux]\nbind = []\n", "2:1: 'bind' goes in [c], not [c.linux]"},
 	}
 	for _, tt := range tests {
