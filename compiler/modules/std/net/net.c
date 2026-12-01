@@ -439,6 +439,126 @@ static int64_t vxh_addr_port(const struct sockaddr_storage *a) {
 // Returns the numeric host of the [i]th address of [l].
 const char *vxh_lookup_host(vxh_lookup *l, int64_t i) { return vxh_addr_host(&l->addrs[i]); }
 
+// --- Certificate checks ---
+
+typedef struct vxh_check vxh_check;
+
+#if !VXH_OPENSSL
+// A check of a server's certificate that runs on a thread of its own: the
+// system's check may fetch certificates or revocation data over the
+// network and block meanwhile, which would stop every task, the
+// connect timeout's too. It wakes the Vex side like a lookup does, and the
+// thread and the socket each hold a reference. A check embeds it first.
+struct vxh_check {
+    // Checks the certificate, leaving the failure in vxh_net_error.
+    bool (*run)(vxh_check *c);
+    void (*free)(vxh_check *c);
+    bool ok;
+    char err[sizeof vxh_err];
+    int64_t kind;
+    atomic_int done;
+    atomic_int refs;
+#ifdef _WIN32
+    SOCKET wake;
+    struct sockaddr_in wake_addr;
+#else
+    int pipe[2];
+#endif
+};
+
+static void vxh_check_unref(vxh_check *c) {
+    if (atomic_fetch_sub(&c->refs, 1) != 1) return;
+#ifdef _WIN32
+    if (c->wake != INVALID_SOCKET) closesocket(c->wake);
+#else
+    if (c->pipe[0] >= 0) close(c->pipe[0]);
+    if (c->pipe[1] >= 0) close(c->pipe[1]);
+#endif
+    c->free(c);
+}
+
+static void vxh_check_run(vxh_check *c) {
+    c->ok = c->run(c);
+    if (!c->ok) {
+        memcpy(c->err, vxh_err, sizeof c->err);
+        c->kind = vxh_kind;
+    }
+    atomic_store(&c->done, 1);
+}
+
+#ifdef _WIN32
+static DWORD WINAPI vxh_check_thread(void *arg) {
+#else
+static void *vxh_check_thread(void *arg) {
+#endif
+    vxh_check *c = arg;
+    vxh_check_run(c);
+#ifdef _WIN32
+    SOCKET s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s != INVALID_SOCKET) {
+        sendto(s, "", 1, 0, (struct sockaddr *)&c->wake_addr, sizeof c->wake_addr);
+        closesocket(s);
+    }
+#else
+    ssize_t w = write(c->pipe[1], "", 1);
+    (void)w;
+#endif
+    vxh_check_unref(c);
+    return 0;
+}
+
+// Starts the check [c] on a thread, or runs it now when no thread starts.
+static void vxh_check_start(vxh_check *c) {
+    atomic_store(&c->refs, 1);
+    bool started = false;
+#ifdef _WIN32
+    c->wake = socket(AF_INET, SOCK_DGRAM, 0);
+    int len = sizeof c->wake_addr;
+    c->wake_addr.sin_family = AF_INET;
+    c->wake_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (c->wake != INVALID_SOCKET && vxh_nonblocking(c->wake) && bind(c->wake, (struct sockaddr *)&c->wake_addr, sizeof c->wake_addr) == 0 &&
+        getsockname(c->wake, (struct sockaddr *)&c->wake_addr, &len) == 0) {
+        atomic_store(&c->refs, 2);
+        HANDLE t = CreateThread(NULL, 256 * 1024, vxh_check_thread, c, 0, NULL);
+        if (t) {
+            CloseHandle(t);
+            started = true;
+        } else {
+            atomic_store(&c->refs, 1);
+        }
+    }
+#else
+    c->pipe[0] = c->pipe[1] = -1;
+    if (pipe(c->pipe) == 0) {
+        fcntl(c->pipe[0], F_SETFD, FD_CLOEXEC);
+        fcntl(c->pipe[1], F_SETFD, FD_CLOEXEC);
+        fcntl(c->pipe[0], F_SETFL, O_NONBLOCK);
+        atomic_store(&c->refs, 2);
+        pthread_t t;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (pthread_create(&t, &attr, vxh_check_thread, c) == 0) {
+            started = true;
+        } else {
+            atomic_store(&c->refs, 1);
+        }
+        pthread_attr_destroy(&attr);
+    }
+#endif
+    if (!started) vxh_check_run(c);
+}
+
+// Returns the descriptor that becomes readable when [c] finishes.
+static int64_t vxh_check_fd(vxh_check *c) {
+#ifdef _WIN32
+    return (int64_t)c->wake;
+#else
+    return c->pipe[0];
+#endif
+}
+#endif
+
 // --- Sockets ---
 
 typedef struct vxh_tls vxh_tls;
@@ -454,6 +574,7 @@ typedef struct vxh_sock {
     vxh_tls *tls;
     vxh_tls_server *server;         // a TLS listener's certificate and key
     bool handshaking;               // an accepted TLS connection before its handshake
+    vxh_check *check;               // the certificate check a client handshake waits for
     struct sockaddr_storage from;   // where the last datagram came from
 } vxh_sock;
 
@@ -473,14 +594,41 @@ static vxh_sock *vxh_sock_new(vxh_fd fd, int family) {
 // the socket can take it, and frees it; the collector calls it too.
 void vxh_sock_free(vxh_sock *s) {
     if (!s) return;
+#if !VXH_OPENSSL
+    if (s->check) vxh_check_unref(s->check);
+#endif
     if (s->tls) vxh_tls_end(s->tls);
     if (s->server) vxh_server_unref(s->server);
     if (s->fd != VXH_BAD) vxh_close_fd(s->fd);
     free(s);
 }
 
-// Returns the descriptor of [s], for waiting.
-int64_t vxh_sock_fd(vxh_sock *s) { return (int64_t)s->fd; }
+// Returns the descriptor of [s], for waiting, or that of the certificate
+// check its handshake waits for.
+int64_t vxh_sock_fd(vxh_sock *s) {
+#if !VXH_OPENSSL
+    if (s->check) return vxh_check_fd(s->check);
+#endif
+    return (int64_t)s->fd;
+}
+
+#if !VXH_OPENSSL
+// Returns VXH_WANT_READ while the certificate check of [s] runs, and once
+// it has finished, 0 when it passed or VXH_ERROR when it failed.
+static int64_t vxh_check_wait(vxh_sock *s) {
+    vxh_check *c = s->check;
+    if (!c) return 0;
+    if (!atomic_load(&c->done)) return VXH_WANT_READ;
+    bool ok = c->ok;
+    if (!ok) {
+        memcpy(vxh_err, c->err, sizeof vxh_err);
+        vxh_kind = c->kind;
+    }
+    s->check = NULL;
+    vxh_check_unref(c);
+    return ok ? 0 : VXH_ERROR;
+}
+#endif
 
 // Starts connecting to the [i]th address of [l]. The Vex side waits until
 // the socket is writable, then calls vxh_connect_finish.
@@ -1284,24 +1432,17 @@ int64_t vxh_tls_start(vxh_sock *s, const char *name, const char *ca_file, bool v
     return 0;
 }
 
-// Checks the server's certificate chain against the system's trust store
-// and the extra anchors, and its name.
-static bool vxh_st_trust(vxh_tls *t) {
-    if (!t->verify) return true;
-    SecTrustRef trust = NULL;
-    if (SSLCopyPeerTrust(t->ctx, &trust) != noErr || !trust) {
-        vxh_fail(VXH_K_CERTIFICATE, "the server sent no certificate");
-        return false;
-    }
-    CFStringRef host = CFStringCreateWithCString(NULL, t->name, kCFStringEncodingUTF8);
-    SecPolicyRef policy = SecPolicyCreateSSL(true, host);
-    SecTrustSetPolicies(trust, policy);
-    if (t->anchors) {
-        SecTrustSetAnchorCertificates(trust, t->anchors);
-        SecTrustSetAnchorCertificatesOnly(trust, false);
-    }
+// A check of the server's certificate chain by the system's trust
+// evaluation.
+typedef struct {
+    vxh_check base;
+    SecTrustRef trust;
+} vxh_st_check;
+
+static bool vxh_st_evaluate(vxh_check *base) {
+    vxh_st_check *c = (vxh_st_check *)base;
     CFErrorRef err = NULL;
-    bool ok = SecTrustEvaluateWithError(trust, &err);
+    bool ok = SecTrustEvaluateWithError(c->trust, &err);
     if (!ok) {
         char reason[200] = "the certificate isn't trusted";
         CFStringRef d = err ? CFErrorCopyDescription(err) : NULL;
@@ -1312,22 +1453,60 @@ static bool vxh_st_trust(vxh_tls *t) {
         vxh_fail(VXH_K_CERTIFICATE, reason);
     }
     if (err) CFRelease(err);
+    return ok;
+}
+
+static void vxh_st_check_free(vxh_check *base) {
+    vxh_st_check *c = (vxh_st_check *)base;
+    CFRelease(c->trust);
+    free(c);
+}
+
+// Starts checking the server's certificate chain of [s] against the
+// system's trust store and the extra anchors, and its name.
+static bool vxh_st_trust(vxh_sock *s) {
+    vxh_tls *t = s->tls;
+    SecTrustRef trust = NULL;
+    if (SSLCopyPeerTrust(t->ctx, &trust) != noErr || !trust) {
+        vxh_fail(VXH_K_CERTIFICATE, "the server sent no certificate");
+        return false;
+    }
+    CFStringRef host = CFStringCreateWithCString(NULL, t->name, kCFStringEncodingUTF8);
+    SecPolicyRef policy = SecPolicyCreateSSL(true, host);
+    SecTrustSetPolicies(trust, policy);
     CFRelease(policy);
     if (host) CFRelease(host);
-    CFRelease(trust);
-    return ok;
+    if (t->anchors) {
+        SecTrustSetAnchorCertificates(trust, t->anchors);
+        SecTrustSetAnchorCertificatesOnly(trust, false);
+    }
+    vxh_st_check *c = calloc(1, sizeof(vxh_st_check));
+    if (!c) {
+        CFRelease(trust);
+        vxh_fail(VXH_K_OTHER, "out of memory");
+        return false;
+    }
+    c->base.run = vxh_st_evaluate;
+    c->base.free = vxh_st_check_free;
+    c->trust = trust;
+    s->check = &c->base;
+    vxh_check_start(&c->base);
+    return true;
 }
 
 int64_t vxh_tls_handshake(vxh_sock *s) {
     vxh_tls *t = s->tls;
+    int64_t r = vxh_check_wait(s);
+    if (r != 0) return r;
     for (;;) {
         t->blocked = VXH_WANT_READ;
         OSStatus st = SSLHandshake(t->ctx);
         if (st == noErr) return 0;
         if (st == errSSLWouldBlock) return t->blocked;
         if (st == errSSLPeerAuthCompleted) {
-            if (!vxh_st_trust(t)) return VXH_ERROR;
-            continue;
+            if (!t->verify) continue;
+            if (!vxh_st_trust(s)) return VXH_ERROR;
+            return vxh_tls_handshake(s);
         }
         if (st == errSSLClosedGraceful || st == errSSLClosedNoNotify) {
             vxh_fail(VXH_K_TLS, t->srv ? "the TLS handshake failed: the client closed the connection" : "the TLS handshake failed: the server closed the connection");
@@ -1561,7 +1740,7 @@ struct vxh_tls {
     CredHandle cred;
     CtxtHandle ctx;
     bool have_cred, have_ctx, done, eof, need_more;
-    bool verify;
+    bool verify, checked;
     wchar_t name[256];
     char name_a[256];
     HCERTSTORE anchors;
@@ -1681,22 +1860,24 @@ int64_t vxh_tls_start(vxh_sock *s, const char *name, const char *ca_file, bool v
 #define VXH_ISC_FLAGS (ISC_REQ_USE_SUPPLIED_CREDS | ISC_REQ_ALLOCATE_MEMORY | ISC_REQ_CONFIDENTIALITY | ISC_REQ_REPLAY_DETECT | ISC_REQ_SEQUENCE_DETECT | ISC_REQ_STREAM)
 #define VXH_ASC_FLAGS (ASC_REQ_ALLOCATE_MEMORY | ASC_REQ_CONFIDENTIALITY | ASC_REQ_REPLAY_DETECT | ASC_REQ_SEQUENCE_DETECT | ASC_REQ_STREAM)
 
-// Checks the server's certificate chain against the system's trust store
-// and the extra anchors, and its name.
-static bool vxh_win_trust(vxh_tls *t) {
-    if (!t->verify) return true;
-    PCCERT_CONTEXT cert = NULL;
-    if (QueryContextAttributesA(&t->ctx, SECPKG_ATTR_REMOTE_CERT_CONTEXT, &cert) != SEC_E_OK || !cert) {
-        vxh_fail(VXH_K_CERTIFICATE, "the server sent no certificate");
-        return false;
-    }
+// A check of the server's certificate chain by the system's chain engine.
+typedef struct {
+    vxh_check base;
+    PCCERT_CONTEXT cert;
+    HCERTSTORE anchors;
+    wchar_t name[256];
+} vxh_win_check;
+
+static bool vxh_win_verify(vxh_check *base) {
+    vxh_win_check *c = (vxh_win_check *)base;
+    PCCERT_CONTEXT cert = c->cert;
     HCERTSTORE extra = cert->hCertStore;
     HCERTSTORE both = NULL;
-    if (t->anchors) {
+    if (c->anchors) {
         both = CertOpenStore(CERT_STORE_PROV_COLLECTION, 0, 0, 0, NULL);
         if (both) {
             CertAddStoreToCollection(both, cert->hCertStore, 0, 0);
-            CertAddStoreToCollection(both, t->anchors, 0, 0);
+            CertAddStoreToCollection(both, c->anchors, 0, 0);
             extra = both;
         }
     }
@@ -1714,18 +1895,18 @@ static bool vxh_win_trust(vxh_tls *t) {
         HTTPSPolicyCallbackData https = {0};
         https.cbStruct = sizeof https;
         https.dwAuthType = AUTHTYPE_SERVER;
-        https.pwszServerName = t->name;
+        https.pwszServerName = c->name;
         CERT_CHAIN_POLICY_PARA policy = {0};
         policy.cbSize = sizeof policy;
         policy.pvExtraPolicyPara = &https;
         CERT_CHAIN_POLICY_STATUS status = {0};
         status.cbSize = sizeof status;
         ok = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain, &policy, &status) && status.dwError == 0;
-        if (!ok && status.dwError == (DWORD)CERT_E_UNTRUSTEDROOT && t->anchors && chain->cChain > 0) {
+        if (!ok && status.dwError == (DWORD)CERT_E_UNTRUSTEDROOT && c->anchors && chain->cChain > 0) {
             // A chain ending at one of the extra anchors is trusted.
             PCERT_SIMPLE_CHAIN simple = chain->rgpChain[0];
             PCCERT_CONTEXT root = simple->rgpElement[simple->cElement - 1]->pCertContext;
-            PCCERT_CONTEXT found = CertFindCertificateInStore(t->anchors, X509_ASN_ENCODING, 0, CERT_FIND_EXISTING, root, NULL);
+            PCCERT_CONTEXT found = CertFindCertificateInStore(c->anchors, X509_ASN_ENCODING, 0, CERT_FIND_EXISTING, root, NULL);
             if (found) {
                 CertFreeCertificateContext(found);
                 https.fdwChecks = 0x00000100; // SECURITY_FLAG_IGNORE_UNKNOWN_CA
@@ -1738,8 +1919,39 @@ static bool vxh_win_trust(vxh_tls *t) {
         CertFreeCertificateChain(chain);
     }
     if (both) CertCloseStore(both, 0);
-    CertFreeCertificateContext(cert);
     return ok;
+}
+
+static void vxh_win_check_free(vxh_check *base) {
+    vxh_win_check *c = (vxh_win_check *)base;
+    CertFreeCertificateContext(c->cert);
+    if (c->anchors) CertCloseStore(c->anchors, 0);
+    free(c);
+}
+
+// Starts checking the server's certificate chain of [s] against the
+// system's trust store and the extra anchors, and its name.
+static bool vxh_win_trust(vxh_sock *s) {
+    vxh_tls *t = s->tls;
+    PCCERT_CONTEXT cert = NULL;
+    if (QueryContextAttributesA(&t->ctx, SECPKG_ATTR_REMOTE_CERT_CONTEXT, &cert) != SEC_E_OK || !cert) {
+        vxh_fail(VXH_K_CERTIFICATE, "the server sent no certificate");
+        return false;
+    }
+    vxh_win_check *c = calloc(1, sizeof(vxh_win_check));
+    if (!c) {
+        CertFreeCertificateContext(cert);
+        vxh_fail(VXH_K_OTHER, "out of memory");
+        return false;
+    }
+    c->base.run = vxh_win_verify;
+    c->base.free = vxh_win_check_free;
+    c->cert = cert;
+    c->anchors = t->anchors ? CertDuplicateStore(t->anchors) : NULL;
+    memcpy(c->name, t->name, sizeof c->name);
+    s->check = &c->base;
+    vxh_check_start(&c->base);
+    return true;
 }
 
 // Queues the output token of a handshake step and frees it.
@@ -1756,6 +1968,8 @@ static int64_t vxh_win_accept(vxh_tls *t);
 int64_t vxh_tls_handshake(vxh_sock *s) {
     vxh_tls *t = s->tls;
     if (t->srv) return vxh_win_accept(t);
+    int64_t r = vxh_check_wait(s);
+    if (r != 0) return r;
     if (!t->have_ctx) {
         SecBuffer out = {0, SECBUFFER_TOKEN, NULL};
         SecBufferDesc outd = {SECBUFFER_VERSION, 1, &out};
@@ -1769,10 +1983,14 @@ int64_t vxh_tls_handshake(vxh_sock *s) {
         if (!vxh_take_token(t, &out)) return VXH_ERROR;
     }
     for (;;) {
-        int64_t r = vxh_send_queued(t);
+        r = vxh_send_queued(t);
         if (r < 0) return r;
         if (t->done) {
-            if (!vxh_win_trust(t)) return VXH_ERROR;
+            if (t->verify && !t->checked) {
+                t->checked = true;
+                if (!vxh_win_trust(s)) return VXH_ERROR;
+                return vxh_tls_handshake(s);
+            }
             SECURITY_STATUS st = QueryContextAttributesA(&t->ctx, SECPKG_ATTR_STREAM_SIZES, &t->sizes);
             if (st != SEC_E_OK) {
                 vxh_fail_sec(st, "the TLS handshake failed");
