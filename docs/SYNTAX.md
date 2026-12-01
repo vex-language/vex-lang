@@ -1255,6 +1255,7 @@ fn helper() {}                          // private to models
   - `vex:isolate`: `run` and `spawn`, which start work on other cores (see Isolates), and `cores()`
   - `vex:regex`: `compile(pattern)`, which throws for a pattern that isn't valid, giving a `Regex` with `matches`, `hasMatch`, `find`, `findAll`, `replace`, `replaceFirst` and `split`, and `escape(text)` (see [Regular expressions](#regular-expressions))
   - `vex:random`: `nextInt(range)` (`random.nextInt(1..=6)` rolls a die; stepped and reversed ranges work), `nextFloat()` from 0.0 up to 1.0, `nextBool()`, `pick(items)`, a `T?` that is `nil` for an empty list, and `shuffle(items)` in place and `shuffled(items)`, also written `xs.shuffle()` and `xs.shuffled()`. These use a generator seeded by the system, one per isolate. `random.Random(seed: 42)` has the same methods and gives the same values on every run, for tests. Neither is for passwords or keys; use `vex:crypto`
+  - `vex:compress`: gzip, zlib and raw deflate, with `encode` and `decode` for whole buffers and an `Encoder` and `Decoder` for data in pieces, and the `CompressError` enum (see [Compression](#compression))
   - `vex:crypto`: hashes, HMAC, key derivation, secure random bytes and UUIDs, encryption with `seal` and `open`, and Ed25519, X25519 and P-256 keys (see [Cryptography](#cryptography))
   - `vex:gpio`: digital pins, edge events as a stream and PWM on Linux boards such as the Raspberry Pi (see [Devices](#devices))
   - `vex:i2c`, `vex:spi` and `vex:serial`: I²C buses and SPI devices on Linux, and serial ports on Linux and macOS (see [Devices](#devices))
@@ -1465,6 +1466,45 @@ The pattern syntax:
 - Patterns work on characters, not bytes, so `.` matches `é` and `[à-ï]` is a range of code points. The classes `\d`, `\w`, `\s` and `\b` and ignoring case cover ASCII only.
 - `^` and `$` match only at the ends of the whole text, not at each line. Backreferences, lookaround and possessive repeats aren't supported, and a plain `{` must be written `\{`.
 - Matching remembers what it has tried, so its time grows with the pattern's size times the text's length: patterns such as `(a*)*b` that take exponential time in some engines finish at once.
+
+## Compression
+
+`vex:compress` compresses and decompresses DEFLATE data in its three containers: gzip (RFC 1952), as `.gz` files and HTTP bodies hold it; zlib (RFC 1950), as PNG images hold it; and raw deflate (RFC 1951), as zip files hold it. The codec is [zlib](https://zlib.net) 1.3.2, built into the program, so it works the same on every system with nothing to install, and its license asks nothing of the programs that contain it. It is the codec [`vex:http`](#http) decodes gzip bodies with.
+
+```swift
+import "vex:compress"
+
+fn main() throws {
+    let text = "hello hello hello hello".toBytes()
+    let packed = compress.encode(text)                          // gzip, level 6
+    println(packed.len, try compress.decode(packed) == text)    // 28 true
+    let z = compress.encode(text, format: .zlib, level: 9)
+    println(z.toHex())                                          // 78dacb48...
+
+    // Data in pieces, as it comes from a file or a socket.
+    let d = compress.Decoder(format: .gzip)
+    for piece in [packed[0..12], packed[12..]] {
+        println(try d.add(piece).len)                           // 1, then 22
+    }
+    try d.finish()                                              // throws when the data stopped early
+}
+```
+
+| Declaration | What it is for |
+|---|---|
+| `compress.encode(data, format: .gzip, level: 6)` | `data` compressed; `level` goes from 0 (stored, no compression) through 1 (fastest) to 9 (smallest) |
+| `compress.decode(data, format: .gzip)` | The data `data` holds, throwing a `CompressError` |
+| `compress.Format` | `.gzip`, `.zlib` or `.deflate` |
+| `compress.Encoder(format: .gzip, level: 6)` | `e.add(data)` gives the compressed bytes ready so far, often none; `e.finish()` gives the rest |
+| `compress.Decoder(format: .gzip)` | `d.add(data)` gives the data decoded so far; `d.finish()` throws `truncated` unless the stream ended; `d.isDone` |
+
+`CompressError` has the cases `corrupt(reason:)`, for data that isn't in the format, a checksum or size that doesn't match, an invalid code or bytes after the end, and `truncated`, for data that stops before the end of the stream.
+
+- Gzip output has no file name or time and marks its system as unknown, so the same input gives the same bytes everywhere. Gzip members joined one after another decode as one stream, as `gunzip` reads them; anything else after the end of a stream, in every format, is `corrupt`. The header checksum of a gzip member is checked when it has one, and so are the CRC-32, the size and zlib's Adler-32.
+- Raw deflate has no checksum, so damage to it is found only when it breaks the code.
+- A `Decoder` that threw throws the same error again; using an `Encoder` or `Decoder` after `finish()` stops the program, and so does a level outside 0 to 9.
+- Data has no size limit: decoding something small that expands hugely takes the memory it expands to. Read untrusted data with a `Decoder` and stop when it has given enough.
+- CI tests round trips in every format and level, data in pieces down to single bytes, streams written by Python's `gzip` and `zlib` with every optional header field, and damaged and cut-off data.
 
 ## Cryptography
 
@@ -1799,28 +1839,29 @@ async fn main() throws {
 |---|---|
 | `await http.get(url, headers: [:])`, `http.head`, `http.delete` | Sends one request with a new client and gives the `Response` with its whole body |
 | `await http.post(url, body: nil, bytes: nil, headers: [:])`, `http.put`, `http.patch` | The same with a body: text in `body`, sent as UTF-8 with `Content-Type: text/plain; charset=utf-8` unless `headers` sets one, or binary in `bytes` |
-| `http.Client(timeoutMs: 30000, followRedirects: true, maxRedirects: 5, headers: [:], caFile: nil, verifyCertificate: true)` | A client that keeps connections open between requests. `headers` go with every request; `caFile` and `verifyCertificate` are passed to [`net.connectTls`](#networking) |
+| `http.Client(timeoutMs: 30000, followRedirects: true, maxRedirects: 5, headers: [:], caFile: nil, verifyCertificate: true, decompress: true)` | A client that keeps connections open between requests. `headers` go with every request; `caFile` and `verifyCertificate` are passed to [`net.connectTls`](#networking); `decompress: false` turns off gzip |
 | `await c.send(request)`, `c.get(...)`, `c.post(...)` and the rest | Sends a request and gives the `Response` with its whole body, following redirects |
 | `await c.stream(request)` | Gives a `StreamedResponse` once the header has come, with the body still to read |
 | `c.close()`, `c.idleConnections` | Closes the idle connections, and later requests open new ones; how many are open now |
 | `http.Request(method: "GET", url:, headers: [:], body: Bytes())` | A request for `send` and `stream` |
-| `r.status`, `r.reason`, `r.headers`, `r.body`, `r.url`, `r.isSuccess` | The status code and phrase, the header fields, the body as `Bytes`, the URL after redirects, and whether the status is 2xx |
+| `r.status`, `r.reason`, `r.headers`, `r.body`, `r.url`, `r.isSuccess`, `r.decompressed` | The status code and phrase, the header fields, the body as `Bytes`, the URL after redirects, whether the status is 2xx, and whether the body came gzipped and was decoded |
 | `r.text()`, `r.json()`, `r.decode<T>()` | The body as UTF-8 text, bytes that aren't UTF-8 shown as U+FFFD; as a [`json.Json`](#json); as a Codable type, throwing `JsonError` |
 | `h[name]`, `h.all(name)`, `h.contains(name)`, `h.entries`, `h.len` | Header fields, with names matched ignoring case: the value, repeated fields joined with `, `, or `nil`; each value apart, as for `Set-Cookie`; the fields as `(name, value)` in the order they came |
 | `s.body`, `await s.read()`, `await s.toResponse()`, `s.close()`, `s.error` | A streamed body as a `Stream<Bytes>` for `for await`; the next piece, `nil` at the end; the rest as a `Response`; stopping early; why `body` ended early |
 | `http.Url.parse(text)`, `u.resolve(reference)` | A URL's `scheme`, `host`, `port`, `path`, `query` and `fragment`, with `authority`, `target` and `queryParameters`; the URL a relative reference names, as a redirect's `Location` |
 | `http.encodeComponent(s)`, `http.decodeComponent(s)`, `http.encodeQuery(map)` | Percent-encoding for a value in a path or query, `nil` from `decodeComponent` when an escape is broken; a map as `a=1&b=two%20words` |
 
-`HttpError` has the cases `invalidUrl(url:, reason:)`, `invalidRequest(reason:)` for a header with a line break or a method that isn't a token, `network(error:)` with the [`NetError`](#networking), `timeout`, `protocol(reason:)` for a malformed response, and `tooManyRedirects(url:, limit:)`.
+`HttpError` has the cases `invalidUrl(url:, reason:)`, `invalidRequest(reason:)` for a header with a line break or a method that isn't a token, `network(error:)` with the [`NetError`](#networking), `timeout`, `protocol(reason:)` for a malformed response, `tooManyRedirects(url:, limit:)`, and `decompression(error:)` with the [`CompressError`](#compression) of a gzip body that can't be decoded.
 
 - **URLs.** Only `http` and `https`. Host names are lower-cased and IPv6 addresses go in brackets, `http://[::1]:8080/`. Spaces and other characters a URL can't hold are percent-encoded, escapes already there are kept, and `.` and `..` segments are applied. A user name or password in the URL throws `invalidUrl`; send an `Authorization` header instead. Names outside ASCII need their punycode form.
 - **Connections.** A client keeps up to 4 idle connections for each scheme, host and port until `close`, and doesn't reuse one idle for more than a minute. Requests sent at once from several tasks each get a connection of their own. A kept connection is checked before it is used, and a GET, HEAD, PUT, DELETE or OPTIONS request is sent again on a new connection when the server closed the kept one first; a POST isn't, since the server might have acted on it. Responses that say `Connection: close`, HTTP/1.0 responses and bodies that end when the connection does aren't kept. The client sends `Host`, `User-Agent: vex-http/1` and `Content-Length`; a request's own `Host` and `User-Agent` replace those, and setting `Transfer-Encoding` throws `invalidRequest`.
 - **Bodies.** A response body ends by its `Content-Length`, by chunked transfer encoding, whose trailer fields are read and dropped, or when the server closes the connection. HEAD requests and 204 and 304 responses have none, and interim 1xx responses are skipped. Request bodies are sent whole with a `Content-Length`.
+- **Compression.** As Go's and Dart's clients do, a client sends `Accept-Encoding: gzip` and decodes a body that comes with `Content-Encoding: gzip`, using [`vex:compress`](#compression), whole or as it streams. The decoded response leaves `Content-Encoding` and `Content-Length` out of its headers, since they describe the bytes that came, and has `decompressed` set. A request that sets its own `Accept-Encoding` or a `Range`, a HEAD request, and every request of a client made with `decompress: false` ask for nothing, and get the body as the server sent it. A gzip body that is damaged or stops early throws `decompression(error:)`, or ends a stream with it in `s.error`. Only gzip is asked for: `deflate` is ambiguous in practice, and Brotli and Zstandard would add a codec to every program that sends a request.
 - **Redirects.** 301, 302, 303, 307 and 308 are followed up to `maxRedirects` times, as browsers follow them: 303 turns any method but HEAD into GET, and 301 and 302 turn POST into GET, each dropping the body; 307 and 308 send the same method and body again. `Authorization` and `Cookie` aren't sent to another scheme, host or port. A redirect without a `Location` is returned as it is, and so is every redirect with `followRedirects: false`.
 - **Timeouts.** For `send` and the functions built on it, `timeoutMs` covers the whole request: connecting, TLS, redirects and reading the body. For `stream` it covers the time until the header has come, then each wait for more of the body. 0 waits as long as the system does. [`time.timeout`](#cancellation-and-timeouts) around a request works too, and closes its connection when the time runs out.
 - **Streaming.** Reading a streamed body to its end gives the connection back to the client. Leaving the `for await` loop early, or `s.close()`, closes it instead. A stream function can't throw yet, so a body that fails partway ends `s.body` early and leaves the error in `s.error`; `s.read()` throws it.
-- **Limits.** HTTP/2 and HTTP/3 aren't offered: the client speaks HTTP/1.1, which every server still accepts. Responses aren't decompressed, so the client sends no `Accept-Encoding`, and a server that sends gzip anyway gives the compressed bytes with their `Content-Encoding`. Cookies aren't kept between requests, proxies aren't used, request bodies can't be streamed, and status lines and header fields are limited to 1 MB a response.
-- CI tests the client against a server written in Vex in the test program (every method, bodies, Content-Length and chunked responses, interim responses, keep-alive, connections the server drops, redirects of each kind, streaming a 4 MB body, timeouts and malformed responses) and against Go's `net/http` over HTTP, HTTPS with a certificate made for the test, and IPv6, on Linux, macOS and Windows and under GC stress and ThreadSanitizer.
+- **Limits.** HTTP/2 and HTTP/3 aren't offered: the client speaks HTTP/1.1, which every server still accepts. Cookies aren't kept between requests, proxies aren't used, request bodies can't be streamed, and status lines and header fields are limited to 1 MB a response.
+- CI tests the client against a server written in Vex in the test program (every method, bodies, Content-Length and chunked responses, interim responses, keep-alive, connections the server drops, redirects of each kind, streaming a 4 MB body, gzip in chunks and members, timeouts and malformed responses) and against Go's `net/http`, with gzip bodies whole, chunked, streamed, damaged and cut short, over HTTP, HTTPS with a certificate made for the test, and IPv6, on Linux, macOS and Windows and under GC stress and ThreadSanitizer.
 
 ### MQTT
 
