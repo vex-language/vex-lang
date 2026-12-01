@@ -1,0 +1,71 @@
+// An HTTP client over libcurl, run against the server whose address is
+// the first argument, such as http://127.0.0.1:8080.
+import "vex:os"
+import "vex:time"
+import "http"
+
+async fn main() throws {
+    let args = os.args()
+    if args.isEmpty {
+        println("usage: curl <base url>")
+        os.exit(2)
+    }
+    let base = args[0]
+    println("libcurl available: {http.version().startsWith("libcurl/")}")
+
+    let client = try http.Client.create()
+    defer { client.close() }
+
+    // GET with a header.
+    let hello = try client.get("{base}/hello", headers: ["X-Request-Id: 42"])
+    println("GET /hello -> {hello.status}: {hello.text}")
+
+    // POST with a body and a content type.
+    let echo = try client.post("{base}/echo", body: "\{\"item\": \"pen\", \"count\": 3\}", headers: ["Content-Type: application/json"])
+    println("POST /echo -> {echo.status}: {echo.text}")
+
+    // HTTP errors are responses, not thrown errors.
+    let missing = try client.get("{base}/missing")
+    println("GET /missing -> {missing.status}")
+
+    // A body larger than the limit stops the transfer.
+    client.maxBytes = 1000
+    try client.get("{base}/big") catch e {
+        println("GET /big: {e.message()}")
+    }
+    client.maxBytes = 1048576
+
+    // A timeout, matched as a typed error.
+    client.timeoutMs = 200
+    try client.get("{base}/slow") catch e {
+        match e {
+            timedOut(_) => println("GET /slow: timed out")
+            _ => println("GET /slow: {e.message()}")
+        }
+    }
+    client.timeoutMs = 10000
+
+    // Nothing listens on port 1.
+    try client.get("http://127.0.0.1:1/") catch e {
+        match e {
+            couldntConnect(_) => println("port 1: couldn't connect")
+            _ => println("port 1: {e.message()}")
+        }
+    }
+
+    // A download on another thread, while this isolate keeps running a
+    // ticker task.
+    var finished = false
+    var ticks = 0
+    let ticker = async fn() {
+        while !finished {
+            await time.sleep(10)
+            ticks += 1
+        }
+    }
+    let ticking = ticker()
+    let page = try await http.fetchInBackground("{base}/slow?ms=300")
+    finished = true
+    await ticking
+    println("background GET /slow -> {page.status}: {page.text}, ticked meanwhile: {ticks > 0}")
+}
