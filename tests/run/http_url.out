@@ -1,0 +1,63 @@
+http://example.com -> http://example.com/ | http example.com 80 / - -
+HTTPS://Example.COM/Path/To?Q=1#Top -> https://example.com/Path/To?Q=1 | https example.com 443 /Path/To Q=1 Top
+http://example.com:8080/a/b -> http://example.com:8080/a/b | http example.com 8080 /a/b - -
+https://example.com:443/ -> https://example.com/ | https example.com 443 / - -
+http://example.com:/x -> http://example.com/x | http example.com 80 /x - -
+http://127.0.0.1:9000/x?y -> http://127.0.0.1:9000/x?y | http 127.0.0.1 9000 /x y -
+http://[::1]/ -> http://[::1]/ | http ::1 80 / - -
+http://[2001:DB8::1]:8443/x -> http://[2001:db8::1]:8443/x | http 2001:db8::1 8443 /x - -
+http://[::ffff:192.0.2.1]/ -> http://[::ffff:192.0.2.1]/ | http ::ffff:192.0.2.1 80 / - -
+  http://example.com/trimmed   -> http://example.com/trimmed | http example.com 80 /trimmed - -
+http://example.com/a b/ü?q=a b&r=é -> http://example.com/a%20b/%C3%BC?q=a%20b&r=%C3%A9 | http example.com 80 /a%20b/%C3%BC q=a%20b&r=%C3%A9 -
+http://example.com/100%25/%zz/%4 -> http://example.com/100%25/%25zz/%254 | http example.com 80 /100%25/%25zz/%254 - -
+http://example.com/a/./b/../../c/ -> http://example.com/c/ | http example.com 80 /c/ - -
+http://example.com/a/.. -> http://example.com/ | http example.com 80 / - -
+http://example.com?only=query -> http://example.com/?only=query | http example.com 80 / only=query -
+http://example.com#only-fragment -> http://example.com/ | http example.com 80 / - only-fragment
+http://example.com\back\slash -> http://example.com/back/slash | http example.com 80 /back/slash - -
+http://my_host.local/ -> http://my_host.local/ | http my_host.local 80 / - -
+ftp://example.com/ -> invalid URL ftp://example.com/: the scheme ftp isn't http or https
+example.com/path -> invalid URL example.com/path: it has no scheme, such as http://
+http:// -> invalid URL http://: it has no host
+http://:80/ -> invalid URL http://:80/: it has no host
+http://user:pass@example.com/ -> invalid URL http://user:pass@example.com/: a user name or password in the URL isn't supported; send an Authorization header
+http://example.com:0/ -> invalid URL http://example.com:0/: the port must be 1 to 65535, not 0
+http://example.com:65536/ -> invalid URL http://example.com:65536/: the port must be 1 to 65535, not 65536
+http://example.com:8o/ -> invalid URL http://example.com:8o/: the port 8o isn't a number
+http://exa mple.com/ -> invalid URL http://exa mple.com/: the host exa mple.com has characters a host name can't have
+http://exämple.com/ -> invalid URL http://exämple.com/: the host exämple.com has characters a host name can't have
+http://[::1/ -> invalid URL http://[::1/: the IPv6 address has no closing ]
+http://[::1]x/ -> invalid URL http://[::1]x/: unexpected text after the IPv6 address
+http://[not:v6]/ -> invalid URL http://[not:v6]/: not:v6 isn't an IPv6 address
+http://[1.2.3.4]/ -> invalid URL http://[1.2.3.4]/: 1.2.3.4 isn't an IPv6 address
+a control character -> true
+resolve g -> http://a.com/b/c/g
+resolve ./g -> http://a.com/b/c/g
+resolve g/ -> http://a.com/b/c/g/
+resolve /g -> http://a.com/g
+resolve //g -> http://g/
+resolve ?y -> http://a.com/b/c/d;p?y
+resolve g?y -> http://a.com/b/c/g?y
+resolve #s -> http://a.com/b/c/d;p?q
+resolve g#s -> http://a.com/b/c/g
+resolve  -> http://a.com/b/c/d;p?q
+resolve . -> http://a.com/b/c/
+resolve ./ -> http://a.com/b/c/
+resolve .. -> http://a.com/b/
+resolve ../ -> http://a.com/b/
+resolve ../g -> http://a.com/b/g
+resolve ../.. -> http://a.com/
+resolve ../../g -> http://a.com/g
+resolve ../../../g -> http://a.com/g
+resolve https://other.org/x -> https://other.org/x
+resolve HTTP://UP.ORG -> http://up.org/
+resolve //[::1]:81/v6 -> http://[::1]:81/v6
+resolve mailto -> invalid URL mailto:ann@a.com: the scheme mailto isn't http or https
+[::1]:8080 /s?a=1&b=two+words&c=%C3%A9&d&a=3&=e false ["a": "3", "b": "two words", "c": "é", "d": "", "": "e"]
+h.org h.org:443
+true
+a%20b%26c%3Dd%2Fe%3Ff%23g %C3%A9%E2%82%AC%F0%9F%98%80 -._~
+a b&c é a+b
+nil nil nil
+q=vex%20lang&page=2&a%26b=c%3Dd
+

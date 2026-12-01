@@ -1,0 +1,73 @@
+200 OK true text/plain 12 hello, world
+true 12
+post text: 200 OK "POST /echo; content-type=text/plain; charset=utf-8; content-length=3; x-token=t; user-agent=vex-http/1; host=127.0.0.1:PORT; body=a=1"
+post bytes: 200 OK "POST /echo; content-length=2; user-agent=vex-http/1; host=127.0.0.1:PORT; body=binary"
+post json: 200 OK "POST /echo; content-type=application/json; content-length=7; user-agent=vex-http/1; host=127.0.0.1:PORT; body={"a":1}"
+put: 200 OK "PUT /echo?x=1&y=a%20b; content-type=text/plain; charset=utf-8; content-length=3; user-agent=vex-http/1; host=127.0.0.1:PORT; body=new"
+patch: 200 OK "PATCH /echo; content-type=text/plain; charset=utf-8; content-length=6; user-agent=vex-http/1; host=127.0.0.1:PORT; body=change"
+delete: 200 OK "DELETE /echo; user-agent=vex-http/1; host=127.0.0.1:PORT; body="
+empty post: 200 OK "POST /echo; content-length=0; user-agent=vex-http/1; host=127.0.0.1:PORT; body="
+head: 200 12 0
+missing: 404 Not Found "not found"
+both bodies: error: invalid request: give either body or bytes, not both
+yes ["a=1"] true 3
+("X-Echo", "yes")
+201 vex b
+chunked: hello, chunked world! | 1, 2
+until close: 200 OK "read until the end"
+HTTP/1.0: 200 OK "ok"
+204: 204 No Content ""
+interim: 200 OK "after interim"
+latin1: Grüße café a�b
+GET /echo?i=0; user-agent=test/1; host=127.0.0.1:PORT; x-default=d; body=
+GET /echo?i=1; user-agent=test/1; host=127.0.0.1:PORT; x-default=d; body=
+GET /echo?i=2; user-agent=test/1; host=127.0.0.1:PORT; x-default=d; body=
+reused: 1 connection, 1 idle, 200 200 204
+at once: 6 answers, 4 idle
+after close: 0 idle
+after the server closed: once hello, world
+dropped, repeated: hello, world
+dropped POST: error: the connection ended early
+closing answers kept: 0
+301: 200 OK "GET /echo?from=301; user-agent=vex-http/1; host=127.0.0.1:PORT; authorization=secret; body="
+302: 200 OK "GET /echo?from=302; user-agent=vex-http/1; host=127.0.0.1:PORT; authorization=secret; body="
+303: 200 OK "GET /echo?from=303; user-agent=vex-http/1; host=127.0.0.1:PORT; authorization=secret; body="
+307: 200 OK "POST /echo?from=307; content-type=text/plain; charset=utf-8; content-length=4; user-agent=vex-http/1; host=127.0.0.1:PORT; authorization=secret; body=data"
+308: 200 OK "POST /echo?from=308; content-type=text/plain; charset=utf-8; content-length=4; user-agent=vex-http/1; host=127.0.0.1:PORT; authorization=secret; body=data"
+303 HEAD: 200 OK ""
+too many: error: more than 5 redirects, the last to http://127.0.0.1:PORT/echo?from=302
+five: 200 OK "GET /echo?from=302; user-agent=vex-http/1; host=127.0.0.1:PORT; body="
+no location: 302 Found "nowhere"
+not followed: 301 ../../echo?from=301
+limit 1: error: more than 1 redirects, the last to http://127.0.0.1:PORT/echo?from=307
+other host: 200 OK "GET /echo; x-token=kept; user-agent=vex-http/1; host=localhost:PORT; body="
+streamed 4194304 bytes in pieces: true, same: true, error: nil, kept: 1
+left early: true, kept: 0
+streamed then whole: hello, chunked world!
+slow: error: the request timed out
+stalled: error: the request timed out
+stalled header: 200
+first piece: part
+stalled body: the request timed out, error kept: the request timed out
+time.timeout: true
+bad-status: error: HTTP protocol error: malformed status line: HTTP/1.1 OK
+bad-version: error: HTTP protocol error: malformed status line: SPDY/3 200 OK
+bad-length: error: HTTP protocol error: invalid Content-Length: 5, 6
+negative-length: error: HTTP protocol error: invalid Content-Length: -1
+folded: error: HTTP protocol error: a header field is folded over lines, which HTTP/1.1 doesn't allow
+no-colon: error: HTTP protocol error: a header line has no colon: broken header
+truncated: error: the connection ended early
+bad-chunk: error: HTTP protocol error: invalid chunk size: zz
+long-chunk: error: HTTP protocol error: a chunk is longer than its size
+nothing: error: the connection ended early
+ftp: error: invalid URL ftp://127.0.0.1/: the scheme ftp isn't http or https
+no scheme: error: invalid URL 127.0.0.1/hello: it has no scheme, such as http://
+user: error: invalid URL http://ann:pw@127.0.0.1/: a user name or password in the URL isn't supported; send an Authorization header
+port: error: invalid URL http://127.0.0.1:99999/: the port must be 1 to 65535, not 99999
+header: error: invalid request: the value of the header X-Bad has a line break or a NUL character
+header name: error: invalid request: the header name Bad Name isn't valid
+method: error: invalid request: the method GET /x isn't a valid token
+encoding: error: invalid request: Transfer-Encoding can't be set; the client sends Content-Length
+refused by true
+requests served: true
+done
