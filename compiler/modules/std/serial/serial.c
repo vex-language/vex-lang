@@ -21,6 +21,7 @@
 
 #ifndef _WIN32
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
@@ -120,7 +121,10 @@ bool vxh_serial_termios(struct termios *t, int64_t baud, int64_t data_bits, int6
     t->c_iflag &= ~(tcflag_t)(IXON | IXOFF | IXANY);
     if (flow == 1) t->c_cflag |= CRTSCTS;
     if (flow == 2) t->c_iflag |= IXON | IXOFF;
-    t->c_cc[VMIN] = 0;
+    // With O_NONBLOCK, a minimum of one byte makes a read with nothing
+    // waiting fail with EAGAIN; a minimum of 0 would return 0, which looks
+    // like the other end going.
+    t->c_cc[VMIN] = 1;
     t->c_cc[VTIME] = 0;
     speed_t s = vxh_speed(baud);
     if (s == 0) return false;
@@ -229,9 +233,16 @@ const char *vxh_serial_peer(int64_t fd) {
 int64_t vxh_serial_read(int64_t fd, uint8_t *buf, int64_t len) {
     ssize_t n = read((int)fd, buf, (size_t)len);
     if (n > 0) return n;
-    if (n == 0) return -2;
-    if (errno == EAGAIN || errno == EINTR) return 0;
-    // A pseudo-terminal whose other side closed reads EIO.
+    if (n == 0) {
+        // A terminal that another program set to a minimum of 0 bytes also
+        // reads 0 when nothing is waiting; only a hang-up, or a descriptor
+        // still readable after reading nothing, is the end.
+        struct pollfd p = {(int)fd, POLLIN, 0};
+        if (poll(&p, 1, 0) == 0) return 0;
+        return -2;
+    }
+    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return 0;
+    // A pseudo-terminal whose other side closed reads EIO on Linux.
     if (errno == EIO) return -2;
     vxh_fail_errno();
     return -1;
@@ -242,7 +253,7 @@ int64_t vxh_serial_read(int64_t fd, uint8_t *buf, int64_t len) {
 int64_t vxh_serial_write(int64_t fd, const uint8_t *buf, int64_t len) {
     ssize_t n = write((int)fd, buf, (size_t)len);
     if (n >= 0) return n;
-    if (errno == EAGAIN || errno == EINTR) return 0;
+    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return 0;
     vxh_fail_errno();
     return -1;
 }
