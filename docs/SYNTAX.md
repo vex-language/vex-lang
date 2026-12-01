@@ -1261,6 +1261,8 @@ fn helper() {}                          // private to models
   - `vex:net`: TCP connections and listeners, UDP sockets, and TLS clients and servers on the event loop, and the `NetError` enum (see [Networking](#networking))
   - `vex:http`: an HTTP/1.1 client with `get`, `post` and a `Client` that keeps connections open, follows redirects and streams large bodies, and the `HttpError` enum (see [HTTP](#http))
   - `vex:mqtt`: an MQTT 3.1.1 client over TCP or TLS, with messages as a stream, and the `MqttError` enum (see [MQTT](#mqtt))
+  - `vex:storage`: a `Storage` of strings, numbers, bools, `Bytes` and Codable values by key in the app's data folder, and the `StorageError` enum (see [Key-value storage](#key-value-storage))
+  - `vex:sqlite`: SQLite built in, with `Database`, prepared `Statement`s, `Row`s with typed columns and Codable decoding, transactions, and the `SqliteError` enum (see [SQLite](#sqlite))
   - `vex:os`: `args()`, `env`, `setEnv`, `exit`, `cwd`, `run` (a shell command, printing to the terminal; returns its exit status) and `output` (returns what it printed; throws on a non-zero status), `stdout` and `stderr`, writers with `write(text)`, `writeln(text)` and `flush()`, and `target` and `arch`, the system the program is built for (see [Platform conditionals](#platform-conditionals))
 
 On Windows, `os.run` and `os.output` run the command with `cmd` instead of `sh`, and `os.output` gives its lines ending in `\n`. Arguments, environment variables, file names and console output are UTF-8 there too, and files are read and written byte for byte. Setting an environment variable to `""` with `os.setEnv` keeps it, empty, for the program and the commands it runs.
@@ -1814,6 +1816,136 @@ async fn main() throws {
 - Packet ids are chosen by the client, skipping those still in flight. Packets from the broker are checked as the specification asks, and a malformed one closes the connection, which then reconnects, rather than stopping the program.
 - **Limits.** MQTT 5 (properties, reason codes, shared subscriptions), client certificates and WebSockets aren't built in yet. Messages are kept in memory only, so a program that restarts doesn't resend what it published before.
 - CI tests the client against a small broker written in Vex in the test program (credentials, QoS 0, 1 and 2 both ways, retained messages, wills, keep-alive, reconnects, resends and malformed packets), the packet codec against the specification's layouts, TLS against a test broker with a certificate made for the test, and against Mosquitto where it is installed, as on Linux in CI. These run on Linux, macOS and Windows and under GC stress and ThreadSanitizer.
+
+## Local storage
+
+Two standard modules keep data on the device: `vex:storage` for settings and small values by key, and `vex:sqlite` for structured data in an SQLite database. Both work in any program today, and apps will use them for their data.
+
+### Key-value storage
+
+`vex:storage` keeps strings, numbers, bools, `Bytes` and Codable values by key, as `UserDefaults` does in Swift, `DataStore` in Kotlin and `shared_preferences` in Dart. A store is a file in the app's data folder, and each write is on disk, whole, before it returns.
+
+```swift
+import "vex:storage"
+
+struct Profile: Codable {
+    name: string
+    langs: [string]
+}
+
+fn main() throws {
+    let prefs = try storage.Storage.open("settings")     // <app data>/settings.db
+    defer { prefs.close() }
+
+    try prefs.setString("name", "Ann")
+    try prefs.setInt("launches", (try prefs.getInt("launches") ?? 0) + 1)
+    try prefs.setBool("darkMode", true)
+    try prefs.setValue("profile", Profile(name: "Ann", langs: ["vex"]))
+
+    let name = try prefs.getString("name") ?? "guest"
+    let profile: Profile? = try prefs.getValue("profile")
+    println(name, profile, try prefs.keys())
+
+    try prefs.transaction {                              // both or neither
+        try prefs.remove("token")
+        try prefs.setBool("signedIn", false)
+    }
+}
+```
+
+| Declaration | What it is for |
+|---|---|
+| `storage.Storage.open(name, directory: nil)` | Opens the store `<name>.db` in `directory`, or in `storage.dataDirectory()`, creating both when missing. A name is letters, digits, `.`, `_` and `-` |
+| `s.getString(key)`, `getInt`, `getFloat`, `getBool`, `getBytes` | The value kept for `key`, or `nil` when there is none or it is another type; `getFloat` also reads ints |
+| `s.setString(key, value)`, `setInt`, `setFloat`, `setBool`, `setBytes` | Keeps `value` for `key`, replacing what was there, whatever its type |
+| `s.getValue<T>(key)`, `s.setValue(key, value)` | Any Codable value, kept as JSON. Strings, numbers and bools are kept as the typed setters keep them, so `getValue<int>` reads what `setInt` wrote, and the reverse |
+| `s.contains(key)`, `s.remove(key)`, `s.keys()`, `s.clear()` | Whether a key has a value; removing one; every key, sorted; removing them all |
+| `s.transaction { ... }` | Keeps the block's writes only if it returns; when it throws, none are kept and the error goes on. Many writes in one transaction are much faster |
+| `s.name`, `s.path`, `s.close()` | The store's name and file; closing it now rather than when it is collected |
+| `storage.dataDirectory()`, `storage.appName()` | The folder stores go in, and the app name that names it |
+
+`StorageError` has the cases `invalidName(name:)`, `database(error:)` with the [`SqliteError`](#sqlite) behind a failure, such as a full disk or a folder that can't be created, and `decoding(key:, error:)` with the `JsonError` of a value that doesn't fit the type asked for. Every call can throw, so reads are written `try prefs.getString("name") ?? "guest"`.
+
+- **The data folder.** Stores go in the app's folder of the system's place for app data: `~/Library/Application Support/<app>` on macOS, `$XDG_DATA_HOME/<app>` (`~/.local/share/<app>` when it isn't set) on Linux, and `%APPDATA%\<app>` on Windows. `<app>` is the package name of a project, or the file's name without `.vx` for a single file. `VEX_DATA_DIR` names another folder for every store, which tests use to keep to a temporary folder.
+- **Durability.** A store is an SQLite database with one table, in WAL mode with `synchronous = FULL`. Each write, or each transaction, is saved to disk before it returns, so a crash or a power cut keeps either the old value or the new one, never part of one.
+- **Sharing.** A store belongs to the isolate that opened it. Other isolates and programs may open the same store: each write waits for the others in turn, for up to 5 seconds. Tasks of one isolate share a store freely, since a call never waits in the middle.
+- Keys are any strings. Values are read from disk on each call, which takes microseconds, so there is no cache to keep in step with other isolates.
+
+### SQLite
+
+`vex:sqlite` is SQLite 3.54.1 built into the program, so it works the same on every system with nothing to install. It runs SQL with bound parameters, gives rows with typed columns and decodes them into Codable structs, much like GRDB in Swift and sqflite in Dart.
+
+```swift
+import "vex:sqlite"
+
+struct Todo: Codable {
+    id: int
+    title: string
+    done: bool
+    tags: [string] = []
+}
+
+fn main() throws {
+    let db = try sqlite.Database.open("todos.db")       // created when missing
+    defer { db.close() }
+
+    try db.execute("""
+        CREATE TABLE IF NOT EXISTS todos (
+            id INTEGER PRIMARY KEY,
+            title TEXT NOT NULL,
+            done BOOLEAN NOT NULL DEFAULT 0,
+            tags JSON NOT NULL DEFAULT '[]'
+        );
+        """)
+    try db.execute("INSERT INTO todos (title, tags) VALUES (?, ?)", [.text("write docs"), .text("[\"work\"]")])
+    println(db.lastInsertId)
+
+    let insert = try db.prepare("INSERT INTO todos (title) VALUES (?)")
+    defer { insert.close() }
+    try db.transaction {
+        for title in ["buy milk", "call Bo"] {
+            try insert.run([.text(title)])
+        }
+    }
+
+    for row in try db.query("SELECT id, title FROM todos WHERE done = ?", [sqlite.Value.boolean(false)]) {
+        println(row.getInt("id"), row.getString("title"))
+    }
+    let todos: [Todo] = try db.fetchAll("SELECT * FROM todos ORDER BY id")
+    let first: Todo? = try db.fetchOne("SELECT * FROM todos WHERE id = ?", [.integer(1)])
+    println(todos.len, first?.tags)                     // 3 ["work"]
+}
+```
+
+| Declaration | What it is for |
+|---|---|
+| `sqlite.Database.open(path, readOnly: false, busyTimeoutMs: 5000)` | Opens a database file, creating it unless `readOnly`; a `file:` URI works too. `busyTimeoutMs` is how long a call waits for another connection's lock |
+| `sqlite.Database.inMemory()` | A new, empty database in memory, gone when it closes |
+| `db.execute(sql, params)` | Runs SQL and gives the rows it inserted, changed or deleted. Without parameters it may hold several statements separated by `;`, such as a schema |
+| `db.query(sql, params)`, `db.queryOne(sql, params)` | Every row of a query, or the first, `nil` when there is none |
+| `db.fetchAll<T>(sql, params)`, `db.fetchOne<T>(sql, params)` | The rows decoded into a Codable type, through `row.decode<T>()` |
+| `db.prepare(sql)` | A `Statement` for one SQL statement, to run many times |
+| `db.transaction { ... }` | Commits the block's changes when it returns and rolls them back when it throws, passing the error on. Inside another transaction it is a savepoint, so only its own changes roll back |
+| `db.lastInsertId`, `db.changes`, `db.totalChanges`, `db.inTransaction`, `db.isOpen`, `db.path` | The rowid of the last insert; the rows the last statement changed, and all since opening; whether a transaction is open; whether the database is open; the path given to `open` |
+| `db.close()` | Closes the connection now rather than when it is collected; its statements can't be used after it |
+| `st.bind(params)`, `st.bindNamed(["name": value])` | Resets the statement and binds parameters, `?` in order or `:name`, `@name` and `$name` by name; those left out are `NULL` |
+| `st.step()`, `st.run(params)`, `st.query(params)` | The next row, `nil` at the end; binding and running to the end, giving the rows changed; binding and giving every row |
+| `st.reset()`, `st.close()`, `st.columns`, `st.parameterCount` | Resetting a statement read only partly, so it holds no lock; finalizing it now; the names of its columns; how many parameters it takes |
+| `row["name"]`, `row.getInt(name)`, `getFloat`, `getBool`, `getString`, `getBytes` | A column as a `Value` (`.null` when there is no such column), or as a type, `nil` when it is `NULL`, missing or another type. `getFloat` reads integers, `getBool` is true for any integer but 0, and `getBytes` reads text as its UTF-8 |
+| `row.columns`, `row.values`, `row.contains(name)` | The column names and values in the order of the query |
+| `row.decode<T>()` | The row as a Codable type, each field from the column of its name |
+| `sqlite.version()` | The version of SQLite built in |
+
+Parameters and columns are a `Value`, SQLite's five storage classes: `.null`, `.integer(n)`, `.real(x)`, `.text(s)` and `.blob(bytes)`. SQLite keeps bools as 1 and 0, which `sqlite.Value.boolean(b)` gives. Text holding NUL characters and text that isn't UTF-8 come back whole, the latter as a `.blob`.
+
+`SqliteError` has the cases `cantOpen(message:)`, `busy(message:)` when another connection held a lock past the busy timeout, `constraint(message:)` for a failed `UNIQUE`, `NOT NULL`, `CHECK` or foreign key, `readOnly(message:)`, `misuse(message:)`, such as two statements given to `prepare`, `closed` for a database or statement used after `close()`, `decoding(error:)` with the `JsonError` of a row that doesn't fit its type, `aborted(reason:)`, which a transaction's block throws to roll back for a reason of its own, and `failed(code:, message:)` with SQLite's extended result code for the rest, such as a syntax error.
+
+- **Decoding.** A row becomes a JSON object of its columns and decodes as [JSON](#json) does: missing columns take the field's default, and extra columns are ignored. An integer in a column declared `BOOLEAN` decodes as a bool, text in a column declared `JSON` as the JSON it holds, so it can fill a list or struct field, and a blob as `Bytes`.
+- **Isolates and threads.** A `Database` belongs to the isolate that opened it and can't be sent to another, as for every C handle. Each isolate opens its own connection to the file, and SQLite locks the file between them and other programs; `PRAGMA journal_mode = WAL` lets readers go on while one connection writes. Calls run on the isolate's thread and return when SQLite is done; that suits the small queries apps make, while long ones belong on another isolate with `isolate.run`, which opens its own connection.
+- **Tasks.** Tasks of one isolate can share a connection, since no call waits in the middle. A transaction's block can't `await`, so no other task runs inside it.
+- **Releasing.** `close()` releases a database or statement at once; otherwise the collector does after it is unreachable. A database closed while its statements are still open stays open for them until they are released.
+- **Built in.** SQLite's amalgamation is part of the standard library. The first build that imports `vex:sqlite` for a compiler and target compiles it, which takes a few seconds, and keeps the object in the user's cache folder (`vex/build` in `~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or `~/.cache` on Linux, and `%LocalAppData%` on Windows); later builds link it at once. It is built with FTS5 full-text search, the math functions and JSON, with foreign keys enforced by default and loadable extensions left out. Its functions stay private to the program's SQLite, so a project may link another SQLite of its own, as [examples/c/sqlite](../examples/c/sqlite) does to show C interop.
+- CI tests both modules on Linux, macOS, Windows and 32-bit ARM, under GC stress, AddressSanitizer and ThreadSanitizer: every value type, decoding, statements, savepoints, errors, reopening files after closing them, and tasks and isolates writing to the same file at once.
 
 ## C functions
 
