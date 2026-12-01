@@ -191,6 +191,8 @@ vex build --debug app.vx    # -O0 -g for lldb or gdb, which show and stop at .vx
 vex build --traces app.vx   # runtime errors list the calls that led to them
 vex build --target linux-arm64 --sysroot ~/sysroots/linux-arm64 app.vx  # build for another system
 vex deploy app.vx pi@raspberrypi.local -- --verbose  # build for a board, copy it there with scp, run it with ssh
+vex flash blink.vx --monitor  # build for a Pico, copy it to the board in BOOTSEL mode, show its console
+vex monitor --port /dev/ttyUSB0  # a serial console at 115200 baud; Ctrl-C or Ctrl-] quits
 vex run --sanitize=address,undefined app.vx  # stop at memory errors and undefined behaviour
 vex get https://github.com/ann/charts  # add a package from git and lock it in package.lock
 vex clean --cache           # remove the downloaded packages from the shared cache
@@ -213,6 +215,8 @@ dir = "/home/pi/apps"
 ```
 
 On Windows it uses the OpenSSH client that comes with Windows. `vex help deploy` has the details.
+
+**Flashing a microcontroller.** `vex flash [file or folder]` builds the program for a Raspberry Pi Pico (`--target rp2040`) as a UF2 file and copies it to the board in BOOTSEL mode, which then restarts and runs it: hold the BOOTSEL button while plugging the board in, and it shows up as a drive named `RPI-RP2` that vex finds on macOS, Linux and Windows. No driver or probe is needed. `vex build --target rp2040 -o app.uf2` writes the UF2 file without copying it, and `vex flash app.uf2` copies one built before. `vex monitor` shows the board's console, UART0 at 115200 baud on GP0 and GP1, through a USB-to-serial adapter or a Raspberry Pi Debug Probe, finding the adapter by itself when only one is plugged in; `vex flash --monitor` opens it after flashing. `vex help flash` and `vex help monitor` have the details.
 
 **Editors**
 

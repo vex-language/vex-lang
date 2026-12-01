@@ -68,7 +68,9 @@ package.toml follow --target.
                     such as a Raspberry Pi 2 or later running a 32-bit system
   windows-x64       on another system, set CC to the clang of LLVM-MinGW
   rp2040            experimental: a Raspberry Pi Pico's RP2040, with no
-                    operating system, as <out>.elf. Needs clang, lld and
+                    operating system, as <out>.elf, or with -o <name>.uf2
+                    as a UF2 file for its USB boot loader (see vex help
+                    flash). Needs clang, lld and
                     compiler-rt's builtins for ARMv6-M, which
                     tools/mcu-sysroot.sh <dir> builds; name the folder with
                     --sysroot or VEX_SYSROOT_ARMV6M. The console is UART0
@@ -100,6 +102,8 @@ func init() {
 				"\nWith --debug, a debugger such as lldb or gdb shows the Vex source: set\nbreakpoints by .vx line (breakpoint set --file app.vx --line 12) and step from\nstatement to statement. The generated C is kept next to the program as\n<out>.c, for the code that comes from no statement, such as the runtime.\n" +
 				"\nRuntime errors show their source line. Stack traces, on for vex run and vex\ntest, cost time in programs made of many small calls, so a build leaves them\nout unless --traces or --debug is given.\n" + targetHelp},
 		{"deploy", "[file or folder] [user@host[:dir]] [flags] [-- args]", "Run a program on a board over SSH", runDeploy, deployHelp},
+		{"flash", "[file or folder] [flags]", "Copy a program to a microcontroller over USB", runFlash, flashHelp},
+		{"monitor", "[--port path] [--baud n]", "Show a board's serial console", runMonitor, monitorHelp},
 		{"emit-c", "[file or folder]", "Print the generated C code", runEmitC, ""},
 		{"check", "[file or folder]", "Check a program for errors", runCheck, ""},
 		{"test", "[file or folder] [flags]", "Run the program's tests", runTest,

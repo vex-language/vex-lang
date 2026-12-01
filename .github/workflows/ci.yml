@@ -185,6 +185,8 @@ jobs:
         run: go test -count=1 -v -run 'TestMicrocontroller' ./tests
         env:
           VEX_MCU_REQUIRED: '1'
+      - name: Write UF2 files and flash one to a fake BOOTSEL drive
+        run: go test -count=1 -v -run 'TestBuildUF2' ./cmd/vex
       - name: Install Renode
         run: |
           curl -fsSL https://github.com/renode/renode/releases/download/v1.17.1/renode-1.17.1.linux-portable.tar.gz | tar -xzf - -C "$RUNNER_TEMP"
