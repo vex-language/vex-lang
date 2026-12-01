@@ -63,6 +63,12 @@ func externType(t types.Type, sized string) string {
 
 // Returns C code giving the Vex value [x] of type [t] as C wants it.
 func toC(t types.Type, x string) string {
+	if h := types.Released(t); h != nil {
+		if t == h {
+			return "vx_res_ptr(" + x + ")"
+		}
+		return fmt.Sprintf("(%s.has ? vx_res_ptr(%s.v) : NULL)", x, x)
+	}
 	switch t := t.(type) {
 	case *types.Optional:
 		switch t.Elem.(type) {
@@ -89,6 +95,10 @@ func toC(t types.Type, x string) string {
 // Returns C code giving the C value [x] as a Vex value of type [t].
 func fromC(t types.Type, x string) string {
 	switch t := t.(type) {
+	case *types.Handle:
+		if t.Release != "" {
+			return adopt(t, x)
+		}
 	case *types.Enum:
 		if types.IsExternEnum(t) {
 			return fmt.Sprintf("vx_from_c_%s(%s, false)", enumIdent(t), x)
@@ -109,6 +119,13 @@ func fromC(t types.Type, x string) string {
 		return "vx_from_c_" + structIdent(t.(*types.Struct)) + "(" + x + ")"
 	}
 	return x
+}
+
+// Returns C code giving the C pointer [x] as a value of extern type [h],
+// which owns it and releases it once it is unreachable or closed.
+func adopt(h *types.Handle, x string) string {
+	rel := "vx_rel_" + cid(h.Release)
+	return fmt.Sprintf("({ extern void %s(void *) __asm__(VX_SYM(%s)); vx_res_adopt(%s, %s, %s); })", rel, cQuote(h.Release), x, rel, cQuote(h.Name))
 }
 
 // Returns the two C arguments that pass [x], of type Bytes or Bytes?, to
@@ -169,12 +186,17 @@ func (g *gen) externFunction(f *types.Func) {
 	if cname == "" {
 		cname = f.Name
 	}
-	var params, cparams, args []string
+	var params, cparams, args, keep []string
 	floats := f.Result == types.Float && f.CResult == ""
 	native := runtimeSigs[cname]
 	for i, p := range f.Params {
 		name := fmt.Sprintf("a%d", i)
 		params = append(params, decl(p.Type, name))
+		if h := types.Released(p.Type); h == p.Type {
+			keep = append(keep, name)
+		} else if h != nil {
+			keep = append(keep, name+".v")
+		}
 		if ft, ok := p.Type.(*types.FuncType); ok {
 			cparams = append(cparams, callbackPtr(ft), "void *")
 			args = append(args, g.trampoline(f, i, ft), "vx_keep_fn("+name+")")
@@ -224,9 +246,24 @@ func (g *gen) externFunction(f *types.Func) {
 	}
 	g.line("")
 	g.line("static inline %s {", decl(f.Result, funcName(f)+"("+strings.Join(params, ", ")+")"))
-	if f.Result == types.Void {
+	switch {
+	case len(keep) > 0:
+		// The values that own C pointers stay reachable until C returns,
+		// so the collector can't release a pointer C is using.
+		if f.Result == types.Void {
+			g.line("    %s;", call)
+		} else {
+			g.line("    %s;", decl(f.Result, "r = "+result))
+		}
+		for _, k := range keep {
+			g.line("    VX_KEEP(%s);", k)
+		}
+		if f.Result != types.Void {
+			g.line("    return r;")
+		}
+	case f.Result == types.Void:
 		g.line("    %s;", call)
-	} else {
+	default:
 		g.line("    return %s;", result)
 	}
 	g.line("}")

@@ -45,6 +45,19 @@
 // Runtime state is per thread, so each isolate has its own heap and loop.
 #define VX_TLS _Thread_local
 
+// Lets a function call C through a pointer of another type, such as a
+// release function declared as taking void * that C defines with its own
+// pointer type, which -fsanitize=function would report.
+#ifdef __clang__
+#define VX_ANY_FN __attribute__((no_sanitize("function")))
+#else
+#define VX_ANY_FN
+#endif
+
+// Keeps [x] in a register or on the stack up to this point, where the
+// collector sees it.
+#define VX_KEEP(x) __asm__ volatile("" : : "r"(x) : "memory")
+
 // An immutable UTF-8 string. [ptr] is not NUL-terminated.
 typedef struct {
     const char *ptr;
@@ -920,6 +933,7 @@ static void vx_mark_stack(void) {
 static void vx_async_mark(void);
 static void vx_gens_mark(void);
 static void vx_gens_sweep(void);
+static void vx_res_sweep(void);
 
 // Finds the object holding the address [p], giving its start and size, or
 // returns false when [p] isn't in an object. [marked] tells whether the
@@ -1128,12 +1142,15 @@ static void vx_clear_stack(void) {
 }
 
 static void vx_collect_now(void);
+static void vx_res_run(void);
 
-// Collects garbage, on a stack cleared of stale pointers below this frame.
+// Collects garbage, on a stack cleared of stale pointers below this frame,
+// then releases the C pointers of the values found unreachable.
 __attribute__((noinline))
 static void vx_collect(void) {
     vx_clear_stack();
     vx_collect_now();
+    vx_res_run();
 }
 
 // Collects garbage. Objects that survive stay marked, which makes them old:
@@ -1167,6 +1184,7 @@ static void vx_collect_now(void) {
 
     vx_mark_roots();
     vx_gens_sweep();
+    vx_res_sweep();
 
     // Sweep: rebuild the free lists from the unmarked objects, keeping the
     // marks. A page with nothing live is empty again, and a full one has
@@ -1426,6 +1444,159 @@ static inline void *vx_alloc_text(int64_t n) {
     if (n < 0 || (uint64_t)n > (uint64_t)PTRDIFF_MAX) vx_out_of_memory();
     return vx_alloc_atomic((size_t)n);
 }
+
+// --- C resources ---
+
+// A value of an extern type with a release function: it owns a C
+// pointer, which the collector releases once the value is unreachable,
+// unless close() released it first.
+typedef struct {
+    void *ptr;                // NULL once released
+    void (*release)(void *);
+    const char *name;         // the extern type's, for errors
+} vx_res;
+
+// The values that own C pointers, found by pointer, so a pointer C gives
+// again comes back as the value that already owns it rather than as a
+// second owner. The collector doesn't scan the table, so it keeps none of
+// them alive.
+static VX_TLS vx_res **vx_res_tab;
+static VX_TLS size_t vx_res_cap, vx_res_len;
+
+// Pointers whose owners a collection found unreachable, released once
+// the collection is over rather than while the heap is being swept.
+typedef struct {
+    void (*release)(void *);
+    void *ptr;
+} vx_res_due;
+static VX_TLS vx_res_due *vx_res_queue;
+static VX_TLS size_t vx_res_queue_len, vx_res_queue_cap;
+static VX_TLS bool vx_res_running;
+
+static size_t vx_res_slot(void *p) {
+    return (size_t)(((uint64_t)(uintptr_t)p * 0x9E3779B97F4A7C15ull) >> 32) & (vx_res_cap - 1);
+}
+
+static void vx_res_put(vx_res *r) {
+    if ((vx_res_len + 1) * 2 > vx_res_cap) {
+        vx_res **old = vx_res_tab;
+        size_t cap = vx_res_cap;
+        vx_res_cap = cap ? cap * 2 : 64;
+        vx_res_tab = calloc(vx_res_cap, sizeof(vx_res *));
+        if (!vx_res_tab) vx_out_of_memory();
+        vx_res_len = 0;
+        for (size_t i = 0; i < cap; i++) {
+            if (old[i]) vx_res_put(old[i]);
+        }
+        free(old);
+    }
+    size_t i = vx_res_slot(r->ptr);
+    while (vx_res_tab[i]) i = (i + 1) & (vx_res_cap - 1);
+    vx_res_tab[i] = r;
+    vx_res_len++;
+}
+
+static size_t vx_res_find(void *p) {
+    if (vx_res_len == 0) return SIZE_MAX;
+    for (size_t i = vx_res_slot(p); vx_res_tab[i]; i = (i + 1) & (vx_res_cap - 1)) {
+        if (vx_res_tab[i]->ptr == p) return i;
+    }
+    return SIZE_MAX;
+}
+
+// Removes the entry at [i], moving later entries of its run back so that
+// lookups still find them.
+static void vx_res_remove(size_t i) {
+    vx_res_tab[i] = NULL;
+    vx_res_len--;
+    for (size_t j = (i + 1) & (vx_res_cap - 1); vx_res_tab[j]; j = (j + 1) & (vx_res_cap - 1)) {
+        vx_res *r = vx_res_tab[j];
+        size_t home = vx_res_slot(r->ptr);
+        // r stays when its home lies cyclically in (i, j].
+        if (i <= j ? (i < home && home <= j) : (i < home || home <= j)) continue;
+        vx_res_tab[i] = r;
+        vx_res_tab[j] = NULL;
+        i = j;
+    }
+}
+
+// Returns the value owning the C pointer [p], which [release] frees: the
+// one that owns it already, or a new one. NULL gives NULL.
+__attribute__((unused))
+static void *vx_res_adopt(void *p, void (*release)(void *), const char *name) {
+    if (!p) return NULL;
+    size_t i = vx_res_find(p);
+    if (i != SIZE_MAX) return vx_res_tab[i];
+    vx_res *r = vx_alloc_atomic(sizeof(vx_res));
+    r->ptr = p;
+    r->release = release;
+    r->name = name;
+    vx_res_put(r);
+    return r;
+}
+
+// Returns the C pointer the value [v] owns, stopping the program when it
+// was closed.
+__attribute__((unused))
+static void *vx_res_ptr(void *v) {
+    vx_res *r = v;
+    if (!r) return NULL;
+    if (!r->ptr) vx_fail(vx_top ? vx_top->line : 0, "%s was used after close()", r->name);
+    return r->ptr;
+}
+
+// Releases the C pointer the value [v] owns now, rather than when it is
+// collected. Closing it again does nothing.
+__attribute__((unused)) VX_ANY_FN
+static void vx_res_close(void *v) {
+    vx_res *r = v;
+    if (!r || !r->ptr) return;
+    void *p = r->ptr;
+    size_t i = vx_res_find(p);
+    if (i != SIZE_MAX) vx_res_remove(i);
+    r->ptr = NULL;
+    r->release(p);
+}
+
+static bool vx_is_marked(const void *p);
+
+// Queues the release of the pointers owned by unreachable values, and
+// forgets those values. Runs after marking, before the heap is swept.
+static void vx_res_sweep(void) {
+    size_t dead = 0;
+    for (size_t i = 0; i < vx_res_cap; i++) dead += vx_res_tab[i] && !vx_is_marked(vx_res_tab[i]);
+    if (dead == 0) return;
+    vx_res **old = vx_res_tab;
+    size_t cap = vx_res_cap;
+    vx_res_tab = calloc(cap, sizeof(vx_res *));
+    if (!vx_res_tab) vx_out_of_memory();
+    vx_res_len = 0;
+    for (size_t i = 0; i < cap; i++) {
+        vx_res *r = old[i];
+        if (!r) continue;
+        if (vx_is_marked(r)) {
+            vx_res_put(r);
+            continue;
+        }
+        if (vx_res_queue_len == vx_res_queue_cap) vx_res_queue = vx_grow(vx_res_queue, &vx_res_queue_cap, sizeof(vx_res_due));
+        vx_res_queue[vx_res_queue_len++] = (vx_res_due){r->release, r->ptr};
+    }
+    free(old);
+}
+
+// Runs the releases queued by collections. A release that leads to
+// another collection leaves its releases to this loop.
+VX_ANY_FN
+static void vx_res_run(void) {
+    if (vx_res_running) return;
+    vx_res_running = true;
+    while (vx_res_queue_len > 0) {
+        vx_res_due d = vx_res_queue[--vx_res_queue_len];
+        d.release(d.ptr);
+    }
+    vx_res_running = false;
+}
+
 
 // Returns the layout of the first element of [esz] bytes of the array [p].
 static uint64_t vx_mask_of(const void *p, size_t esz) {
@@ -3339,6 +3510,18 @@ static vx_str vx_handle_str(const char *name, void *p) {
     // Not %p, which Windows prints without the 0x.
     int n = p ? snprintf(buf, sizeof buf, "<%s 0x%" PRIxPTR ">", name, (uintptr_t)p) : snprintf(buf, sizeof buf, "<%s null>", name);
     return vx_str_new(buf, n < (int)sizeof buf ? n : (int)sizeof buf - 1);
+}
+
+// Returns how the value [v] owning a C pointer prints.
+__attribute__((unused))
+static vx_str vx_res_str(const char *name, void *v) {
+    vx_res *r = v;
+    if (r && !r->ptr) {
+        char buf[128];
+        int n = snprintf(buf, sizeof buf, "<%s closed>", name);
+        return vx_str_new(buf, n < (int)sizeof buf ? n : (int)sizeof buf - 1);
+    }
+    return vx_handle_str(name, r ? r->ptr : NULL);
 }
 
 static vx_str vx_int_str(int64_t v) {

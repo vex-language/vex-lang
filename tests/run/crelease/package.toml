@@ -1,0 +1,7 @@
+[package]
+name = "crelease"
+
+# Releasing C resources: values the collector releases once unreachable,
+# close() releasing them early, and out-parameters.
+[c]
+sources = ["native/conn.c"]

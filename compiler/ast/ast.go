@@ -85,6 +85,10 @@ type ExternTypeDecl struct {
 	Name  *Ident
 	CName string
 
+	// The C function named by `release "c_name"`, which frees a value
+	// once it is unreachable, or empty.
+	Release string
+
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
 }

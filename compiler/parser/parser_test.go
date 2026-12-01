@@ -499,6 +499,8 @@ extern fn cpow(x: float, y: float) -> float as "pow"
 extern fn log(msg: string)
 extern type Db
 pub extern type View as "UIView"
+extern type Conn as "sqlite3" release "sqlite3_close"
+extern type Buf release "free"
 extern fn on_tap(v: View, handler: fn(int)) -> int32
 export fn vex_frame(t: float) -> int => 0
 pub extern struct Pixel: Hashable { rgba: [4 of uint8]; grid: [2 of [0x3 of int16]] }
@@ -519,6 +521,8 @@ pub extern const scale: float as "SCALE"
 		"(extern fn log param msg: string)",
 		"extern type Db",
 		"pub extern type View as UIView",
+		"extern type Conn as sqlite3 release sqlite3_close",
+		"extern type Buf release free",
 		"(extern fn on_tap param v: View param handler: fn(int) -> int32)",
 		"(export fn vex_frame param t: float -> int (=> 0))",
 		"(pub extern struct Pixel: Hashable field rgba: [4 of uint8] field grid: [2 of [3 of int16]])",
@@ -961,6 +965,8 @@ func TestErrors(t *testing.T) {
 		{"extern type generic", "extern type Db<T>", "1:15", "extern types can't be generic", "declare one extern type per C type"},
 		{"extern struct generic", "extern struct P<T> {}", "1:17", "extern structs can't be generic", "C has no generics; declare one extern struct per type"},
 		{"array length", "extern struct P { xs: [0 of int8] }", "1:24", "'0' isn't a valid array length", "write a whole number of at least 1, e.g. [4 of int32]"},
+		{"release without name", "extern type Db release sqlite3_close", "1:24", "expected the C function that releases it in quotes, found 'sqlite3_close'", `e.g. release "sqlite3_close"`},
+		{"release bad name", `extern type Db release "close db"`, "1:24", "'close db' isn't a valid C name", "use letters, digits and _, not starting with a digit"},
 		{"extern type body", "extern type Db {}", "1:16", "extern types have no body", "C structs are reached through extern fn calls on the handle"},
 		{"export generic", "export fn f<T>(x: T) {}", "1:13", "export functions can't be generic", "C has no generics; export one fn per type"},
 		{"export throws", "export fn f() throws {}", "1:15", "export functions can't throw", "catch errors inside and return a status instead"},

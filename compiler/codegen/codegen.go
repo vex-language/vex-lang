@@ -692,6 +692,9 @@ func mangle(t types.Type) string {
 		id := modTag(t.Module) + t.Name
 		return fmt.Sprintf("H%d%s", len(id), id)
 	case *types.Pointer:
+		if t.Handle != nil {
+			return "P_" + mangle(t.Handle)
+		}
 		return "P_" + t.Name
 	case *types.Channel:
 		return "K_" + mangle(t.Elem)
@@ -1024,6 +1027,9 @@ func repr(t types.Type, x string) string {
 	case *types.FuncType:
 		return "VX_LIT(" + cQuote("<"+t.String()+">") + ")"
 	case *types.Handle:
+		if t.Release != "" {
+			return "vx_res_str(" + cQuote(t.CName) + ", " + x + ")"
+		}
 		return "vx_handle_str(" + cQuote(t.CName) + ", " + x + ")"
 	case *types.Pointer:
 		return "vx_handle_str(" + cQuote(t.String()) + ", (void *)" + x + ")"
@@ -1635,6 +1641,9 @@ func (g *gen) assign(s *ast.AssignStmt) {
 	inHeap, barrier := true, ""
 	// For a byte of Bytes, the line that checks the value is a byte.
 	byteLine := 0
+	// For an element of a pointer to an extern type, the Vex type of the
+	// value stored there as C wants it.
+	var cvalue types.Type
 	switch x := s.Target.(type) {
 	case *ast.IndexExpr:
 		if set := g.info.IndexSets[x]; set != nil {
@@ -1655,6 +1664,9 @@ func (g *gen) assign(s *ast.AssignStmt) {
 				fmt.Sprintf("%s = %s;", decl(p, ptr), g.expr(x.X)),
 				fmt.Sprintf("int64_t %s = %s;", idx, g.expr(x.Index)))
 			target, inHeap = fmt.Sprintf("%s[%s]", ptr, idx), false
+			if p.Handle != nil {
+				cvalue = p.Elem
+			}
 			break
 		}
 		list, idx := g.temp(), g.temp()
@@ -1706,6 +1718,9 @@ func (g *gen) assign(s *ast.AssignStmt) {
 	store := func(value string) {
 		if byteLine != 0 {
 			value = fmt.Sprintf("vx_byte(%s, %d)", value, byteLine)
+		}
+		if cvalue != nil {
+			value = fmt.Sprintf("({ %s; %s; })", decl(cvalue, "v = "+value), toC(cvalue, "v"))
 		}
 		if !inHeap || flat(t) {
 			g.line("%s = %s;", target, value)
@@ -2763,6 +2778,9 @@ func (g *gen) memberBuiltin(e *ast.CallExpr, c *types.Call, line int) string {
 		}
 		if p, ok := recv.(*types.Pointer); ok {
 			return pointerMember(c, p, cs, line)
+		}
+		if _, ok := recv.(*types.Handle); ok && c.Builtin == "close" {
+			return "vx_res_close(" + cs[0] + ")"
 		}
 		if recv == types.Range {
 			switch c.Builtin {
