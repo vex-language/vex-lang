@@ -130,6 +130,8 @@ func (p *Program) CCOptions() cc.Options {
 	}
 	for _, m := range p.Modules {
 		switch {
+		case m.std && m.Name == "compress":
+			addCompress(&opts)
 		case m.std && m.Name == "crypto":
 			p.addCrypto(&opts)
 		case m.std && slices.Contains(hardwareModules, m.Name):

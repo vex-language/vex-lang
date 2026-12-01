@@ -1,0 +1,138 @@
+// vex:compress: round trips in every format and level, data in pieces,
+// streams written by gzip and zlib, and damaged or cut-off data.
+// stress: 500
+import "vex:compress"
+
+fn hex(s: string) -> Bytes => Bytes.fromHex(s) ?? Bytes()
+
+/// Returns [n] bytes that compress somewhat, as text does.
+fn sample(n: int) -> Bytes {
+    let out = Bytes(count: n)
+    var x = 12345
+    for i in 0..n {
+        x = (x * 1103515245 + 12345) % 2147483648
+        out[i] = if x % 4 == 0 { (x >> 8) % 256 } else { 97 + i % 7 }
+    }
+    return out
+}
+
+fn show(data: Bytes, format: compress.Format) {
+    let text = try compress.decode(data, format: format) catch e {
+        println("{format}: {e}")
+        return
+    }
+    println("{format}: \"{text.decodeUtf8() ?? text.toHex()}\"")
+}
+
+/// Returns [data] decoded by a decoder given pieces of [size] bytes.
+fn decodeInPieces(data: Bytes, format: compress.Format, size: int) throws(compress.CompressError) -> Bytes {
+    let d = compress.Decoder(format: format)
+    let out = Bytes()
+    var i = 0
+    while i < data.len {
+        let end = if i + size < data.len { i + size } else { data.len }
+        out.append(try d.add(data[i..end]))
+        i = end
+    }
+    try d.finish()
+    return out
+}
+
+fn main() throws {
+    let formats = [compress.Format.gzip, compress.Format.zlib, compress.Format.deflate]
+
+    // Round trips at every level, including empty data.
+    let big = sample(300000)
+    for f in formats {
+        var sizes: [int] = []
+        for level in 0..=9 {
+            let packed = compress.encode(big, format: f, level: level)
+            if try compress.decode(packed, format: f) != big {
+                println("{f} level {level}: round trip differs")
+            }
+            sizes.push(packed.len)
+        }
+        let empty = compress.encode(Bytes(), format: f)
+        println(f, "stored is larger:", sizes[0] > big.len, "level 9 is smaller than 1:", sizes[9] < sizes[1], "empty:", (try compress.decode(empty, format: f)).len)
+    }
+
+    // The same bytes as `gzip -n` writes, apart from the system byte.
+    println(compress.encode("hello hello hello hello".toBytes()).toHex())
+
+    // Pieces of every size, down to single bytes, in and out.
+    let packed = compress.encode(big, format: .gzip, level: 6)
+    for size in [1, 7, 1000, 65536, 1 << 20] {
+        println("pieces of {size}:", (try decodeInPieces(packed, .gzip, size)) == big)
+    }
+    let e = compress.Encoder(format: .zlib, level: 9)
+    let streamed = Bytes()
+    var at = 0
+    while at < big.len {
+        let end = if at + 4097 < big.len { at + 4097 } else { big.len }
+        streamed.append(e.add(big[at..end]))
+        at = end
+    }
+    streamed.append(e.finish())
+    println("encoded in pieces:", (try compress.decode(streamed, format: .zlib)) == big)
+
+    // Streams from Python's gzip and zlib: a gzip header with every
+    // optional field and its own checksum, joined members, and the rest.
+    show(hex("1f8b081e000000000203040041420000666f782e747874006120636f6d6d656e7400862d0bc94855282ccd4cce56482aca2fcf5348cbaf50c82acd2d2856c82f4b2d5228014ae72456552aa4e4a7030039a34f412b000000"), .gzip)
+    show(hex("1f8b0800000000000213cbcf4b5500004961ac23040000001f8b08000000000002132b29cf0700668aca1103000000"), .gzip)
+    show(hex("1f8b080000000000021303000000000000000000"), .gzip)
+    show(hex("78da2b4bad5048cecf2d284a2d2e06001eea04e0"), .zlib)
+    show(hex("4b4c848124380000"), .deflate)
+    let full = hex("1f8b081e000000000203040041420000666f782e747874006120636f6d6d656e7400862d0bc94855282ccd4cce56482aca2fcf5348cbaf50c82acd2d2856c82f4b2d5228014ae72456552aa4e4a7030039a34f412b000000")
+    println("header byte by byte:", (try decodeInPieces(full, .gzip, 1)).decodeUtf8())
+
+    // Damaged data.
+    let good = compress.encode("some text to damage".toBytes())
+    let flipped = good.copy()
+    flipped[12] = flipped[12] ^ 0xff
+    show(flipped, .gzip)
+    let badCrc = good.copy()
+    badCrc[good.len - 6] = badCrc[good.len - 6] ^ 1
+    show(badCrc, .gzip)
+    let badSize = good.copy()
+    badSize[good.len - 1] = 7
+    show(badSize, .gzip)
+    show("plain text".toBytes(), .gzip)
+    show(hex("1f8b0900000000000003"), .gzip)
+    show(hex("1f8b08e0000000000003"), .gzip)
+    show(hex("1f8b081e000000000203040041420000666f782e747874006120636f6d6d656e7400872d"), .gzip)
+    show(hex("78da2b4bad5048cecf2d284a2d2e06001eea04e1"), .zlib)
+    show(hex("78db2b4bad50"), .zlib)
+    show(good, .zlib)
+    show(hex("ff"), .deflate)
+
+    // Data that stops early, at every length.
+    var cut = 0
+    for n in 0..good.len {
+        try compress.decode(good[0..n]) catch err {
+            match err {
+                truncated => cut += 1
+                corrupt(r) => println("cut at {n}: {r}")
+            }
+        }
+    }
+    println("cut short:", cut, "of", good.len)
+
+    // Bytes after the end: another gzip member must follow.
+    var trailing = good.copy()
+    trailing.append(Bytes([1, 2, 3]))
+    show(trailing, .gzip)
+    let z = compress.encode("z".toBytes(), format: .zlib)
+    z.push(0)
+    show(z, .zlib)
+
+    // A decoder keeps throwing once it failed.
+    let d = compress.Decoder()
+    for _ in 0..2 {
+        try d.add("nope".toBytes()) catch err {
+            println("again: {err}")
+        }
+    }
+    let partial = compress.Decoder()
+    let head = try partial.add(packed[0..packed.len / 2])
+    println("half decoded:", head.len > 0, head.len < big.len, partial.isDone)
+}
