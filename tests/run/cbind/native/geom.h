@@ -44,6 +44,8 @@ typedef void (*geom_visit_fn)(void *ctx, int64_t index, double area);
 geom_shape *geom_circle(double radius);
 geom_shape *geom_rect_shape(geom_rect r);
 void geom_free(geom_shape *s);
+int64_t geom_freed(void);
+int32_t geom_make(double radius, geom_shape **out);
 geom_kind geom_kind_of(const geom_shape *s);
 double geom_area(const geom_shape *s);
 bool geom_contains(const geom_shape *s, geom_point p);

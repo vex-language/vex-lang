@@ -20,6 +20,8 @@ Flags:
   --prefix p        bind the C names starting with p; repeat it or separate
                     prefixes with commas (default: what the header itself
                     declares, not the headers it includes)
+  --release t=fn    the C function that frees the extern type t, such as
+                    --release sqlite3=sqlite3_close; repeat it for more types
   -o file           where to write the declarations (default: print them)
   -I dir, -D name   C compiler flags for reading the header
 
@@ -36,6 +38,7 @@ C becomes:
   const char * parameters        string
   other char * and void *        Pointer<uint8>
   T * of a C number              Pointer<T>
+  T ** of an extern type T       Pointer<T>, for out-parameters
   a function pointer followed    a fn(...) callback
   by its void * context
 
@@ -49,7 +52,10 @@ changes:
 
   [c]
   sources = ["native/geom.c"]
-  bind = [{ header = "native/geom.h", prefix = "geom_", out = "geom.vx" }]
+  bind = [{ header = "native/geom.h", prefix = "geom_", out = "geom.vx",
+            release = { geom_shape = "geom_free" } }]
+
+prefix may be a list, or one string with commas, as on the command line.
 
 The header is also included for the values of extern constants. The C
 compiler must be clang (CC, or the clang of the Vex SDK).
@@ -66,15 +72,16 @@ func (r *repeated) Set(v string) error {
 }
 
 func runBind(args []string, stdout, stderr io.Writer) int {
-	const usage = "Usage: vex bind c <header> [--prefix p] [-o out] [-I dir] [-D name[=value]]"
+	const usage = "Usage: vex bind c <header> [--prefix p] [--release type=fn] [-o out] [-I dir] [-D name[=value]]"
 	if len(args) == 0 || args[0] != "c" {
 		fmt.Fprintln(stderr, usage)
 		return exitUsage
 	}
 	fs := flag.NewFlagSet("bind", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var prefixes, includes, defines repeated
+	var prefixes, includes, defines, releases repeated
 	fs.Var(&prefixes, "prefix", "")
+	fs.Var(&releases, "release", "")
 	fs.Var(&includes, "I", "")
 	fs.Var(&defines, "D", "")
 	out := fs.String("o", "", "")
@@ -105,6 +112,17 @@ func runBind(args []string, stdout, stderr io.Writer) int {
 				opts.Prefixes = append(opts.Prefixes, s)
 			}
 		}
+	}
+	for _, r := range releases {
+		name, fn, ok := strings.Cut(r, "=")
+		if !ok || name == "" || fn == "" {
+			fmt.Fprintf(stderr, "vex bind: --release takes type=function, such as sqlite3=sqlite3_close, not %q\n", r)
+			return exitUsage
+		}
+		if opts.Release == nil {
+			opts.Release = map[string]string{}
+		}
+		opts.Release[name] = fn
 	}
 	for _, d := range includes {
 		opts.Flags = append(opts.Flags, "-I"+d)
