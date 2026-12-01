@@ -3,13 +3,16 @@ package tests
 import (
 	"bufio"
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -17,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,6 +34,11 @@ func selfSigned(t *testing.T) (tls.Certificate, []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return selfSignedWith(t, key)
+}
+
+// Returns a certificate like [selfSigned] for [key].
+func selfSignedWith(t *testing.T, key crypto.Signer) (tls.Certificate, []byte) {
 	tmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
 		Subject:               pkix.Name{CommonName: "localhost"},
@@ -42,7 +51,7 @@ func selfSigned(t *testing.T) (tls.Certificate, []byte) {
 		DNSNames:              []string{"localhost"},
 		IPAddresses:           []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback},
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,4 +133,120 @@ func TestNetTls(t *testing.T) {
 			t.Errorf("stress %q: %v\n--- got\n%s--- want\n%s--- standard error\n%s", stress, err, got, want, stderr.Bytes())
 		}
 	}
+}
+
+// Runs net/tls_server.vx, which serves TLS with an EC and an RSA
+// certificate made for the test, as it is and under GC stress, and talks
+// to its last listener with Go's TLS client.
+func TestNetTlsServer(t *testing.T) {
+	if _, err := cc.Command(); err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	write := func(name string, blocks ...*pem.Block) string {
+		var b []byte
+		for _, block := range blocks {
+			b = append(b, pem.EncodeToMemory(block)...)
+		}
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ecPem := selfSignedWith(t, ecKey)
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(ecKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rsaPem := selfSignedWith(t, rsaKey)
+	ecBlock, _ := pem.Decode(ecPem)
+	rsaBlock, _ := pem.Decode(rsaPem)
+	certFile := write("cert.pem", ecBlock)
+	keyFile := write("key.pem", &pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8})
+	bothFile := write("both.pem", rsaBlock, &pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(rsaKey)})
+	caFile := write("ca.pem", ecBlock, rsaBlock)
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(ecPem)
+
+	src, opts, err := compileFor(filepath.Join("net", "tls_server.vx"), cc.Host())
+	if err != nil {
+		t.Fatalf("compile errors:\n%v", err)
+	}
+	exe := filepath.Join(dir, cc.Executable("tls_server"))
+	if err := cc.CompileWith(src, exe, opts); err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(filepath.Join("net", "tls_server.out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stress := range []string{"", "50"} {
+		cmd := exec.Command(exe)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "VEX_TLS_CERT="+certFile, "VEX_TLS_KEY="+keyFile, "VEX_TLS_BOTH="+bothFile, "VEX_TLS_CA="+caFile)
+		if stress != "" {
+			cmd.Env = append(cmd.Env, "VEX_GC_STRESS="+stress, "VEX_GC_VERIFY=1")
+		}
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		timer := time.AfterFunc(2*time.Minute, func() { cmd.Process.Kill() })
+		var got bytes.Buffer
+		r := bufio.NewReader(stdout)
+		for {
+			line, err := r.ReadString('\n')
+			if port, ok := strings.CutPrefix(strings.TrimSpace(line), "ready "); ok {
+				if err := goClient(port, roots); err != nil {
+					t.Errorf("stress %q: Go client: %v", stress, err)
+				}
+				continue
+			}
+			got.WriteString(strings.ReplaceAll(line, "\r\n", "\n"))
+			if err != nil {
+				break
+			}
+		}
+		err = cmd.Wait()
+		timer.Stop()
+		if err != nil || !bytes.Equal(got.Bytes(), want) {
+			t.Errorf("stress %q: %v\n--- got\n%s--- want\n%s--- standard error\n%s", stress, err, got.Bytes(), want, stderr.Bytes())
+		}
+	}
+}
+
+// Connects to the Vex TLS server on [port] with Go's TLS client, trusting
+// [roots], and checks its answer to one line.
+func goClient(port string, roots *x509.CertPool) error {
+	c, err := tls.DialWithDialer(&net.Dialer{Timeout: 10 * time.Second}, "tcp", "127.0.0.1:"+port, &tls.Config{RootCAs: roots, ServerName: "localhost"})
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.WriteString(c, "hello from go\n"); err != nil {
+		return err
+	}
+	line, err := bufio.NewReader(c).ReadString('\n')
+	if err != nil {
+		return err
+	}
+	if line != "vex got: hello from go\n" {
+		return fmt.Errorf("got %q", line)
+	}
+	return nil
 }

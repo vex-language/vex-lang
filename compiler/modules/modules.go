@@ -188,7 +188,7 @@ func (p *Program) addNet(opts *cc.Options) {
 	case "macos":
 		opts.LinkArgs = append(opts.LinkArgs, "-framework", "Security", "-framework", "CoreFoundation")
 	case "windows":
-		opts.LinkArgs = append(opts.LinkArgs, "-lws2_32", "-lsecur32", "-lcrypt32")
+		opts.LinkArgs = append(opts.LinkArgs, "-lws2_32", "-lsecur32", "-lcrypt32", "-lncrypt")
 	default:
 		opts.LinkArgs = append(opts.LinkArgs, "-lssl", "-lcrypto")
 	}

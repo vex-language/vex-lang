@@ -1,0 +1,111 @@
+// Runs TLS servers on loopback with the certificates tests/net_test.go
+// makes, talks to them with Vex TLS clients, then waits for a Go client.
+import "vex:net"
+import "vex:os"
+
+async fn echo(c: net.Socket) {
+    for await data in c.incoming() {
+        try await c.write(data) catch {
+            break
+        }
+    }
+    c.close()
+}
+
+async fn serve(l: net.Listener) {
+    for await c in l.connections() {
+        echo(c)
+    }
+}
+
+async fn client(port: int, ca: string, id: int) throws(net.NetError) -> string {
+    let s = try await net.connectTls("localhost", port, caFile: ca)
+    defer { s.close() }
+    try await s.writeString("client {id}\n")
+    return try await s.readLine() ?? "nil"
+}
+
+async fn main() throws {
+    let cert = os.env("VEX_TLS_CERT") ?? ""
+    let key = os.env("VEX_TLS_KEY") ?? ""
+    let both = os.env("VEX_TLS_BOTH") ?? ""
+    let ca = os.env("VEX_TLS_CA") ?? ""
+
+    // An EC certificate with its PKCS #8 key in a file of its own.
+    let l = try await net.listenTls("127.0.0.1", 0, certificateFile: cert, keyFile: key)
+    let server = serve(l)
+    let port = l.address.port
+
+    // A client that connects and never starts its handshake holds up
+    // only its own task.
+    let silent = try await net.connect("127.0.0.1", port)
+
+    let s = try await net.connectTls("localhost", port, caFile: ca)
+    try await s.writeString("hello over tls\n")
+    println(try await s.readLine() ?? "nil")
+    let big = Bytes(count: 1 << 20)
+    for i in 0..big.len {
+        big[i] = i % 251
+    }
+    let sending = s.write(big)
+    let back = try await s.readExactly(big.len)
+    try await sending
+    println("echoed {back.len} bytes, same: {back == big}")
+    s.close()
+
+    let replies = try await all([client(port, ca, 1), client(port, ca, 2), client(port, ca, 3)])
+    println(replies.join(", "))
+
+    // An RSA certificate with its PKCS #1 key in the same file.
+    let rsa = try await net.listenTls("localhost", 0, certificateFile: both)
+    let accepting = rsa.accept()
+    let connecting = net.connectTls("localhost", rsa.address.port, caFile: ca)
+    let accepted = try await accepting
+    echo(accepted)
+    let r = try await connecting
+    try await r.writeString("rsa\n")
+    println(try await r.readLine() ?? "nil")
+    r.close()
+
+    // A client that doesn't speak TLS fails the server's first read.
+    let plainAccepting = rsa.accept()
+    let plain = try await net.connect("localhost", rsa.address.port)
+    let c = try await plainAccepting
+    try await plain.writeString("GET / HTTP/1.0\r\n\r\n")
+    plain.close()
+    try await c.read() catch e {
+        match e {
+            tls(_) => println("plain client: tls error")
+            _ => println("plain client, unexpected: {e}")
+        }
+    }
+    c.close()
+    rsa.close()
+
+    try await net.listenTls("127.0.0.1", 0, certificateFile: "no-such-cert.pem") catch e {
+        match e {
+            tls(_) => println("missing certificate: tls error")
+            _ => println("missing certificate, unexpected: {e}")
+        }
+    }
+    try await net.listenTls("127.0.0.1", 0, certificateFile: cert, keyFile: ca) catch e {
+        match e {
+            tls(_) => println("no key: tls error")
+            _ => println("no key, unexpected: {e}")
+        }
+    }
+
+    silent.close()
+    l.close()
+    await server
+
+    let g = try await net.listenTls("127.0.0.1", 0, certificateFile: cert, keyFile: key)
+    println("ready {g.address.port}")
+    os.stdout.flush()
+    let gc = try await g.accept()
+    let line = try await gc.readLine() ?? "nil"
+    try await gc.writeString("vex got: {line}\n")
+    println("go client said: {line}")
+    gc.close()
+    g.close()
+}

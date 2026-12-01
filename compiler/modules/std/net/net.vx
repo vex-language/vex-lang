@@ -1,4 +1,4 @@
-/// TCP and UDP sockets, and TLS clients, on the event loop.
+/// TCP and UDP sockets, and TLS clients and servers, on the event loop.
 ///
 /// Connecting, reading, writing and accepting wait without blocking the
 /// program: other tasks keep running until the socket is ready. Host names
@@ -36,6 +36,7 @@ extern fn cUdpFromHost(h: Handle) -> string? as "vxh_udp_from_host"
 extern fn cUdpFromPort(h: Handle) -> int as "vxh_udp_from_port"
 extern fn cTlsStart(h: Handle, name: string, caFile: string?, verify: bool) -> int as "vxh_tls_start"
 extern fn cTlsHandshake(h: Handle) -> int as "vxh_tls_handshake"
+extern fn cTlsServe(h: Handle, certificateFile: string, keyFile: string) -> int as "vxh_tls_serve"
 extern fn cWait(fd: int, write: bool) -> Future<void> as "vx_fd_wait"
 extern fn cClosing(fd: int) as "vx_fd_closed"
 
@@ -456,6 +457,30 @@ pub async fn listen(host: string, port: int, backlog: int = 128) throws(NetError
         return Listener(h: h, address: Address(host: cHost(h, false) ?? host, port: cPort(h, false)))
     }
     throw failure
+}
+
+/// Listens for TCP connections like [listen] and runs TLS on each one it
+/// accepts, as a server with the certificate chain in [certificateFile]
+/// and its private key in [keyFile], both PEM files. [keyFile] defaults
+/// to [certificateFile], for one file that holds both. An accepted
+/// [Socket] runs its handshake on its first read or write, so a slow
+/// client holds up only its own task, and a failed handshake throws
+/// there.
+pub async fn listenTls(host: string, port: int, certificateFile: string, keyFile: string? = nil, backlog: int = 128) throws(NetError) -> Listener {
+    let key = keyFile ?? certificateFile
+    if certificateFile.contains("\u{0}") || key.contains("\u{0}") {
+        throw .other(reason: "the certificate or key file name contains a NUL character")
+    }
+    let l = try await listen(host, port, backlog)
+    guard let h = l.h else {
+        throw .closed
+    }
+    if cTlsServe(h, certificateFile, key) < 0 {
+        let e = lastError("{l.address}")
+        l.close()
+        throw e
+    }
+    return l
 }
 
 /// A datagram that a [UdpSocket] received.
