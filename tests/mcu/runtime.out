@@ -1,0 +1,10 @@
+churn 995150
+map 480 10
+evens [0, 2, 4, 6, 8]
+floats 0.30000000000000004 0.3333333333333333 2.5e-08 1e+21 12.566370614359172 2.25
+a tick 0
+b tick 0
+a tick 1
+a tick 2
+b tick 1
+tasks done 5, slept enough true

@@ -17,13 +17,33 @@ type Target = cc.Target
 // unless [Options.Target] names another.
 func Host() Target { return cc.Host() }
 
-// Returns the source of the constants of `vex:os` that name [t].
+// Returns the source of the enums and constants of `vex:os` that name
+// [t]. A microcontroller target adds the cases `none` and `armv6m`, which
+// other builds don't have, so their `match` statements need no case for
+// them.
 func targetSource(t Target) string {
-	return fmt.Sprintf(`/// The operating system the program is built for. Branches that test it
+	systems, archs := "macos, linux, windows", "arm64, x64, armv7"
+	if t.Freestanding() {
+		systems += ", none"
+		archs += ", armv6m"
+	}
+	return fmt.Sprintf(`/// An operating system a program can be built for. `+"`os.target`"+` is the one
+/// the program is built for.
+pub enum Target {
+    %s
+}
+
+/// A processor architecture a program can be built for. `+"`os.arch`"+` is the
+/// one the program is built for; `+"`armv7`"+` is 32-bit ARM.
+pub enum Arch {
+    %s
+}
+
+/// The operating system the program is built for. Branches that test it
 /// for another system are checked but not compiled.
 pub const target = Target.%s
 
 /// The processor architecture the program is built for.
 pub const arch = Arch.%s
-`, t.OS, t.Arch)
+`, systems, archs, t.OS, t.Arch)
 }

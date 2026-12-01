@@ -1,0 +1,8 @@
+fn main() {
+    println("Hello from Vex")
+    var squares: [int] = []
+    for i in 0..1000 {
+        squares.push(i * i)
+    }
+    println("sum {squares.reduce(0, fn(a, b) => a + b)} pi {3.14159} {squares.len}")
+}

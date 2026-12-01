@@ -67,6 +67,15 @@ package.toml follow --target.
   linux-armv7       32-bit ARM with hardware floating point (ARMv7-A, VFPv3),
                     such as a Raspberry Pi 2 or later running a 32-bit system
   windows-x64       on another system, set CC to the clang of LLVM-MinGW
+  rp2040            experimental: a Raspberry Pi Pico's RP2040, with no
+                    operating system, as <out>.elf. Needs clang, lld and
+                    compiler-rt's builtins for ARMv6-M, which
+                    tools/mcu-sysroot.sh <dir> builds; name the folder with
+                    --sysroot or VEX_SYSROOT_ARMV6M. The console is UART0
+                    (GP0, 115200 baud). Files, isolates and running programs
+                    aren't available.
+  mps2-an385        the same runtime on the board QEMU emulates
+                    (qemu-system-arm -M mps2-an385 -semihosting), for tests
 `
 
 var commands []command
@@ -80,9 +89,10 @@ func init() {
 			"Flags:\n  -o out            where to write the program (default: its name)\n" +
 				"  --traces          list the calls that led to a runtime error; on with --debug\n" +
 				"  --target os-arch  the system to build for: linux-x64, linux-arm64,\n" +
-				"                    linux-armv7, macos-arm64, macos-x64 or windows-x64\n" +
-				"                    (default: this one)\n" +
-				"  --sysroot dir     the C library of a Linux target (see below)\n" + modeHelp +
+				"                    linux-armv7, macos-arm64, macos-x64, windows-x64, or\n" +
+				"                    the boards rp2040 and mps2-an385 (default: this one)\n" +
+				"  --sysroot dir     the C library of a Linux target (see below)\n" +
+				"  --heap size       the heap of a board, such as 128k (default 64k)\n" + modeHelp +
 				"  VEX_SYSROOT_LINUX_ARM64, VEX_SYSROOT_LINUX_ARMV7, VEX_SYSROOT_LINUX_X64\n" +
 				"                    the sysroot of a Linux target when --sysroot isn't given\n" +
 				"                    (default: the SDK's, in toolchain/sysroots)\n" +

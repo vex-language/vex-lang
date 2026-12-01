@@ -334,8 +334,9 @@ func (g *gen) externFunction(f *types.Func) {
 		params, cparams = []string{"void"}, []string{"void"}
 	}
 	callee := cname
+	arity, math := mathBuiltins[cname]
 	switch {
-	case floats && mathBuiltins[cname] == len(f.Params):
+	case floats && math && arity == len(f.Params):
 		callee = "__builtin_" + cname
 	case native.result != "":
 	default:

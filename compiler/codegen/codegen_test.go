@@ -1811,3 +1811,18 @@ func TestClosedValueStops(t *testing.T) {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
+
+// A zero-argument extern returning a float isn't a math builtin, though
+// its arity matches the missing entry's.
+func TestFloatExternWithoutParams(t *testing.T) {
+	src := generate(t, `extern fn temperature() -> float as "vx_board_temperature"
+extern fn root(x: float) -> float as "sqrt"
+
+fn main() {
+    println(temperature() + root(2.0))
+}
+`)
+	if strings.Contains(src, "__builtin_vx_board_temperature") || !strings.Contains(src, "__builtin_sqrt") {
+		t.Errorf("wrong callees:\n%s", src)
+	}
+}

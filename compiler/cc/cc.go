@@ -168,9 +168,14 @@ type Options struct {
 	// The system to build for; the zero value means the host.
 	Target Target
 
-	// The folder with the C library of a Linux target, used instead of
-	// the one its environment variable names.
+	// The folder with the C library of a Linux target, or the builtins of
+	// a microcontroller, used instead of the one its environment variable
+	// names.
 	Sysroot string
+
+	// The bytes of heap of a microcontroller build, or 0 for
+	// [DefaultHeap].
+	Heap int
 }
 
 // Returns the system [o] builds for.
@@ -216,6 +221,9 @@ func CompileWith(src, out string, opts Options) error {
 	}
 	command := compiler.Command
 	target := opts.target()
+	if target.Freestanding() {
+		return compileMCU(command, src, out, opts)
+	}
 	cross, err := crossFor(command, target, opts.Sysroot)
 	if err != nil {
 		return err

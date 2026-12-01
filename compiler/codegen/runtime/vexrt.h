@@ -6,6 +6,10 @@
 #define _FILE_OFFSET_BITS 64
 #endif
 
+#ifdef VX_FREESTANDING
+// A microcontroller build: vexmcu.h, included first by the compiler,
+// stands in for the C library and the operating system.
+#else
 #include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -41,9 +45,15 @@
 #include <sys/resource.h>
 #include <sys/wait.h>
 #endif
+#endif
 
 // Runtime state is per thread, so each isolate has its own heap and loop.
+// A microcontroller build has one thread.
+#ifdef VX_FREESTANDING
+#define VX_TLS
+#else
 #define VX_TLS _Thread_local
+#endif
 
 // Lets a function call C through a pointer of another type, such as a
 // release function declared as taking void * that C defines with its own
@@ -147,7 +157,7 @@ typedef struct vx_frame {
     int line;                 // where this function last called another
 } vx_frame;
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(VX_FREESTANDING)
 static VX_TLS vx_frame *vx_top;
 #else
 static VX_TLS vx_frame *vx_top __attribute__((tls_model("initial-exec")));
@@ -215,12 +225,30 @@ static void vx_fail(int line, const char *fmt, ...) {
 // and are handed out from per-class free lists. Larger objects get their own
 // allocation.
 
+#ifdef VX_FREESTANDING
+// A microcontroller's whole heap is a few dozen kilobytes, so pages are
+// small and few layouts are told apart.
+#define VX_PAGE_SHIFT 10
+#define VX_SMALL_MAX 512
+#define VX_MIXED 32
+// The bytes allocated before the first collection, and at least between
+// two collections.
+#define VX_GC_MIN ((size_t)VX_HEAP_SIZE / 4)
+// The first size of the collector's own tables, and the most entries the
+// remembered set grows to before it is compacted instead.
+#define VX_TABLE_MIN 16
+#define VX_REM_MAX 256
+#else
 #define VX_PAGE_SHIFT 16
-#define VX_PAGE_SIZE ((size_t)1 << VX_PAGE_SHIFT)
 #define VX_SMALL_MAX 2048
-#define VX_CLASSES 24
 // Mixed layouts that pages can hold, beyond no pointers and all pointers.
 #define VX_MIXED 256
+#define VX_GC_MIN ((size_t)4 << 20)
+#define VX_TABLE_MIN 256
+#define VX_REM_MAX 4096
+#endif
+#define VX_PAGE_SIZE ((size_t)1 << VX_PAGE_SHIFT)
+#define VX_CLASSES 24
 
 static const uint32_t vx_class_size[VX_CLASSES] = {
     16, 32, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256,
@@ -325,7 +353,7 @@ typedef struct {
 } vx_heap;
 
 
-static VX_TLS vx_heap vx_h = {.gc_next = 4 << 20, .lo = UINTPTR_MAX, .mixed = (vx_mixed *)vx_no_mixed};
+static VX_TLS vx_heap vx_h = {.gc_next = VX_GC_MIN, .lo = UINTPTR_MAX, .mixed = (vx_mixed *)vx_no_mixed};
 
 #define vx_heap_bytes vx_h.heap_bytes
 #define vx_gc_next vx_h.gc_next
@@ -505,7 +533,7 @@ static inline size_t vx_size_of(int64_t n, int64_t esz) {
 }
 
 static void *vx_grow(void *p, size_t *cap, size_t esz) {
-    *cap = *cap ? *cap * 2 : 256;
+    *cap = *cap ? *cap * 2 : VX_TABLE_MIN;
     p = realloc(p, *cap * esz);
     if (!p) vx_out_of_memory();
     return p;
@@ -559,7 +587,9 @@ static void vx_page_format(vx_page *pg, vx_kind *k, size_t cls, uint64_t mask, u
 // Returns [n] bytes of zeroed memory aligned to [align], a power of two,
 // or NULL.
 static char *vx_os_alloc(size_t n, size_t align) {
-#ifdef _WIN32
+#if defined(VX_FREESTANDING)
+    return vx_mcu_pages(n, align);
+#elif defined(_WIN32)
     // Windows hands out memory in blocks of 64 KB, aligned to that size.
     if (align <= 65536) return VirtualAlloc(NULL, n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     // Another thread can take the aligned range between the two calls.
@@ -588,7 +618,10 @@ static char *vx_os_alloc(size_t n, size_t align) {
 
 // Gives back the [n] bytes at [p] that [vx_os_alloc] returned.
 static void vx_os_free(char *p, size_t n) {
-#ifdef _WIN32
+#if defined(VX_FREESTANDING)
+    (void)p;
+    (void)n;
+#elif defined(_WIN32)
     (void)n;
     VirtualFree(p, 0, MEM_RELEASE);
 #else
@@ -600,7 +633,10 @@ static void vx_os_free(char *p, size_t n) {
 // keeping their addresses. A released page must be readied with
 // [vx_os_reuse] before it is used again.
 static void vx_os_release(char *p, size_t n) {
-#if defined(_WIN32)
+#if defined(VX_FREESTANDING)
+    (void)p;
+    (void)n;
+#elif defined(_WIN32)
     VirtualFree(p, n, MEM_DECOMMIT);
 #elif defined(__APPLE__)
     madvise(p, n, MADV_FREE_REUSABLE);
@@ -612,7 +648,10 @@ static void vx_os_release(char *p, size_t n) {
 // Readies the [n] bytes at [p], released before, for use again. They read
 // as zeros or as before.
 static void vx_os_reuse(char *p, size_t n) {
-#if defined(_WIN32)
+#if defined(VX_FREESTANDING)
+    (void)p;
+    (void)n;
+#elif defined(_WIN32)
     if (!VirtualAlloc(p, n, MEM_COMMIT, PAGE_READWRITE)) vx_out_of_memory();
 #elif defined(__APPLE__)
     madvise(p, n, MADV_FREE_REUSE);
@@ -622,15 +661,22 @@ static void vx_os_reuse(char *p, size_t n) {
 #endif
 }
 
-// Pages are cut from chunks of this many bytes.
+// Pages are cut from chunks of this many bytes. A microcontroller takes
+// them from its arena one at a time.
+#ifdef VX_FREESTANDING
+#define VX_CHUNK VX_PAGE_SIZE
+#else
 #define VX_CHUNK ((size_t)1 << 20)
+#endif
 
 static void vx_committed(size_t add, size_t sub) {
     vx_h.committed = vx_h.committed + add - sub;
     if (vx_h.committed > vx_h.committed_peak) vx_h.committed_peak = vx_h.committed;
 }
 
-static void vx_page_new(vx_kind *k, size_t cls, uint64_t mask, uint32_t period) {
+// Gives an empty page to kind [k], as [vx_page_new] does, and returns
+// false when there is none.
+static bool vx_page_reuse(vx_kind *k, size_t cls, uint64_t mask, uint32_t period) {
     for (size_t i = vx_h.page_scan; i < vx_pages_len; i++) {
         vx_page *pg = vx_pages[i];
         if (pg->size == 0) {
@@ -641,14 +687,36 @@ static void vx_page_new(vx_kind *k, size_t cls, uint64_t mask, uint32_t period) 
                 vx_committed(VX_PAGE_SIZE, 0);
             }
             vx_page_format(pg, k, cls, mask, period);
-            return;
+            return true;
         }
     }
     vx_h.page_scan = vx_pages_len + 1;
+    return false;
+}
+
+static void vx_collect(void);
+
+#ifdef VX_FREESTANDING
+// Collects all garbage, old objects too, when the arena is full.
+static void vx_collect_full(void) {
+    vx_h.major_next = 0;
+    vx_collect();
+}
+#endif
+
+static void vx_page_new(vx_kind *k, size_t cls, uint64_t mask, uint32_t period) {
+    if (vx_page_reuse(k, cls, mask, period)) return;
     vx_page *pg = calloc(1, sizeof(vx_page));
     if (!pg) vx_out_of_memory();
     if (vx_h.chunk == vx_h.chunk_end) {
         vx_h.chunk = vx_os_alloc(VX_CHUNK, VX_PAGE_SIZE);
+#ifdef VX_FREESTANDING
+        // The arena can't grow, but a collection gives back empty pages.
+        if (!vx_h.chunk) {
+            vx_collect_full();
+            vx_h.chunk = vx_os_alloc(VX_CHUNK, VX_PAGE_SIZE);
+        }
+#endif
         if (!vx_h.chunk) vx_out_of_memory();
         vx_h.chunk_end = vx_h.chunk + VX_CHUNK;
         if (vx_h.chunks_len == vx_h.chunks_cap) vx_h.chunks = vx_grow(vx_h.chunks, &vx_h.chunks_cap, sizeof(char *));
@@ -661,7 +729,7 @@ static void vx_page_new(vx_kind *k, size_t cls, uint64_t mask, uint32_t period) 
     vx_pages[vx_pages_len++] = pg;
     if (vx_pages_len * 2 > vx_page_table_cap) {
         free(vx_page_table);
-        vx_page_table_cap = vx_page_table_cap ? vx_page_table_cap * 2 : 1024;
+        vx_page_table_cap = vx_page_table_cap ? vx_page_table_cap * 2 : VX_TABLE_MIN * 4;
         vx_page_table = calloc(vx_page_table_cap, sizeof(vx_page *));
         if (!vx_page_table) vx_out_of_memory();
         for (size_t i = 0; i < vx_pages_len; i++) vx_page_table_put(vx_pages[i]);
@@ -722,7 +790,7 @@ static void vx_rem_compact(void) {
 __attribute__((noinline, cold))
 static void vx_rem_full(void) {
     vx_heap *h = &vx_h;
-    if (h->rem_cap < 4096) h->rem = vx_grow(h->rem, &h->rem_cap, sizeof(void *));
+    if (h->rem_cap < VX_REM_MAX) h->rem = vx_grow(h->rem, &h->rem_cap, sizeof(void *));
     else vx_rem_compact();
 }
 
@@ -921,7 +989,25 @@ static bool vx_gc_verify;           // VEX_GC_VERIFY=1: check every minor collec
 __attribute__((noinline, no_sanitize_address))
 static void vx_mark_stack(void) {
     // Spill callee-saved registers onto the stack so they are scanned too.
-#if defined(__arm__)
+#if defined(__arm__) && defined(__thumb__) && !defined(__thumb2__)
+    // ARMv6-M stores only r0 to r7 directly, so r8 to r11 go through one
+    // of them.
+    uintptr_t regs[8], tmp;
+    __asm__ volatile(
+        "str r4, [%1, #0]\n"
+        "str r5, [%1, #4]\n"
+        "str r6, [%1, #8]\n"
+        "str r7, [%1, #12]\n"
+        "mov %0, r8\n"
+        "str %0, [%1, #16]\n"
+        "mov %0, r9\n"
+        "str %0, [%1, #20]\n"
+        "mov %0, r10\n"
+        "str %0, [%1, #24]\n"
+        "mov %0, r11\n"
+        "str %0, [%1, #28]\n"
+        : "=&l"(tmp) : "l"(regs) : "memory");
+#elif defined(__arm__)
     // The pointers kept in registers across calls are in r4 to r11.
     uintptr_t regs[8];
     __asm__ volatile("stm %0, {r4-r11}" : : "r"(regs) : "memory");
@@ -1113,7 +1199,37 @@ static void vx_large_free(vx_large *l) {
 // needed at any collection since the last major one, and releases the
 // other empty pages, so a heap that grows and shrinks between major
 // collections doesn't give back pages it soon takes again.
+#ifdef VX_FREESTANDING
+// Gives every empty page back to the arena, so C allocations such as task
+// stacks can use its memory. Each page is a chunk of its own, and the
+// list of chunks is only needed to free an isolate's heap.
+static void vx_pages_trim(void) {
+    size_t kept = 0;
+    for (size_t i = 0; i < vx_pages_len; i++) {
+        vx_page *pg = vx_pages[i];
+        if (pg->size != 0) {
+            vx_pages[kept++] = pg;
+            continue;
+        }
+        vx_mcu_pages_free(pg->start, VX_PAGE_SIZE);
+        free(pg);
+        vx_committed(0, VX_PAGE_SIZE);
+    }
+    vx_h.chunks_len = 0;
+    vx_h.chunk = vx_h.chunk_end = NULL;
+    if (kept == vx_pages_len) return;
+    vx_pages_len = kept;
+    vx_h.page_scan = 0;
+    memset(vx_page_table, 0, vx_page_table_cap * sizeof(vx_page *));
+    for (size_t i = 0; i < kept; i++) vx_page_table_put(vx_pages[i]);
+}
+#endif
+
 static void vx_release_pages(bool major) {
+#ifdef VX_FREESTANDING
+    (void)major;
+    vx_pages_trim();
+#else
     size_t used = 0;
     for (size_t p = 0; p < vx_pages_len; p++) used += vx_pages[p]->size != 0;
     size_t demand = used + (vx_gc_next - vx_heap_bytes) / VX_PAGE_SIZE + 1;
@@ -1133,6 +1249,7 @@ static void vx_release_pages(bool major) {
         vx_committed(0, VX_PAGE_SIZE);
         vx_h.released_total += VX_PAGE_SIZE;
     }
+#endif
 }
 
 // Zeroes the stack just below the caller. Calls that have returned leave
@@ -1140,20 +1257,41 @@ static void vx_release_pages(bool major) {
 // slots they never write, and the stack scan would take as live.
 __attribute__((noinline))
 static void vx_clear_stack(void) {
+#ifdef VX_FREESTANDING
+    char pad[256];
+#else
     char pad[4096];
+#endif
     memset(pad, 0, sizeof pad);
     __asm__ volatile("" : : "r"(pad) : "memory");
 }
 
 static void vx_collect_now(void);
 static void vx_res_run(void);
+static void vx_overflow_report(bool in_task);
 
 // Collects garbage, on a stack cleared of stale pointers below this frame,
 // then releases the C pointers of the values found unreachable.
 __attribute__((noinline))
 static void vx_collect(void) {
+#ifdef VX_FREESTANDING
+    if (vx_cur == &vx_main_task && !vx_mcu_stack_ok()) {
+        vx_overflow_report(false);
+        _exit(1);
+    }
+#endif
     vx_clear_stack();
+#ifdef VX_FREESTANDING
+    // The C library collects when the arena is full, which may happen
+    // while collecting.
+    static bool collecting;
+    if (collecting) return;
+    collecting = true;
     vx_collect_now();
+    collecting = false;
+#else
+    vx_collect_now();
+#endif
     vx_res_run();
 }
 
@@ -1230,10 +1368,10 @@ static void vx_collect_now(void) {
     }
     vx_larges_len = kept;
     vx_h.gc_base = vx_heap_bytes;
-    if (major) vx_h.major_next = vx_heap_bytes * 2 > (size_t)(4 << 20) ? vx_heap_bytes * 2 : (size_t)(4 << 20);
+    if (major) vx_h.major_next = vx_heap_bytes * 2 > VX_GC_MIN ? vx_heap_bytes * 2 : VX_GC_MIN;
     // The young objects may grow as large as the old ones before a minor
     // collection.
-    vx_gc_next = vx_heap_bytes + (vx_heap_bytes > (size_t)(4 << 20) ? vx_heap_bytes : (size_t)(4 << 20));
+    vx_gc_next = vx_heap_bytes + (vx_heap_bytes > VX_GC_MIN ? vx_heap_bytes : VX_GC_MIN);
     vx_release_pages(major);
     if (vx_gc_verify) vx_verify_copy();
 }
@@ -1243,6 +1381,12 @@ static void *vx_alloc_large(size_t n, uint64_t mask, size_t esz) {
     if (n > SIZE_MAX >> 2) vx_out_of_memory();
     size_t total = sizeof(vx_large) + n;
     vx_large *l = total >= VX_LARGE_OS ? (vx_large *)vx_os_alloc(total, 16) : calloc(1, total);
+#ifdef VX_FREESTANDING
+    if (!l) {
+        vx_collect_full();
+        l = calloc(1, total);
+    }
+#endif
     if (!l) vx_out_of_memory();
     vx_committed(total, 0);
     l->size = n;
@@ -1637,6 +1781,9 @@ static void vx_gc_init(void *base) {
     const char *stress = getenv("VEX_GC_STRESS");
     if (stress) vx_gc_stress = (size_t)strtoull(stress, NULL, 10);
     vx_gc_thread_init(base);
+#ifdef VX_FREESTANDING
+    vx_mcu_on_full = vx_collect_full;
+#endif
     const char *verify = getenv("VEX_GC_VERIFY");
     vx_gc_verify = verify && *verify && strcmp(verify, "0") != 0;
     const char *stats = getenv("VEX_GC_STATS");
@@ -1698,7 +1845,11 @@ static void vx_repr_leave(const void *p) {
 
 // --- Startup ---
 
-#ifdef _WIN32
+#if defined(VX_FREESTANDING)
+// A task's stack comes from the heap's arena.
+#define VX_TASK_STACK ((size_t)4 << 10)
+#define VX_TASK_STACK_TEXT "4 KB"
+#elif defined(_WIN32)
 // Windows commits the whole of a task's stack up front, so it stays small.
 #define VX_TASK_STACK ((size_t)1 << 20)
 #define VX_TASK_STACK_TEXT "1 MB"
@@ -1795,6 +1946,27 @@ static void vx_catch_stack_overflow(void) {
     AddVectoredExceptionHandler(1, vx_on_fault);
     SetUnhandledExceptionFilter(vx_on_crash);
 }
+#elif defined(VX_FREESTANDING)
+// The bottom of a task's stack holds [VX_CANARY], checked at each switch,
+// since nothing guards the memory below it.
+#define VX_STACK_GUARD ((size_t)16)
+#define VX_CANARY 0x56584b43u
+
+static size_t vx_stack_limit;
+
+static void *vx_signal_stack(stack_t *old) {
+    (void)old;
+    return NULL;
+}
+
+// Runs when the hook at the start of each function finds the stack
+// pointer below the running stack's limit.
+static void vx_mcu_overflow(void) {
+    vx_overflow_report(vx_cur && vx_cur->stack);
+    _exit(1);
+}
+
+static void vx_catch_stack_overflow(void) { vx_mcu_on_overflow = vx_mcu_overflow; }
 #else
 // The guard page below a task's stack.
 #define VX_STACK_GUARD ((size_t)getpagesize())
@@ -5859,6 +6031,46 @@ __asm__(
 #define VX_FRAME 56       // six registers and the return address
 #define VX_FRAME_TASK 24  // r12
 #define VX_FRAME_RET 48
+#elif defined(__arm__) && defined(__thumb__) && !defined(__thumb2__)
+// ARMv6-M, such as the Cortex-M0+ of the RP2040: Thumb only, no floating
+// point registers, and push and pop reach r8 to r11 only through r0 to r7.
+// r3 pads the frame to 8 bytes, as the procedure call standard keeps sp.
+__asm__(
+    ".text\n"
+    ".syntax unified\n"
+    ".thumb\n"
+    ".p2align 2\n"
+    ".globl vx_ctx_switch\n"
+    ".type vx_ctx_switch, %function\n"
+    ".thumb_func\n"
+    "vx_ctx_switch:\n"
+    "    push {r3-r7, lr}\n"
+    "    mov r2, r8\n"
+    "    mov r3, r9\n"
+    "    mov r4, r10\n"
+    "    mov r5, r11\n"
+    "    push {r2-r5}\n"
+    "    mov r2, sp\n"
+    "    str r2, [r0]\n"
+    "    mov sp, r1\n"
+    "    pop {r2-r5}\n"
+    "    mov r8, r2\n"
+    "    mov r9, r3\n"
+    "    mov r10, r4\n"
+    "    mov r11, r5\n"
+    "    pop {r3-r7, pc}\n"
+    ".size vx_ctx_switch, . - vx_ctx_switch\n"
+    ".p2align 2\n"
+    ".type vx_task_boot, %function\n"
+    ".thumb_func\n"
+    "vx_task_boot:\n"
+    "    mov r0, r4\n"
+    "    bl vx_task_main\n"
+    "    udf #0\n"
+    ".size vx_task_boot, . - vx_task_boot\n");
+#define VX_FRAME 40       // r8 to r11, then r3 to r7 and lr
+#define VX_FRAME_TASK 20  // r4
+#define VX_FRAME_RET 36   // lr
 #elif defined(__arm__)
 #ifndef __ARM_PCS_VFP
 #error "32-bit ARM programs need the hard-float ABI"
@@ -5933,6 +6145,19 @@ static void vx_stack_free(char *p, size_t size) {
     (void)size;
     VirtualFree(p, 0, MEM_RELEASE);
 }
+#elif defined(VX_FREESTANDING)
+// Returns a new task stack of [size] bytes from the arena, starting with
+// its canary, or NULL.
+static char *vx_stack_new(size_t size) {
+    char *p = malloc(size);
+    if (p) *(uint32_t *)p = VX_CANARY;
+    return p;
+}
+
+static void vx_stack_free(char *p, size_t size) {
+    (void)size;
+    free(p);
+}
 #else
 // Returns a new task stack of [size] bytes, starting with a guard page,
 // or NULL.
@@ -5954,6 +6179,13 @@ static VX_TLS int vx_spare_len;
 // back. [ending] is set when the running task has finished.
 static void vx_switch(vx_task *to, bool ending) {
     vx_task *from = vx_cur;
+#ifdef VX_FREESTANDING
+    if (from->stack ? *(uint32_t *)from->stack != VX_CANARY : !vx_mcu_stack_ok()) {
+        vx_overflow_report(from->stack != NULL);
+        _exit(1);
+    }
+    vx_mcu_sp_limit = to->stack ? (uintptr_t)to->stack + VX_MCU_SP_ROOM : vx_mcu_main_limit;
+#endif
     vx_cur = to;
 #ifdef VX_TRACES
     from->frames = vx_top;
@@ -6918,6 +7150,26 @@ typedef CONDITION_VARIABLE vx_cond;
 // Waits on [c] for at most [ns] nanoseconds, up to a day.
 static void vx_cond_wait_ns(vx_cond *c, vx_mutex *m, int64_t ns) {
     SleepConditionVariableSRW(c, m, (DWORD)((ns + 999999) / 1000000), 0);
+}
+#elif defined(VX_FREESTANDING)
+// One thread and no isolates: nothing else takes a lock, and waiting is
+// sleeping until an interrupt.
+typedef int vx_mutex;
+typedef int vx_cond;
+#define vx_mutex_init(m) ((void)(m))
+#define vx_mutex_destroy(m) ((void)(m))
+#define vx_mutex_lock(m) ((void)(m))
+#define vx_mutex_unlock(m) ((void)(m))
+#define vx_cond_init(c) ((void)(c))
+#define vx_cond_destroy(c) ((void)(c))
+#define vx_cond_wait(c, m) vx_board_wait(UINT64_MAX)
+#define vx_cond_signal(c) ((void)(c))
+#define vx_cond_broadcast(c) ((void)(c))
+
+static void vx_cond_wait_ns(vx_cond *c, vx_mutex *m, int64_t ns) {
+    (void)c;
+    (void)m;
+    vx_board_wait(vx_board_micros() + (uint64_t)(ns / 1000));
 }
 #else
 typedef pthread_mutex_t vx_mutex;

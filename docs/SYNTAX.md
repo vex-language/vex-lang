@@ -1618,6 +1618,35 @@ async fn main() throws {
 - On macOS and Windows, `vex:i2c` and `vex:spi` build and throw `I2C needs Linux` and `SPI needs Linux` when opened. `vex:serial` works on macOS and throws `serial ports need Linux or macOS` on Windows, which has no termios.
 - CI tests I²C against the kernel's `i2c-stub` module (`tools/devsim.sh`) and serial ports through pseudo-terminals; SPI has encoding tests only.
 
+### Microcontrollers (experimental)
+
+`vex build --target rp2040` builds a program for the RP2040 of a Raspberry Pi Pico, with no operating system, as an ELF file (`app.elf`). This is an experiment: the target, the board functions below and what runs there may change, and nothing yet copies the program to a board. The [design note](design/microcontrollers.md) has the measurements and what comes next.
+
+```swift
+import "vex:time"
+
+extern fn pinOutput(pin: int) as "vx_board_gpio_output"
+extern fn pinWrite(pin: int, on: bool) as "vx_board_gpio_write"
+extern fn temperature() -> float as "vx_board_temperature"
+
+async fn main() {
+    pinOutput(25)                                          // the Pico's LED
+    for i in 0..6 {
+        pinWrite(25, i % 2 == 0)
+        await time.sleep(100)
+    }
+    println("temperature {temperature():.1} C")            // to UART0, GP0 at 115200 baud
+}
+```
+
+- The heap is fixed when the program is built: `--heap 32k` (default 64k) of the RP2040's 264 KB of RAM, shared by the collector and the C library, with an 8 KB stack for `main` and 4 KB for each task taken from the heap. `vex build` prints the flash and RAM the program takes, and a heap that doesn't fit is a build error.
+- Async functions, `await time.sleep`, generators, channels between tasks, closures, structs, enums, errors, maps, sets, `vex:json` and `vex:regex` work as elsewhere. Waiting tasks sleep the core until the timer's next alarm.
+- There are no files, standard input, environment variables, other programs, threads or isolates, `vex:random` (which seeds from the system), local time zones (`datetime.now()`), sockets or device modules. A program that uses one fails to build with a message naming the feature, such as `rp2040 has no operating system, so the program can't use files`.
+- `println` and runtime errors go to UART0. A runtime error or a stack overflow prints its message and halts the core, since there is nothing to return to.
+- Math functions such as `math.sin` and `math.sqrt` may differ from other systems in the last digit.
+- `--target mps2-an385` builds the same runtime for the Cortex-M board QEMU emulates (`qemu-system-arm -M mps2-an385 -semihosting -kernel app.elf`), which tests use; its pins 0 and 1 are the board's LEDs and it has no temperature sensor.
+- The build needs clang, lld and compiler-rt's builtins for ARMv6-M, which few clang installations include: `tools/mcu-sysroot.sh <dir>` in the repository builds them, and `--sysroot <dir>` or `VEX_SYSROOT_ARMV6M` names the folder.
+
 ## Networking
 
 `vex:net` opens TCP connections and listeners, UDP sockets, and TLS connections as a client or a server. Every call that waits is async: other tasks and timers keep running until the socket is ready, so one program can serve many clients without threads. Errors are a `net.NetError` enum.
@@ -2326,7 +2355,7 @@ libs = ["sqlite3"]
 
 ### Platform conditionals
 
-`os.target` and `os.arch` are constants naming the system the program is built for, as the enums `os.Target` (`macos`, `linux`, `windows`) and `os.Arch` (`arm64`, `x64`, `armv7`). An `if` or `match` that tests them compiles only the branch for that system:
+`os.target` and `os.arch` are constants naming the system the program is built for, as the enums `os.Target` (`macos`, `linux`, `windows`) and `os.Arch` (`arm64`, `x64`, `armv7`). An `if` or `match` that tests them compiles only the branch for that system. A [microcontroller](#microcontrollers-experimental) build adds `none` and `armv6m`, which other builds don't have, so their `match` needs no case for them:
 
 ```swift
 import "vex:os"
