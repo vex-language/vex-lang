@@ -25,6 +25,12 @@ var builtinFuncs = map[string]bool{
 	"assert": true, "str": true, "int": true, "float": true, "expect": true,
 }
 
+// Reports whether [name] is a built-in type or function, or another name
+// declarations can't take.
+func IsBuiltinName(name string) bool {
+	return builtinTypes[name] != nil || builtinFuncs[name] || name == "void" || name == "Error" || name == "self"
+}
+
 // A block of local variables.
 type scope struct {
 	vars   map[string]*Var
