@@ -127,7 +127,7 @@ func TestNetTls(t *testing.T) {
 		}
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
-		got, err := cmd.Output()
+		got, err := output(cmd)
 		got = bytes.ReplaceAll(got, []byte("\r\n"), []byte("\n"))
 		if err != nil || !bytes.Equal(got, want) {
 			t.Errorf("stress %q: %v\n--- got\n%s--- want\n%s--- standard error\n%s", stress, err, got, want, stderr.Bytes())
