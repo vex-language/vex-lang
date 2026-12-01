@@ -12,6 +12,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -348,4 +349,45 @@ func goClient(port string, roots *x509.CertPool) error {
 		return fmt.Errorf("got %q", line)
 	}
 	return nil
+}
+
+// Checks that an error thrown out of an async main stops the program
+// while a server task still waits on an open listener, with the same
+// message and exit status as when nothing else is pending.
+func TestNetMainThrowsWithPendingTask(t *testing.T) {
+	if _, err := cc.Command(); err != nil {
+		t.Skip(err)
+	}
+	src, opts, err := compileFor(filepath.Join("net", "main_throws.vx"), cc.Host())
+	if err != nil {
+		t.Fatalf("compile errors:\n%v", err)
+	}
+	exe := filepath.Join(t.TempDir(), cc.Executable("main_throws"))
+	if err := cc.CompileWith(src, exe, opts); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	cmd.WaitDelay = 5 * time.Second
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	timer := time.AfterFunc(20*time.Second, func() { cmd.Process.Kill() })
+	err = cmd.Wait()
+	if !timer.Stop() {
+		t.Fatalf("still running after 20s, killed\n--- standard output\n%s", stdout.Bytes())
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("got %v, want exit status 1\n%s", err, stderr.Bytes())
+	}
+	got := strings.ReplaceAll(stdout.String(), "\r\n", "\n")
+	if got != "serving\n" {
+		t.Errorf("stdout %q, want %q", got, "serving\n")
+	}
+	if want := "error: startup failed\n"; !strings.HasPrefix(stderr.String(), want) {
+		t.Errorf("stderr %q, want it to start with %q", stderr.String(), want)
+	}
 }
