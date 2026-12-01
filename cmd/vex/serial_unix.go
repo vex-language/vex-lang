@@ -119,7 +119,13 @@ func (p *unixPort) Write(b []byte) (int, error) {
 	return written, nil
 }
 
-func (p *unixPort) Close() error { return syscall.Close(p.fd) }
+// Closes the port. Linux keeps a terminal exclusive until its last
+// descriptor closes, which for a pseudo-terminal can be long after, so the
+// exclusive mode is cleared first.
+func (p *unixPort) Close() error {
+	syscall.Syscall(syscall.SYS_IOCTL, uintptr(p.fd), syscall.TIOCNXCL, 0)
+	return syscall.Close(p.fd)
+}
 
 // Puts the terminal [fd] in a mode that passes each key on as it is typed,
 // without echoing it or turning Ctrl-C into a signal, and returns the
