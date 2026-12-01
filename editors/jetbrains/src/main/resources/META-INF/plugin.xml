@@ -1,0 +1,48 @@
+<idea-plugin>
+    <id>org.vexlang.jetbrains</id>
+    <name>Vex</name>
+    <vendor url="https://vexlang.org">vex-language</vendor>
+    <description><![CDATA[
+    Support for the <a href="https://vexlang.org">Vex</a> programming language:
+    <ul>
+        <li>highlighting of <code>.vx</code> files, with brackets and comments,</li>
+        <li>errors as you type, hover, go to definition, find references, rename, completion and formatting through the language server, <code>vex lsp</code>,</li>
+        <li>run configurations for <code>vex run</code> and <code>vex test</code>, with test results in the test runner,</li>
+        <li>debugging through the debug adapter, <code>vex dap</code>,</li>
+        <li>live templates for common declarations.</li>
+    </ul>
+    It needs Vex installed, and LSP4IJ for the language server and the debugger.
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>org.jetbrains.plugins.textmate</depends>
+    <depends>com.redhat.devtools.lsp4ij</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <textmate.bundleProvider implementation="org.vexlang.jetbrains.VexTextMateBundleProvider"/>
+        <fileIconProvider implementation="org.vexlang.jetbrains.VexFileIconProvider"/>
+
+        <applicationService serviceImplementation="org.vexlang.jetbrains.VexSettings"/>
+        <applicationConfigurable parentId="language" instance="org.vexlang.jetbrains.VexConfigurable"
+                                 id="org.vexlang.jetbrains.settings" displayName="Vex"/>
+
+        <liveTemplateContext contextId="VEX" implementation="org.vexlang.jetbrains.VexTemplateContextType"/>
+        <defaultLiveTemplates file="/liveTemplates/Vex.xml"/>
+
+        <configurationType implementation="org.vexlang.jetbrains.run.VexConfigurationType"/>
+        <configurationType implementation="org.vexlang.jetbrains.dap.VexDebugConfigurationType"/>
+        <runConfigurationProducer implementation="org.vexlang.jetbrains.run.VexRunConfigurationProducer"/>
+        <runConfigurationProducer implementation="org.vexlang.jetbrains.run.VexTestConfigurationProducer"/>
+        <runConfigurationProducer implementation="org.vexlang.jetbrains.run.VexDebugConfigurationProducer"/>
+    </extensions>
+
+    <extensions defaultExtensionNs="com.redhat.devtools.lsp4ij">
+        <server id="vex" name="Vex" factoryClass="org.vexlang.jetbrains.lsp.VexLanguageServerFactory">
+            <description><![CDATA[The Vex language server, <code>vex lsp</code>.]]></description>
+        </server>
+        <fileNamePatternMapping patterns="*.vx" serverId="vex" languageId="vex"/>
+        <debugAdapterServer id="vex" name="Vex" factoryClass="org.vexlang.jetbrains.dap.VexDebugAdapterFactory">
+            <description><![CDATA[The Vex debug adapter, <code>vex dap</code>, which runs programs under lldb.]]></description>
+        </debugAdapterServer>
+    </extensions>
+</idea-plugin>
