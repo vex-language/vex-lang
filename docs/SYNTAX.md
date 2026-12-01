@@ -1258,6 +1258,7 @@ fn helper() {}                          // private to models
   - `vex:crypto`: hashes, HMAC, key derivation, secure random bytes and UUIDs, encryption with `seal` and `open`, and Ed25519, X25519 and P-256 keys (see [Cryptography](#cryptography))
   - `vex:gpio`: digital pins, edge events as a stream and PWM on Linux boards such as the Raspberry Pi (see [Devices](#devices))
   - `vex:i2c`, `vex:spi` and `vex:serial`: I²C buses and SPI devices on Linux, and serial ports on Linux and macOS (see [Devices](#devices))
+  - `vex:mmio` and `vex:rp2040`: memory-mapped registers and awaited interrupts, and the RP2040's pins, edge interrupts and timer alarms, in microcontroller builds only (see [Microcontrollers](#microcontrollers-experimental))
   - `vex:net`: TCP connections and listeners, UDP sockets, and TLS clients and servers on the event loop, and the `NetError` enum (see [Networking](#networking))
   - `vex:http`: an HTTP/1.1 client with `get`, `post` and a `Client` that keeps connections open, follows redirects and streams large bodies, and the `HttpError` enum (see [HTTP](#http))
   - `vex:mqtt`: an MQTT 3.1.1 client over TCP or TLS, with messages as a stream, and the `MqttError` enum (see [MQTT](#mqtt))
@@ -1620,31 +1621,59 @@ async fn main() throws {
 
 ### Microcontrollers (experimental)
 
-`vex build --target rp2040` builds a program for the RP2040 of a Raspberry Pi Pico, with no operating system, as an ELF file (`app.elf`). This is an experiment: the target, the board functions below and what runs there may change. `vex flash` copies the program to a board and `vex monitor` shows its console, as the last points below describe. The [design note](design/microcontrollers.md) has the measurements and what comes next.
+`vex build --target rp2040` builds a program for the RP2040 of a Raspberry Pi Pico, with no operating system, as an ELF file (`app.elf`). This is an experiment: the target, the modules below and what runs there may change. `vex flash` copies the program to a board and `vex monitor` shows its console, as the last points below describe. The [design note](design/microcontrollers.md) has the measurements and what comes next.
+
+`vex:rp2040` drives the chip's pins and timer alarms, and `vex:mmio`, which it is written on, reads and writes any memory-mapped register and waits for any interrupt. Waiting for a button is an `await`, as with `vex:gpio` on a Raspberry Pi: the interrupt only records the edge and wakes the event loop, and the waiting task runs as usual, so it can allocate, print and await again.
 
 ```swift
-import "vex:time"
-
-extern fn pinOutput(pin: int) as "vx_board_gpio_output"
-extern fn pinWrite(pin: int, on: bool) as "vx_board_gpio_write"
-extern fn temperature() -> float as "vx_board_temperature"
+import "vex:mmio"
+import "vex:rp2040"
 
 async fn main() {
-    pinOutput(25)                                          // the Pico's LED
-    for i in 0..6 {
-        pinWrite(25, i % 2 == 0)
-        await time.sleep(100)
+    let led = rp2040.outputPin(25)                         // the Pico's LED
+    let button = rp2040.inputPin(15, pull: .up)            // a button to ground
+    for await _ in button.edges(.falling, debounceMs: 20) {
+        led.toggle()
+        println("pressed")                                 // to UART0, GP0 at 115200 baud
     }
-    println("temperature {temperature():.1} C")            // to UART0, GP0 at 115200 baud
+}
+
+// Registers by address and interrupts by number, as the RP2040 datasheet
+// lists them: alarm 2 of the timer, which rp2040.Alarm also drives.
+async fn alarm(micros: int) {
+    let timer = mmio.Register(address: 0x4005_4000)
+    timer.offset(0x38).atomicSetBits(1 << 2)               // INTE: alarm 2
+    let now = timer.offset(0x28).read()                    // TIMERAWL
+    timer.offset(0x18).write(now + micros)                 // ALARM2, low 32 bits
+    await mmio.Interrupt(number: 2).wait()                 // TIMER_IRQ_2
 }
 ```
 
+| Declaration | What it is for |
+|---|---|
+| `mmio.Register(address:)` | A 32-bit register at a fixed address, costing nothing over the `int` it wraps; `offset(bytes)` is the register that many bytes further |
+| `reg.read()`, `reg.write(value)` | One volatile 32-bit load or store; values are 0 to `0xffff_ffff`, and a write keeps the low 32 bits, so `write(~0)` sets all |
+| `reg.setBits(mask)`, `clearBits(mask)`, `toggleBits(mask)`, `hasBits(mask)` | Read, change and write back the bits of `mask`; whether all of them are set |
+| `reg.readField(shift:, width:)`, `reg.writeField(value, shift:, width:)` | A field of `width` bits from bit `shift` |
+| `reg.atomicSetBits(mask)`, `atomicClearBits(mask)`, `atomicToggleBits(mask)` | From `vex:rp2040`: one store to the RP2040's set, clear or xor alias of a peripheral register, as the Pico SDK's `hw_set_bits` |
+| `mmio.Interrupt(number:)` | Peripheral interrupt `number` of the processor's NVIC: `enable()`, `disable()`, `isEnabled`, `clear()` |
+| `await irq.wait()` | Enables the interrupt and waits until it fires, returning at once when it fired since the last wait; every waiting task wakes |
+| `rp2040.outputPin(n)`, `rp2040.inputPin(n, pull: .none)` | GPIO `n`, 0 to 29, through SIO; `Pull` is `none`, `up` or `down` |
+| `pin.read()`, `pin.write(high)`, `pin.toggle()` | The pin's level, and driving an output |
+| `await pin.waitForEdge(.both, debounceMs: 0)`, `pin.edges(...)` | The next `Edge` (`rising` or `falling`), or a `Stream<Edge>` of them, from the pin's interrupt; with `debounceMs` the new level must last that long |
+| `rp2040.Alarm(number:)`, `await alarm.sleep(micros:)` | Timer alarms 1 to 3, which wake a task after a number of microseconds; `rp2040.micros()` reads the timer |
+
+- An interrupt handler is never Vex code: the collector isn't reentrant, so the handler, in C, acknowledges the interrupt, records it and returns. The RP2040's pin and alarm interrupts are acknowledged by the board, which keeps each pin's edges until code takes them. Any other interrupt is masked when it fires and unmasked by the next `wait`, so clear its cause, such as a timer's flag, before waiting again.
+- `wait` remembers one firing: an interrupt that fires twice before the task runs is reported once.
+- Interrupt 0 of the RP2040, TIMER_IRQ_0, belongs to the event loop, and alarm 0 with it; a number the board can't use stops the program with an error, and so does a register address that isn't a multiple of 4.
+- `vex:mmio` and `vex:rp2040` build only for microcontrollers: another target stops with `vex:mmio can only be used on a microcontroller`, and `vex:rp2040` only for `--target rp2040`. `vex check` and the editor work on them anywhere.
+- The board's C functions are still there for what the modules don't cover yet: `extern fn temperature() -> float as "vx_board_temperature"` reads the RP2040's temperature sensor.
 - The heap is fixed when the program is built: `--heap 32k` (default 64k) of the RP2040's 264 KB of RAM, shared by the collector and the C library, with an 8 KB stack for `main` and 4 KB for each task taken from the heap. `vex build` prints the flash and RAM the program takes, and a heap that doesn't fit is a build error.
-- Async functions, `await time.sleep`, generators, channels between tasks, closures, structs, enums, errors, maps, sets, `vex:json` and `vex:regex` work as elsewhere. Waiting tasks sleep the core until the timer's next alarm.
+- Async functions, `await time.sleep`, generators, channels between tasks, closures, structs, enums, errors, maps, sets, `vex:json` and `vex:regex` work as elsewhere. Waiting tasks sleep the core until the timer's next alarm or an interrupt.
 - There are no files, standard input, environment variables, other programs, threads or isolates, `vex:random` (which seeds from the system), local time zones (`datetime.now()`), sockets or device modules. A program that uses one fails to build with a message naming the feature, such as `rp2040 has no operating system, so the program can't use files`.
 - `println` and runtime errors go to UART0. A runtime error or a stack overflow prints its message and halts the core, since there is nothing to return to.
 - Math functions such as `math.sin` and `math.sqrt` may differ from other systems in the last digit.
-- `--target mps2-an385` builds the same runtime for the Cortex-M board QEMU emulates (`qemu-system-arm -M mps2-an385 -semihosting -kernel app.elf`), which tests use; its pins 0 and 1 are the board's LEDs and it has no temperature sensor.
+- `--target mps2-an385` builds the same runtime for the Cortex-M board QEMU emulates (`qemu-system-arm -M mps2-an385 -semihosting -kernel app.elf`), which tests use; it has `vex:mmio`, so tests drive its CMSDK timer and wait for its interrupt, its pins 0 and 1 are the board's LEDs, and it has no temperature sensor.
 - The build needs clang, lld and compiler-rt's builtins for ARMv6-M, which few clang installations include: `tools/mcu-sysroot.sh <dir>` in the repository builds them, and `--sysroot <dir>` or `VEX_SYSROOT_ARMV6M` names the folder.
 - `vex build --target rp2040 -o app.uf2` writes a UF2 file instead of an ELF file, the format the RP2040's boot loader takes over USB. `vex flash app.vx` builds one and copies it to a Pico in BOOTSEL mode (hold BOOTSEL while plugging it in; it shows up as a drive named `RPI-RP2`), which then restarts and runs the program; it also takes a `.uf2` or `.elf` file built before.
 - `vex monitor` is a serial console for UART0, which a USB-to-serial adapter or a Raspberry Pi Debug Probe wired to GP0, GP1 and ground brings to the computer: it shows what the program prints and sends what you type, with Enter as a newline, until Ctrl-C or Ctrl-]. It finds the adapter when only one is plugged in, or takes `--port` and `--baud` (default 115200). `vex flash --monitor` opens the port before copying the program, so nothing printed at start is lost.

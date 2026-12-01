@@ -1,0 +1,61 @@
+// Drives pins, registers, alarms and edge interrupts of an emulated RP2040.
+// CI runs it in Renode, which drives GP13 to GP15 as its run step lists.
+import "vex:mmio"
+import "vex:rp2040"
+
+const timerInte = 0x4005_4038
+
+/// Returns the names of the first [n] edges of [pin] that [edge] asks for.
+async fn watch(pin: rp2040.Pin, edge: rp2040.Edge, n: int) -> [string] {
+    var seen: [string] = []
+    for await e in pin.edges(edge) {
+        seen.push(e.name)
+        if seen.len == n {
+            break
+        }
+    }
+    return seen
+}
+
+/// Sleeps on [alarm] and returns [name].
+async fn nap(alarm: rp2040.Alarm, micros: int, name: string) -> string {
+    await alarm.sleep(micros: micros)
+    return name
+}
+
+async fn main() {
+    let gpioOut = mmio.Register(address: 0xd000_0010)
+    let led = rp2040.outputPin(25)
+    led.write(true)
+    println("led {led.read()} bit {gpioOut.readField(shift: 25, width: 1)}")
+    led.toggle()
+    println("led {led.read()} bit {gpioOut.readField(shift: 25, width: 1)}")
+
+    let inte = mmio.Register(address: timerInte)
+    inte.atomicSetBits(0b100)
+    inte.atomicToggleBits(0b1100)
+    println("inte {inte.read():#b}")
+    inte.atomicClearBits(0b1000)
+    println("inte {inte.read():#b}")
+
+    for micros in [0, 1, 1500] {
+        let start = rp2040.micros()
+        await rp2040.Alarm(number: 2).sleep(micros: micros)
+        let took = rp2040.micros() - start
+        println("alarm {micros} us took enough {took >= micros}, not too long {took < micros + 1000}")
+    }
+    let first = await any([nap(rp2040.Alarm(number: 1), 3000, "alarm 1"), nap(rp2040.Alarm(number: 3), 1000, "alarm 3")])
+    println("{first} first")
+
+    let a = rp2040.inputPin(15, pull: .up)
+    let b = rp2040.inputPin(14, pull: .up)
+    let c = rp2040.inputPin(13, pull: .up)
+    println("inputs {a.read()} {b.read()} {c.read()}")
+    let falls = watch(a, .falling, 2)
+    let both = watch(b, .both, 2)
+    println("GP15 {await falls}")
+    println("GP14 {await both}")
+    let edge = await c.waitForEdge(.falling, debounceMs: 20)
+    println("GP13 {edge.name} after the glitch, now {c.read()}")
+    println("done")
+}

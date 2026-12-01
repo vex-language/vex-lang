@@ -140,6 +140,8 @@ func (p *Program) CCOptions() cc.Options {
 			addSqlite(&opts)
 		case m.std && m.Name == "storage":
 			p.addStorage(&opts)
+		case m.std && slices.Contains(mcuModules, m.Name):
+			opts.MCUModules = append(opts.MCUModules, m.Name)
 		}
 	}
 	return opts
@@ -148,6 +150,10 @@ func (p *Program) CCOptions() cc.Options {
 // The standard library modules that reach devices through C files of
 // their own.
 var hardwareModules = []string{"gpio", "i2c", "serial", "spi"}
+
+// The standard library modules that drive a microcontroller's own
+// hardware, which other builds reject.
+var mcuModules = []string{"mmio", "rp2040"}
 
 // Adds the `.c` files of the standard library folder [dir] to [opts].
 func addC(opts *cc.Options, dir string) {

@@ -35,6 +35,20 @@ void vx_board_wait(uint64_t until_us);
 // it halts.
 __attribute__((noreturn)) void vx_board_exit(int code);
 
+// The peripheral interrupts that code may wait for, one bit per number.
+extern const uint32_t vx_board_irqs;
+
+// Acknowledges peripheral interrupt [irq] in the board's own way, such as
+// by clearing a timer's flag, from the interrupt. Returns false when the
+// interrupt must instead stay masked until code waits for it again.
+bool vx_board_irq_ack(int irq);
+
+// --- Interrupts (interrupts.c) ---
+
+// The handler of every peripheral interrupt that the board's vector table
+// doesn't give to the runtime.
+void vx_irq(void);
+
 // The bytes the collector and the C library share, set at build time.
 #ifndef VX_HEAP_SIZE
 #define VX_HEAP_SIZE (64 * 1024)
@@ -250,6 +264,9 @@ int clock_gettime(clockid_t clock, struct timespec *ts);
 time_t time(time_t *t);
 int nanosleep(const struct timespec *req, struct timespec *rem);
 
+// Waits for interrupts, whose numbers are the descriptors (interrupts.c).
+int poll(struct pollfd *fds, nfds_t n, int ms);
+
 double fabs(double x);
 double floor(double x);
 double ceil(double x);
@@ -317,7 +334,6 @@ int getpagesize(void);
 char *setlocale(int category, const char *locale);
 void tzset(void);
 struct tm *localtime_r(const time_t *t, struct tm *tm);
-int poll(struct pollfd *fds, nfds_t n, int ms);
 
 void *mmap(void *addr, size_t n, int prot, int flags, int fd, off_t off);
 int munmap(void *p, size_t n);

@@ -1,0 +1,13 @@
+led true bit 1
+led false bit 0
+inte 0b1001
+inte 0b1
+alarm 0 us took enough true, not too long true
+alarm 1 us took enough true, not too long true
+alarm 1500 us took enough true, not too long true
+alarm 3 first
+inputs true true true
+GP15 ["falling", "falling"]
+GP14 ["falling", "rising"]
+GP13 falling after the glitch, now false
+done

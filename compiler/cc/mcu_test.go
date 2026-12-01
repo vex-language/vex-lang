@@ -101,3 +101,21 @@ func TestBoot2Checksum(t *testing.T) {
 		t.Errorf("CRC is %#08x, want %#08x", got, crc)
 	}
 }
+
+// Programs that import vex:mmio or vex:rp2040 build only for a
+// microcontroller, and vex:rp2040 only for the RP2040.
+func TestMicrocontrollerModules(t *testing.T) {
+	if _, err := Find(); err != nil {
+		t.Skip(err)
+	}
+	out := t.TempDir() + "/app"
+	err := CompileWith("int main(void) { return 0; }", out, Options{MCUModules: []string{"mmio", "rp2040"}})
+	if err == nil || !strings.Contains(err.Error(), "vex:mmio and vex:rp2040 can only be used on a microcontroller") {
+		t.Errorf("a hosted build: %v", err)
+	}
+	board, _ := ParseTarget("mps2-an385")
+	err = CompileWith("int main(void) { return 0; }", out, Options{Target: board, MCUModules: []string{"mmio", "rp2040"}})
+	if err == nil || !strings.Contains(err.Error(), "vex:rp2040 drives the RP2040's own registers") {
+		t.Errorf("an MPS2 build: %v", err)
+	}
+}

@@ -95,6 +95,16 @@ bool vx_board_gpio_read(int64_t pin) {
     return FPGAIO_LED >> pin & 1;
 }
 
+// --- Interrupts ---
+
+const uint32_t vx_board_irqs = 0xffffffff;
+
+// The board's peripherals are acknowledged by the code that waits for them.
+__attribute__((no_instrument_function)) bool vx_board_irq_ack(int irq) {
+    (void)irq;
+    return false;
+}
+
 // --- Startup ---
 
 void vx_systick(void) { vx_ms++; }
@@ -114,7 +124,8 @@ void vx_reset(void) {
 }
 
 __attribute__((section(".vectors"), used))
-static void *const vx_vectors[16] = {
+static void *const vx_vectors[16 + 32] = {
     __stack_top, vx_reset, vx_fault, vx_fault, vx_fault, vx_fault, vx_fault, 0,
     0, 0, 0, vx_fault, vx_fault, 0, vx_fault, vx_systick,
+    [16 ... 16 + 31] = vx_irq,
 };

@@ -1,0 +1,5 @@
+error: register address 0x40000002 isn't a 32-bit address that is a multiple of 4
+ --> vex:mmio/mmio.vx:89
+  at Register.check (vex:mmio/mmio.vx:89)
+  at Register.write (vex:mmio/mmio.vx:39)
+  at main (mcu/register_panic.vx:5)

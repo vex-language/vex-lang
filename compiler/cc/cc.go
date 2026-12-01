@@ -176,6 +176,10 @@ type Options struct {
 	// The bytes of heap of a microcontroller build, or 0 for
 	// [DefaultHeap].
 	Heap int
+
+	// The standard library modules of the program that only work on a
+	// microcontroller, such as `mmio`.
+	MCUModules []string
 }
 
 // Returns the system [o] builds for.
@@ -223,6 +227,9 @@ func CompileWith(src, out string, opts Options) error {
 	target := opts.target()
 	if target.Freestanding() {
 		return compileMCU(command, src, out, opts)
+	}
+	if len(opts.MCUModules) > 0 {
+		return fmt.Errorf("%s can only be used on a microcontroller, with no operating system; build with --target rp2040, or --target mps2-an385 for QEMU, instead of for %s", mcuModuleNames(opts.MCUModules), target)
 	}
 	cross, err := crossFor(command, target, opts.Sysroot)
 	if err != nil {

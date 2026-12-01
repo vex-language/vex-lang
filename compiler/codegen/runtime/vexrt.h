@@ -6865,6 +6865,20 @@ static void vx_fd_poll(int ms) {
     free(fds);
 }
 
+#ifdef VX_FREESTANDING
+// Reads the 32-bit memory-mapped register at [address], for vex:mmio, which
+// waits for interrupts through [vx_fd_wait]: a microcontroller's `poll`
+// takes interrupt numbers for descriptors.
+static inline int64_t vx_mmio_read32(int64_t address) {
+    return *(volatile uint32_t *)(uintptr_t)address;
+}
+
+// Writes the low 32 bits of [value] to the register at [address].
+static inline void vx_mmio_write32(int64_t address, int64_t value) {
+    *(volatile uint32_t *)(uintptr_t)address = (uint32_t)value;
+}
+#endif
+
 // Returns a future that completes after [ms] milliseconds.
 static vx_future *vx_sleep(int64_t ms) {
     vx_future *f = vx_future_new(0, 0);
