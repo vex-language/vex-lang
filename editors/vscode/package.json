@@ -1,0 +1,301 @@
+{
+  "name": "vex",
+  "displayName": "Vex",
+  "description": "Vex language support: highlighting, the language server, formatting, running, debugging and tests.",
+  "version": "0.1.0",
+  "publisher": "vex-language",
+  "author": "vex-language",
+  "license": "MIT OR Apache-2.0",
+  "homepage": "https://vexlang.org",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vex-language/vex-lang.git",
+    "directory": "editors/vscode"
+  },
+  "bugs": {
+    "url": "https://github.com/vex-language/vex-lang/issues"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Formatters",
+    "Debuggers",
+    "Snippets",
+    "Testing"
+  ],
+  "keywords": [
+    "vex",
+    "vx"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "workspaceContains:**/*.vx",
+    "workspaceContains:package.toml"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "vex",
+        "aliases": [
+          "Vex",
+          "vex"
+        ],
+        "extensions": [
+          ".vx"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./images/vex.svg",
+          "dark": "./images/vex.svg"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "vex",
+        "scopeName": "source.vex",
+        "path": "./syntaxes/vex.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.interpolation.vex": "vex"
+        }
+      }
+    ],
+    "snippets": [
+      {
+        "language": "vex",
+        "path": "./out/snippets.json"
+      }
+    ],
+    "configuration": {
+      "title": "Vex",
+      "properties": {
+        "vex.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "The `vex` executable. When empty, `vex` is looked up on the `PATH`."
+        },
+        "vex.server.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Starts the language server, `vex lsp`, for errors as you type, hover, completion and formatting."
+        },
+        "vex.test.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Lists the `test \"name\" { }` blocks of the workspace in the Testing view."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[vex]": {
+        "editor.formatOnSave": true,
+        "editor.defaultFormatter": "vex-language.vex",
+        "editor.insertSpaces": true,
+        "editor.tabSize": 4
+      }
+    },
+    "commands": [
+      {
+        "command": "vex.run",
+        "title": "Run Vex Program",
+        "category": "Vex",
+        "icon": "$(play)"
+      },
+      {
+        "command": "vex.debug",
+        "title": "Debug Vex Program",
+        "category": "Vex",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "vex.test",
+        "title": "Run Tests in File",
+        "category": "Vex",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "vex.restartServer",
+        "title": "Restart Language Server",
+        "category": "Vex"
+      }
+    ],
+    "menus": {
+      "editor/title/run": [
+        {
+          "command": "vex.run",
+          "when": "resourceLangId == vex",
+          "group": "navigation@0"
+        },
+        {
+          "command": "vex.debug",
+          "when": "resourceLangId == vex",
+          "group": "navigation@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "vex.run",
+          "when": "editorLangId == vex"
+        },
+        {
+          "command": "vex.debug",
+          "when": "editorLangId == vex"
+        },
+        {
+          "command": "vex.test",
+          "when": "editorLangId == vex"
+        }
+      ]
+    },
+    "taskDefinitions": [
+      {
+        "type": "vex",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "build",
+              "run",
+              "test"
+            ],
+            "description": "The vex command to run."
+          },
+          "target": {
+            "type": "string",
+            "description": "The file or folder to build, run or test. Defaults to the workspace folder."
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "More arguments for the command, such as --debug."
+          }
+        }
+      }
+    ],
+    "problemMatchers": [
+      {
+        "name": "vex",
+        "label": "Vex compiler errors",
+        "owner": "vex",
+        "source": "vex",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": [
+          {
+            "regexp": "^(error|warning): (.*)$",
+            "severity": 1,
+            "message": 2
+          },
+          {
+            "regexp": "^\\s*--> (.*):(\\d+):(\\d+)$",
+            "file": 1,
+            "line": 2,
+            "column": 3
+          }
+        ]
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "vex"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "vex",
+        "label": "Vex",
+        "languages": [
+          "vex"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "The .vx file or project folder to debug.",
+                "default": "${file}"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Arguments passed to the program.",
+                "default": []
+              },
+              "cwd": {
+                "type": "string",
+                "description": "The working directory of the program.",
+                "default": "${workspaceFolder}"
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "Stops at the start of main.",
+                "default": false
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "vex",
+            "request": "launch",
+            "name": "Debug Vex program",
+            "program": "${file}",
+            "cwd": "${workspaceFolder}"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Vex: Launch",
+            "description": "Debugs a Vex program with vex dap.",
+            "body": {
+              "type": "vex",
+              "request": "launch",
+              "name": "Debug Vex program",
+              "program": "^\"\\${file}\"",
+              "cwd": "^\"\\${workspaceFolder}\""
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "scripts": {
+    "snippets": "node scripts/snippets.mjs",
+    "compile": "tsc -p .",
+    "build": "npm run snippets && npm run compile",
+    "watch": "tsc -watch -p .",
+    "lint": "eslint src scripts",
+    "test": "npm run test:snippets && npm run test:unit && npm run test:grammar",
+    "test:snippets": "node scripts/snippets.mjs --check",
+    "test:grammar": "vscode-tmgrammar-snap -g syntaxes/vex.tmLanguage.json \"test/grammar/*.vx\"",
+    "test:grammar:update": "vscode-tmgrammar-snap -u -g syntaxes/vex.tmLanguage.json \"test/grammar/*.vx\"",
+    "package": "vsce package --skip-license",
+    "vscode:prepublish": "npm run build",
+    "test:unit": "node --test test/unit/*.test.mjs"
+  },
+  "dependencies": {
+    "vscode-languageclient": "11.0.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "@types/node": "20.19.0",
+    "@types/vscode": "1.91.0",
+    "@vscode/vsce": "3.6.0",
+    "eslint": "9.39.5",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.46.0",
+    "vscode-tmgrammar-test": "0.1.3"
+  }
+}
