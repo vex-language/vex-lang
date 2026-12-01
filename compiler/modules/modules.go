@@ -138,6 +138,8 @@ func (p *Program) CCOptions() cc.Options {
 			p.addNet(&opts)
 		case m.std && m.Name == "sqlite":
 			addSqlite(&opts)
+		case m.std && m.Name == "storage":
+			p.addStorage(&opts)
 		}
 	}
 	return opts

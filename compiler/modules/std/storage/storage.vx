@@ -1,0 +1,342 @@
+/// Values that outlive the program: settings, tokens and small app state.
+///
+/// [Storage.open] opens a named store in the app's data folder, which
+/// keeps strings, ints, floats, bools, `Bytes` and Codable values by key.
+/// Each write is saved to disk before it returns, whole or not at all.
+/// Stores are SQLite databases with one table, so a crash or power cut
+/// mid-write leaves the value from before it.
+
+import "vex:fs"
+import "vex:json"
+import "vex:os"
+import "vex:sqlite"
+
+extern const cAppName: string as "VX_APP_NAME"
+
+// How each value is kept, in the kind column.
+const kindString = 0
+const kindInt = 1
+const kindFloat = 2
+const kindBool = 3
+const kindBytes = 4
+const kindJson = 5
+
+/// A failure of a [Storage].
+pub enum StorageError {
+    /// The store's name can't be a file name.
+    invalidName(name: string)
+    /// The database behind the store failed, such as a folder that can't
+    /// be created or a disk that is full.
+    database(error: sqlite.SqliteError)
+    /// The value of [key] doesn't fit the type asked for.
+    decoding(key: string, error: json.JsonError)
+
+    /// Returns a message that describes the failure.
+    fn toString() -> string => match self {
+        invalidName(n) => "invalid store name \"{n}\": use letters, digits, '.', '_' and '-'"
+        database(e) => "{e}"
+        decoding(k, e) => "can't decode {k}: {e}"
+    }
+}
+
+/// Returns the name of the app, which names its data folder: the package
+/// name of a project, or the name of a single file without `.vx`.
+pub fn appName() -> string => cAppName
+
+/// Returns the folder where [Storage.open] keeps stores: the app's folder
+/// in `~/Library/Application Support` on macOS, in `$XDG_DATA_HOME` (or
+/// `~/.local/share`) on Linux and in `%APPDATA%` on Windows, or the folder
+/// `VEX_DATA_DIR` names when it is set, as tests do.
+pub fn dataDirectory() -> string {
+    if let dir = os.env("VEX_DATA_DIR"), dir != "" {
+        return dir
+    }
+    let home = os.env("HOME") ?? "."
+    if os.target == .windows {
+        let base = os.env("APPDATA") ?? ((os.env("USERPROFILE") ?? ".") + "\\AppData\\Roaming")
+        return base + "\\" + appName()
+    } else if os.target == .macos {
+        return home + "/Library/Application Support/" + appName()
+    }
+    // The XDG specification ignores a relative XDG_DATA_HOME.
+    if let xdg = os.env("XDG_DATA_HOME"), xdg.startsWith("/") {
+        return xdg + "/" + appName()
+    }
+    return home + "/.local/share/" + appName()
+}
+
+/// The names Windows keeps for devices, which no file can have, with any
+/// extension.
+const deviceNames = ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"]
+
+/// Reports whether [name] can name a store's file on every system.
+fn validName(name: string) -> bool {
+    if name == "" || name.len > 100 || name.startsWith(".") || deviceNames.contains(name.split(".")[0].lower()) {
+        return false
+    }
+    for c in name.chars() {
+        let ok = c >= "a" && c <= "z" || c >= "A" && c <= "Z" || c >= "0" && c <= "9" || c == "." || c == "_" || c == "-"
+        if !ok {
+            return false
+        }
+    }
+    return true
+}
+
+/// A store of values by key, kept in one file, like `UserDefaults` in
+/// Swift, `DataStore` in Kotlin and `shared_preferences` in Dart.
+///
+/// Reads and writes run at once and return when the disk has the value.
+/// A store belongs to the isolate that opened it; other isolates and
+/// programs may open the same store, and writes from each wait for the
+/// others in turn.
+pub struct Storage {
+    db: sqlite.Database
+    getter: sqlite.Statement
+    setter: sqlite.Statement
+    /// The store's name, as given to [open].
+    pub let name: string
+    /// The path of the store's file.
+    pub let path: string
+
+    /// Opens the store called [name], creating it when it doesn't exist,
+    /// in [directory], or in [dataDirectory] when that is nil. The file is
+    /// `<name>.db`, so a name is letters, digits, `.`, `_` and `-`.
+    pub static fn open(name: string, directory: string? = nil) throws(StorageError) -> Storage {
+        if !validName(name) {
+            throw .invalidName(name: name)
+        }
+        let dir = directory ?? dataDirectory()
+        try fs.makeDir(dir) catch e {
+            throw .database(error: .cantOpen(message: e.message))
+        }
+        let separator = if os.target == .windows { "\\" } else { "/" }
+        let path = dir + separator + name + ".db"
+        return try wrap {
+            let db = try sqlite.Database.open(path)
+            // WAL lets readers go on while one connection writes, and FULL
+            // makes each write reach the disk before it returns.
+            try db.execute("""
+                PRAGMA journal_mode = WAL;
+                PRAGMA synchronous = FULL;
+                CREATE TABLE IF NOT EXISTS entries (key TEXT PRIMARY KEY NOT NULL, kind INTEGER NOT NULL, value) WITHOUT ROWID;
+                """)
+            let getter = try db.prepare("SELECT kind, value FROM entries WHERE key = ?")
+            let setter = try db.prepare("INSERT INTO entries (key, kind, value) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET kind = excluded.kind, value = excluded.value")
+            return Storage(db: db, getter: getter, setter: setter, name: name, path: path)
+        }
+    }
+
+    /// Returns what is kept for [key], or nil when there is nothing.
+    fn entry(key: string) throws(StorageError) -> Entry? {
+        return try wrap {
+            defer { getter.reset() }
+            try getter.bind([.text(key)])
+            guard let r = try getter.step() else {
+                return nil
+            }
+            return Entry(kind: r.getInt("kind") ?? -1, value: r["value"])
+        }
+    }
+
+    fn put(key: string, kind: int, value: sqlite.Value) throws(StorageError) {
+        try attempt {
+            try setter.run([.text(key), .integer(kind), value])
+        }
+    }
+
+    /// Returns the string kept for [key], or nil when there is none or the
+    /// value isn't a string.
+    pub fn getString(key: string) throws(StorageError) -> string? {
+        guard let e = try entry(key), e.kind == kindString else {
+            return nil
+        }
+        return match e.value {
+            text(s) => s
+            _ => nil
+        }
+    }
+
+    /// Returns the int kept for [key], or nil when there is none or the
+    /// value isn't an int.
+    pub fn getInt(key: string) throws(StorageError) -> int? {
+        guard let e = try entry(key), e.kind == kindInt else {
+            return nil
+        }
+        return match e.value {
+            integer(n) => n
+            _ => nil
+        }
+    }
+
+    /// Returns the float kept for [key], reading ints too, or nil when
+    /// there is none or the value isn't a number.
+    pub fn getFloat(key: string) throws(StorageError) -> float? {
+        guard let e = try entry(key), e.kind == kindFloat || e.kind == kindInt else {
+            return nil
+        }
+        return match e.value {
+            real(f) => f
+            integer(n) => float(n)
+            _ => nil
+        }
+    }
+
+    /// Returns the bool kept for [key], or nil when there is none or the
+    /// value isn't a bool.
+    pub fn getBool(key: string) throws(StorageError) -> bool? {
+        guard let e = try entry(key), e.kind == kindBool else {
+            return nil
+        }
+        return match e.value {
+            integer(n) => n != 0
+            _ => nil
+        }
+    }
+
+    /// Returns the bytes kept for [key], or nil when there are none or the
+    /// value isn't bytes.
+    pub fn getBytes(key: string) throws(StorageError) -> Bytes? {
+        guard let e = try entry(key), e.kind == kindBytes else {
+            return nil
+        }
+        return match e.value {
+            blob(b) => b
+            _ => nil
+        }
+    }
+
+    /// Returns the value kept for [key] decoded into a [T], or nil when
+    /// there is none. Values kept by the typed setters decode too, so
+    /// `getValue<int>` reads what [setInt] wrote. Throws
+    /// [StorageError.decoding] when the value doesn't fit [T].
+    pub fn getValue<T: Codable>(key: string) throws(StorageError) -> T? {
+        guard let e = try entry(key) else {
+            return nil
+        }
+        let kind = e.kind
+        let j: json.Json = match e.value {
+            text(s) when kind == kindJson => try json.parse(s) catch e {
+                throw .decoding(key: key, error: e)
+            }
+            text(s) => .text(value: s)
+            integer(n) when kind == kindBool => .boolean(value: n != 0)
+            integer(n) => .integer(value: n)
+            real(f) => .number(value: f)
+            blob(b) => json.toJson(b)
+            null => .null
+        }
+        return try json.fromJson<T>(j) catch e {
+            throw .decoding(key: key, error: e)
+        }
+    }
+
+    /// Keeps the string [value] for [key].
+    pub fn setString(key: string, value: string) throws(StorageError) {
+        try put(key, kindString, .text(value))
+    }
+
+    /// Keeps the int [value] for [key].
+    pub fn setInt(key: string, value: int) throws(StorageError) {
+        try put(key, kindInt, .integer(value))
+    }
+
+    /// Keeps the float [value] for [key].
+    pub fn setFloat(key: string, value: float) throws(StorageError) {
+        try put(key, kindFloat, .real(value))
+    }
+
+    /// Keeps the bool [value] for [key].
+    pub fn setBool(key: string, value: bool) throws(StorageError) {
+        try put(key, kindBool, .integer(if value { 1 } else { 0 }))
+    }
+
+    /// Keeps the bytes [value] for [key].
+    pub fn setBytes(key: string, value: Bytes) throws(StorageError) {
+        try put(key, kindBytes, .blob(value))
+    }
+
+    /// Keeps the Codable [value] for [key], as JSON unless it is a string,
+    /// number or bool, which are kept as the typed setters keep them.
+    pub fn setValue<T: Codable>(key: string, value: T) throws(StorageError) {
+        let j = json.toJson(value)
+        match j {
+            text(s) => try put(key, kindString, .text(s))
+            integer(n) => try put(key, kindInt, .integer(n))
+            number(f) when f.isFinite => try put(key, kindFloat, .real(f))
+            boolean(b) => try put(key, kindBool, .integer(if b { 1 } else { 0 }))
+            _ => try put(key, kindJson, .text(json.write(j)))
+        }
+    }
+
+    /// Reports whether a value is kept for [key].
+    pub fn contains(key: string) throws(StorageError) -> bool => try entry(key) != nil
+
+    /// Removes the value kept for [key], if any.
+    pub fn remove(key: string) throws(StorageError) {
+        try attempt {
+            try db.execute("DELETE FROM entries WHERE key = ?", [.text(key)])
+        }
+    }
+
+    /// Returns every key that has a value, sorted.
+    pub fn keys() throws(StorageError) -> [string] {
+        return try wrap {
+            var out: [string] = []
+            for r in try db.query("SELECT key FROM entries ORDER BY key") {
+                out.push(r.getString("key") ?? "")
+            }
+            return out
+        }
+    }
+
+    /// Removes every value.
+    pub fn clear() throws(StorageError) {
+        try attempt {
+            try db.execute("DELETE FROM entries")
+        }
+    }
+
+    /// Runs [body], keeping its writes only if it returns: when it throws,
+    /// none of them are kept and the error is passed on. Many writes in
+    /// one transaction are also much faster than each on its own.
+    pub fn transaction(body: fn() throws(StorageError)) throws(StorageError) {
+        var failure: StorageError? = nil
+        try db.transaction {
+            try body() catch e {
+                failure = e
+                throw .aborted(reason: "{e}")
+            }
+        } catch e {
+            throw failure ?? .database(error: e)
+        }
+    }
+
+    /// Closes the store's file now rather than when it is collected.
+    pub fn close() {
+        getter.close()
+        setter.close()
+        db.close()
+    }
+}
+
+/// What a store keeps for a key: how the value is kept, and the value.
+struct Entry {
+    kind: int
+    value: sqlite.Value
+}
+
+/// Runs [body], passing its [sqlite.SqliteError]s on as
+/// [StorageError.database].
+fn attempt(body: fn() throws(sqlite.SqliteError) -> int) throws(StorageError) {
+    try body() catch e {
+        throw .database(error: e)
+    }
+}
+
+/// Runs [body] like [attempt], returning its result.
+fn wrap<T>(body: fn() throws(sqlite.SqliteError) -> T) throws(StorageError) -> T {
+    return try body() catch e {
+        throw .database(error: e)
+    }
+}
