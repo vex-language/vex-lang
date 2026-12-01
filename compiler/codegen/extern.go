@@ -151,9 +151,24 @@ func callbackPtr(ft *types.FuncType) string {
 			params = append(params, "const uint8_t *", "int64_t")
 			continue
 		}
-		params = append(params, externType(p, ""))
+		params = append(params, callbackType(p))
 	}
-	return externType(resultOf(ft), "") + " (*)(" + strings.Join(params, ", ") + ")"
+	return callbackType(resultOf(ft)) + " (*)(" + strings.Join(params, ", ") + ")"
+}
+
+// Returns the C type a callback takes or gives for [t]: a pointer keeps
+// its element type, such as `int32_t *`, so the function C calls has the
+// type C declares.
+func callbackType(t types.Type) string {
+	if o, ok := t.(*types.Optional); ok {
+		if p, ok := o.Elem.(*types.Pointer); ok {
+			t = p
+		}
+	}
+	if p, ok := t.(*types.Pointer); ok {
+		return ctype(p)
+	}
+	return externType(t, "")
 }
 
 func resultOf(ft *types.FuncType) types.Type {
@@ -174,7 +189,7 @@ func callbackParams(ft *types.FuncType) (params, args []string) {
 			args = append(args, bytesFromC(p, a, a+"n"))
 			continue
 		}
-		params = append(params, externType(p, "")+" "+a)
+		params = append(params, callbackType(p)+" "+a)
 		args = append(args, fromC(p, a))
 	}
 	return params, args
@@ -208,7 +223,7 @@ func (g *gen) trampoline(f *types.Func, i int, ft *types.FuncType) string {
 		call = "return " + toC(r, call)
 	}
 	g.line("")
-	g.line("static %s %s(%s) { vx_fn cb = vx_cb_fn(ctx); %s; }", externType(r, ""), name, strings.Join(params, ", "), call)
+	g.line("static %s %s(%s) { vx_fn cb = vx_cb_fn(ctx); %s; }", callbackType(r), name, strings.Join(params, ", "), call)
 	return name
 }
 
@@ -232,7 +247,7 @@ func (g *gen) queuedCallback(name string, ft *types.FuncType, params []string) {
 			vals = append(vals, decl(p, v)+" = "+fromC(p, "(const char *)m->"+a)+";")
 			frees = append(frees, "free(m->"+a+");")
 		default:
-			fields = append(fields, externType(p, "")+" "+a+";")
+			fields = append(fields, callbackType(p)+" "+a+";")
 			copies = append(copies, fmt.Sprintf("m->%s = %s;", a, a))
 			vals = append(vals, decl(p, v)+" = "+fromC(p, "m->"+a)+";")
 		}
