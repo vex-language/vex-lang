@@ -1,0 +1,9 @@
+// Deep recursion inside a task.
+fn depth(n: int) -> int {
+    if n == 0 { return 0 }
+    return depth(n - 1) + 1
+}
+
+async fn main() {
+    println(depth(5000))
+}

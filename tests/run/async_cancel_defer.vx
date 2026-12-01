@@ -1,0 +1,47 @@
+// Deferred blocks run when a task is cancelled, a stream is left early,
+// or a for loop leaves a generator early.
+import "vex:time"
+
+async fn inner() {
+    defer { println("inner cleanup") }
+    await time.sleep(1000)
+    println("inner never")
+}
+
+async fn job() -> int {
+    defer { println("job cleanup") }
+    for i in 0..3 {
+        defer { println("loop {i} cleanup") }
+        await inner()
+    }
+    return 1
+}
+
+async fn numbers() -> Stream<int> {
+    defer { println("stream cleanup") }
+    var i = 0
+    while true {
+        yield i
+        i += 1
+    }
+}
+
+async fn waitsOnCancelled(f: Future<int>) {
+    defer { println("waiter cleanup") }
+    let v = await f
+    println("waiter never {v}")
+}
+
+async fn main() {
+    let t = job()
+    let _w = waitsOnCancelled(t)
+    await time.sleep(5)
+    t.cancel()
+    await time.sleep(5)
+    for await n in numbers() {
+        if n == 2 { break }
+        println("n {n}")
+    }
+    await time.sleep(5)
+    println("end")
+}

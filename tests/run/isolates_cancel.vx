@@ -1,0 +1,38 @@
+// The late results of cancelled isolate.run futures are dropped.
+import "vex:isolate"
+import "vex:time"
+
+fn work(n: int) -> [int] {
+    var xs: [int] = []
+    for i in 0..n { xs.push(i) }
+    return xs
+}
+
+async fn seven() -> [int] => [7]
+
+async fn main() {
+    for _ in 0..40 {
+        let f = isolate.run(fn() -> [int] => work(50))
+        f.cancel()
+    }
+    var fs: [Future<[int]>] = []
+    for _ in 0..500 { fs.push(seven()) }
+    await time.sleep(50)
+    var bad = 0
+    for g in fs {
+        let v = await g
+        if v.len != 1 || v[0] != 7 { bad += 1 }
+    }
+    println("bad {bad}")
+
+    // An isolate that cancels its own isolate.run can end first.
+    let done = Channel<int>()
+    isolate.spawn(fn() {
+        let f = isolate.run(fn() -> [int] => work(20000))
+        f.cancel()
+        done.send(1)
+    })
+    await done.receive()
+    await time.sleep(50)
+    println("done")
+}

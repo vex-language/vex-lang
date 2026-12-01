@@ -21,8 +21,9 @@ type loopInfo struct {
 	id    int
 
 	// The C code a jump out of the loop runs first, or empty: a for
-	// await loop stops its stream, and a loop over a list lets the list
-	// change in place again.
+	// await loop stops its stream, a loop over a generator ends it, and
+	// a loop over a list lets the list change in place again. A
+	// cancelled task unwinding through the loop runs it too.
 	leave string
 
 	// Set once a labelled break or continue jumps to it.
@@ -74,7 +75,18 @@ func (g *gen) stmtsIn(stmts []ast.Stmt, tail func()) {
 // Writes the blocks [f] deferred, last first.
 func (g *gen) runDefers(f *frame) {
 	for i := len(f.defers) - 1; i >= 0; i-- {
-		g.block("", f.defers[i].Body)
+		body := f.defers[i].Body
+		// A deferred block is written at every exit, and each copy of its
+		// loops needs labels of its own.
+		ast.Inspect(body, func(n ast.Node) bool {
+			if s, ok := n.(ast.Stmt); ok {
+				if b := loopBody(s); b != nil {
+					delete(g.loopBodies, b)
+				}
+			}
+			return true
+		})
+		g.block("", body)
 	}
 }
 

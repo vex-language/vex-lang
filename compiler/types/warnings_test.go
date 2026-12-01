@@ -38,6 +38,31 @@ func TestWarnings(t *testing.T) {
 	}
 }
 
+func TestUnawaitedFailingFuture(t *testing.T) {
+	info, errs := check(t, `enum E { bad }
+
+async fn fail() throws(E) { throw E.bad }
+async fn fine() {}
+
+async fn main() {
+    fail()
+    fine()
+    let f = fail()
+    f.cancel()
+}
+`)
+	if errs != nil {
+		t.Fatal(errs)
+	}
+	var got []string
+	for _, w := range info.Warnings {
+		got = append(got, w.Error())
+	}
+	if g, want := strings.Join(got, "\n"), "7:5: this future can fail, but nothing waits for it"; g != want {
+		t.Errorf("got %q\nwant %q", g, want)
+	}
+}
+
 func TestWarningsInGenericFunctions(t *testing.T) {
 	info, errs := check(t, `fn largest<T: Comparable>(xs: [T]) -> T {
     var best = xs[0]

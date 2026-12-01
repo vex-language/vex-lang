@@ -353,6 +353,33 @@ test "crashes" {
 }
 
 // A build leaves stack traces out unless asked; vex run keeps them.
+func TestTestTimeout(t *testing.T) {
+	needCC(t)
+	path := writeFile(t, `test "first" { expect(true) }
+test "spins" {
+    print("partial")
+    while true {}
+}
+test "last" { expect(true) }
+`)
+	code, out, _ := runCLI("test", path, "-timeout", "1")
+	want := "\u2713 first\n\u2717 spins\n  timed out after 1 second\n\u2713 last\n\n3 tests: 2 passed, 1 failed\n"
+	if code != exitError || out != want {
+		t.Errorf("code %d, stdout %q", code, out)
+	}
+	if code, _, _ := runCLI("test", path, "-timeout", "0"); code != exitUsage {
+		t.Errorf("-timeout 0: code %d", code)
+	}
+}
+
+func TestAwaitInTestPointsToRun(t *testing.T) {
+	path := writeFile(t, "async fn one() -> int => 1\n\ntest \"one\" {\n    let v = await one()\n}\n")
+	code, _, errOut := runCLI("test", path)
+	if code == 0 || !strings.Contains(errOut, "tests can't be async; wait with run(future) instead") {
+		t.Errorf("code %d, stderr %q", code, errOut)
+	}
+}
+
 func TestBuildTraces(t *testing.T) {
 	needCC(t)
 	path := writeFile(t, "fn half(n: int) -> int {\n    return 10 / n\n}\n\nfn main() {\n    println(half(0))\n}\n")
@@ -576,11 +603,18 @@ async fn main() {
 }
 `,
 	}
-	want := "error: stack overflow: too many nested function calls, probably a function that calls itself without stopping\n"
+	stack := "4 MB"
+	if runtime.GOOS == "windows" {
+		stack = "1 MB"
+	}
+	wants := map[string]string{
+		"task":    "error: stack overflow: too many nested function calls for a task's " + stack + " stack, probably a function that calls itself without stopping\n",
+		"isolate": "error: stack overflow: too many nested function calls, probably a function that calls itself without stopping\n",
+	}
 	for name, src := range tests {
 		t.Run(name, func(t *testing.T) {
 			code, out, errOut := runCLI("run", writeFile(t, src))
-			if code != exitError || out != "start\n" || errOut != want {
+			if want := wants[name]; code != exitError || out != "start\n" || errOut != want {
 				t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
 			}
 		})
