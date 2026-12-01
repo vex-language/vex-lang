@@ -690,6 +690,15 @@ try await s.writeString("HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n")
 println(try await s.readLine() ?? "")
 ```
 
+**HTTP.** `vex:http` is an HTTP/1.1 client written in Vex on `vex:net`: `http.get` and `http.post` for one request, and an `http.Client` that keeps connections open per host, follows redirects, applies a timeout and streams large downloads. Responses carry the status, case-insensitive headers and the body as bytes, text or JSON.
+
+```swift
+let r = try await http.get("https://api.example.com/todos/1")
+println(r.status, r.headers["content-type"], r.text())
+let api = http.Client(timeoutMs: 10000, headers: ["Authorization": "Bearer {token}"])
+let created = try await api.post("https://api.example.com/todos", body: json.encode(todo), headers: ["Content-Type": "application/json"])
+```
+
 **MQTT.** `vex:mqtt` is an MQTT 3.1.1 client over TCP or TLS: QoS 0, 1 and 2, retained messages, wills, keep-alive pings and reconnects that subscribe again and resend what the broker hadn't acknowledged. Messages arrive as a stream.
 
 ```swift
