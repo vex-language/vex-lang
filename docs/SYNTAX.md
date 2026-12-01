@@ -1620,7 +1620,7 @@ async fn main() throws {
 
 ### Microcontrollers (experimental)
 
-`vex build --target rp2040` builds a program for the RP2040 of a Raspberry Pi Pico, with no operating system, as an ELF file (`app.elf`). This is an experiment: the target, the board functions below and what runs there may change, and nothing yet copies the program to a board. The [design note](design/microcontrollers.md) has the measurements and what comes next.
+`vex build --target rp2040` builds a program for the RP2040 of a Raspberry Pi Pico, with no operating system, as an ELF file (`app.elf`). This is an experiment: the target, the board functions below and what runs there may change. `vex flash` copies the program to a board and `vex monitor` shows its console, as the last points below describe. The [design note](design/microcontrollers.md) has the measurements and what comes next.
 
 ```swift
 import "vex:time"
@@ -1646,6 +1646,8 @@ async fn main() {
 - Math functions such as `math.sin` and `math.sqrt` may differ from other systems in the last digit.
 - `--target mps2-an385` builds the same runtime for the Cortex-M board QEMU emulates (`qemu-system-arm -M mps2-an385 -semihosting -kernel app.elf`), which tests use; its pins 0 and 1 are the board's LEDs and it has no temperature sensor.
 - The build needs clang, lld and compiler-rt's builtins for ARMv6-M, which few clang installations include: `tools/mcu-sysroot.sh <dir>` in the repository builds them, and `--sysroot <dir>` or `VEX_SYSROOT_ARMV6M` names the folder.
+- `vex build --target rp2040 -o app.uf2` writes a UF2 file instead of an ELF file, the format the RP2040's boot loader takes over USB. `vex flash app.vx` builds one and copies it to a Pico in BOOTSEL mode (hold BOOTSEL while plugging it in; it shows up as a drive named `RPI-RP2`), which then restarts and runs the program; it also takes a `.uf2` or `.elf` file built before.
+- `vex monitor` is a serial console for UART0, which a USB-to-serial adapter or a Raspberry Pi Debug Probe wired to GP0, GP1 and ground brings to the computer: it shows what the program prints and sends what you type, with Enter as a newline, until Ctrl-C or Ctrl-]. It finds the adapter when only one is plugged in, or takes `--port` and `--baud` (default 115200). `vex flash --monitor` opens the port before copying the program, so nothing printed at start is lost.
 
 ## Networking
 
