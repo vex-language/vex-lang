@@ -26,7 +26,23 @@ geom_shape *geom_rect_shape(geom_rect r) {
     return s;
 }
 
-void geom_free(geom_shape *s) { free(s); }
+static int64_t freed;
+
+void geom_free(geom_shape *s) {
+    freed++;
+    free(s);
+}
+
+int64_t geom_freed(void) { return freed; }
+
+int32_t geom_make(double radius, geom_shape **out) {
+    if (radius <= 0) {
+        *out = NULL;
+        return 1;
+    }
+    *out = geom_circle(radius);
+    return 0;
+}
 
 geom_kind geom_kind_of(const geom_shape *s) { return s->kind; }
 

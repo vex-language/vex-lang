@@ -1866,10 +1866,10 @@ sources = ["native/clipboard_x11.c"]
 libs = ["X11"]
 ```
 
-**Generating declarations.** `vex bind c` writes the declarations above from a C header, read through the syntax tree clang prints, so a large library is bound without writing its externs by hand. `--prefix` picks the C names to bind (repeat it or separate prefixes with commas); without one, everything the header itself declares is bound, but not what it includes. `-o` names the file to write, and `-I` and `-D` are passed to clang.
+**Generating declarations.** `vex bind c` writes the declarations above from a C header, read through the syntax tree clang prints, so a large library is bound without writing its externs by hand. `--prefix` picks the C names to bind (repeat it or separate prefixes with commas); without one, everything the header itself declares is bound, but not what it includes. `--release type=function` gives an extern type its release function, as in `--release sqlite3=sqlite3_close`, and can be repeated. `-o` names the file to write, and `-I` and `-D` are passed to clang.
 
 ```sh
-vex bind c sqlite3.h --prefix sqlite3_,SQLITE_ -o sqlite.vx
+vex bind c sqlite3.h --prefix sqlite3_,SQLITE_ --release sqlite3=sqlite3_close -o sqlite.vx
 ```
 
 ```swift
@@ -1917,23 +1917,25 @@ pub extern fn geom_visit(s: GeomShape, cb: fn(int))
 | any other `char *`, and `void *` | `Pointer<uint8>` |
 | `T *` of a C number | `Pointer<T>`, such as `Pointer<int32>` |
 | a pointer to a struct bound as an extern type | that type |
+| a pointer to such a pointer, as a parameter, such as `sqlite3 **` | `Pointer<T>` of the extern type, for out-parameters |
 | a function pointer followed by a `void *` context, called with the context first | a `fn(...)` callback |
 
 - Pointers in results and fields are optional, since C may give NULL; parameters aren't.
 - Functions, constants, fields and parameters keep their C names, and types are named in UpperCamelCase (`geom_point` is `GeomPoint`). A name that is a Vex keyword or built-in gets `_` added, and `as "c_name"` keeps the C name.
-- A field holding a pointer to an extern struct, or to a pointer, is a `Pointer<uint8>?` with the C type in a comment beside it.
-- Whatever can't be expressed, such as a pointer to an extern struct or to a pointer, a callback without a context, `long double` or a macro with parameters, is listed at the end of the file, one line per C name with the reason. Nothing is left out without a line.
-- Everything is `pub`, so the file can be a module of its own. Integer types follow the 64-bit system that generates the file: `long` is `int32` on Windows, and `size_t` and `long` are 64 bits elsewhere, so a header for `linux-armv7` should use fixed-size types such as `int64_t`. Release functions for extern types aren't written yet; wrap the handles by hand.
+- A field holding a pointer to an extern struct, to a pointer, or to an extern type with a release function is a `Pointer<uint8>?` with the C type in a comment beside it.
+- Whatever can't be expressed, such as a pointer to an extern struct, a pointer to a pointer that isn't an out-parameter of an extern type, a callback without a context or one passing a type with a release function, `long double` or a macro with parameters, is listed at the end of the file, one line per C name with the reason. Nothing is left out without a line.
+- A release function makes Vex own every value of that type C gives it, through results and out-parameters, so name one only for a type whose functions hand over ownership; a C function that returns a pointer C keeps owning would then be released twice. Don't call the release function by hand: use `close()`.
+- Everything is `pub`, so the file can be a module of its own. Integer types follow the 64-bit system that generates the file: `long` is `int32` on Windows, and `size_t` and `long` are 64 bits elsewhere, so a header for `linux-armv7` should use fixed-size types such as `int64_t`.
 - The C compiler must be clang: the one `CC` names or the SDK's.
 
-A `bind` entry in the `[c]` section writes the file on build, again whenever the header or a header it includes from the project changes. It is checked by a hash in the file's second line, so a build whose headers are unchanged doesn't run clang. The bound header is also included for the values of the extern constants, and the flags of `[c]` and the target's section are passed to clang. `prefix` can be a string or a list:
+A `bind` entry in the `[c]` section writes the file on build, again whenever the header or a header it includes from the project changes. It is checked by a hash in the file's second line, so a build whose headers are unchanged doesn't run clang. The bound header is also included for the values of the extern constants, and the flags of `[c]` and the target's section are passed to clang. `prefix` can be a list, or a string with commas as on the command line, and `release` is a table of C type names and their release functions:
 
 ```toml
 [c]
 sources = ["native/geom.c"]
 bind = [
     { header = "native/geom.h", prefix = "geom_", out = "geom.vx" },
-    { header = "sqlite3.h", prefix = ["sqlite3_", "SQLITE_"], out = "db/sqlite.vx" },
+    { header = "sqlite3.h", prefix = "sqlite3_,SQLITE_", out = "db/sqlite.vx", release = { sqlite3 = "sqlite3_close" } },
 ]
 libs = ["sqlite3"]
 ```
