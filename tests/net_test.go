@@ -229,6 +229,105 @@ func TestNetTlsServer(t *testing.T) {
 	}
 }
 
+// Runs net/tls_slow_check.vx with a certificate that is only for TLS
+// clients, so every system rejects it, and whose issuer, OCSP and CRL
+// URLs point at a server that accepts connections and never answers,
+// trusted through a CA file and not, so the system's certificate check
+// may wait on them while the program's connect timeout must still hold.
+func TestNetTlsSlowCheck(t *testing.T) {
+	if _, err := cc.Command(); err != nil {
+		t.Skip(err)
+	}
+	stall, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stall.Close() })
+	go func() {
+		var held []net.Conn
+		for {
+			c, err := stall.Accept()
+			if err != nil {
+				for _, c := range held {
+					c.Close()
+				}
+				return
+			}
+			held = append(held, c)
+		}
+	}()
+	src, opts, err := compileFor(filepath.Join("net", "tls_slow_check.vx"), cc.Host())
+	if err != nil {
+		t.Fatalf("compile errors:\n%v", err)
+	}
+	dir := t.TempDir()
+	exe := filepath.Join(dir, cc.Executable("tls_slow_check"))
+	if err := cc.CompileWith(src, exe, opts); err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(filepath.Join("net", "tls_slow_check.out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, trusted := range []bool{true, false} {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Fresh URLs each run, so no answer the system cached is used.
+		base := fmt.Sprintf("http://%s/%d/%d", stall.Addr(), time.Now().UnixNano(), i)
+		tmpl := &x509.Certificate{
+			SerialNumber:          big.NewInt(time.Now().UnixNano()),
+			Subject:               pkix.Name{CommonName: "localhost"},
+			NotBefore:             time.Now().Add(-time.Hour),
+			NotAfter:              time.Now().Add(24 * time.Hour),
+			KeyUsage:              x509.KeyUsageDigitalSignature,
+			ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+			BasicConstraintsValid: true,
+			DNSNames:              []string{"localhost"},
+			IPAddresses:           []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback},
+			IssuingCertificateURL: []string{base + "/ca.crt"},
+			OCSPServer:            []string{base + "/ocsp"},
+			CRLDistributionPoints: []string{base + "/ca.crl"},
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		certFile := filepath.Join(dir, "cert.pem")
+		keyFile := filepath.Join(dir, "key.pem")
+		if err := os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(exe)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "VEX_TLS_CERT="+certFile, "VEX_TLS_KEY="+keyFile)
+		if trusted {
+			cmd.Env = append(cmd.Env, "VEX_TLS_CA="+certFile)
+		}
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		timer := time.AfterFunc(time.Minute, func() { cmd.Process.Kill() })
+		err = cmd.Wait()
+		timer.Stop()
+		got := bytes.ReplaceAll(stdout.Bytes(), []byte("\r\n"), []byte("\n"))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Errorf("trusted %v: %v\n--- got\n%s--- want\n%s--- standard error\n%s", trusted, err, got, want, stderr.Bytes())
+		}
+	}
+}
+
 // Connects to the Vex TLS server on [port] with Go's TLS client, trusting
 // [roots], and checks its answer to one line.
 func goClient(port string, roots *x509.CertPool) error {
