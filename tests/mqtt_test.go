@@ -169,6 +169,9 @@ func TestNetMqttMosquitto(t *testing.T) {
 		t.Fatal(err)
 	}
 	broker := exec.Command(bin, "-c", conf)
+	var log bytes.Buffer
+	broker.Stdout = &log
+	broker.Stderr = &log
 	if err := broker.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +186,7 @@ func TestNetMqttMosquitto(t *testing.T) {
 			break
 		}
 		if i == 100 {
-			t.Fatalf("mosquitto didn't start: %v", err)
+			t.Fatalf("mosquitto didn't start: %v\n%s", err, log.Bytes())
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
