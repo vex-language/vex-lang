@@ -70,7 +70,7 @@ Built for `rp2040` with `-Os` and the default 64 KB heap; flash is code and cons
 |---|---|---|
 | Isolates, `isolate.run`, `isolate.spawn` | No threads | Build error naming isolates |
 | `vex:fs`, `os.cwd` | No files | Build error naming files |
-| `input()` | No standard input; UART input belongs to V-811 | Build error naming standard input |
+| `input()` | No standard input; UART input is left for a later task | Build error naming standard input |
 | `os.run`, `os.output` | No other programs | Build error |
 | `os.setEnv` | No environment | Build error; `os.env` returns nil and `os.args()` is empty |
 | `vex:random` | Seeds from `/dev/urandom` | Build error naming files; a seed from the ROSC or the ADC's noise would fix it |
@@ -82,16 +82,13 @@ Built for `rp2040` with `-Os` and the default 64 KB heap; flash is code and cons
 
 ## Next steps
 
-### V-811: registers and interrupts (go)
+### V-811: registers and interrupts (done)
 
-The runtime fits with room to spare, so the next step is letting Vex code, not C in `board_*.c`, drive the hardware. Scope:
+Built on 2026-12-01; [What V-811 built](#what-v-811-built) below has the details. Left from the original scope, for later tasks:
 
-- A way to read and write memory-mapped registers from Vex, such as a `vex:mmio` module with `read32(address)` and `write32(address, value)`, and set/clear aliases, compiled to volatile accesses, with the syntax approved first.
-- Interrupt handlers written in Vex: a handler that runs outside the event loop can't allocate, since the collector isn't reentrant, so the likely shape is a handler that only sets a flag or pushes into a fixed ring buffer, waking the loop, which runs an ordinary async callback. This keeps `await` as the way to wait for a pin or a timer.
-- Pins, the ADC, UART input and PWM for the RP2040 as a Vex module on top of those, replacing the `vx_board_*` externs, so `examples/mcu/blink.vx` uses an API like `vex:gpio`'s.
+- The ADC, UART input and PWM of the RP2040 in `vex:rp2040`, so `examples/mcu/blink.vx` can drop its `vx_board_*` externs; pins and alarms are done.
 - A seed for `vex:random` from the ring oscillator.
 - Smaller images, where they matter: leave the GC verifier (`VEX_GC_VERIFY`) and `printf`'s float path out when unused, and offer `--heap` with a smaller main stack.
-- Keep Renode in CI, adding the models' GPIO and UART input to the checks.
 
 ### V-812: `vex flash` and a serial monitor (go, smaller)
 
@@ -103,9 +100,47 @@ The runtime fits with room to spare, so the next step is letting Vex code, not C
 
 The board layer is about 250 lines of C per board (clocks, console, timer, pins), and the rest is shared. Another Cortex-M0+ or M4 board needs only that file and a linker script. The ESP32-C3 would need the RV32 context switch and register scan in `vexrt.h`, its ROM bootloader's image header, and compiler-rt for `riscv32`.
 
+## What V-811 built
+
+V-811 lets Vex code drive the hardware: `vex:mmio` reads and writes memory-mapped registers and waits for interrupts, and `vex:rp2040`, written in Vex on it, has the RP2040's pins with edge interrupts, its timer alarms and its atomic register aliases. [Microcontrollers](../SYNTAX.md#microcontrollers-experimental) in the syntax reference has the API.
+
+### Registers
+
+`mmio.Register(address:)` is an extension type over the address, so it costs nothing at run time, with `read`, `write`, `setBits`, `clearBits`, `toggleBits`, `hasBits`, `readField`, `writeField` and `offset`. `read` and `write` call `vx_mmio_read32` and `vx_mmio_write32`, `static inline` functions of the runtime that compile to one `ldr` or `str` through a `volatile` pointer; an extern to a function of the runtime is a direct call, so they inline. Each method first checks that the address is a 32-bit multiple of 4, since the Cortex-M0+ faults on others, and stops with a message naming it; a register access with its check is about 16 bytes of code.
+
+The API follows TinyGo's `volatile.Register32` (`Get`, `Set`, `SetBits`, `ClearBits`, `HasBits`, `ReplaceBits`) and Embedded Swift's MMIO (`read`, `write`, a register at an address), with Vex's names. Neither generated register structs (svd2rust, Swift MMIO's macros) nor typed fields were made: they need a code generator from SVD files, which can come later on top of `Register`. The RP2040's aliases are `atomicSetBits`, `atomicClearBits` and `atomicToggleBits`, added to `Register` by an extension in `vex:rp2040`, as the Pico SDK's `hw_set_bits`, `hw_clear_bits` and `hw_xor_bits`; on another chip `setBits` reads and writes, which an interrupt can't disturb, since interrupts never run Vex code.
+
+### Interrupts
+
+`compiler/cc/mcu/interrupts.c`, linked into every microcontroller program, holds `vx_irq`, the handler of every peripheral interrupt in the boards' vector tables except the RP2040's TIMER_IRQ_0, which stays the event loop's. It reads the interrupt's number from IPSR, asks the board to acknowledge it (`vx_board_irq_ack`), sets the interrupt's bit in a mask, counts it, and returns. It never runs Vex code or allocates: the collector isn't reentrant, and an allocation in a handler could find the heap halfway through a change.
+
+An interrupt the board doesn't acknowledge is masked in the NVIC by the handler and unmasked by the next `wait`, as Embassy's interrupt executors do in Rust: a level-triggered peripheral would otherwise interrupt again at once, and Vex code clears its cause, such as a timer's flag, before it waits again. The RP2040's board acknowledges its alarms (TIMER_IRQ_1 to 3), clearing their flags, and its pins (IO_IRQ_BANK0), copying each pin's edges into a table and clearing them, so pins and alarms stay enabled and no edge is lost while no task waits.
+
+`await interrupt.wait()` waits through the event loop's descriptor wait (`vx_fd_wait`), which already parks a task until `poll` reports its descriptor ready. A microcontroller has no descriptors, so `interrupts.c` defines `poll` over interrupts instead: each descriptor is a token holding the interrupt's number and the count of its firings when the task began to wait, ready once the count has moved. With interrupts off, `poll` looks at the counts and, finding none moved, sleeps the core with `wfi` until the next timer or interrupt, so a firing between the look and the sleep still wakes it. The event loop needed no change. Counting rather than a single bit wakes every task that waits for the interrupt, whichever of them then takes the bit that makes the next `wait` return at once.
+
+`interrupts.c`'s `poll` replaces the undefined one that told a program it couldn't wait for files and sockets; the device modules that would call it with real descriptors are rejected before linking.
+
+### Hosted builds and other boards
+
+`vex:mmio` and `vex:rp2040` type-check everywhere, so `vex check` and the editor work on a laptop, but a build for another target stops with `vex:mmio can only be used on a microcontroller, with no operating system; build with --target rp2040, or --target mps2-an385 for QEMU`, and `vex:rp2040` builds only for the RP2040. A hosted program's code is unchanged.
+
+### How it was checked
+
+- **QEMU**: `tests/mcu/interrupts.vx` drives the MPS2 board's CMSDK timer through its registers, waits for its interrupt six times while another task sleeps, checks that the handler masked it, that a firing before the wait returns at once, that two waiting tasks both wake, and that `clear` forgets a firing; two more tests check the messages for a misaligned register and an interrupt the board doesn't have.
+- **Renode**: `tests/mcu/rp2040/pins.vx` drives outputs, reads them back through `GPIO_OUT`, uses the timer's aliases, sleeps on alarms for 0, 1 and 1500 µs and on two at once, then waits for edges of three input pins that the run drives at set times (`tools/renode-rp2040.sh` takes `time:pin=level` steps): falling edges as a stream, both edges, and a debounced press that ignores a 5 ms glitch. `examples/mcu/button.vx` counts debounced presses of a bouncing button. CI runs both, after the blink example.
+- Not checked: a real Pico, and the ADC's interrupt, which the Renode models don't connect.
+
+### Cost
+
+Built for `rp2040` with `-Os`:
+
+- Every program, using the modules or not, gains 160 bytes of flash (the vector table's 25 more entries, `vx_irq` and the board's acknowledgement) and 148 bytes of RAM (the counts and the pins' edges); `println("hi")` goes from 19,136 to 19,296 bytes of flash.
+- A register read or write with its check adds about 16 bytes. Waiting for an interrupt brings in the async machinery, as `await time.sleep` does: a program that writes a register and awaits one interrupt is 24.7 KB of flash.
+- `examples/mcu/button.vx`, with pins, an alarm, a debounced edge stream and printing, is 32.8 KB of flash; `tests/mcu/rp2040/pins.vx` is 39 KB.
+
 ## Risks
 
-- Nothing ran on a real Pico. The boot2, the clock setup and the UART divisors follow the datasheet and pass in Renode, but a board can still differ; the first V-811 step should try them on one.
+- Nothing ran on a real Pico. The boot2, the clock setup and the UART divisors follow the datasheet and pass in Renode, but a board can still differ, and V-811's pins, alarms and interrupts have also met only Renode's models; the first program on a board should try them.
 - The collector doesn't move objects, so a heap can run out with little live data when long-lived objects are spread over many pages. 1 KB pages make this rare at 16 KB and above; a program that keeps many small objects for a long time should get a larger `--heap`.
 - Timings come from emulators. Code runs from flash through a 16 KB cache on the RP2040, so a collection may take longer on a board than the 0.5 ms measured here.
 - The stack check costs a call at the start of every function, about 9% of flash and some speed. The RP2040's MPU could guard the stack instead, but a fault while pushing the exception frame locks up a Cortex-M0+ rather than running a handler, so it would halt without a message.

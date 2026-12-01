@@ -73,7 +73,8 @@ package.toml follow --target.
                     tools/mcu-sysroot.sh <dir> builds; name the folder with
                     --sysroot or VEX_SYSROOT_ARMV6M. The console is UART0
                     (GP0, 115200 baud). Files, isolates and running programs
-                    aren't available.
+                    aren't available; vex:mmio (registers and interrupts) and
+                    vex:rp2040 (pins and alarms) are only available here.
   mps2-an385        the same runtime on the board QEMU emulates
                     (qemu-system-arm -M mps2-an385 -semihosting), for tests
 `
