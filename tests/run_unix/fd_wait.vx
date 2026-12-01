@@ -1,0 +1,46 @@
+// Awaiting a file descriptor: the loop keeps running timers and other
+// tasks while a task waits for a pipe to be readable.
+import "vex:fs"
+import "vex:time"
+
+extern fn pipe(fds: Pointer<int32>) -> int32
+extern fn close(fd: int32) -> int32
+extern fn readable(fd: int, write: bool) -> Future<void> as "vx_fd_wait"
+
+async fn reader(fd: int) -> string {
+    await readable(fd, false)
+    return "ready"
+}
+
+async fn ticker() {
+    for i in 0..3 {
+        await time.sleep(10)
+        println("tick {i}")
+    }
+}
+
+async fn main() throws {
+    let fds = Pointer<int32>(count: 4)
+    if pipe(fds) != 0 || pipe(fds.offset(2)) != 0 {
+        println("no pipe")
+        return
+    }
+    let got = reader(fds[0])
+    let ticks = ticker()
+    await time.sleep(45)
+    try fs.write("/dev/fd/{fds[1]}", "hello")
+    println("read {await got}")
+    await ticks
+
+    // A cancelled reader stops waiting, and the program still ends.
+    let late = reader(fds[2])
+    await time.sleep(5)
+    late.cancel()
+    println("cancelled {late.isCancelled}")
+    await readable(fds[3], true)
+    println("writable")
+    for i in 0..4 {
+        close(fds[i])
+    }
+    fds.free()
+}

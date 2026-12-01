@@ -490,3 +490,30 @@ func TestProjectForAnotherTarget(t *testing.T) {
 		t.Error("vex:os has no target.vx")
 	}
 }
+
+func TestProjectDeploy(t *testing.T) {
+	src := "[package]\nname = \"app\"\n\n[deploy]\nhost = \"pi@raspberrypi.local\"\ntarget = \"linux-arm64\"\ndir = \"/home/pi/apps\"\n"
+	p, errs := ParseProject(diag.NewFile("package.toml", src))
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if want := (Deploy{Host: "pi@raspberrypi.local", Target: "linux-arm64", Dir: "/home/pi/apps"}); p.Deploy != want {
+		t.Errorf("got %+v, want %+v", p.Deploy, want)
+	}
+	tests := []struct{ src, want string }{
+		{"[deploy]\nport = \"22\"\n", "2:1: unknown key 'port' in [deploy]"},
+		{"[deploy]\nhost = pi\n", "2:8: the value of 'host' must be a string in quotes"},
+		{"[deploy]\nhost = \"a\"\nhost = \"b\"\n", "3:1: 'host' is already set on line 4"},
+	}
+	for _, tt := range tests {
+		_, errs := ParseProject(diag.NewFile("package.toml", "[package]\nname = \"app\"\n"+tt.src))
+		var got []string
+		for _, d := range errs {
+			d.Pos.Line -= 2
+			got = append(got, d.Error())
+		}
+		if strings.Join(got, "\n") != tt.want {
+			t.Errorf("%q:\n got %q\nwant %q", tt.src, strings.Join(got, "\n"), tt.want)
+		}
+	}
+}

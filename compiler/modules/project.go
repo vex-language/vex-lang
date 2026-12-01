@@ -39,6 +39,22 @@ type Project struct {
 	// The C code for one target only, from sections such as [c.macos],
 	// by the name of the target.
 	CTargets map[string]*Project
+
+	// Where `vex deploy` sends the program, from the [deploy] section.
+	Deploy Deploy
+}
+
+// The [deploy] section of a project file, which `vex deploy` reads.
+type Deploy struct {
+	// The board to copy the program to, such as "pi@raspberrypi.local",
+	// optionally followed by ":" and a folder.
+	Host string
+
+	// The system to build for, such as "linux-arm64".
+	Target string
+
+	// The folder on the board the program is copied into.
+	Dir string
 }
 
 // A `bind` entry of the [c] section: a C header whose declarations are
@@ -130,13 +146,13 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 			}
 			section = strings.TrimSpace(line[1 : len(line)-1])
 			switch {
-			case section == "package", section == "c", section == "dependencies", section == "dev-dependencies":
+			case section == "package", section == "c", section == "deploy", section == "dependencies", section == "dev-dependencies":
 			case strings.HasPrefix(section, "c."):
 				if !slices.Contains(Targets, section[2:]) {
 					fail(col, len(line), "use [c."+strings.Join(Targets, "], [c.")+"]", "unknown target '%s'", section[2:])
 				}
 			default:
-				fail(col, len(line), "use [package], [c], [dependencies] or [dev-dependencies]", "unknown section [%s]", section)
+				fail(col, len(line), "use [package], [c], [deploy], [dependencies] or [dev-dependencies]", "unknown section [%s]", section)
 			}
 			continue
 		}
@@ -157,7 +173,7 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 			}
 		}
 		cSection := section == "c" || strings.HasPrefix(section, "c.")
-		if section != "package" && !cSection {
+		if section != "package" && section != "deploy" && !cSection {
 			// Dependencies are read by vex get.
 			continue
 		}
@@ -243,6 +259,19 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 			continue
 		}
 		s := val[1 : len(val)-1]
+		if section == "deploy" {
+			switch key {
+			case "host":
+				proj.Deploy.Host = s
+			case "target":
+				proj.Deploy.Target = s
+			case "dir":
+				proj.Deploy.Dir = s
+			default:
+				fail(col, len(key), "known keys are host, target and dir", "unknown key '%s' in [deploy]", key)
+			}
+			continue
+		}
 		switch key {
 		case "name":
 			if !ValidPackageName(s) {

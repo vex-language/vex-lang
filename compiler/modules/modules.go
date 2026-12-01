@@ -129,11 +129,29 @@ func (p *Program) CCOptions() cc.Options {
 		opts.Flags = append(opts.Flags, f)
 	}
 	for _, m := range p.Modules {
-		if m.std && m.Name == "crypto" {
+		switch {
+		case m.std && m.Name == "crypto":
 			p.addCrypto(&opts)
+		case m.std && slices.Contains(hardwareModules, m.Name):
+			addC(&opts, "std/"+m.Name)
 		}
 	}
 	return opts
+}
+
+// The standard library modules that reach devices through C files of
+// their own.
+var hardwareModules = []string{"gpio"}
+
+// Adds the `.c` files of the standard library folder [dir] to [opts].
+func addC(opts *cc.Options, dir string) {
+	entries, _ := fs.ReadDir(stdFS, dir)
+	for _, e := range entries {
+		if path.Ext(e.Name()) == ".c" {
+			text, _ := fs.ReadFile(stdFS, dir+"/"+e.Name())
+			opts.Files = append(opts.Files, cc.File{Name: e.Name(), Text: text})
+		}
+	}
 }
 
 // Adds what `vex:crypto` builds on to [opts]: Monocypher's sources, the
