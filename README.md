@@ -200,7 +200,7 @@ vex lsp                     # the language server that editors start
 vex version
 ```
 
-**Cross builds.** `--target` builds for another system: `linux-x64`, `linux-arm64`, `linux-armv7`, `macos-arm64`, `macos-x64` or `windows-x64`, and `os.target` and `os.arch` follow it. A Mac builds for either Mac processor with nothing more. A Linux target from any other system gives a static musl program and needs clang, lld and a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_ARMV7`, `VEX_SYSROOT_LINUX_X64`): musl's headers and static libraries, compiler-rt's builtins and, for `vex:crypto`, OpenSSL's static libcrypto. The Linux SDKs bundle the sysroot for the other 64-bit Linux processor, so they need neither for it; `tools/sysroot.sh linux-arm64 <dir>` makes one from Alpine's packages for other compilers and for linux-armv7. A Windows program from another system needs `CC` set to the clang of [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw). `linux-armv7` is 32-bit ARM with hardware floating point, such as a Raspberry Pi 2 or later on a 32-bit system; `int` stays 64 bits there and async code, generators and isolates all work, though `int` arithmetic is slower and a program has about 3 GB of memory to use. `vex help build` has the details.
+**Cross builds.** `--target` builds for another system: `linux-x64`, `linux-arm64`, `linux-armv7`, `macos-arm64`, `macos-x64` or `windows-x64`, and `os.target` and `os.arch` follow it. A Mac builds for either Mac processor with nothing more. A Linux target from any other system gives a static musl program and needs clang, lld and a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_ARMV7`, `VEX_SYSROOT_LINUX_X64`): musl's headers and static libraries, compiler-rt's builtins and, for `vex:crypto` and `vex:net`, OpenSSL's static libcrypto and libssl. The Linux SDKs bundle the sysroot for the other 64-bit Linux processor, so they need neither for it; `tools/sysroot.sh linux-arm64 <dir>` makes one from Alpine's packages for other compilers and for linux-armv7. A Windows program from another system needs `CC` set to the clang of [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw). `linux-armv7` is 32-bit ARM with hardware floating point, such as a Raspberry Pi 2 or later on a 32-bit system; `int` stays 64 bits there and async code, generators and isolates all work, though `int` arithmetic is slower and a program has about 3 GB of memory to use. `vex help build` has the details.
 
 **Deploying to a board.** `vex deploy [file or folder] user@host[:dir]` builds the program for the board (`linux-arm64` unless `--target` names another), copies it into `dir` (default `/tmp`) with the system's `scp`, and runs it there with `ssh`, so `~/.ssh/config`, keys and agents work as they do for ssh. The program's output and exit status come back, arguments after `--` go to it, an interactive terminal gives it a terminal on the board too, and Ctrl+C stops it there. It is removed afterwards unless `--keep` is given; `--no-run` only copies it. A project can name the board in `package.toml`, so `vex deploy` alone deploys it:
 
@@ -678,6 +678,15 @@ let button = try gpio.inputPin(27, bias: .pullUp, activeLow: true)
 for await press in try button.edges(.rising, debounceMs: 10) {
     try led.toggle()
 }
+```
+
+**Networking.** `vex:net` opens TCP connections and listeners, UDP sockets and TLS clients, all waiting on the event loop, so one program serves many clients without threads. TLS checks certificates and names against the system's trust store, through each system's own stack: OpenSSL on Linux, Secure Transport on macOS and SChannel on Windows. Failures are a `NetError` enum.
+
+```swift
+let listener = try await net.listen("127.0.0.1", 0)
+let s = try await net.connectTls("example.com", 443, timeoutMs: 5000)
+try await s.writeString("HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n")
+println(try await s.readLine() ?? "")
 ```
 
 **Built-ins.** `print`, `println`, `input`, `int`, `float`, `str`, `panic` and `assert`.

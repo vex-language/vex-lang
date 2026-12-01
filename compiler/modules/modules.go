@@ -134,6 +134,8 @@ func (p *Program) CCOptions() cc.Options {
 			p.addCrypto(&opts)
 		case m.std && slices.Contains(hardwareModules, m.Name):
 			addC(&opts, "std/"+m.Name)
+		case m.std && m.Name == "net":
+			p.addNet(&opts)
 		}
 	}
 	return opts
@@ -175,6 +177,20 @@ func (p *Program) addCrypto(opts *cc.Options) {
 		opts.LinkArgs = append(opts.LinkArgs, "-lcrypto")
 	case "windows":
 		opts.LinkArgs = append(opts.LinkArgs, "-lbcrypt")
+	}
+}
+
+// Adds what `vex:net` builds on to [opts]: its C file and the system's
+// sockets and TLS libraries.
+func (p *Program) addNet(opts *cc.Options) {
+	addC(opts, "std/net")
+	switch p.Target.OS {
+	case "macos":
+		opts.LinkArgs = append(opts.LinkArgs, "-framework", "Security", "-framework", "CoreFoundation")
+	case "windows":
+		opts.LinkArgs = append(opts.LinkArgs, "-lws2_32", "-lsecur32", "-lcrypt32")
+	default:
+		opts.LinkArgs = append(opts.LinkArgs, "-lssl", "-lcrypto")
 	}
 }
 
