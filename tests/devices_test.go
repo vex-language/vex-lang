@@ -151,6 +151,100 @@ int main(int argc, char **argv) {
 `, root)
 }
 
+// Checks how vex:i2c and vex:spi lay out the kernel's structs, number
+// their ioctls and fill in transfers, and how vex:serial sets termios.
+func TestPeripheralEncoding(t *testing.T) {
+	// Each file is checked on its own, since their private names repeat.
+	main := func(body string) string {
+		return cCheckHeader + "int main(void) {\n" + body + "    if (failures == 0) printf(\"ok\\n\");\n    return failures != 0;\n}\n"
+	}
+	t.Run("i2c", func(t *testing.T) {
+		runCCheck(t, `#include "i2c/i2c.c"`+main(`
+    // I2C: a register write then a read with a repeated start.
+    struct vxh_i2c_rdwr rdwr;
+    struct vxh_i2c_msg msgs[2];
+    uint8_t w[1] = {0x10}, r[4];
+    EQ(vxh_i2c_fill(&rdwr, msgs, 0x50, w, 1, r, 4), 2);
+    EQ(rdwr.nmsgs, 2);
+    CHECK(rdwr.msgs == msgs);
+    EQ(msgs[0].addr, 0x50);
+    EQ(msgs[0].flags, 0);
+    EQ(msgs[0].len, 1);
+    CHECK(msgs[0].buf == w);
+    EQ(msgs[1].flags, 1);
+    EQ(msgs[1].len, 4);
+    CHECK(msgs[1].buf == r);
+    EQ(vxh_i2c_fill(&rdwr, msgs, 0x50, NULL, 0, r, 2), 1);
+    EQ(msgs[0].flags, 1);
+    EQ(offsetof(struct vxh_i2c_msg, len), 4);
+    EQ(offsetof(struct vxh_i2c_rdwr, nmsgs), sizeof(void *));
+    EQ(VXH_I2C_RDWR, 0x0707);
+    EQ(VXH_I2C_SMBUS, 0x0720);
+
+    struct vxh_smbus_ioctl io;
+    union vxh_smbus_data data;
+    vxh_smbus_fill(&io, &data, 1, 0x20, 3);
+    EQ(io.read_write, 1);
+    EQ(io.command, 0x20);
+    EQ(io.size, 3);
+    CHECK(io.data == &data);
+    EQ(offsetof(struct vxh_smbus_ioctl, data), 8);
+`))
+	})
+	t.Run("spi", func(t *testing.T) {
+		runCCheck(t, `#include "spi/spi.c"`+main(`
+
+    // SPI: the numbers of <linux/spi/spidev.h> on arm, arm64, x86 and riscv.
+    EQ(VXH_SPI_MESSAGE_1, 0x40206B00u);
+    EQ(VXH_SPI_WR_MODE, 0x40016B01u);
+    EQ(VXH_SPI_WR_LSB_FIRST, 0x40016B02u);
+    EQ(VXH_SPI_WR_BITS_PER_WORD, 0x40016B03u);
+    EQ(VXH_SPI_WR_MAX_SPEED_HZ, 0x40046B04u);
+    struct vxh_spi_transfer t;
+    uint8_t tx[3] = {1, 2, 3}, rx[3];
+    vxh_spi_fill(&t, tx, rx, 3, 500000, 8);
+    EQ(t.tx_buf, (uintptr_t)tx);
+    EQ(t.rx_buf, (uintptr_t)rx);
+    EQ(t.len, 3);
+    EQ(t.speed_hz, 500000);
+    EQ(t.bits_per_word, 8);
+    EQ(offsetof(struct vxh_spi_transfer, len), 16);
+    EQ(offsetof(struct vxh_spi_transfer, speed_hz), 20);
+    EQ(offsetof(struct vxh_spi_transfer, bits_per_word), 26);
+    vxh_spi_fill(&t, NULL, rx, 2, 1, 8);
+    EQ(t.tx_buf, 0);
+`))
+	})
+	t.Run("serial", func(t *testing.T) {
+		runCCheck(t, `#include "serial/serial.c"`+main(`
+#ifndef _WIN32
+    // Serial: 7 data bits, even parity, 2 stop bits, hardware flow.
+    struct termios tio;
+    memset(&tio, 0, sizeof tio);
+    CHECK(vxh_serial_termios(&tio, 115200, 7, 1, 2, 1));
+    EQ(tio.c_cflag & CSIZE, CS7);
+    CHECK(tio.c_cflag & PARENB);
+    CHECK(!(tio.c_cflag & PARODD));
+    CHECK(tio.c_cflag & CSTOPB);
+    CHECK(tio.c_cflag & CRTSCTS);
+    CHECK(tio.c_cflag & CREAD);
+    CHECK(!(tio.c_lflag & (ICANON | ECHO)));
+    CHECK(!(tio.c_oflag & OPOST));
+    EQ(cfgetospeed(&tio), B115200);
+    EQ(tio.c_cc[VMIN], 0);
+    CHECK(vxh_serial_termios(&tio, 9600, 8, 2, 1, 2));
+    EQ(tio.c_cflag & CSIZE, CS8);
+    CHECK(tio.c_cflag & PARODD);
+    CHECK(!(tio.c_cflag & CSTOPB));
+    CHECK(!(tio.c_cflag & CRTSCTS));
+    CHECK(tio.c_iflag & IXON);
+    EQ(cfgetispeed(&tio), B9600);
+    CHECK(!vxh_serial_termios(&tio, 12345, 8, 0, 1, 0));
+#endif
+`))
+	})
+}
+
 // Runs the programs in devices/ against simulated hardware, which the
 // devices job of CI sets up with tools/devsim.sh: each NAME.vx runs when
 // the environment variable on its first line, `// needs: VAR`, is set,
