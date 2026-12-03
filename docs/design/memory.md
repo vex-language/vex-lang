@@ -41,6 +41,14 @@ Scanning the stacks conservatively can keep a dead object alive when an unrelate
 | `VEX_GC_STRESS=N` | Collects every N allocations; `1` collects on every one, and every fourth collection is major. The tests run every program this way to catch objects freed too early |
 | `VEX_GC_VERIFY=1` | Each collection keeps a copy of the old objects, and the next minor collection fails if an old object changed since to point at a young one isn't in the remembered set, which would mean a write barrier is missing. The tests set it along with `VEX_GC_STRESS` |
 
+### Counters in programs
+
+`vex:runtime` reads the collector's counters from a program, for tests and benchmarks such as a check that a frame allocates nothing. `runtime.stats()` returns a `GcStats` snapshot: the objects and bytes allocated, the collections and the major ones, all counted from the start of the isolate, the bytes live after the last collection and the bytes held from the system. `since` subtracts an earlier snapshot. `runtime.collect()` runs a major collection now; it clears the stack below it first, but a stale pointer left in a register or in a frame of the caller can still keep an object alive, as for any collection.
+
+- **Per isolate.** The heap and its counters are thread-local, so each isolate reads its own, and allocations of other isolates never show.
+- **Cost.** Allocating adds one increment of a counter in the heap's struct, beside the heap size it already updates; bytes allocated come from the counters `VEX_GC_STATS` already keeps.
+- **Exact counts.** A snapshot is itself an object. The runtime notes the counters when a snapshot starts reading them and adds what the snapshot allocated to a correction subtracted from later snapshots, so two snapshots around code that allocates N objects differ by exactly N. Bytes are counted per size class, so a 24-byte object counts 32.
+
 ### Benchmarks
 
 On an Apple Silicon Mac, best of several runs, against the same program written in Go:
