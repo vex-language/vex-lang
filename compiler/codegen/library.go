@@ -114,6 +114,11 @@ int64_t vex_poll(void);
 
 // Lets Vex free the context of a callback that C no longer calls.
 void vex_release(void *ctx);
+
+// Returns a descriptor that becomes readable whenever vex_poll has work
+// that didn't come from this thread, such as a timer coming due, or -1
+// where there is none. vex_poll drains it.
+int vex_wake_fd(void);
 `
 
 // Returns the extern structs that [fns] take or return, each after those

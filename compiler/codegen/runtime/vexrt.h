@@ -7451,7 +7451,13 @@ typedef struct {
     vx_mutex mu;
     vx_cond cv;
     vx_msg *head, *tail;
+    // Set once a host sleeps on vex_wake_fd, with what to signal when a
+    // message arrives.
+    bool waking;
+    int wake;
 } vx_inbox;
+
+static void vx_wake_note(vx_inbox *to);
 
 // The inbox of the running isolate.
 static VX_TLS vx_inbox *vx_self;
@@ -7478,6 +7484,7 @@ static void vx_post(vx_inbox *to, vx_future *f, char *buf, void (*fill)(const ch
     }
     to->tail = m;
     vx_cond_signal(&to->cv);
+    vx_wake_note(to);
     vx_mutex_unlock(&to->mu);
 }
 
@@ -7545,6 +7552,7 @@ static void vx_cb_post(void *ctx, void (*run)(void *, char *), char *buf) {
     }
     c->owner->tail = m;
     vx_cond_signal(&c->owner->cv);
+    vx_wake_note(c->owner);
     vx_mutex_unlock(&c->owner->mu);
 }
 
@@ -8022,6 +8030,227 @@ static void vx_entry_check(const char *name) {
     _Exit(1);
 }
 
+// --- Waking a host's run loop ---
+//
+// vex_wake_fd gives a host one descriptor to sleep on in place of the
+// loop's own wait. It becomes readable when a message reaches the inbox
+// from another thread, a descriptor the loop waits for is ready, or the
+// next timer is due. On Apple systems it is a kqueue with a user event for
+// messages; on Linux and Android an epoll descriptor holding an eventfd
+// for messages and a timerfd for timers. vex_poll drains it.
+
+#if (defined(__APPLE__) || defined(__linux__)) && !defined(VX_FREESTANDING)
+#define VX_WAKE 1
+#ifdef __APPLE__
+#include <sys/event.h>
+#else
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
+#include <sys/timerfd.h>
+#endif
+#include <fcntl.h>
+#endif
+
+#ifdef VX_WAKE
+// The descriptor vex_wake_fd gave, and on Linux the timerfd in it.
+static VX_TLS int vx_wake_main, vx_wake_timer;
+// Set while a timer is armed in it.
+static VX_TLS bool vx_wake_timed;
+// Set when a descriptor the loop waits for couldn't be added, such as a
+// regular file, so vex_poll still asks to be called again soon.
+static VX_TLS bool vx_wake_blind;
+// The descriptors added to it, and what each is waited for.
+static VX_TLS vx_fd_waiter *vx_wake_fds;
+static VX_TLS size_t vx_wake_fds_len, vx_wake_fds_cap;
+#endif
+
+// Makes the descriptor of inbox [to] readable, if a host sleeps on one.
+// The inbox is locked.
+static void vx_wake_note(vx_inbox *to) {
+#ifdef VX_WAKE
+    if (!to->waking) return;
+#ifdef __APPLE__
+    struct kevent ev;
+    EV_SET(&ev, 1, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
+    kevent(to->wake, &ev, 1, NULL, 0, NULL);
+#else
+    uint64_t one = 1;
+    ssize_t n = write(to->wake, &one, sizeof one);
+    (void)n;
+#endif
+#else
+    (void)to;
+#endif
+}
+
+// Clears the descriptor of the running isolate's inbox, before vex_poll
+// looks for work, so what arrives after makes it readable again.
+static void vx_wake_drain(void) {
+#ifdef VX_WAKE
+    if (!vx_self->waking) return;
+#ifdef __APPLE__
+    // Taking the events clears the user event and ends the timer; the
+    // descriptors stay ready until their waiters read them.
+    struct kevent evs[64];
+    struct timespec zero = {0, 0};
+    for (int i = 0; i < 4 && kevent(vx_wake_main, NULL, 0, evs, 64, &zero) == 64; i++) {}
+#else
+    uint64_t n;
+    ssize_t r = read(vx_self->wake, &n, sizeof n);
+    r = read(vx_wake_timer, &n, sizeof n);
+    (void)r;
+#endif
+#endif
+}
+
+#ifdef VX_WAKE
+// Adds the descriptors the loop waits for to the wake descriptor, in
+// place of those added before, unless they are the same.
+static void vx_wake_watch(void) {
+    bool same = vx_wake_fds_len == vx_fd_waiters_len;
+    for (size_t i = 0; same && i < vx_fd_waiters_len; i++) {
+        same = vx_wake_fds[i].fd == vx_fd_waiters[i].fd && vx_wake_fds[i].events == vx_fd_waiters[i].events;
+    }
+    if (same) return;
+    size_t old = vx_wake_fds_len, n = vx_fd_waiters_len;
+    vx_wake_blind = false;
+#ifdef __APPLE__
+    // Every change reports its own result, so a descriptor already closed
+    // doesn't stop the others.
+    struct kevent *ch = malloc((old + n + 1) * sizeof(struct kevent));
+    if (!ch) vx_out_of_memory();
+    int k = 0;
+    for (size_t i = 0; i < old; i++) {
+        EV_SET(&ch[k++], (uintptr_t)vx_wake_fds[i].fd, vx_wake_fds[i].events == VX_POLLOUT ? EVFILT_WRITE : EVFILT_READ, EV_DELETE | EV_RECEIPT, 0, 0, NULL);
+    }
+    for (size_t i = 0; i < n; i++) {
+        EV_SET(&ch[k++], (uintptr_t)vx_fd_waiters[i].fd, vx_fd_waiters[i].events == VX_POLLOUT ? EVFILT_WRITE : EVFILT_READ, EV_ADD | EV_RECEIPT, 0, 0, NULL);
+    }
+    int got = k > 0 ? kevent(vx_wake_main, ch, k, ch, k, NULL) : 0;
+    for (int i = 0; i < got; i++) {
+        if ((ch[i].flags & EV_ERROR) && ch[i].data != 0 && (size_t)i >= old) vx_wake_blind = true;
+    }
+    free(ch);
+#else
+    for (size_t i = 0; i < old; i++) epoll_ctl(vx_wake_main, EPOLL_CTL_DEL, (int)vx_wake_fds[i].fd, NULL);
+    for (size_t i = 0; i < n; i++) {
+        int64_t fd = vx_fd_waiters[i].fd;
+        bool seen = false;
+        for (size_t j = 0; j < i && !seen; j++) seen = vx_fd_waiters[j].fd == fd;
+        if (seen) continue;
+        struct epoll_event e = {.data.fd = (int)fd};
+        for (size_t j = i; j < n; j++) {
+            if (vx_fd_waiters[j].fd == fd) e.events |= vx_fd_waiters[j].events == VX_POLLOUT ? EPOLLOUT : EPOLLIN;
+        }
+        if (epoll_ctl(vx_wake_main, EPOLL_CTL_ADD, (int)fd, &e) != 0) vx_wake_blind = true;
+    }
+#endif
+    if (n > vx_wake_fds_cap) {
+        free(vx_wake_fds);
+        vx_wake_fds = malloc(n * sizeof(vx_fd_waiter));
+        if (!vx_wake_fds) vx_out_of_memory();
+        vx_wake_fds_cap = n;
+    }
+    for (size_t i = 0; i < n; i++) vx_wake_fds[i] = (vx_fd_waiter){vx_fd_waiters[i].fd, vx_fd_waiters[i].events, NULL};
+    vx_wake_fds_len = n;
+}
+#endif
+
+// Sets the wake descriptor up for what vex_poll left pending, [ms] being
+// the milliseconds until the next timer, and returns what vex_poll
+// returns: -1 rather than a short poll when only the descriptor can bring
+// more work.
+static int64_t vx_wake_arm(int64_t ms) {
+#ifdef VX_WAKE
+    if (!vx_self->waking) return ms;
+    vx_wake_watch();
+    bool timed = vx_timers_len > 0;
+    // Very long waits wake once a day, as the loop's own wait does.
+    int64_t at = ms < 0 ? 0 : ms > 86400000 ? 86400000 : ms;
+#ifdef __APPLE__
+    if (timed || vx_wake_timed) {
+        struct kevent ev;
+        EV_SET(&ev, 1, EVFILT_TIMER, timed ? EV_ADD | EV_ONESHOT : EV_DELETE, 0, at, NULL);
+        kevent(vx_wake_main, &ev, 1, NULL, 0, NULL);
+    }
+#else
+    if (timed || vx_wake_timed) {
+        struct itimerspec it = {0};
+        if (timed) {
+            it.it_value.tv_sec = at / 1000;
+            // A zero time would disarm the timer instead.
+            it.it_value.tv_nsec = at % 1000 * 1000000 + (at == 0);
+        }
+        timerfd_settime(vx_wake_timer, 0, &it, NULL);
+    }
+#endif
+    vx_wake_timed = timed;
+    if (!timed && !vx_wake_blind) return -1;
+#endif
+    return ms;
+}
+
+// Returns a descriptor that becomes readable whenever vex_poll has work
+// that didn't come from the calling thread, or -1 where there is none,
+// such as on Windows. Hosts sleep on it with CFFileDescriptor, ALooper or
+// poll, then call vex_poll, which drains it.
+int vex_wake_fd(void) {
+    vx_entry_check("vex_wake_fd");
+#ifdef VX_WAKE
+    if (vx_self->waking) return vx_wake_main;
+    int note;
+#ifdef __APPLE__
+    int kq = kqueue();
+    if (kq < 0) return -1;
+    fcntl(kq, F_SETFD, FD_CLOEXEC);
+    struct kevent ev;
+    EV_SET(&ev, 1, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
+    if (kevent(kq, &ev, 1, NULL, 0, NULL) < 0) {
+        close(kq);
+        return -1;
+    }
+    vx_wake_main = note = kq;
+#else
+    int ep = epoll_create1(EPOLL_CLOEXEC);
+    int efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    int tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    struct epoll_event e = {.events = EPOLLIN};
+    bool ok = ep >= 0 && efd >= 0 && tfd >= 0;
+    if (ok) {
+        e.data.fd = efd;
+        ok = epoll_ctl(ep, EPOLL_CTL_ADD, efd, &e) == 0;
+    }
+    if (ok) {
+        e.data.fd = tfd;
+        ok = epoll_ctl(ep, EPOLL_CTL_ADD, tfd, &e) == 0;
+    }
+    if (!ok) {
+        if (ep >= 0) close(ep);
+        if (efd >= 0) close(efd);
+        if (tfd >= 0) close(tfd);
+        return -1;
+    }
+    vx_wake_main = ep;
+    vx_wake_timer = tfd;
+    note = efd;
+#endif
+    vx_mutex_lock(&vx_self->mu);
+    vx_self->wake = note;
+    vx_self->waking = true;
+    if (vx_self->head) vx_wake_note(vx_self);
+    vx_mutex_unlock(&vx_self->mu);
+    int64_t ms = -1;
+    if (vx_timers_len > 0) {
+        int64_t wait = vx_timers[0].at - vx_time_ns();
+        ms = wait <= 0 ? 0 : wait / 1000000 + (wait % 1000000 != 0);
+    }
+    vx_wake_arm(ms);
+    return vx_wake_main;
+#else
+    return -1;
+#endif
+}
+
 // Reports the error of an async main that failed, set by a library whose
 // main may throw.
 static void (*vx_main_uncaught)(void *err);
@@ -8029,9 +8258,10 @@ static void (*vx_main_uncaught)(void *err);
 // Runs everything that is ready, as vx_poll does, for a host's run loop.
 int64_t vex_poll(void) {
     vx_entry_check("vex_poll");
+    vx_wake_drain();
     int64_t ms = vx_poll();
     if (vx_main_future && vx_main_future->state == 2) vx_main_uncaught(vx_main_future->err);
-    return ms;
+    return vx_wake_arm(ms);
 }
 
 static int64_t vx_cores(void) {
