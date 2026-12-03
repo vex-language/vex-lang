@@ -196,7 +196,9 @@ func receiverAt(a *analysis, f *fileInfo, end int) (types.Type, *symbol) {
 		if !ok || n.EndOffset() != end {
 			return true
 		}
-		if id, ok := e.(*ast.Ident); ok && id.Module == "" {
+		// The checker fills in the module of an imported name written
+		// alone, so the source tells whether the prefix is there.
+		if id, ok := e.(*ast.Ident); ok && (id.Module == "" || textIs(f.file.Src, id.Pos().Offset, id.Name)) {
 			name = id
 		}
 		if t := a.info.Types[e]; t != nil && t != types.Invalid && (best == nil || e.Pos().Offset >= best.Pos().Offset) {
@@ -205,7 +207,7 @@ func receiverAt(a *analysis, f *fileInfo, end int) (types.Type, *symbol) {
 		return true
 	})
 	if name != nil && (best == nil || best.Pos().Offset < name.Pos().Offset) {
-		if s := a.topLevel(f.modIndex, name.Name); s != nil && (s.kind == symStruct || s.kind == symEnum) {
+		if s := a.visible(f, name.Name); s != nil && (s.kind == symStruct || s.kind == symEnum) {
 			if _, isVar := a.info.Uses[name].(*types.Var); !isVar {
 				return nil, s
 			}
@@ -219,16 +221,14 @@ func receiverAt(a *analysis, f *fileInfo, end int) (types.Type, *symbol) {
 
 // Offers the public names of module [mod].
 func moduleCompletions(c *completions, a *analysis, mod int) {
-	names := make([]string, 0, len(a.top[mod]))
-	for n := range a.top[mod] {
+	pub := a.pubNames(mod)
+	names := make([]string, 0, len(pub))
+	for n := range pub {
 		names = append(names, n)
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		sym := a.top[mod][n]
-		if declPub(sym.decl) {
-			c.add(symbolItem(a, sym, "1"))
-		}
+		c.add(symbolItem(a, pub[n], "1"))
 	}
 }
 
@@ -428,6 +428,24 @@ func (s *server) scopeCompletions(c *completions, d *document, off int) {
 			}
 		}
 		sort.Strings(imports)
+		for _, name := range imports {
+			d := f.mod.Imports[f.file][name].Decl
+			m := a.imported(f, name)
+			if d == nil || d.As != nil || m < 0 {
+				continue
+			}
+			pub := a.pubNames(m)
+			names := make([]string, 0, len(pub))
+			for n := range pub {
+				if importGives(d, n) && !types.BuiltinName(n) {
+					names = append(names, n)
+				}
+			}
+			sort.Strings(names)
+			for _, n := range names {
+				c.add(symbolItem(a, pub[n], "2"))
+			}
+		}
 		for _, name := range imports {
 			c.add(CompletionItem{Label: name, Kind: kindModule, Detail: "import \"" + f.mod.Imports[f.file][name].Decl.Path + "\"", SortText: "3"})
 		}

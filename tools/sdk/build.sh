@@ -85,7 +85,7 @@ fetch() {
 
 echo "Building vex $version for $target"
 (cd "$repo" && CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -trimpath \
-	-ldflags "-s -w -X main.version=$version" -o "$sdk/bin/vex$exe" ./cmd/vex)
+	-ldflags "-s -w -X github.com/vex-language/vex-lang/compiler/modules.release=$version" -o "$sdk/bin/vex$exe" ./cmd/vex)
 host=$work/host-vex
 (cd "$repo" && CGO_ENABLED=0 go build -o "$host" ./cmd/vex)
 

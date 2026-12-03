@@ -2417,10 +2417,13 @@ static void vx_windows_init(void);
 // Set once the runtime is prepared, by main or by a library's vex_start.
 static volatile bool vx_started;
 
+static void vx_out_init(void);
+
 static void vx_init(void *base) {
 #ifdef _WIN32
     vx_windows_init();
 #endif
+    vx_out_init();
     vx_gc_init(base);
     vx_catch_stack_overflow();
     vx_inbox_init();
@@ -4627,9 +4630,40 @@ static int64_t vx_shr(int64_t a, int64_t b, int line) {
 #define VX_CHECK_OUT() ((void)0)
 #endif
 
+// Set when standard output passes each line on as soon as it ends.
+static bool vx_out_lines;
+
+// Makes standard output line-buffered, so a program reading it through a
+// pipe sees each line when it is printed. It stays fully buffered for a
+// regular file, which nobody watches line by line and which takes many
+// lines a write that way.
+static void vx_out_init(void) {
+#if defined(VX_FREESTANDING)
+    // A board writes each byte to its serial port as it comes.
+#elif defined(_WIN32)
+    vx_out_lines = GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_DISK;
+#else
+    struct stat st;
+    vx_out_lines = fstat(1, &st) != 0 || !S_ISREG(st.st_mode);
+    if (vx_out_lines) setvbuf(stdout, NULL, _IOLBF, BUFSIZ);
+#endif
+}
+
+// Passes on the lines printed so far when standard output is
+// line-buffered. The Windows C library has no line buffering, so it is
+// done here; elsewhere the C library does it.
+#ifdef _WIN32
+#define VX_LINE_DONE() do { if (vx_out_lines) fflush(stdout); } while (0)
+#else
+#define VX_LINE_DONE() ((void)0)
+#endif
+
 static void vx_write(vx_str s) {
     fwrite(s.ptr, 1, (size_t)s.len, stdout);
     if (s.len > 0) vx_set_open(s.ptr[s.len - 1] != '\n');
+#ifdef _WIN32
+    if (s.len > 0 && memchr(s.ptr, '\n', (size_t)s.len)) VX_LINE_DONE();
+#endif
     VX_CHECK_OUT();
 }
 
@@ -4645,6 +4679,7 @@ static void vx_print(bool newline, int n, const vx_str *parts) {
     if (newline) {
         fputc('\n', stdout);
         vx_set_open(0);
+        VX_LINE_DONE();
     }
     VX_CHECK_OUT();
 }

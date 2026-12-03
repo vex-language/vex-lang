@@ -22,6 +22,10 @@ func builtinName(name string) bool {
 	return IsBuiltinName(name) || asyncBuiltins[name] || coreNames[name] || streamName(name) || cNumbers[name] != ""
 }
 
+// Reports whether [name], written alone, always means a built-in or core
+// declaration, so no import can give it.
+func BuiltinName(name string) bool { return builtinName(name) }
+
 // Reports whether module [m] declares [name] itself, in any of its files,
 // or exports it.
 func (c *checker) ownDeclares(m *Module, name string) bool {
@@ -124,6 +128,42 @@ func (c *checker) importedName(at ast.Node, name string, value bool) string {
 		u.used[hits[0].key] = true
 	}
 	return hits[0].key
+}
+
+// Returns the hint for an unknown [name] that an import renamed with
+// `as` gives, such as `write u.twice` after `import "util" as u`, or ""
+// when no such import gives it.
+func (c *checker) renamedHint(name string) string {
+	u := c.unit
+	if u == nil {
+		return ""
+	}
+	var keys []string
+	for key, d := range u.decls {
+		m := u.imports[key]
+		if d.As == nil || m == nil || !passes(d, name) {
+			continue
+		}
+		if obj := m.lookupName(name); obj != nil {
+			if pub, internal := declFlags(obj); pub && (!internal || samePackage(m, c.mod)) {
+				keys = append(keys, key)
+			}
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	sort.Strings(keys)
+	return fmt.Sprintf("write %s.%s: names of a renamed import need the prefix", keys[0], name)
+}
+
+// Returns [hint], or the hint of [renamedHint] for [name] when an import
+// renamed with `as` gives it.
+func (c *checker) orRenamed(name, hint string) string {
+	if h := c.renamedHint(name); h != "" {
+		return h
+	}
+	return hint
 }
 
 // Records an error about two imports giving one name. It is kept apart
