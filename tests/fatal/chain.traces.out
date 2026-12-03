@@ -1,0 +1,7 @@
+app hook: division by zero
+exiting hook: division by zero
+failing hook: division by zero
+library hook: division by zero at line 24
+error: division by zero
+ --> fatal/chain.vx:24
+exit status 1
