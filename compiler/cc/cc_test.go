@@ -173,6 +173,7 @@ func TestModeFlags(t *testing.T) {
 	}{
 		{Options{}, "[-O3]"},
 		{Options{Debug: true}, "[-O0 -g -gno-column-info]"},
+		{Options{VexDebug: true}, "[-O3 -DVEX_DEBUG=1]"},
 		{Options{Sanitize: []string{"address", "undefined"}}, "[-O3 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g -gno-column-info]"},
 		{Options{Debug: true, Sanitize: []string{"thread"}}, "[-O0 -g -gno-column-info -fsanitize=thread -fno-sanitize-recover=all -fno-omit-frame-pointer]"},
 	}
