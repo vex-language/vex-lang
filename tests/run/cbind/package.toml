@@ -5,5 +5,5 @@ name = "cbind"
 [c]
 sources = ["native/geom.c"]
 bind = [
-    { header = "native/geom.h", prefix = "geom_,GEOM_", out = "geom.vx", release = { geom_shape = "geom_free" } },
+    { header = "native/geom.h", prefix = "geom_,GEOM_", out = "geom.vx", release = { geom_shape = "geom_free", char = "geom_string_free" }, async = ["geom_later"] },
 ]

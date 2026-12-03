@@ -112,6 +112,55 @@ void geom_visit(int64_t count, geom_visit_fn visit, void *ctx) {
     }
 }
 
+int32_t geom_join(const char *const *parts, const char *sep, char **out) {
+    size_t n = 1;
+    int32_t count = 0;
+    for (const char *const *p = parts; *p; p++) {
+        n += strlen(*p) + strlen(sep);
+        count++;
+    }
+    char *s = calloc(n, 1);
+    for (const char *const *p = parts; *p; p++) {
+        if (p != parts) strcat(s, sep);
+        strcat(s, *p);
+    }
+    *out = s;
+    return count;
+}
+
+static int64_t strings_freed;
+
+void geom_string_free(char *s) {
+    strings_freed++;
+    free(s);
+}
+
+int64_t geom_chars(int32_t argc, const char **argv) {
+    int64_t n = strings_freed * 1000;
+    for (int32_t i = 0; i < argc; i++) n += (int64_t)strlen(argv[i]);
+    return n;
+}
+
+void geom_label(int32_t i, const char **label) {
+    *label = i == 0 ? "circle" : i == 1 ? "rect" : NULL;
+}
+
+void geom_steps(int32_t steps, void (*step)(void *ctx, int32_t i, geom_kind kind), void *ctx) {
+    for (int32_t i = 0; i < steps; i++) step(ctx, i, i % 2 ? GEOM_KIND_RECT : GEOM_KIND_CIRCLE);
+}
+
+void geom_data(void (*cb)(void *ctx, const uint8_t *data, size_t len), void *ctx) {
+    static const uint8_t bytes[] = {3, 1, 4, 1, 5};
+    cb(ctx, bytes, sizeof bytes);
+}
+
+void vex_release(void *ctx);
+
+void geom_later(void (*cb)(void *ctx, int32_t n), void *ctx) {
+    cb(ctx, -7);
+    vex_release(ctx);
+}
+
 void geom_bounds(const geom_shape *s, geom_rect *out) { *out = s->rect; }
 
 long double geom_precise(void) { return 1.0L; }

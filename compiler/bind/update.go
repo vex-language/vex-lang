@@ -14,7 +14,7 @@ import (
 
 // The version of the generated code, part of every stamp, so files
 // written by an older vex are written again.
-const generation = "2"
+const generation = "3"
 
 // Returns the stamp of a generated file: a hash of the options and of the
 // [inputs] inside [dir] the declarations come from.
@@ -24,6 +24,7 @@ func stamp(opts Options, dir string, inputs []string) string {
 	for _, name := range sortedKeys(opts.Release) {
 		h.Write([]byte(name + "=" + opts.Release[name] + "\x01"))
 	}
+	h.Write([]byte("\x00" + strings.Join(opts.Async, "\x01") + "\x00"))
 	for _, in := range inputs {
 		src, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(in)))
 		if err != nil {
@@ -70,7 +71,7 @@ func UpToDate(out string, opts Options) bool {
 func Update(dir string, proj *modules.Project, flags []string) ([]string, error) {
 	var wrote []string
 	for _, e := range proj.CBinds {
-		opts := Options{Header: e.Header, Prefixes: e.Prefixes, Flags: flags, Dir: dir, Release: e.Release}
+		opts := Options{Header: e.Header, Prefixes: e.Prefixes, Flags: flags, Dir: dir, Release: e.Release, Async: e.Async}
 		out := filepath.Join(dir, filepath.FromSlash(e.Out))
 		if UpToDate(out, opts) {
 			continue

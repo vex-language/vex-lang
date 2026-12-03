@@ -2101,6 +2101,8 @@ println(["a", "bb"].map(strlen))          // a C function is a value like any ot
 | an `extern type`, such as `Db` | a pointer; `Db?` may be `NULL` |
 | `Pointer<int32>` and the like | `int32_t *`; `Pointer<int32>?` may be `NULL` (see C memory below) |
 | `Pointer<Db>`, for an extern type `Db` | a pointer to a pointer, such as `sqlite3 **` |
+| `Pointer<Pointer<uint8>>` and the like | a pointer to pointers, such as `char **` |
+| `[string]`, as a parameter | `const char **`: an array of NUL-terminated strings followed by `NULL`, valid during the call. C must not change them |
 | `Bytes`, `Bytes?` | a pointer to the bytes and their count, `uint8_t *` and `int64_t`: two C parameters, without a copy |
 | an `extern struct` or `extern union`, such as `Point` | the C struct or union, by value |
 | an `extern enum`, such as `Mode` | its raw value, an `int32_t` unless it names another C integer |
@@ -2265,7 +2267,7 @@ The C standard headers are always included; others are listed in the project fil
 headers = ["native/config.h", "sqlite3.h"]
 ```
 
-**C memory.** `Pointer<T>` points at memory C owns, such as a buffer a C library returns, holding numbers of one C type: `T` is a sized number such as `int32` or `uint8`, or `int` or `float`. Elements read and write as `int` or `float`, converting as a C cast does, and a NULL pointer comes back as `nil` for a `Pointer<T>?`. `T` can also be an extern type: a `Pointer<Db>` is C's `sqlite3 **`, whose elements read and write as `Db?`, for out-parameters.
+**C memory.** `Pointer<T>` points at memory C owns, such as a buffer a C library returns, holding numbers of one C type: `T` is a sized number such as `int32` or `uint8`, or `int` or `float`. Elements read and write as `int` or `float`, converting as a C cast does, and a NULL pointer comes back as `nil` for a `Pointer<T>?`. `T` can also be an extern type: a `Pointer<Db>` is C's `sqlite3 **`, whose elements read and write as `Db?`, for out-parameters. And `T` can be another pointer type: a `Pointer<Pointer<uint8>>` is C's `char **`, whose elements read and write as `Pointer<uint8>?`, for arrays of strings and string out-parameters.
 
 ```swift
 extern fn squares(n: int32) -> Pointer<int32>      // C: int32_t *squares(int32_t n);
@@ -2281,6 +2283,17 @@ out[0] = 1.5
 out.free()
 
 println(checksum(Bytes([1, 2, 3])))               // Bytes go as a pointer and a length
+
+// C: int join(const char **items, const char *sep, char **out);
+extern fn join(items: [string], sep: string, out: Pointer<Pointer<uint8>>) -> int32
+
+let joined = Pointer<Pointer<uint8>>(count: 1)     // C's char *, for the out-parameter
+join(["a", "b"], "+", joined)                      // [string] goes as a NULL-terminated array
+if let p = joined[0] {
+    println(p.copyString())                         // a+b
+    p.free()
+}
+joined.free()
 ```
 
 | Member | Gives |
@@ -2297,18 +2310,22 @@ println(checksum(Bytes([1, 2, 3])))               // Bytes go as a pointer and a
 - `Bytes` passed to C are the bytes themselves, so C can fill them in place, as `read` does. The collector never moves objects and the call keeps them alive, so nothing is copied; C must not keep the pointer after the call returns, and the `Bytes` must not grow or shrink during it.
 - A string passed to C points at the string's own bytes whenever a NUL follows them, as it does for literals in optimized builds and for most strings the program makes; otherwise it is copied. C must treat it as `const char *`.
 - A string a C function returns as `string` is copied. To adopt a string C allocated with `malloc`, return a `Pointer<uint8>`, take `copyString()` and `free()` the pointer. A Vex string can't hold on to C memory, so even with a release function a C string is copied once. `borrowString()` makes no copy, so C must keep those bytes unchanged for as long as the string is used: use it for constant strings, such as a library's version.
+- A `[string]` argument becomes an array of C strings made for the call, followed by `NULL`, so C functions that read until `NULL` (as `execv` does) and those that take a count beside it both work: pass `items.len` for the count. Each string is passed as a `string` parameter is, without a copy when it can be. C must not keep the array or the strings after the call returns.
 - Pointers can be compared with `==`, kept in fields (of extern structs too), lists and optionals, and passed through `...`. They can't be sent to other isolates.
 
-**Callbacks.** A `fn(...)` parameter passes a Vex closure to C as two C parameters: a function pointer that takes a `void *` context first, then the context. Callback parameters may be `int`, `float`, `bool`, `string`, `string?`, extern types, extern structs and enums, pointers and `Bytes`, using the C types in the table above; `Bytes` and `Bytes?` arrive as a pointer and a count and are copied, so the callback may keep them. The result may be `int`, `float`, `bool`, an extern type, struct or enum, or a pointer.
+**Callbacks.** A `fn(...)` parameter passes a Vex closure to C as two C parameters: a function pointer that takes a `void *` context first, then the context. Callback parameters may be `int`, `float`, `bool`, `string`, `string?`, sized numbers such as `int32`, extern types, extern structs and enums, pointers and `Bytes`, using the C types in the table above; `Bytes` and `Bytes?` arrive as a pointer and a count and are copied, so the callback may keep them. The result may be `int`, `float`, `bool`, a sized number, an extern type, struct or enum, or a pointer. Sized numbers convert as in `extern fn` signatures, so the closure takes and returns `int` and `float`: a `fn(int32) -> int32` parameter takes `fn(n: int) -> int`.
 
 ```swift
 // C: void on_tap(void *view, void (*cb)(void *ctx, int64_t count), void *ctx);
 extern fn on_tap(view: View, handler: fn(int))
 // C: void on_packet(void (*cb)(void *ctx, Header h, const uint8_t *data, int64_t len), void *ctx);
 extern fn on_packet(handler: fn(Header, Bytes))
+// C: int busy_handler(int (*cb)(void *ctx, int tries), void *ctx);
+extern fn busy_handler(cb: fn(int32) -> int32) -> int32
 
 var taps = 0
 on_tap(button, fn(n: int) { taps = taps + n })
+busy_handler(fn(tries: int) -> int { return if tries < 3 { 1 } else { 0 } })
 ```
 
 The function C calls is declared with Vex's own copy of each extern struct and with `void *` for extern types, so clang's `-fsanitize=function` reports calls to callbacks that take them: build that C code without it, or mark the calling function `__attribute__((no_sanitize("function")))`.
@@ -2375,7 +2392,7 @@ sources = ["native/clipboard_x11.c"]
 libs = ["X11"]
 ```
 
-**Generating declarations.** `vex bind c` writes the declarations above from a C header, read through the syntax tree clang prints, so a large library is bound without writing its externs by hand. `--prefix` picks the C names to bind (repeat it or separate prefixes with commas); without one, everything the header itself declares is bound, but not what it includes. `--release type=function` gives an extern type its release function, as in `--release sqlite3=sqlite3_close`, and can be repeated. `-o` names the file to write, and `-I` and `-D` are passed to clang.
+**Generating declarations.** `vex bind c` writes the declarations above from a C header, read through the syntax tree clang prints, so a large library is bound without writing its externs by hand. `--prefix` picks the C names to bind (repeat it or separate prefixes with commas); without one, everything the header itself declares is bound, but not what it includes. `--release type=function` gives an extern type its release function, as in `--release sqlite3=sqlite3_close`, and can be repeated; `--release char=function` names the function that frees the strings C hands over through `char **` out-parameters, such as `sqlite3_free`. `--async name` binds the callbacks of C function `name`, or only its parameter `name.param`, as `async fn`, for C that calls them from its own threads; a header can't say which those are. `-o` names the file to write, and `-I` and `-D` are passed to clang.
 
 ```sh
 vex bind c sqlite3.h --prefix sqlite3_,SQLITE_ --release sqlite3=sqlite3_close -o sqlite.vx
@@ -2389,7 +2406,9 @@ vex bind c sqlite3.h --prefix sqlite3_,SQLITE_ --release sqlite3=sqlite3_close -
 //    geom_shape *geom_circle(double radius);
 //    geom_kind geom_kind_of(const geom_shape *s);
 //    bool geom_contains(const geom_shape *s, geom_point p);
-//    void geom_visit(geom_shape *s, void (*cb)(void *ctx, int64_t i), void *ctx);
+//    void geom_visit(geom_shape *s, void (*cb)(void *ctx, int32_t i), void *ctx);
+//    int64_t geom_chars(int32_t argc, const char **argv);
+//    int32_t geom_describe(const geom_shape *s, char **out);
 //    void geom_bounds(const geom_shape *s, geom_point *out);
 pub extern const GEOM_MAX: int
 
@@ -2408,7 +2427,20 @@ pub extern struct GeomPoint {
 pub extern fn geom_circle(radius: float) -> GeomShape?
 pub extern fn geom_kind_of(s: GeomShape) -> GeomKind
 pub extern fn geom_contains(s: GeomShape, p: GeomPoint) -> bool
-pub extern fn geom_visit(s: GeomShape, cb: fn(int))
+pub extern fn geom_visit(s: GeomShape, cb: fn(int32))
+
+extern fn c_geom_chars(argc: int32, argv: [string]) -> int as "geom_chars"
+pub fn geom_chars(argv: [string]) -> int {
+    return c_geom_chars(argv.len, argv)
+}
+
+extern fn c_geom_describe(s: GeomShape, out: Pointer<Pointer<uint8>>) -> int32 as "geom_describe"
+pub fn geom_describe(s: GeomShape) -> (int, {string? out}) {
+    let out = Pointer<Pointer<uint8>>(count: 1)
+    defer { out.free() }
+    let r = c_geom_describe(s, out)
+    return (r, out: out[0]?.copyString())
+}
 
 // Not bound:
 // geom_bounds: parameter 'out': it is a pointer to geom_point, which is bound as an extern struct; pointers to extern structs aren't supported yet
@@ -2427,24 +2459,29 @@ pub extern fn geom_visit(s: GeomShape, cb: fn(int))
 | `T *` of a C number | `Pointer<T>`, such as `Pointer<int32>` |
 | a pointer to a struct bound as an extern type | that type |
 | a pointer to such a pointer, as a parameter, such as `sqlite3 **` | `Pointer<T>` of the extern type, for out-parameters |
-| a function pointer followed by a `void *` context, called with the context first | a `fn(...)` callback |
+| other pointers to pointers, such as `void **` and `char ***` | `Pointer<Pointer<uint8>>` and so on |
+| `const char **` or `char **` parameter that is an array: `char *const *`, one beside a count such as `argc` or `n`, or one named like a list (`argv`, `names`, `azParam`) | `[string]`; a count beside it is passed for you by a wrapper, so `geom_chars(argv)` takes the list alone |
+| any other `const char **` or `char **` parameter | a string out-parameter: a wrapper returns it as `string?`, beside the C result in a record such as `(int, {string? errmsg})` |
+| a function pointer followed by a `void *` context, called with the context first | a `fn(...)` callback, or `async fn(...)` with `--async`; a `const void *` or `const uint8_t *` followed by a `size_t` is `Bytes` |
 
 - Pointers in results and fields are optional, since C may give NULL; parameters aren't.
 - Functions, constants, fields and parameters keep their C names, and types are named in UpperCamelCase (`geom_point` is `GeomPoint`). A name that is a Vex keyword or built-in gets `_` added, and `as "c_name"` keeps the C name.
 - A field holding a pointer to an extern struct, to a pointer, or to an extern type with a release function is a `Pointer<uint8>?` with the C type in a comment beside it.
-- Whatever can't be expressed, such as a pointer to an extern struct, a pointer to a pointer that isn't an out-parameter of an extern type, a callback without a context or one passing a type with a release function, `long double` or a macro with parameters, is listed at the end of the file, one line per C name with the reason. Nothing is left out without a line.
+- A wrapper keeps the C function's name and is a plain `pub fn`, so sized numbers in it are `int` and `float`; the `extern fn` it calls is private, named with `c_` in front. A `char **` out-parameter is copied into the string it returns and, when `--release char=...` names a function, freed with it; `const char **` ones point at memory C keeps, so they are only copied. A function whose name says it frees (`sqlite3_free_table`) takes its `char **` as a `Pointer<Pointer<uint8>>` instead. A variadic function can't be wrapped, so one with string out-parameters is left out.
+- Whatever can't be expressed, such as a pointer to an extern struct, a callback without a context or one passing a type with a release function, `long double` or a macro with parameters, is listed at the end of the file, one line per C name with the reason. Nothing is left out without a line.
 - A release function makes Vex own every value of that type C gives it, through results and out-parameters, so name one only for a type whose functions hand over ownership; a C function that returns a pointer C keeps owning would then be released twice. Don't call the release function by hand: use `close()`.
 - Everything is `pub`, so the file can be a module of its own. Integer types follow the 64-bit system that generates the file: `long` is `int32` on Windows, and `size_t` and `long` are 64 bits elsewhere, so a header for `linux-armv7` should use fixed-size types such as `int64_t`.
 - The C compiler must be clang: the one `CC` names or the SDK's.
 
-A `bind` entry in the `[c]` section writes the file on build, again whenever the header or a header it includes from the project changes. It is checked by a hash in the file's second line, so a build whose headers are unchanged doesn't run clang. The bound header is also included for the values of the extern constants, and the flags of `[c]` and the target's section are passed to clang. `prefix` can be a list, or a string with commas as on the command line, and `release` is a table of C type names and their release functions:
+A `bind` entry in the `[c]` section writes the file on build, again whenever the header or a header it includes from the project changes. It is checked by a hash in the file's second line, so a build whose headers are unchanged doesn't run clang. The bound header is also included for the values of the extern constants, and the flags of `[c]` and the target's section are passed to clang. `prefix` can be a list, or a string with commas as on the command line, `release` is a table of C type names (or `char`) and their release functions, and `async` lists the callbacks `--async` would name:
 
 ```toml
 [c]
 sources = ["native/geom.c"]
 bind = [
     { header = "native/geom.h", prefix = "geom_", out = "geom.vx" },
-    { header = "sqlite3.h", prefix = "sqlite3_,SQLITE_", out = "db/sqlite.vx", release = { sqlite3 = "sqlite3_close" } },
+    { header = "sqlite3.h", prefix = "sqlite3_,SQLITE_", out = "db/sqlite.vx", release = { sqlite3 = "sqlite3_close", char = "sqlite3_free" } },
+    { header = "native/net.h", prefix = "net_", out = "net.vx", async = ["net_watch", "net_fetch.onDone"] },
 ]
 libs = ["sqlite3"]
 ```

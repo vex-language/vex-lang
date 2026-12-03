@@ -9,4 +9,6 @@ constraint: NOT NULL constraint failed: items.name
 pen (100)
 notebook (40)
 ruler (25)
+["pen|100", "notebook|40", "3"]
+script: no such table: nowhere
 stock value: 370.0

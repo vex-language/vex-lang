@@ -21,7 +21,12 @@ Flags:
                     prefixes with commas (default: what the header itself
                     declares, not the headers it includes)
   --release t=fn    the C function that frees the extern type t, such as
-                    --release sqlite3=sqlite3_close; repeat it for more types
+                    --release sqlite3=sqlite3_close; repeat it for more types.
+                    --release char=fn frees the strings C hands over
+                    through char ** out-parameters, such as sqlite3_free
+  --async name      bind the callbacks of C function name, or only its
+                    parameter name.param, as async fn, for C that calls them
+                    from its own threads; repeat it or separate with commas
   -o file           where to write the declarations (default: print them)
   -I dir, -D name   C compiler flags for reading the header
 
@@ -39,11 +44,20 @@ C becomes:
   other char * and void *        Pointer<uint8>
   T * of a C number              Pointer<T>
   T ** of an extern type T       Pointer<T>, for out-parameters
-  a function pointer followed    a fn(...) callback
-  by its void * context
+  other pointers to pointers     Pointer<Pointer<uint8>> and the like
+  char ** arrays: char *const *, [string]; a count beside it, such as
+  or beside a count, or named    argc, is passed by a wrapper
+  like a list (argv, names)
+  other char ** parameters       string out-parameters, returned by a
+                                 wrapper as string?, in a record beside
+                                 the C result: (int, {string? errmsg})
+  a function pointer followed    a fn(...) callback, or async fn(...)
+  by its void * context          with --async; const void * and size_t
+                                 in one are Bytes
 
 Functions, constants and fields keep their C names; types are named in
-UpperCamelCase, with as "c_name" when the C name differs. What can't be
+UpperCamelCase, with as "c_name" when the C name differs. A wrapper keeps
+the C function's name and calls a private extern fn named c_<name>. What can't be
 bound is listed in a comment at the end, one line per name and why.
 
 A bind entry in the [c] section of package.toml writes the file again on
@@ -53,7 +67,8 @@ changes:
   [c]
   sources = ["native/geom.c"]
   bind = [{ header = "native/geom.h", prefix = "geom_", out = "geom.vx",
-            release = { geom_shape = "geom_free" } }]
+            release = { geom_shape = "geom_free", char = "geom_str_free" },
+            async = ["geom_watch"] }]
 
 prefix may be a list, or one string with commas, as on the command line.
 
@@ -72,15 +87,16 @@ func (r *repeated) Set(v string) error {
 }
 
 func runBind(args []string, stdout, stderr io.Writer) int {
-	const usage = "Usage: vex bind c <header> [--prefix p] [--release type=fn] [-o out] [-I dir] [-D name[=value]]"
+	const usage = "Usage: vex bind c <header> [--prefix p] [--release type=fn] [--async fn] [-o out] [-I dir] [-D name[=value]]"
 	if len(args) == 0 || args[0] != "c" {
 		fmt.Fprintln(stderr, usage)
 		return exitUsage
 	}
 	fs := flag.NewFlagSet("bind", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var prefixes, includes, defines, releases repeated
+	var prefixes, includes, defines, releases, asyncs repeated
 	fs.Var(&prefixes, "prefix", "")
+	fs.Var(&asyncs, "async", "")
 	fs.Var(&releases, "release", "")
 	fs.Var(&includes, "I", "")
 	fs.Var(&defines, "D", "")
@@ -123,6 +139,13 @@ func runBind(args []string, stdout, stderr io.Writer) int {
 			opts.Release = map[string]string{}
 		}
 		opts.Release[name] = fn
+	}
+	for _, a := range asyncs {
+		for _, s := range strings.Split(a, ",") {
+			if s = strings.TrimSpace(s); s != "" {
+				opts.Async = append(opts.Async, s)
+			}
+		}
 	}
 	for _, d := range includes {
 		opts.Flags = append(opts.Flags, "-I"+d)

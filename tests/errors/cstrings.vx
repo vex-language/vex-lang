@@ -1,0 +1,20 @@
+extern fn names(items: [string]) -> [string]
+extern fn counts(items: [int])
+extern fn each(f: fn([string]))
+export fn take(items: [string]) {}
+extern fn holds(p: Pointer<Pointer<User>>)
+fn local(f: fn(int32)) {}
+
+struct User {
+    name: string
+}
+
+fn main() {
+}
+
+// error: 1:37: [string] can't be returned from C
+// error: 2:25: [int] can't be passed to C
+// error: 3:19: C can't pass [string] to a callback
+// error: 4:23: [string] can't be taken from C
+// error: 5:36: a Pointer can't hold User
+// error: 6:16: int32 is only for the signatures of extern fn and export fn, and fields of extern structs
