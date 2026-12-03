@@ -832,8 +832,11 @@ let grid: [(int, int): string] = [(0, 0): "origin"]
 - A struct that writes its own `operator ==` and lists `Hashable` must also write `fn hash() -> int`, so that equal values hash the same. `hash` takes no parameters.
 - `hash(a, b, ...)` combines the hashes of its arguments into an `int`. Inside a type whose `hash` method takes parameters, `hash(x)` calls that method.
 - Lists compare element by element, maps entry by entry and sets item by item whatever their order, optionals by their value or both `nil`, and records field by field. Each works when its elements have `==`.
-- `===` and `!==` tell whether two references are the same object: structs, lists, maps, sets, `Bytes`, interface values, C handles and enums whose cases carry values. They don't apply to ints, strings and other values.
+- `===` and `!==` tell whether two references are the same object: structs, lists, maps, sets, `Bytes`, interface values, C handles, enums whose cases carry values, and functions. They don't apply to ints, strings and other values.
+- Function values are identical when they are copies of one value: `let g = f` gives `f === g`. Two closures made separately are different, even from the same code, since each has its own captured variables; closures that capture nothing and tear-offs of the same function are one value wherever they are made.
+- A field holding a function, or an optional one, compares by identity in a derived `==`, so `struct Button: Equatable { label: string; action: fn() }` works. A closure made anew each time makes the struct unequal to the old one, which errs on the side of "changed". Such a struct can't be `Hashable`.
 - Records of key types are hashable, so they can be map keys without declaring anything.
+- Optionals of hashable types are hashable: `[int?: string]` and a `Hashable` struct with a `width: float?` field work, and `nil` hashes apart from every value. `hash(x)` takes them too.
 
 ## Generics
 
@@ -1116,6 +1119,43 @@ fn render(view: View) -> string {
 - Interfaces are open, so a `match` on one needs a `_` arm, unless it is sealed.
 - Vex has no `as` without `?`, as it has no force unwrap.
 - A test is one comparison: each struct and enum value carries a pointer to its type's method tables.
+- A generic struct or enum without type arguments tests for any of its instances: `view is ForEach` holds for a `ForEach<int, int>` and a `ForEach<string, User>`. Only `is` takes one, since `as?` needs a type to give and a typed pattern a type to bind, so `as? ForEach` is an error; write `as? ForEach<int, int>`. It doesn't narrow `view`.
+
+**Dynamic types.** `x.runtimeType` gives the type of the value an interface value holds, as a `Type`, as in Dart. Types compare with `==`, hash, and can be map keys, so a view tree can tell whether two views are the same struct without printing them:
+
+```swift
+let a: View = Text("hi")
+let b: View = Button("ok")
+println(a.runtimeType == b.runtimeType)    // false
+println(a.runtimeType, a.runtimeType.name) // Text Text
+var counts: [Type: int] = [:]
+counts[a.runtimeType] = (counts[a.runtimeType] ?? 0) + 1
+let f: View = ForEach([1, 2], id: fn(x) => x)
+println(f.runtimeType)                     // ForEach<int, int>
+```
+
+- Instances of a generic type are different types: `ForEach<int, int>` and `ForEach<string, int>` aren't equal.
+- `.name` is the type as written, with its type arguments; printing a `Type` prints its name. A `toString` on the value doesn't change it.
+- On a value whose type is known, such as an `int` or a `Text`, `runtimeType` is that type. A member of the type's own called `runtimeType` takes precedence.
+- A type's identity is a hash of its fully qualified name with its type arguments, such as `ui.ForEach<main.Item, int>`, not an address, so it is the same in every build of the program and when a library is loaded again.
+
+**AnyHashable.** `AnyHashable` holds any hashable value with its type erased, as Swift's does: a non-generic tree can keep keys of any type `K: Hashable`. Values convert to it where it is expected, or with `AnyHashable(x)`, and `as?` gives them back:
+
+```swift
+fn keyOf<T, K: Hashable>(x: T, id: fn(T) -> K) -> AnyHashable => id(x)
+
+var seen: [AnyHashable: string] = [1: "int", "one": "string"]
+seen[Point(x: 1, y: 2)] = "point"
+let k: AnyHashable = 1
+println(k == 1, k == AnyHashable("1"))   // true false
+if let n = k as? int { println(n + 1) }  // 2
+println(k, k.runtimeType)                // 1 int
+```
+
+- Two AnyHashables are equal when they hold the same type and equal values: `AnyHashable(1)` isn't `AnyHashable("1")`. They hash as their values do.
+- `==` with another value converts that value: `k == 1`.
+- `is`, `as?` and typed patterns test the type held, which must be hashable: `k is int`, `case p: Point`.
+- Printing shows the value held. An AnyHashable is a small heap box, so it can't be sent to an isolate.
 
 **Sealed interfaces.** `sealed interface` closes an interface: only structs and enums of the same module can implement it, so the compiler knows every type a value can be, as with Kotlin's and Dart's sealed types. A `match` on it needs no `_` once every type has an arm:
 
@@ -3314,7 +3354,7 @@ $ vex doc vex:json Json        # the standard library too
 
 ## Types
 
-The types are `int` (64-bit), `float` (64-bit), `bool`, `string`, lists `[T]`, maps `[K: V]`, sets `Set<T>`, structs, enums, function types `fn(T) -> R` and `async fn(T) -> R`, optionals `T?`, records `(int, string)`, ranges `Range`, binary data `Bytes`, iterables `Iterable<T>` and futures `Future<T>`.
+The types are `int` (64-bit), `float` (64-bit), `bool`, `string`, lists `[T]`, maps `[K: V]`, sets `Set<T>`, structs, enums, function types `fn(T) -> R` and `async fn(T) -> R`, optionals `T?`, records `(int, string)`, ranges `Range`, binary data `Bytes`, iterables `Iterable<T>`, futures `Future<T>`, type identities `Type` and type-erased keys `AnyHashable` (see [Dynamic types](#interfaces)).
 
 - `let x = ...` takes its type from the value. An empty list or map needs the type written: `let xs: [int] = []`, `let m: [string: int] = [:]`.
 - Whole-number literals adapt to `float` where one is expected: `let price: float = 10`, `price * 2`.

@@ -7,7 +7,12 @@ import (
 // Reports whether [name] means the built-in [Bytes] here: it is `Bytes`
 // and nothing declared hides it.
 func (c *checker) builtinBytes(name string) bool {
-	return name == "Bytes" && c.lookupVar(name) == nil && c.structs[name] == nil && c.genStructs[name] == nil &&
+	return name == "Bytes" && c.builtinHidden(name)
+}
+
+// Reports whether nothing declared here hides the built-in [name].
+func (c *checker) builtinHidden(name string) bool {
+	return c.lookupVar(name) == nil && c.structs[name] == nil && c.genStructs[name] == nil &&
 		c.enums[name] == nil && c.genEnums[name] == nil && c.interfaces[name] == nil && c.genIfaces[name] == nil &&
 		c.handles[name] == nil && c.aliases[name] == nil && c.funcs[name] == nil && c.genFuncs[name] == nil
 }

@@ -565,10 +565,14 @@ func assignableType(want, got Type) bool {
 
 // Reports whether a [got] list, map or optional can be used where a [want]
 // one is expected by copying it with each element converted, as a
-// [Circle] can be used as a [Shape]. Nested ones convert the same way.
+// [Circle] can be used as a [Shape]. Nested ones convert the same way, and
+// any hashable value converts to an [AnyHashable] holding it.
 func convertible(want, got Type) bool {
 	if Identical(want, got) {
 		return false
+	}
+	if want == AnyHashable {
+		return got != Invalid && mapKeyType(got)
 	}
 	switch w := want.(type) {
 	case *List:
