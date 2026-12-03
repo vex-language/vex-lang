@@ -185,6 +185,29 @@ func TestExportClashHint(t *testing.T) {
 	}
 }
 
+func TestTestsImportOwnPackage(t *testing.T) {
+	needCC(t)
+	base := t.TempDir()
+	files := map[string]string{
+		"ui/test/support/support.vx": "import \"package:ui\"\n\npub fn fresh() -> ui.State {\n    var s = ui.State()\n    s.bump()\n    return s\n}\n",
+		"ui/test/src/a/a_test.vx":    "import \"package:ui\"\nimport \"package:ui/testing\"\nimport \"test/support\"\n\ntest \"own package\" {\n    expect(ui.total(ui.View(state: support.fresh())) == 41)\n    expect(testing.fake() == \"fake 1\")\n    expect(secret() == 2)\n}\n",
+	}
+	for k, v := range uiPackage {
+		files[k] = v
+	}
+	writeProject(t, base, files)
+	ui := filepath.Join(base, "ui")
+	if code, out, errOut := runCLI("test", filepath.Join(ui, "lib", "src", "a")); code != exitOK || !strings.Contains(out, "✓ own package") {
+		t.Errorf("test: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+
+	// Code that isn't a test still names its own package's modules by path.
+	writeProject(t, base, map[string]string{"ui/lib/src/b/extra.vx": "import \"package:ui\"\n\npub fn extra() -> string => ui.version()\n"})
+	if code, _, errOut := runCLI("check", ui); code == exitOK || !strings.Contains(errOut, "no package 'ui' in package.toml") || !strings.Contains(errOut, "only tests import their own package by name") {
+		t.Errorf("check: code %d, stderr %q", code, errOut)
+	}
+}
+
 // A package whose own match on a sealed interface leaves out a type that a
 // test support module declares.
 var sealedTestPackage = map[string]string{
