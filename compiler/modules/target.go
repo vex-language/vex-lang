@@ -47,7 +47,7 @@ pub const target = Target.%s
 pub const arch = Arch.%s
 
 /// Whether the program is a debug build: true in `+"`vex run`, `vex test`"+` and
-/// `+"`vex build --debug`"+`, false in other builds. Branches that test it are
+/// `+"`vex build --debug`"+`, false in other builds and in `+"`vex test --release`"+`. Branches that test it are
 /// checked, but only the branch taken is compiled.
 pub const isDebug = %t
 `, systems, archs, t.OS, t.Arch, debug)

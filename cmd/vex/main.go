@@ -133,7 +133,11 @@ func init() {
 				"  -timeout seconds  fail a test that runs longer (default 30)\n" +
 				"  --update-snapshots\n" +
 				"                    set testing.updateSnapshots in vex:testing, so snapshot\n" +
-				"                    tests write what they see instead of comparing it\n" + modeHelp},
+				"                    tests write what they see instead of comparing it\n" +
+				"  --release         build the tests as vex build builds a program: os.isDebug\n" +
+				"                    is false and stack traces are left out; can't be combined\n" +
+				"                    with --debug\n" + modeHelp +
+				"\nWithout --release, os.isDebug is true and runtime errors list the calls that\nled to them. A failing expect shows its own file and line and the compared\nvalues in both modes; with --release, a runtime error in a test shows the\nline it happened on but not the calls that led there.\n"},
 		{"bind", "c <header> [flags]", "Write Vex declarations for a C header", runBind, bindHelp},
 		{"get", "[flags] [repo[@version]]...", "Add dependencies and lock their versions", runGet, getHelp},
 		{"clean", "[--build] [--packages]", "Remove the build cache and downloaded packages", runClean, cleanHelp},

@@ -63,6 +63,16 @@ func (g *gen) codec(t types.Type) string {
 		rcv.WriteString(" return r;")
 	case *types.Struct:
 		name := structName(t)
+		if t.ByValue() {
+			fmt.Fprintf(&rcv, "%s o;", name)
+			for _, f := range t.Fields {
+				c := g.codec(f.Type)
+				fmt.Fprintf(&snd, " snd_%s(e, v.f_%s);", c, f.Name)
+				fmt.Fprintf(&rcv, " o.f_%s = rcv_%s(d);", f.Name, c)
+			}
+			rcv.WriteString(" return o;")
+			break
+		}
 		snd.WriteString("if (vx_enc_ref(e, v)) return;")
 		fmt.Fprintf(&rcv, "%s *o = vx_dec_ref(d); if (o) return o; o = vx_alloc_obj(sizeof(%s), VXPM_%s); ", name, name, name)
 		if len(t.Interfaces) > 0 {

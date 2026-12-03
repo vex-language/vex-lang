@@ -1,0 +1,102 @@
+package types
+
+// The most 8-byte words a struct passed by value may take, so copying it
+// costs no more than a few register moves.
+const maxValueWords = 8
+
+// Reports whether the struct is passed and stored by value rather than as
+// a reference to a heap object. Only a struct whose copies can't be told
+// apart from the original qualifies; see [markValueStructs].
+func (s *Struct) ByValue() bool { return s.byValue }
+
+// Decides which structs are passed by value: plain, non-generic structs
+// whose fields are all `let` and hold an int, float or bool, another
+// struct passed by value, or an optional one, that implement no interfaces
+// and derive nothing but `Equatable`, and that no `===` or `!==`
+// compares. Nothing can then change one or tell two copies apart, so a
+// copy behaves as the shared object would.
+func (c *checker) markValueStructs() {
+	words := map[*Struct]int{}
+	for _, s := range c.info.Structs {
+		if c.valueCandidate(s) {
+			s.byValue = true
+		}
+	}
+	// A struct holding one that isn't passed by value isn't either; repeat
+	// until nothing changes, so the rule reaches through nested structs.
+	for changed := true; changed; {
+		changed = false
+		clear(words)
+		for _, s := range c.info.Structs {
+			if s.byValue && valueWords(s, words, map[*Struct]bool{}) > maxValueWords {
+				s.byValue = false
+				changed = true
+			}
+		}
+	}
+}
+
+// Reports whether [s] could be passed by value, given that the structs its
+// fields hold are.
+func (c *checker) valueCandidate(s *Struct) bool {
+	d := s.Decl
+	if d == nil || d.Extern || d.Union || d.Extension || s.Args != nil || s.abstract || s.Underlying() != nil ||
+		s.Init != nil || len(s.Interfaces) > 0 || len(s.Members) > 0 || s == c.info.Error || c.identical[s] || len(s.Fields) == 0 {
+		return false
+	}
+	for _, te := range d.Interfaces {
+		if te.Module != "" || len(te.Args) > 0 || te.Name != "Equatable" {
+			return false
+		}
+	}
+	for _, f := range s.Fields {
+		if !f.Let || f.ByInit || f.DidSet != nil {
+			return false
+		}
+		t := unwrapOpt(f.Type)
+		if _, ok := t.(*Struct); !ok && t != Int && t != Float && t != Bool {
+			return false
+		}
+	}
+	return true
+}
+
+// Returns the 8-byte words a value of [s] takes, or more than
+// [maxValueWords] when it holds a struct not passed by value or holds
+// itself, whose size would be unbounded.
+func valueWords(s *Struct, memo map[*Struct]int, visiting map[*Struct]bool) int {
+	if n, ok := memo[s]; ok {
+		return n
+	}
+	if !s.byValue || visiting[s] {
+		return maxValueWords + 1
+	}
+	visiting[s] = true
+	n := 0
+	for _, f := range s.Fields {
+		t := f.Type
+		if o, ok := t.(*Optional); ok {
+			t = o.Elem
+			n++
+		}
+		if inner, ok := t.(*Struct); ok {
+			n += valueWords(inner, memo, visiting)
+		} else {
+			n++
+		}
+	}
+	delete(visiting, s)
+	memo[s] = n
+	return n
+}
+
+// Notes that `===` or `!==` compares values of [t], so a struct among
+// them keeps its identity.
+func (c *checker) noteIdentity(t Type) {
+	if s, ok := unwrapOpt(t).(*Struct); ok {
+		if c.identical == nil {
+			c.identical = map[*Struct]bool{}
+		}
+		c.identical[s] = true
+	}
+}
