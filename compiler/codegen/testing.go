@@ -23,10 +23,36 @@ func (g *gen) testWrappers() {
 	g.line("")
 }
 
+// Writes vex_test_main, which a test library has in place of a C main:
+// it prepares the runtime, runs the tests with the host's arguments and
+// returns the exit status. [vars] and [consts] tell whether the program
+// has variables outside functions and constants built at startup.
+func (g *gen) testLibraryMain(vars, consts bool) {
+	g.line("int vex_test_main(int argc, char **argv) {")
+	g.line("    vx_argc = argc;")
+	g.line("    vx_argv = argv;")
+	g.line("    vx_lib_init();")
+	g.line("    vx_catch_stack_overflow();")
+	g.line("    vx_files = vx_srcs;")
+	if vars {
+		g.line("    vx_vars_parts = vx_v_parts;")
+		g.line("    vx_vars_len = vx_v_len;")
+	}
+	if consts {
+		g.line("    vx_consts_init();")
+	}
+	g.testRun("vx_test_main_run")
+	g.line("}")
+}
+
 // Writes the end of main for a program built to run its tests.
-func (g *gen) testMain() {
+func (g *gen) testMain() { g.testRun("vx_test_run") }
+
+// Writes the call of the runtime's function [run] that runs the tests,
+// returning its exit status.
+func (g *gen) testRun(run string) {
 	if len(g.info.Tests) == 0 {
-		g.line("    return vx_test_run(0, NULL, NULL, NULL);")
+		g.line("    return %s(0, NULL, NULL, NULL);", run)
 		return
 	}
 	names := make([]string, len(g.info.Tests))
@@ -40,8 +66,33 @@ func (g *gen) testMain() {
 	g.line("    static const char *const names[] = {%s};", strings.Join(names, ", "))
 	g.line("    static const char *const files[] = {%s};", strings.Join(files, ", "))
 	g.line("    static void (*const fns[])(void) = {%s};", strings.Join(fns, ", "))
-	g.line("    return vx_test_run(%d, names, files, fns);", len(g.info.Tests))
+	g.line("    return %s(%d, names, files, fns);", run, len(g.info.Tests))
 }
+
+// The C header of a test library, written by `vex test --archive`.
+const TestHeader = `// The C interface of a Vex test library, written by vex test --archive.
+#ifndef VEX_TEST_MAIN_H
+#define VEX_TEST_MAIN_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Starts the Vex runtime, runs the tests as vex test does, reading its
+// flags (-filter text, -timeout seconds, --update-snapshots) from [argv],
+// and returns the exit status vex test would: 0 when every test passed,
+// 1 when one failed and 2 for bad arguments. The tests run one after
+// another in this process, on the calling thread; a runtime error in one
+// ends the process. Call it once, as main's whole body:
+// return vex_test_main(argc, argv);
+int vex_test_main(int argc, char **argv);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
+`
 
 // Returns the path of the file declaring test [i], [d], for
 // `testing.testFile`: its absolute path when the loader knows it, or the
