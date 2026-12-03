@@ -137,6 +137,8 @@ typedef struct {
     void *si_addr;
 } siginfo_t;
 
+typedef int sig_atomic_t;
+
 struct sigaction {
     void (*sa_handler)(int);
     void (*sa_sigaction)(int, siginfo_t *, void *);
