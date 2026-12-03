@@ -1,0 +1,6 @@
+isolate hook: failed in the isolate
+error: failed in the isolate
+ --> fatal/isolate.vx:10
+  at work (fatal/isolate.vx:10)
+  at closure in main (fatal/isolate.vx:17)
+exit status 1

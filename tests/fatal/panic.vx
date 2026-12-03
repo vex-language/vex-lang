@@ -1,0 +1,29 @@
+// A panic reaches the hook with its message, line and calls, before the
+// usual message.
+import "vex:os"
+
+struct Cart {
+    items: [int]
+
+    fn check() {
+        if items.isEmpty {
+            panic("the cart is empty")
+        }
+    }
+}
+
+fn checkout(cart: Cart) {
+    cart.check()
+}
+
+fn main() {
+    os.onFatalError { e in
+        println("hook: {e.message}")
+        println("at {e.file}:{e.line}")
+        for f in e.frames {
+            println("  {f.function} ({f.file}:{f.line})")
+        }
+    }
+    println("start")
+    checkout(Cart(items: []))
+}

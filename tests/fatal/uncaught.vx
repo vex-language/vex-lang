@@ -1,0 +1,14 @@
+// An error thrown out of main reaches the hook; where it was thrown is
+// known only in builds with traces.
+import "vex:os"
+
+fn load(name: string) throws -> string {
+    throw Error("can't load {name}")
+}
+
+fn main() throws {
+    os.onFatalError { e in
+        println("hook: {e.message} at '{e.file}':{e.line}, {e.frames.len} frames")
+    }
+    println(try load("config"))
+}

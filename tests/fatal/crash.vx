@@ -1,0 +1,19 @@
+// A crash in C code reaches the hook with no line of its own, and the
+// program still ends with the signal.
+import "vex:os"
+
+extern fn strlen(s: Pointer<int8>?) -> int
+
+fn length(s: Pointer<int8>?) -> int {
+    return strlen(s)
+}
+
+fn main() {
+    os.onFatalError { e in
+        println("hook: {e.message} at '{e.file}':{e.line}")
+        for f in e.frames {
+            println("  {f.function} ({f.file}:{f.line})")
+        }
+    }
+    println(length(nil))
+}
