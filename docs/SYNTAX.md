@@ -1420,6 +1420,7 @@ warning: 'draw' is deprecated: use render() instead
   - `vex:process`: `start` and `output`, which run other programs from a list of arguments, without a shell, with their streams piped, inherited or discarded, waited for on the event loop, and the `ProcessError` enum (see [Running programs](#running-programs))
   - `vex:storage`: a `Storage` of strings, numbers, bools, `Bytes` and Codable values by key in the app's data folder, and the `StorageError` enum (see [Key-value storage](#key-value-storage))
   - `vex:sqlite`: SQLite built in, with `Database`, prepared `Statement`s, `Row`s with typed columns and Codable decoding, transactions, and the `SqliteError` enum (see [SQLite](#sqlite))
+  - `vex:testing`: `updateSnapshots`, `testFile` and `testName`, what the running test knows about itself, for snapshot tests; only code that `vex test` builds can import it (see [Snapshot tests](#tests))
   - `vex:os`: `args()`, `env`, `setEnv`, `exit`, `cwd`, `run` (a shell command, printing to the terminal; returns its exit status) and `output` (returns what it printed; throws on a non-zero status), `stdout` and `stderr`, writers with `write(text)`, `writeln(text)` and `flush()`, and `target` and `arch`, the system the program is built for (see [Platform conditionals](#platform-conditionals))
 
 On Windows, `os.run` and `os.output` run the command with `cmd` instead of `sh`, and `os.output` gives its lines ending in `\n`. Arguments, environment variables, file names and console output are UTF-8 there too, and files are read and written byte for byte. Setting an environment variable to `""` with `os.setEnv` keeps it, empty, for the program and the commands it runs.
@@ -3572,6 +3573,36 @@ test "retries after a second" {
 - When nothing can run and only timers are left, as in `run(future)` or at the end of the test, the clock jumps to the next timer, as Kotlin's `runTest` does. A test waiting for a file, the network or another isolate keeps its time until that comes.
 - A test starts its clock once. Timers set before it keep the time left until they are due. Async code can't call `advance`, and other isolates keep the real clock.
 - The clock only works in tests run by `vex test`; elsewhere `testClock()` stops the program. Other builds leave its code out, so it costs normal programs nothing.
+
+**Snapshot tests.** `vex:testing` tells the running test about itself, so a helper can keep what code produces in a file beside the test and compare later runs with it, as Flutter's golden files and Jest's snapshots do. `vex test --update-snapshots` asks helpers to write their files instead of comparing:
+
+```swift
+// test/support/snapshots.vx
+import "vex:fs"
+import "vex:testing"
+
+/// Compares [actual] with the running test's snapshot, or writes it.
+pub fn matchSnapshot(actual: string) throws -> bool {
+    let file = testing.testFile
+    let cut = file.lastIndexOf("/") ?? file.lastIndexOf("\\") ?? 0
+    let path = file[..cut] + "/{testing.testName}.snap"
+    if testing.updateSnapshots {
+        try fs.write(path, actual)
+        return true
+    }
+    return try fs.read(path) == actual
+}
+```
+
+```text
+$ vex test --update-snapshots     # writes the snapshots
+$ vex test                        # compares with them
+```
+
+- `testing.updateSnapshots` is `true` when the tests run with `--update-snapshots`, which works with every target: a file, a module folder, a project and `./...`, and with `-filter`.
+- `testing.testFile` is the absolute path of the source file that declares the running test, whether it sits beside the module or under `test/`. It has the system's own separators, `\` on Windows, so it can go straight to `vex:fs`.
+- `testing.testName` is the running test's name, as written after `test`.
+- Only code that `vex test` builds can import `vex:testing`: test files, modules under `test/` such as `test/support`, and modules such as `package:ui/testing` when tests use them. Importing it from code that `vex build`, `vex run` or `vex check` compiles is an error, `vex:testing is only for tests`.
 
 ## Documentation
 
