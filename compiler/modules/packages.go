@@ -30,9 +30,16 @@ type Options struct {
 	// path, such as the unsaved files open in an editor.
 	Overlay map[string]string
 
+	// A module folder of the project, by absolute path, whose tests to
+	// load in place of the root module's when [Tests] is set.
+	TestDir string
+
 	// The start of absolute paths, which [Package.Dir] is made relative
 	// to when loading from disk.
 	volume string
+
+	// [TestDir] as a path within the file system loaded from.
+	testDir string
 }
 
 // A package a project depends on, downloaded and checked by `vex get`.

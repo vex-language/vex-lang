@@ -322,6 +322,13 @@ func LoadWith(target string, opts Options) (*Program, error) {
 	}
 	rel := filepath.ToSlash(strings.TrimPrefix(abs, volume))
 	opts.volume = filepath.ToSlash(volume)
+	if opts.TestDir != "" {
+		dir, err := filepath.Abs(opts.TestDir)
+		if err != nil {
+			return nil, err
+		}
+		opts.testDir = filepath.ToSlash(strings.TrimPrefix(dir, volume))
+	}
 	prog, err := loadFS(fsys, rel, target, isDir, opts)
 	if prog != nil && isDir {
 		prog.Dir = abs
@@ -371,9 +378,19 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 			}
 		}
 		l.layout(l.main)
-		m = l.folder(l.main.root, nil, l.main)
+		dir := l.main.root
+		if tests && opts.testDir != "" && opts.testDir != root {
+			dir = opts.testDir
+			if !inside(dir, l.main.root) || inside(dir, path.Join(root, "test")) {
+				return nil, fmt.Errorf("%s isn't a module folder of the project in %s", l.main.display(dir), shown)
+			}
+		}
+		m = l.folder(dir, nil, l.main)
 		if m != nil && len(m.Files) == 0 {
-			return nil, fmt.Errorf("no .vx files in %s", l.main.display(l.main.root))
+			return nil, fmt.Errorf("no .vx files in %s", l.main.display(dir))
+		}
+		if m != nil && tests {
+			l.mirroredTests(m)
 		}
 	} else {
 		m = &Module{Imports: map[*diag.File]map[string]*Import{}, dir: l.base, scope: l.main}
@@ -440,6 +457,27 @@ func (l *loader) takeTests() {
 				}
 			}
 			tree.Decls = decls
+		}
+	}
+}
+
+// Adds to [m] the `_test.vx` files of its mirror under the project's
+// `test` folder: `test/src/state` for the module in `lib/src/state`, or
+// `test` itself for the root module. They belong to [m] as if they were in
+// its folder, imports included.
+func (l *loader) mirroredTests(m *Module) {
+	rel := strings.TrimPrefix(strings.TrimPrefix(m.dir, l.main.root), "/")
+	dir := path.Join(l.main.base, "test", rel)
+	entries, err := fs.ReadDir(l.fsys, dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), "_test.vx") {
+			p := path.Join(dir, e.Name())
+			if err := l.addFile(m, p, l.main.display(p)); err != nil {
+				l.errs = append(l.errs, diag.Diagnostic{Message: err.Error()})
+			}
 		}
 	}
 }
