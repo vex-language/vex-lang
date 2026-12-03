@@ -64,8 +64,13 @@ type Decl struct {
 	// `fn add(a: int, b: int) -> int`.
 	Signature string
 
-	// The `///` comment, without the slashes.
+	// The `///` comment, without the slashes. For a deprecated
+	// declaration it starts with a line that says so.
 	Doc string
+
+	// Set for a `@deprecated` declaration: its message, or "" when it has
+	// none.
+	Deprecated *string
 
 	// The cases, fields, properties, methods and constants of a type or
 	// extension.
@@ -346,7 +351,17 @@ func (b *builder) typeOf(e ast.Expr) string {
 }
 
 func (b *builder) new(kind Kind, name string, n ast.Node, doc string) *Decl {
-	return &Decl{Kind: kind, Name: name, Doc: doc, Module: b.mod, File: b.file, Line: n.Pos().Line}
+	d := &Decl{Kind: kind, Name: name, Doc: doc, Module: b.mod, File: b.file, Line: n.Pos().Line}
+	if dep := ast.DeprecationOf(n); dep != nil {
+		msg := dep.Message
+		d.Deprecated = &msg
+		note := "Deprecated."
+		if msg != "" {
+			note = "Deprecated: " + msg
+		}
+		d.Doc = strings.TrimSpace(note + "\n\n" + doc)
+	}
+	return d
 }
 
 func (b *builder) decl(d ast.Decl) *Decl {

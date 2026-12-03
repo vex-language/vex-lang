@@ -1321,3 +1321,56 @@ func TestDocCommentAboveFirstDeclIsNotModuleDoc(t *testing.T) {
 		t.Errorf("file doc %q, fn doc %q", f.Doc, f.Decls[0].(*ast.FuncDecl).Doc)
 	}
 }
+
+func TestDeprecated(t *testing.T) {
+	f, errs := parse(t, `/// Old.
+@deprecated("use b()")
+pub fn a() {}
+
+@deprecated
+struct S {
+    @deprecated("use y") x: int
+    @deprecated("gone")
+    static const k = 1
+}
+
+enum E {
+    @deprecated("use b")
+    a
+    b
+}
+
+interface I {
+    @deprecated("use n()")
+    fn m()
+}
+
+@deprecated("use the new helpers")
+extension string {
+    fn shout() -> string => self
+    @deprecated("own") fn quiet() -> string => self
+}
+`)
+	if errs != nil {
+		t.Fatal(errs)
+	}
+	fn := f.Decls[0].(*ast.FuncDecl)
+	if fn.Deprecated == nil || fn.Deprecated.Message != "use b()" || fn.Doc != "Old." || !fn.Pub {
+		t.Errorf("fn: %+v, doc %q", fn.Deprecated, fn.Doc)
+	}
+	s := f.Decls[1].(*ast.StructDecl)
+	if s.Deprecated == nil || s.Deprecated.Message != "" || s.Fields[0].Deprecated.Message != "use y" || s.Consts[0].Deprecated.Message != "gone" {
+		t.Errorf("struct: %+v", s)
+	}
+	e := f.Decls[2].(*ast.EnumDecl)
+	if e.Cases[0].Deprecated == nil || e.Cases[1].Deprecated != nil {
+		t.Errorf("enum cases: %+v, %+v", e.Cases[0].Deprecated, e.Cases[1].Deprecated)
+	}
+	if i := f.Decls[3].(*ast.InterfaceDecl); i.Methods[0].Deprecated.Message != "use n()" {
+		t.Errorf("interface: %+v", i.Methods[0].Deprecated)
+	}
+	x := f.Decls[4].(*ast.ExtensionDecl)
+	if x.Methods[0].Deprecated.Message != "use the new helpers" || x.Methods[1].Deprecated.Message != "own" {
+		t.Errorf("extension: %+v, %+v", x.Methods[0].Deprecated, x.Methods[1].Deprecated)
+	}
+}

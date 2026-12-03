@@ -1348,6 +1348,35 @@ fn helper() {}                          // private to models
 - Another module can only create a struct whose private fields all have defaults. Otherwise give it a `pub static fn` that creates it.
 - A `pub` declaration can't name a private type of its own module, since other modules could reach it but never write the type: `pub fn make() -> Secret` with a private `struct Secret` is an error, and so are a `pub` field, method, enum case payload, interface method, `pub typedef` or constraint that names one. Mark the type `pub`, or drop `pub` from the declaration.
 - An import that the file never uses is a warning; remove the line. Using a module only for the extension methods it adds counts as using it.
+
+**Deprecation.** `@deprecated("message")` on the line before a declaration marks it as on its way out, with a message that names what to use instead, as Dart's `@Deprecated` and Kotlin's `@Deprecated` do:
+
+```swift
+@deprecated("use render() instead")
+pub fn draw() -> string => render()
+
+pub struct Label {
+    @deprecated("use text")
+    pub value: string = ""
+    pub text: string = ""
+}
+
+pub enum Color {
+    @deprecated("use primary")
+    blue
+    primary
+}
+```
+
+```text
+warning: 'draw' is deprecated: use render() instead
+ --> main.vx:4:13
+```
+
+- It goes on functions, structs, enums, interfaces, type aliases, extern types, constants, fields, methods, getters, setters, enum cases and interface requirements. On an extension it marks every member the extension adds. The message is optional: `@deprecated` alone warns without one.
+- Each use from another module is a warning at the use, in `vex build`, `vex run`, `vex check` and the editor. Uses inside the declaring module don't warn, as in Dart, so a library can keep calling its own deprecated code. A type that implements a deprecated interface requirement doesn't warn; calls through the interface do.
+- `vex doc` shows the message above the declaration's doc comment.
+- `@deprecated` is the only attribute.
 - `vex:` modules come with the compiler:
   - `vex:math`: `abs`, `min`, `max`, `clamp`, `pow` and `gcd` for integers and comparable values; `sqrt`, `cbrt`, `powf`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `floor`, `ceil`, `round`, `trunc`, `absf` and `pi()` for floats
   - `vex:strings`: `repeat`, `join`, `padLeft`, `padRight`, which are also the methods `s.repeat(n)`, `parts.join(sep)`, `s.padStart(width, with: fill)` and `s.padEnd(width, with: fill)`

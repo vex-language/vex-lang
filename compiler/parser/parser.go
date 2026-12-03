@@ -2,6 +2,7 @@
 package parser
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -91,6 +92,9 @@ func attachDocs(file *ast.File, docs []lexer.Doc, firstLine int) {
 	}
 	take := func(n ast.Node, doc *string) {
 		line := n.Pos().Line
+		if dep := ast.DeprecationOf(n); dep != nil {
+			line = dep.Pos().Line
+		}
 		if text, ok := byLine[line]; ok {
 			*doc = text
 			delete(byLine, line)
@@ -383,6 +387,15 @@ func (p *parser) importDecl() *ast.Import {
 }
 
 func (p *parser) decl() ast.Decl {
+	if p.at(lexer.At) {
+		dep := p.attributes()
+		at := p.tok()
+		d := p.decl()
+		if dep != nil && !deprecate(d, dep) && d != nil {
+			p.errorAt(at, "put it before a function, type, constant or member", "@deprecated can't be used here")
+		}
+		return d
+	}
 	t := p.tok()
 	if t.Kind == lexer.Pub {
 		p.next()
@@ -792,37 +805,40 @@ func (p *parser) interfaceDecl() *ast.InterfaceDecl {
 		if p.at(lexer.EOF) {
 			p.fail(open, "add a matching }", "unclosed interface body")
 		}
-		p.guard(func() {
-			switch t := p.tok(); t.Kind {
-			case lexer.Fn:
-				d.Methods = append(d.Methods, p.funcDecl(false))
-			case lexer.Async:
-				d.Methods = append(d.Methods, p.funcDecl(false))
-			case lexer.Static:
-				p.next()
-				if !p.at(lexer.Fn) {
-					p.fail(p.tok(), "write static fn name(...)", "expected 'fn' after 'static' in an interface, found %s", describe(p.tok()))
-				}
-				d.Methods = append(d.Methods, p.funcDecl(true))
-			case lexer.Pub:
-				p.fail(t, "remove pub: interface methods are public whenever the interface is", "interface methods can't be marked pub")
-			case lexer.Ident, lexer.Let, lexer.Var:
-				if (t.Text == "get" || t.Text == "set") && p.peek(1).Kind == lexer.Ident {
-					d.Methods = append(d.Methods, p.accessor())
-					return
-				}
-				if isOperatorDecl(t, p.peek(1)) {
-					p.fail(t, "require a method instead, and define the operator in each struct", "interfaces can't declare operators")
-				}
-				p.fail(t, "require a getter instead, e.g. get name -> string", "interfaces can't have fields")
-			default:
-				p.fail(t, "", "expected a method, found %s", describe(t))
-			}
-		}, p.syncStmt)
+		p.guard(func() { p.attributed(members{fns: &d.Methods}, func() { p.interfaceMember(d) }) }, p.syncStmt)
 	}
 	p.next()
 	d.Span = p.span(start)
 	return d
+}
+
+// Parses one requirement inside the body of interface [d].
+func (p *parser) interfaceMember(d *ast.InterfaceDecl) {
+	switch t := p.tok(); t.Kind {
+	case lexer.Fn:
+		d.Methods = append(d.Methods, p.funcDecl(false))
+	case lexer.Async:
+		d.Methods = append(d.Methods, p.funcDecl(false))
+	case lexer.Static:
+		p.next()
+		if !p.at(lexer.Fn) {
+			p.fail(p.tok(), "write static fn name(...)", "expected 'fn' after 'static' in an interface, found %s", describe(p.tok()))
+		}
+		d.Methods = append(d.Methods, p.funcDecl(true))
+	case lexer.Pub:
+		p.fail(t, "remove pub: interface methods are public whenever the interface is", "interface methods can't be marked pub")
+	case lexer.Ident, lexer.Let, lexer.Var:
+		if (t.Text == "get" || t.Text == "set") && p.peek(1).Kind == lexer.Ident {
+			d.Methods = append(d.Methods, p.accessor())
+			return
+		}
+		if isOperatorDecl(t, p.peek(1)) {
+			p.fail(t, "require a method instead, and define the operator in each struct", "interfaces can't declare operators")
+		}
+		p.fail(t, "require a getter instead, e.g. get name -> string", "interfaces can't have fields")
+	default:
+		p.fail(t, "", "expected a method, found %s", describe(t))
+	}
 }
 
 func (p *parser) structDecl() *ast.StructDecl {
@@ -847,7 +863,7 @@ func (p *parser) structRest(start diag.Pos, what string) *ast.StructDecl {
 		if p.at(lexer.EOF) {
 			p.fail(open, "add a matching }", "unclosed struct body")
 		}
-		p.guard(func() { p.member(s) }, p.syncStmt)
+		p.guard(func() { p.attributed(members{&s.Methods, &s.Fields, &s.Consts, nil}, func() { p.member(s) }) }, p.syncStmt)
 	}
 	p.next()
 	s.Span = p.span(start)
@@ -954,7 +970,7 @@ func (p *parser) enumDecl() *ast.EnumDecl {
 		if p.at(lexer.EOF) {
 			p.fail(open, "add a matching }", "unclosed enum body")
 		}
-		p.guard(func() { p.enumMember(e) }, p.syncStmt)
+		p.guard(func() { p.attributed(members{&e.Methods, nil, &e.Consts, &e.Cases}, func() { p.enumMember(e) }) }, p.syncStmt)
 	}
 	p.next()
 	e.Span = p.span(start)
@@ -3223,14 +3239,16 @@ func (p *parser) extensionDecl() *ast.ExtensionDecl {
 			p.fail(open, "add a matching }", "unclosed extension body")
 		}
 		p.guard(func() {
-			i := 0
-			if p.at(lexer.Pub) {
-				i = 1
-			}
-			if name := p.peek(i); name.Kind == lexer.Ident && p.peek(i+1).Kind == lexer.Colon {
-				p.fail(name, fmt.Sprintf("compute it instead: get %s -> T { ... }", name.Text), "extensions can't add fields")
-			}
-			p.member(body)
+			p.attributed(members{&body.Methods, nil, &body.Consts, nil}, func() {
+				i := 0
+				if p.at(lexer.Pub) {
+					i = 1
+				}
+				if name := p.peek(i); name.Kind == lexer.Ident && p.peek(i+1).Kind == lexer.Colon {
+					p.fail(name, fmt.Sprintf("compute it instead: get %s -> T { ... }", name.Text), "extensions can't add fields")
+				}
+				p.member(body)
+			})
 		}, p.syncStmt)
 	}
 	p.next()
@@ -3288,4 +3306,134 @@ func (p *parser) constDecl() *ast.ConstDecl {
 	k.Span = p.span(start)
 	p.endStmt()
 	return k
+}
+
+// The lists of a body that its members are parsed into; nil for those it
+// doesn't have.
+type members struct {
+	fns    *[]*ast.FuncDecl
+	fields *[]*ast.Field
+	consts *[]*ast.ConstDecl
+	cases  *[]*ast.EnumCase
+}
+
+// Parses the attributes before a member, then the member with [parse],
+// and marks the members it adds to [m] as the attributes say.
+func (p *parser) attributed(m members, parse func()) {
+	if !p.at(lexer.At) {
+		parse()
+		return
+	}
+	dep := p.attributes()
+	at := p.tok()
+	before := []int{lenOf(m.fns), lenOf(m.fields), lenOf(m.consts), lenOf(m.cases)}
+	parse()
+	if dep == nil {
+		return
+	}
+	marked := false
+	if m.fns != nil {
+		for _, f := range (*m.fns)[before[0]:] {
+			f.Deprecated, marked = dep, true
+		}
+	}
+	if m.fields != nil {
+		for _, f := range (*m.fields)[before[1]:] {
+			f.Deprecated, marked = dep, true
+		}
+	}
+	if m.consts != nil {
+		for _, k := range (*m.consts)[before[2]:] {
+			k.Deprecated, marked = dep, true
+		}
+	}
+	if m.cases != nil {
+		for _, c := range (*m.cases)[before[3]:] {
+			c.Deprecated, marked = dep, true
+		}
+	}
+	if !marked {
+		p.errorAt(at, "put it before a method, field, case or constant", "@deprecated can't be used here")
+	}
+}
+
+func lenOf[T any](s *[]T) int {
+	if s == nil {
+		return 0
+	}
+	return len(*s)
+}
+
+// Parses the attributes before a declaration, each followed by an
+// optional newline, and returns the deprecation they give, or nil.
+// `@deprecated` and `@deprecated("use x instead")` are the only ones.
+func (p *parser) attributes() *ast.Deprecation {
+	var dep *ast.Deprecation
+	for p.at(lexer.At) {
+		start := p.next().Pos
+		name := p.tok()
+		if name.Kind == lexer.Ident && name.Pos.Offset != start.Offset+1 {
+			p.fail(name, "write @"+name.Text, "an attribute's name follows '@' without a space")
+		}
+		if name.Kind != lexer.Ident {
+			p.fail(name, `e.g. @deprecated("use other() instead")`, "expected an attribute name after '@', found %s", describe(name))
+		}
+		p.next()
+		if name.Text != "deprecated" {
+			p.errorAt(name, `the only attribute is @deprecated("message")`, "unknown attribute '@%s'", name.Text)
+		}
+		d := &ast.Deprecation{}
+		if p.at(lexer.LParen) && p.tok().Pos.Offset == name.End {
+			p.next()
+			msg := p.tok()
+			if msg.Kind != lexer.String {
+				p.fail(msg, `e.g. @deprecated("use other() instead")`, "expected a message in quotes, found %s", describe(msg))
+			}
+			p.next()
+			d.Message = msg.Value
+			p.expect(lexer.RParen)
+		}
+		d.Span = p.span(start)
+		if dep != nil && name.Text == "deprecated" {
+			p.errorAt(name, "keep one", "@deprecated is written twice")
+		}
+		if name.Text == "deprecated" {
+			dep = d
+		}
+		for p.at(lexer.Semi) {
+			p.next()
+		}
+	}
+	return dep
+}
+
+// Marks declaration [d] deprecated by [dep], and reports whether it can
+// be. An extension passes it to all its members.
+func deprecate(d ast.Decl, dep *ast.Deprecation) bool {
+	switch d := d.(type) {
+	case *ast.FuncDecl:
+		d.Deprecated = dep
+	case *ast.StructDecl:
+		d.Deprecated = dep
+	case *ast.EnumDecl:
+		d.Deprecated = dep
+	case *ast.InterfaceDecl:
+		d.Deprecated = dep
+	case *ast.ExternTypeDecl:
+		d.Deprecated = dep
+	case *ast.ConstDecl:
+		d.Deprecated = dep
+	case *ast.TypeAliasDecl:
+		d.Deprecated = dep
+	case *ast.ExtensionDecl:
+		for _, m := range d.Methods {
+			m.Deprecated = cmp.Or(m.Deprecated, dep)
+		}
+		for _, k := range d.Consts {
+			k.Deprecated = cmp.Or(k.Deprecated, dep)
+		}
+	default:
+		return false
+	}
+	return true
 }

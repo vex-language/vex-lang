@@ -210,6 +210,10 @@ func TestExamples(t *testing.T) {
 // An expected error, written in the source as `// error: LINE:COL: message`.
 var expectRE = regexp.MustCompile(`(?m)^\s*// error: (\d+:\d+): (.*)$`)
 
+// An expected warning, written as `// warning: LINE:COL: message`. A test
+// with none of these doesn't check its warnings.
+var warningRE = regexp.MustCompile(`(?m)^\s*// warning: (\d+:\d+): (.*)$`)
+
 // Orders the [sources] of the project at [path] as errors are listed:
 // the root module first, then module by module, by name within each.
 func sortByModule(path string, sources []string) {
@@ -233,8 +237,10 @@ func sortByModule(path string, sources []string) {
 }
 
 // Checks that each tests/errors/*.vx, and each project in tests/errors,
-// fails with exactly the errors listed in its comments, in order. In a
-// project, each error is listed in the file it is in.
+// fails with exactly the errors listed in its comments, in order, and
+// gives the warnings listed, if any are. In a project, each error and
+// warning is listed in the file it is in. A test that lists only warnings
+// must build.
 func TestErrors(t *testing.T) {
 	paths, _ := filepath.Glob("errors/*.vx")
 	paths = append(paths, projects("errors/*")...)
@@ -255,7 +261,7 @@ func TestErrors(t *testing.T) {
 				})
 				sortByModule(path, sources)
 			}
-			var want []string
+			var want, wantWarnings []string
 			for _, p := range sources {
 				src, err := os.ReadFile(p)
 				if err != nil {
@@ -268,26 +274,46 @@ func TestErrors(t *testing.T) {
 				for _, m := range expectRE.FindAllStringSubmatch(string(src), -1) {
 					want = append(want, prefix+m[1]+": "+m[2])
 				}
-			}
-			if len(want) == 0 {
-				t.Fatal("no // error: comments in the file")
-			}
-			_, err := compile(path)
-			var list diag.List
-			if !errors.As(err, &list) {
-				t.Fatalf("expected errors, got %v", err)
-			}
-			list.Sort()
-			var got []string
-			for _, d := range list {
-				prefix := ""
-				if project && d.File != nil {
-					prefix = filepath.ToSlash(strings.TrimPrefix(d.File.Name, path+string(filepath.Separator))) + ":"
+				for _, m := range warningRE.FindAllStringSubmatch(string(src), -1) {
+					wantWarnings = append(wantWarnings, prefix+m[1]+": "+m[2])
 				}
-				got = append(got, fmt.Sprintf("%s%s: %s", prefix, d.Pos, d.Message))
 			}
-			if strings.Join(got, "\n") != strings.Join(want, "\n") {
-				t.Errorf("errors differ\n--- got\n%s\n--- want\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			if len(want) == 0 && len(wantWarnings) == 0 {
+				t.Fatal("no // error: or // warning: comments in the file")
+			}
+			lines := func(list diag.List) string {
+				list.Sort()
+				var got []string
+				for _, d := range list {
+					prefix := ""
+					if project && d.File != nil {
+						prefix = filepath.ToSlash(strings.TrimPrefix(d.File.Name, path+string(filepath.Separator))) + ":"
+					}
+					got = append(got, fmt.Sprintf("%s%s: %s", prefix, d.Pos, d.Message))
+				}
+				return strings.Join(got, "\n")
+			}
+			prog, err := modules.Load(path)
+			var list, warnings diag.List
+			if err == nil {
+				warnings = prog.Warnings()
+				var info *types.Info
+				info, err = types.CheckProgram(prog)
+				if info != nil {
+					warnings = append(warnings, info.Warnings...)
+				}
+			}
+			if err != nil && !errors.As(err, &list) {
+				t.Fatal(err)
+			}
+			if len(want) > 0 && err == nil {
+				t.Fatal("expected errors, got none")
+			}
+			if got := lines(list); got != strings.Join(want, "\n") {
+				t.Errorf("errors differ\n--- got\n%s\n--- want\n%s", got, strings.Join(want, "\n"))
+			}
+			if got := lines(warnings); len(wantWarnings) > 0 && got != strings.Join(wantWarnings, "\n") {
+				t.Errorf("warnings differ\n--- got\n%s\n--- want\n%s", got, strings.Join(wantWarnings, "\n"))
 			}
 		})
 	}
