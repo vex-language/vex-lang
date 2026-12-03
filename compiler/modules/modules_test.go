@@ -657,3 +657,30 @@ func TestLoadPackageC(t *testing.T) {
 		t.Errorf("macos: %v", err)
 	}
 }
+
+func TestTestFiles(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"package.toml":      "[package]\nname = \"app\"\n",
+		"main.vx":           "import \"vex:testing\"\n\nfn main() {}\n\ntest \"in main\" {\n}\n",
+		"test/main_test.vx": "test \"mirrored\" {\n}\n",
+	}
+	for name, src := range files {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prog, err := LoadTests(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(dir, "main.vx"), filepath.Join(dir, "test", "main_test.vx")}
+	if !slices.Equal(prog.TestFiles, want) {
+		t.Errorf("test files: got %q, want %q", prog.TestFiles, want)
+	}
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "vex:testing is only for tests") {
+		t.Errorf("build: got %v", err)
+	}
+}

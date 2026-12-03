@@ -119,6 +119,8 @@ static const char *const *vx_files = vx_main_src;
 // program started again, told the test to run in VEX_TEST_CHILD.
 
 static const char *vx_test_name;   // the test this process runs, or NULL
+static const char *vx_test_file;   // the absolute path of the file declaring it
+static bool vx_test_update;        // set by `vex test --update-snapshots`
 static int *vx_test_marked;        // set once the test is reported as failed
 
 // Set while the text printed last didn't end its line. A test's child
@@ -321,6 +323,7 @@ typedef struct {
 // storage once.
 typedef struct {
     size_t heap_bytes;         // bytes in objects, live or not
+    size_t allocs;             // objects allocated, for vex:runtime
     size_t gc_next;            // collect once heap_bytes passes this
     vx_kind kinds[2][VX_CLASSES]; // objects with all pointers and with none, by class
     size_t gc_countdown;
@@ -352,6 +355,8 @@ typedef struct {
     size_t committed;          // bytes of pages and large objects held from the system
     size_t committed_peak;
     size_t released_total;     // bytes of pages given back to the system
+    size_t stats_allocs, stats_bytes; // allocations of vex:runtime's own snapshots
+    size_t stats_mark_allocs, stats_mark_bytes; // the counters when the last snapshot was read
 } vx_heap;
 
 
@@ -701,13 +706,11 @@ static bool vx_page_reuse(vx_kind *k, size_t cls, uint64_t mask, uint32_t period
 
 static void vx_collect(void);
 
-#ifdef VX_FREESTANDING
-// Collects all garbage, old objects too, when the arena is full.
+// Collects all garbage, old objects too, as when the arena is full.
 static void vx_collect_full(void) {
     vx_h.major_next = 0;
     vx_collect();
 }
-#endif
 
 static void vx_page_new(vx_kind *k, size_t cls, uint64_t mask, uint32_t period) {
     if (vx_page_reuse(k, cls, mask, period)) return;
@@ -1358,7 +1361,7 @@ static void vx_collect_now(void) {
     if (vx_heap_bytes > vx_gc_peak) vx_gc_peak = vx_heap_bytes;
     if (vx_larges_len > 1) qsort(vx_larges, vx_larges_len, sizeof(vx_large *), vx_large_cmp);
     bool stalled = vx_h.minors >= 16 && vx_h.gc_base < vx_h.major_next / 2 + vx_h.major_next / 8;
-    bool major = vx_gc_stress ? vx_gc_count % 4 == 0 : vx_h.gc_base >= vx_h.major_next || stalled;
+    bool major = vx_gc_stress ? vx_gc_count % 4 == 0 || vx_h.major_next == 0 : vx_h.gc_base >= vx_h.major_next || stalled;
     vx_h.minors = major ? 0 : vx_h.minors + 1;
     vx_h.gc_majors += major;
     if (vx_gc_verify && !major) vx_verify_writes();
@@ -1546,6 +1549,7 @@ static void *vx_alloc_block(size_t n, uint64_t mask, size_t esz) {
         }
     }
     h->heap_bytes += n;
+    h->allocs++;
     return p;
 }
 
@@ -1584,6 +1588,7 @@ static inline void *vx_alloc_t(size_t n, uint64_t mask, size_t esz) {
             }
             if (__builtin_expect(p != NULL, 1)) {
                 h->heap_bytes += size;
+                h->allocs++;
                 uint64_t *q = p;
                 q[0] = 0;
                 if (period != 0) {
@@ -1794,6 +1799,43 @@ static void *vx_realloc(void *p, size_t n, size_t esz) {
     char *q = vx_alloc_t(n, vx_mask_of(p, esz), esz);
     memcpy(q, p, old < n ? old : n);
     return q;
+}
+
+// Runs a major collection for vex:runtime. The stack below is cleared
+// first, so the collector's frames start out free of pointers left by
+// calls that have returned.
+__attribute__((noinline))
+static void vx_rt_collect(void) {
+    vx_clear_stack();
+    vx_collect_full();
+}
+
+// Returns the bytes allocated by the running thread since it started.
+static size_t vx_allocated_bytes(void) { return vx_h.gc_total + vx_heap_bytes - vx_h.gc_base; }
+
+// Returns counter [which] of the running thread's heap for vex:runtime:
+// objects and bytes allocated, collections, major collections, live bytes
+// after the last collection, and bytes held from the system. Reading the
+// first one marks the start of a snapshot.
+static int64_t vx_rt_stat(int64_t which) {
+    switch (which) {
+    case 0:
+        vx_h.stats_mark_allocs = vx_h.allocs;
+        vx_h.stats_mark_bytes = vx_allocated_bytes();
+        return (int64_t)(vx_h.allocs - vx_h.stats_allocs);
+    case 1: return (int64_t)(vx_allocated_bytes() - vx_h.stats_bytes);
+    case 2: return (int64_t)vx_gc_count;
+    case 3: return (int64_t)vx_h.gc_majors;
+    case 4: return (int64_t)vx_h.gc_base;
+    default: return (int64_t)vx_h.committed;
+    }
+}
+
+// Leaves the objects allocated since the snapshot was read, the snapshot
+// itself, out of later snapshots' allocation counts.
+static void vx_rt_stats_end(void) {
+    vx_h.stats_allocs += vx_h.allocs - vx_h.stats_mark_allocs;
+    vx_h.stats_bytes += vx_allocated_bytes() - vx_h.stats_mark_bytes;
 }
 
 static void vx_gc_report(void) {
@@ -8379,14 +8421,25 @@ static bool vx_test_wait(pid_t pid, int *status, int64_t secs) {
 }
 #endif
 
-// Runs the [n] tests [fns], named [names], whose names contain the text
-// given as the program's first argument, and prints a summary. A test that
-// runs longer than the seconds given as the second argument, 30 by
-// default, fails. Returns the exit status: 1 when a test failed.
-static int vx_test_run(int n, const char *const names[], void (*const fns[])(void)) {
+// The values of `vex:testing`, read by the running test.
+__attribute__((unused))
+static bool vx_testing_update(void) { return vx_test_update; }
+__attribute__((unused))
+static const char *vx_testing_name(void) { return vx_test_name ? vx_test_name : ""; }
+__attribute__((unused))
+static const char *vx_testing_file(void) { return vx_test_file ? vx_test_file : ""; }
+
+// Runs the [n] tests [fns], named [names] and declared in the files
+// [files], whose names contain the text given as the program's first
+// argument, and prints a summary. A test that runs longer than the seconds
+// given as the second argument, 30 by default, fails. A third argument of
+// 1 sets `testing.updateSnapshots`. Returns the exit status: 1 when a test
+// failed.
+static int vx_test_run(int n, const char *const names[], const char *const files[], void (*const fns[])(void)) {
     const char *filter = vx_argc > 1 ? vx_argv[1] : "";
     int64_t secs = vx_argc > 2 ? atoll(vx_argv[2]) : 0;
     if (secs <= 0) secs = 30;
+    vx_test_update = vx_argc > 3 && strcmp(vx_argv[3], "1") == 0;
 #ifdef _WIN32
     const char *child = getenv("VEX_TEST_CHILD");
     if (child) {
@@ -8396,6 +8449,7 @@ static int vx_test_run(int n, const char *const names[], void (*const fns[])(voi
         if (!vx_test_marked || i < 0 || i >= n) return 1;
         vx_out_open = vx_test_marked + 1;
         vx_test_name = names[i];
+        vx_test_file = files[i];
         fns[i]();
         vx_loop();
         fflush(stdout);
@@ -8453,6 +8507,7 @@ static int vx_test_run(int n, const char *const names[], void (*const fns[])(voi
         }
         if (pid == 0) {
             vx_test_name = names[i];
+            vx_test_file = files[i];
             fns[i]();
             vx_loop();
             fflush(stdout);

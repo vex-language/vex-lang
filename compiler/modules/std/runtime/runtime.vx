@@ -1,0 +1,60 @@
+/// The garbage collector's counters, for tests and benchmarks.
+///
+/// Each isolate has its own heap, so the counters and [collect] cover the
+/// isolate that calls them.
+
+extern fn cCollect() as "vx_rt_collect"
+extern fn cStat(which: int) -> int as "vx_rt_stat"
+extern fn cStatsEnd() as "vx_rt_stats_end"
+
+/// A snapshot of the collector's counters, from [stats].
+///
+/// [allocations], [allocatedBytes], [collections] and [majorCollections]
+/// count from the start of the isolate, so two snapshots taken around some
+/// code give what it did through [since]. Snapshots don't count their own
+/// allocations.
+pub struct GcStats {
+    /// The objects allocated.
+    pub allocations: int
+    /// The bytes allocated, rounded up to the collector's size classes.
+    pub allocatedBytes: int
+    /// The collections run, minor and major.
+    pub collections: int
+    /// The major collections run, which trace every live object.
+    pub majorCollections: int
+    /// The bytes of objects still live when the last collection ended.
+    pub liveBytes: int
+    /// The bytes of memory the heap holds from the system now.
+    pub heapBytes: int
+
+    /// Returns the counts between [earlier] and this snapshot, keeping
+    /// this snapshot's [liveBytes] and [heapBytes].
+    pub fn since(earlier: GcStats) -> GcStats => GcStats(
+        allocations: allocations - earlier.allocations,
+        allocatedBytes: allocatedBytes - earlier.allocatedBytes,
+        collections: collections - earlier.collections,
+        majorCollections: majorCollections - earlier.majorCollections,
+        liveBytes: liveBytes,
+        heapBytes: heapBytes,
+    )
+}
+
+/// Runs a major collection now, freeing every object that can't be
+/// reached, old ones too.
+pub fn collect() {
+    cCollect()
+}
+
+/// Returns the collector's counters for the running isolate.
+pub fn stats() -> GcStats {
+    let s = GcStats(
+        allocations: cStat(0),
+        allocatedBytes: cStat(1),
+        collections: cStat(2),
+        majorCollections: cStat(3),
+        liveBytes: cStat(4),
+        heapBytes: cStat(5),
+    )
+    cStatsEnd()
+    return s
+}

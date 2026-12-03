@@ -1,0 +1,12 @@
+allocations: 1000
+bytes: true
+head: 999
+snapshots alone: 0
+held: 80000 items
+live while held: true
+live after collect: true
+major collections: true
+collections: true
+allocated: true
+heap held: true
+since keeps live bytes: true

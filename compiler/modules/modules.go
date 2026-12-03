@@ -134,6 +134,10 @@ type Program struct {
 	Testing bool
 	Tests   []*ast.FuncDecl
 
+	// The absolute path of the file declaring each of [Tests], in the
+	// system's own form (with `\` on Windows); set when loading from disk.
+	TestFiles []string
+
 	// Set when the program may be a library, so the checker doesn't ask
 	// for `main`; see [Options.Library].
 	Library bool
@@ -494,13 +498,16 @@ type loader struct {
 	// The project's own files, and the scope of each package loaded.
 	main     *scope
 	packages map[*Package]*scope
+
+	// The path in [fsys] of each file read.
+	paths map[*diag.File]string
 }
 
 // Replaces the test blocks of the root module with their functions when
 // loading tests, and removes all others.
 func (l *loader) takeTests() {
 	for _, m := range l.prog.Modules {
-		for _, tree := range m.Trees {
+		for i, tree := range m.Trees {
 			decls := tree.Decls[:0]
 			for _, d := range tree.Decls {
 				t, ok := d.(*ast.TestDecl)
@@ -510,6 +517,11 @@ func (l *loader) takeTests() {
 				case l.tests && m.Root:
 					t.Fn.Name.Name = fmt.Sprintf("test#%d", len(l.prog.Tests)+1)
 					l.prog.Tests = append(l.prog.Tests, t.Fn)
+					file := ""
+					if p, ok := l.paths[m.Files[i]]; ok && l.opts.volume != "" {
+						file = filepath.FromSlash(l.opts.volume + p)
+					}
+					l.prog.TestFiles = append(l.prog.TestFiles, file)
 					decls = append(decls, t.Fn)
 				}
 			}
@@ -557,6 +569,10 @@ func (l *loader) addFile(m *Module, p, shown string) error {
 	}
 	l.source(p)
 	f := diag.NewFile(shown, string(src))
+	if l.paths == nil {
+		l.paths = map[*diag.File]string{}
+	}
+	l.paths[f] = p
 	tree, err := parser.Parse(f)
 	var list diag.List
 	if errors.As(err, &list) {
@@ -666,6 +682,10 @@ func (l *loader) stdModule(name string, imp *Import) *Module {
 // can use without importing it, such as `Iterable`.
 const CoreName = "core"
 
+// The name of the standard module that only programs built by `vex test`
+// can import.
+const TestingName = "testing"
+
 // Returns a fresh copy of the core module, for programs built without a
 // loader.
 func Core() (*Module, error) {
@@ -762,6 +782,8 @@ func (l *loader) resolve(m *Module, imp *Import) (*Module, string) {
 	switch {
 	case d.Path == "vex:"+CoreName:
 		l.errorAt(imp, "leave out the import", "%s is always available", d.Path)
+	case d.Path == "vex:"+TestingName && !l.tests:
+		l.errorAt(imp, "import it only from code that vex test builds, such as _test.vx files and test/ modules", "%s is only for tests", d.Path)
 	case strings.HasPrefix(d.Path, "vex:"):
 		name := strings.TrimPrefix(d.Path, "vex:")
 		return l.stdModule(name, imp), name

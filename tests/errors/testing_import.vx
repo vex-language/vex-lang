@@ -1,0 +1,8 @@
+// vex:testing exists only in programs built by vex test.
+import "vex:testing"
+
+fn main() {
+    println(testing.testName)
+}
+
+// error: 2:8: vex:testing is only for tests
