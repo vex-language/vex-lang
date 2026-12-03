@@ -1,0 +1,3 @@
+[package]
+name = "relative_imports_errors"
+version = "0.1.0"

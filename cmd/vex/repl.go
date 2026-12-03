@@ -146,7 +146,7 @@ func runRepl(args []string, stdout, stderr io.Writer) int {
 		report(nil, err, stderr)
 	}
 	s := &session{file: filepath.Join(root, replFile), packages: pkgs, tmp: tmp, stdout: stdout, stderr: stderr, color: useColor(stderr)}
-	fmt.Fprintf(stdout, "Vex %s. Type :help for help.\n", version)
+	fmt.Fprintf(stdout, "Vex %s. Type :help for help.\n", modules.Version())
 	in := bufio.NewReader(replStdin)
 	for {
 		text, ok := readInput(in, stdout)

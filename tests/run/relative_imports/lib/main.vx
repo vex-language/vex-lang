@@ -1,0 +1,15 @@
+import "support"
+import "support/deep"
+
+pub struct Point {
+    pub x: int
+    pub y: int
+}
+
+pub fn origin() -> Point => Point(x: 0, y: 0)
+
+fn main() {
+    println(describe(Point(x: 1, y: 2)))
+    println(support.describe(origin()))
+    println(start())
+}
