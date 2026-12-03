@@ -237,6 +237,7 @@ var mcuMissing = []struct {
 	{[]string{"setenv"}, "setting environment variables"},
 	{[]string{"localtime_r", "tzset"}, "local time zones"},
 	{[]string{"setjmp", "longjmp"}, "setjmp"},
+	{[]string{"sigaction"}, "signals"},
 }
 
 var undefinedSymbol = regexp.MustCompile(`undefined symbol: (\S+)`)
