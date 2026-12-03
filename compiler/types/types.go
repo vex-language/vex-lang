@@ -998,6 +998,12 @@ type Info struct {
 	// without a call, each with the closure it stands for.
 	TearOffs map[*ast.MemberExpr]ast.Expr
 
+	// Each `#callerLocation`, with the `SourceLocation` it creates: the
+	// location of the call that left the argument out, for the copies
+	// [Call.Args] holds, or of the directive itself, for a default used
+	// with no call, as when JSON decoding fills in a missing field.
+	CallerLocations map[*ast.CallerLocation]*ast.CallExpr
+
 	// Operators a struct defines, used by binary and unary expressions,
 	// indexing and compound assignments. For an index assignment, the
 	// `[]` operator that reads the old value of a compound assignment.

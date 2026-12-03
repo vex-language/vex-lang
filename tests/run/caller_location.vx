@@ -1,0 +1,78 @@
+// A parameter or field defaulting to #callerLocation gets the location
+// of each call that leaves it out.
+import "vex:json"
+
+fn log(msg: string, at: SourceLocation = #callerLocation) {
+    println("{at}: {msg}")
+}
+
+struct Logger {
+    name: string
+
+    fn info(msg: string, at: SourceLocation = #callerLocation) {
+        println("[{name}] {at.file} line {at.line} column {at.column}: {msg}")
+    }
+}
+
+extension string {
+    fn traced(at: SourceLocation = #callerLocation) -> string => "{self} from line {at.line}"
+}
+
+struct Event: Codable {
+    name: string
+    origin: SourceLocation = #callerLocation
+}
+
+struct Places {
+    static fn here(at: SourceLocation = #callerLocation) -> SourceLocation => at
+}
+
+interface Sink {
+    fn put(text: string, at: SourceLocation = #callerLocation)
+}
+
+struct Console: Sink {
+    fn put(text: string, at: SourceLocation = #callerLocation) {
+        println("{at}: {text}")
+    }
+}
+
+fn show<T>(value: T, at: SourceLocation = #callerLocation) {
+    println("{at}: {value}")
+}
+
+// Calls inside report their own line unless the caller's location is
+// passed on.
+fn outer(at: SourceLocation = #callerLocation) {
+    log("not passed on")
+    log("passed on", at: at)
+}
+
+fn run(body: fn()) {
+    body()
+}
+
+fn main() throws {
+    log("direct")
+    Logger(name: "app").info("method")
+    println("text".traced())
+    let e = Event(name: "start")
+    println("{e.name} created at {e.origin}")
+    let late = Event(name: "late", origin: SourceLocation(file: "elsewhere.vx", line: 7, column: 3))
+    println("{late.name} created at {late.origin}")
+    outer()
+    run {
+        log("in a closure")
+    }
+    let sink: Sink = Console()
+    sink.put(text: "through an interface")
+    show(value: 42)
+    log(
+        "over two lines"
+    )
+    println(SourceLocation(file: "a.vx", line: 1, column: 2) == SourceLocation(file: "a.vx", line: 1, column: 2))
+    println("static method at {Places.here()}")
+    // Decoding has no call, so a missing field gets the default's own place.
+    let decoded = try json.decode<Event>("\{\"name\": \"decoded\"}")
+    println("{decoded.name} at {decoded.origin}, {json.encode(decoded.origin)}")
+}

@@ -1,0 +1,8 @@
+// The only directive is #callerLocation.
+
+fn log(msg: string, line: int = #line) {}
+
+fn main() {}
+
+// Expected errors:
+// error: 3:33: unknown directive '#line'

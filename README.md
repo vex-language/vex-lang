@@ -335,7 +335,7 @@ struct Router { static var stack: [string] = [] }
 
 **Types.** `int` and `float` are 64-bit; `bool`, `string`, lists `[T]`, structs and function types `fn(T) -> R` complete the set. Numbers never convert silently: write `float(count)` or `int(price)`. Text joins with interpolation: `"{count} items"`.
 
-**Functions.** Parameters have types, `-> T` gives the result, and `=>` makes a one-liner. Arguments can be named and have defaults.
+**Functions.** Parameters have types, `-> T` gives the result, and `=>` makes a one-liner. Arguments can be named and have defaults. A parameter defaulting to `#callerLocation` gets the file, line and column of each call, for logging and test helpers.
 
 ```swift
 fn add(a: int, b: int) -> int {

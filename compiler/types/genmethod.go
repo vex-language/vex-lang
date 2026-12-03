@@ -134,6 +134,7 @@ func (c *checker) instMethod(m *Func, args []Type, at ast.Node) *Func {
 	f := &Func{Name: m.Name, Module: m.Module, Decl: m.Decl, Owner: m.Owner, Enum: m.Enum, Iface: m.Iface, Static: m.Static, TypeArgs: args, Ext: m.Ext}
 	if !abstract {
 		f.Decl = ast.Clone(m.Decl)
+		c.callerDefaults(f.Decl)
 		c.units[f.Decl] = c.units[m.Decl]
 		c.info.FuncOf[f.Decl] = f
 		c.info.Funcs = append(c.info.Funcs, f)

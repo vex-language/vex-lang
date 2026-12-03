@@ -337,6 +337,8 @@ func CheckProgram(prog *modules.Program) (*Info, error) {
 				u.imports[coreKey] = core
 			}
 			tree := pm.Trees[i]
+			c.sourcePaths[f] = pm.SourcePath(f)
+			c.callerDefaults(tree)
 			qualify(tree, u.imports)
 			u.used = moduleUses(tree)
 			c.files = append(c.files, u)

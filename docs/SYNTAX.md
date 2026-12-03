@@ -176,6 +176,27 @@ greet("Sam")                       // Hi, Sam!
 greet("Sam", greeting: "Welcome")  // Welcome, Sam!
 ```
 
+A default value is worked out at each call that leaves the argument out.
+
+**Caller location.** A parameter that defaults to `#callerLocation` gets the place of each call that leaves it out, as a `SourceLocation`, as Swift's `#fileID` and `#line` defaults do. Logging, assertion and test helpers use it to report the line that called them:
+
+```swift
+fn check(ok: bool, at: SourceLocation = #callerLocation) {
+    if !ok {
+        println("check failed at {at}")   // check failed at lib/cart.vx:12:5
+    }
+}
+
+check(total > 0)                           // at gets this line
+```
+
+- `SourceLocation` is a built-in struct with `file`, `line` and `column`, which prints as `file:line:column`. It is `Hashable` and `Codable`, and can be created like any struct: `SourceLocation(file: "a.vx", line: 1, column: 1)`.
+- `file` is relative to the project folder, with forward slashes on every system: `main.vx`, `lib/cart.vx`, `test/cart_test.vx`. A program of one file gives its file name. A package's files start with `package:` and the package's name, as in `package:charts/lib/line.vx`.
+- `line` and `column` are where the call starts, counted from 1; for `cart.add(item)` that is the `c` of `cart`. Each is a constant written into the call, in every build.
+- It works for functions, methods, static methods, extension methods, interface methods, generic functions and closures' calls of them. A function only sees its own caller: to report its caller's caller, take a `SourceLocation` parameter of its own and pass it on, as in `log(msg, at: at)`.
+- A struct field defaulting to `#callerLocation` gets the place where the struct is created, since fields are the parameters of its constructor: `Event(name: "start")` records that line in `struct Event { name: string; origin: SourceLocation = #callerLocation }`. JSON decoding that leaves the field out gives the location of the `#callerLocation` in the struct.
+- `#callerLocation` must be the whole default value: `= #callerLocation` and nothing else. Anywhere else, such as `let here = #callerLocation`, is an error, `#callerLocation can only be the default value of a parameter or field`.
+
 ## Control flow
 
 ```swift
