@@ -1894,3 +1894,19 @@ func TestCallerLocationIsStatic(t *testing.T) {
 		}
 	}
 }
+
+// A struct passed by value that holds strings marks their words in its
+// layout, and so in the layouts of whatever holds it.
+func TestValueStructStringLayout(t *testing.T) {
+	src := "struct Font {\n    let family: string\n    let fallback: string?\n}\n\nstruct Box {\n    font: Font\n}\n\nfn main() {\n    let b = Box(font: Font(family: \"a\", fallback: nil))\n    println(b.font.family, [b.font].len)\n}\n"
+	c := generate(t, src)
+	for _, want := range []string{
+		"struct S_Font { vx_str f_family; opt_str f_fallback; };",
+		"#define VXPM_S_Font VX_LAYOUT(S_Font, VX_FIELD(S_Font, f_family, 1) | VX_FIELD(S_Font, f_fallback, VXPM_opt_str))",
+		"VX_FIELD(S_Box, f_font, VXPM_S_Font)",
+	} {
+		if !strings.Contains(c, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+}
