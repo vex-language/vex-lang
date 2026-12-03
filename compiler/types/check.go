@@ -110,6 +110,7 @@ type checker struct {
 
 	// The module and file being checked, the modules the file imports,
 	// and the module's top-level names.
+	view    *viewer
 	unit    *unit
 	mod     *Module
 	file    *diag.File
@@ -196,6 +197,7 @@ func Check(f *diag.File, file *ast.File) (info *Info, err error) {
 
 func newChecker() *checker {
 	return &checker{
+		view:        &viewer{},
 		units:       map[ast.Node]*unit{},
 		sourcePaths: map[*diag.File]string{},
 		callerOK:    map[*ast.CallerLocation]bool{},
@@ -240,6 +242,7 @@ func newChecker() *checker {
 }
 
 func (c *checker) run() (*Info, error) {
+	defer func() { c.view.from = nil }()
 	func() {
 		defer func() {
 			if r := recover(); r != nil {

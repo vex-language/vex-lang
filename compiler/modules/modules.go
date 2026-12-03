@@ -103,6 +103,12 @@ func (m *Module) Test() bool {
 // only modules of the same package can import it.
 func (m *Module) Private() bool { return m.private }
 
+// Reports whether [m] is the public module of a package, the one
+// `import "package:name"` names.
+func (m *Module) PackageRoot() bool {
+	return m.scope != nil && m.scope.pkg != nil && !m.std && m.dir == m.scope.root
+}
+
 // An import of a module by one file.
 type Import struct {
 	Module *Module
