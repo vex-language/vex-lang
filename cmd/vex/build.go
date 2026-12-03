@@ -180,9 +180,10 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	heap := fs.String("heap", "", "the heap of a microcontroller build, such as 64k")
 	archive := fs.Bool("archive", false, "build a static library for a host app, with a C header")
 	shared := fs.Bool("shared", false, "build a shared library for a host app, with a C header")
+	minOS := fs.String("min-os", "", "the oldest iOS or macOS version to run on, such as 18.0")
 	mode := addModeFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--archive | --shared] [--target os-arch] [--sysroot dir] [--heap size] [--traces] [--debug] [--sanitize=list]")
+		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--archive | --shared] [--target os-arch] [--min-os version] [--sysroot dir] [--heap size] [--traces] [--debug] [--sanitize=list]")
 	}
 	// Accept the flag after the file name too: vex build app.vx -o app.
 	var files []string
@@ -216,6 +217,20 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		}
 		sys = t
 	}
+	if sys.OS == "ios" && output == cc.Program {
+		fmt.Fprintf(stderr, "vex: an iOS app is built and launched by Xcode, so vex can't build a program for %s; build a static library with --archive and link it into the app\n", sys)
+		return exitUsage
+	}
+	if *minOS != "" {
+		if !sys.Apple() {
+			fmt.Fprintf(stderr, "vex: --min-os is for iOS and macOS targets, not %s\n", sys)
+			return exitUsage
+		}
+		if err := cc.ParseMinOS(*minOS); err != nil {
+			fmt.Fprintf(stderr, "vex: %v\n", err)
+			return exitUsage
+		}
+	}
 	prog, info, code := loadWith(modules.Options{Target: sys, Release: !*mode.debug}, path, stderr)
 	if code != exitOK {
 		return code
@@ -231,6 +246,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	opts := prog.CCOptions()
 	opts.Output = output
 	opts.Sysroot = *sysroot
+	opts.MinOS = *minOS
 	if !mode.apply(&opts, stderr) || !applyHeap(*heap, sys, &opts, stderr) {
 		return exitUsage
 	}
@@ -345,7 +361,7 @@ func libraryFile(out string, named bool, sys cc.Target, output cc.Output) string
 	ext := ".a"
 	if output == cc.Shared {
 		switch sys.OS {
-		case "macos":
+		case "macos", "ios":
 			ext = ".dylib"
 		case "windows":
 			ext = ".dll"
@@ -403,12 +419,19 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	mode := addModeFlags(fs)
+	targetName := fs.String("target", "", "the system to run on, which must be this one")
 	fs.Usage = func() { fmt.Fprintln(stderr, "Usage: vex run [--debug] [--sanitize=list] [file or folder] [-- args]") }
 	if len(args) > 0 && args[0] != "--" && strings.HasPrefix(args[0], "-") {
 		if err := fs.Parse(args); err != nil {
 			return exitUsage
 		}
 		args = fs.Args()
+	}
+	if *targetName != "" {
+		if msg := runTargetError(*targetName); msg != "" {
+			fmt.Fprintf(stderr, "vex: %s\n", msg)
+			return exitUsage
+		}
 	}
 	var program []string
 	if len(args) > 0 && args[0] != "--" {
@@ -450,6 +473,23 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	return execute(exe, args, stdout, stderr)
+}
+
+// Returns why `vex run --target [name]` can't run a program, or "" when
+// [name] is the host, where it runs as without the flag.
+func runTargetError(name string) string {
+	t, err := cc.ParseTarget(name)
+	switch {
+	case err != nil:
+		return err.Error()
+	case t == cc.Host():
+		return ""
+	case t.OS == "ios":
+		return fmt.Sprintf("vex run can't run a program for %s: an iOS app is built and launched by Xcode; build a static library with vex build --target %s --archive and link it into the app", t, t)
+	case t.Freestanding():
+		return fmt.Sprintf("vex run can't run a program for %s; build it with vex build --target %s and copy it to the board with vex flash", t, t)
+	}
+	return fmt.Sprintf("vex run runs programs on this computer, not %s; build one with vex build --target %s and copy it there, or use vex deploy", t, t)
 }
 
 // Runs the program [exe] with [args] and returns its exit code, reporting
