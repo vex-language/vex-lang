@@ -2915,7 +2915,7 @@ let make: fn(int) -> Box<int> = Box.new  // generic types take their type argume
 - A tear-off has the method's parameters and result, and throws what the method throws. Default arguments don't carry over: the function takes every parameter.
 - A method must be torn off a value: `User.greet` is an error. Generic methods, and `map` and `mapValues`, can't be torn off yet; call them in a closure.
 
-**Trailing blocks.** A `{ ... }` block after a call is passed as its last argument, which must be a function or a list (see builder blocks below). A call with only a trailing block can leave out the `()`: `Column { ... }`, `xs.map { ... }`, and with type arguments `Keyed<int, string> { id in "x" }` or `Keyed<int, string>.of { ... }`.
+**Trailing blocks.** A `{ ... }` block after a call is passed as its last function or list parameter that only parameters with defaults follow (see builder blocks below); usually that is the last parameter. A call with only a trailing block can leave out the `()`: `Column { ... }`, `xs.map { ... }`, and with type arguments `Keyed<int, string> { id in "x" }` or `Keyed<int, string>.of { ... }`.
 
 ```swift
 fn repeat(times: int, action: fn()) {
@@ -2941,12 +2941,14 @@ let names = people.map { p in
 }
 ```
 
+- Parameters with defaults after the block's parameter are left to their defaults, or given inside the `( )`, as with Swift's trailing closures: with `fn repeat(times: int, action: fn(), at: SourceLocation = #callerLocation)` or `struct ForEach<T> { items: [T]; row: fn(T) -> View; origin: SourceLocation = #callerLocation }`, `repeat(3) { ... }` and `ForEach(items: xs) { item in ... }` fill `action` and `row`. When a parameter after the last function or list one has no default, the block can't be trailing: `a trailing block can't fill 'body' of f, because 'count' after it has no default`.
+- The block fills the last such parameter, even when an earlier one takes a function too: with `fn pair(first: fn(), second: fn() = fn() {})`, `pair { ... }` fills `second`, so `first` must be given inside the `( )`.
 - A block names its parameters before `in`, on the line of the `{`: `{ a, b in ... }`. Their types come from the function the call expects.
 - A block for a function of one parameter can leave it unnamed and call it `it`, as in Kotlin. A variable named `it` that is already in scope wins; name the parameter then.
 - When the function returns a value, the block's last expression is that value. `return` works too. An `if` with an `else`, or a `match`, that ends the block is the value too: `pick { w in if w > 600 { "wide" } else { "narrow" } }`. When the function's result type isn't fixed, as with a generic `T`, it comes from the branches.
 - In the head of `if`, `while`, `for` and `match`, a `{` starts the body, so a call there needs parentheses: `if xs.any(fn(x) => x > 1) { ... }`.
 
-**Builder blocks.** When the last parameter is a list, a trailing block builds that list: each line is one element. `let`, `var`, `if`, `for` and `...` work inside, with braces as in ordinary code:
+**Builder blocks.** When a trailing block fills a list parameter, it builds that list: each line is one element. `let`, `var`, `if`, `for` and `...` work inside, with braces as in ordinary code:
 
 ```swift
 struct Column: View {
