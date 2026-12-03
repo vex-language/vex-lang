@@ -597,7 +597,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		}
 	case *Map:
 		switch name {
-		case "remove", "getOrPut", "update":
+		case "remove", "getOrPut", "update", "clear":
 			c.constChange(m.X, "map")
 		}
 	}
@@ -1105,6 +1105,8 @@ func builtinMember(recv Type, name string) *memberSig {
 			return &memberSig{[]slot{{name: "key", typ: m.Key}}, &Optional{Elem: m.Value}}
 		case "copy":
 			return &memberSig{nil, m}
+		case "clear":
+			return &memberSig{nil, Void}
 		case "getOrPut":
 			return &memberSig{[]slot{{name: "key", typ: m.Key}, {name: "defaultValue", typ: &FuncType{Result: m.Value}}}, m.Value}
 		case "update":
@@ -1196,7 +1198,7 @@ func builtinMemberNames(recv Type) []string {
 			"sort", "sorted", "reversed", "min", "max", "sum", "join", "slice", "copy", "cast"}
 	}
 	if _, ok := recv.(*Map); ok {
-		return []string{"len", "isEmpty", "keys", "values", "entries", "contains", "remove", "copy",
+		return []string{"len", "isEmpty", "keys", "values", "entries", "contains", "remove", "clear", "copy",
 			"getOrPut", "update", "filter", "mapValues"}
 	}
 	if _, ok := recv.(*Set); ok {

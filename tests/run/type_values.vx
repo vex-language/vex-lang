@@ -1,0 +1,49 @@
+/// A `Type` held in records, generic structs, enum cases, optionals and maps.
+interface V {}
+struct A: V {}
+struct B: V {}
+struct Holder<T> { v: T }
+struct Pair {
+    t: Type
+    n: int
+}
+enum Slot {
+    empty
+    typed(t: Type)
+    both(t: Type, n: int)
+}
+fn kind(s: Slot) -> string => match s {
+    empty => "empty"
+    typed(t) => "typed {t}"
+    both(t, n) => "both {t} {n}"
+}
+fn main() {
+    let v: V = A()
+    let w: V = B()
+    let ta = v.runtimeType
+    let tb = w.runtimeType
+    let p: [(Type, int)] = [(ta, 1), (tb, 2)]
+    println(p.len, p[0].$1 == ta, p[1].$1)
+    let r: ({Type t, int n}) = (t: ta, n: 3)
+    println(r.t, r.n)
+    let h = Holder<Type>(v: tb)
+    println(h.v)
+    let o: Type? = ta
+    let none: Type? = nil
+    println(o ?? tb, none == nil)
+    let po: (Type, int)? = (ta, 4)
+    if let q = po {
+        println(q.$1, q.$2)
+    }
+    let m: [Type: (Type, int)] = [ta: (tb, 5)]
+    println(m[ta]?.$1 ?? ta)
+    println(kind(.typed(t: ta)), kind(.both(t: tb, n: 6)), kind(.empty))
+    let pr = Pair(t: ta, n: 7)
+    println(pr.t, pr.n)
+    let ho = Holder<Type?>(v: nil)
+    println(ho.v == nil)
+    let hp = Holder<(Type, int)>(v: (ta, 8))
+    println(hp.v)
+    let lo: [(Type, int)?] = [nil, (tb, 9)]
+    println(lo)
+}

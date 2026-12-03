@@ -227,27 +227,40 @@ func reference(t Type) bool {
 	return t == Bytes
 }
 
-// Checks `a === b` or `a !== b`.
+// Checks `a === b` or `a !== b`. Either side can be an optional, or
+// `nil`: two nils are identical, and nil is never identical to an object.
 func (c *checker) identity(e *ast.BinaryExpr) Type {
 	op := "==="
 	if e.Op == lexer.NotEqEq {
 		op = "!=="
 	}
-	x := c.expr(e.X, nil)
-	y := c.expr(e.Y, x)
+	first, second := e.X, e.Y
+	if isNil(first) {
+		first, second = second, first
+	}
+	x := c.expr(first, nil)
+	y := c.expr(second, x)
 	if x == Invalid || y == Invalid {
 		return Bool
 	}
 	for _, t := range []Type{x, y} {
-		if !reference(t) {
+		if !reference(unwrapOpt(t)) {
 			c.errorAt(e, "use == to compare values", "'%s' compares references, but %s is a value", op, article(t))
 			return Bool
 		}
 	}
-	if !assignableType(x, y) && !assignableType(y, x) {
+	if bx, by := unwrapOpt(x), unwrapOpt(y); !assignableType(bx, by) && !assignableType(by, bx) {
 		c.errorAt(e, "", "can't compare %s and %s with '%s'", x, y, op)
 	}
 	return Bool
+}
+
+// Returns the type inside the optional [t], or [t] itself.
+func unwrapOpt(t Type) Type {
+	if o, ok := t.(*Optional); ok {
+		return o.Elem
+	}
+	return t
 }
 
 // Checks `hash(a, b, ...)`, which combines the hashes of its arguments.

@@ -30,10 +30,15 @@ type dynTypes struct {
 	written bool
 }
 
-// Writes the C types of type identities, descriptors and AnyHashable boxes,
-// and the helpers that compare, hash and print them.
-func (g *gen) dynamicTypes(n int) {
+// Writes the C type of type identities, which records and optionals
+// holding a `Type` need before the other dynamic types.
+func (g *gen) tyinfoType() {
 	g.line("typedef struct { vx_str name; uint64_t id, family; } vx_tyinfo;")
+}
+
+// Writes the C types of descriptors and AnyHashable boxes, and the helpers
+// that compare, hash and print them.
+func (g *gen) dynamicTypes(n int) {
 	g.line("typedef struct { void (*wr)(vx_buf *, void *); const vx_tyinfo *ty; void *const *itabs[%d]; } vx_desc;", n)
 	g.line("typedef struct { const vx_tyinfo *ty; bool (*eq)(void *, void *); uint64_t (*hash)(void *); " +
 		"void (*wr)(vx_buf *, void *); vx_str (*show)(void *); } vx_hdesc;")
