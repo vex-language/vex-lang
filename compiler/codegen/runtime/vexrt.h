@@ -8767,6 +8767,11 @@ static int vx_test_run(int n, const char *const names[], const char *const files
     int64_t secs = vx_argc > 2 ? atoll(vx_argv[2]) : 0;
     if (secs <= 0) secs = 30;
     vx_test_update = vx_argc > 3 && strcmp(vx_argv[3], "1") == 0;
+    if (getenv("VEX_TEST_INLINE")) {
+        // Under a debugger each test runs in this process, so that
+        // breakpoints inside it are hit; with no watch there is no time limit.
+        return vx_test_all(n, names, files, fns, filter, secs, true);
+    }
 #ifdef _WIN32
     const char *child = getenv("VEX_TEST_CHILD");
     if (child) {
