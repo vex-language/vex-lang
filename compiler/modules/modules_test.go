@@ -70,7 +70,7 @@ func TestLoad(t *testing.T) {
 	}
 	// The root comes first, then modules in the order they are imported;
 	// util and models import each other. The core module comes last.
-	if want := "=main(2) models=models(1) vex:math=math(1) ../util=util(1) vex:core=core(1)"; strings.Join(got, " ") != want {
+	if want := "=main(2) models=models(1) vex:math=math(1) ../util=util(1) vex:core=core(2)"; strings.Join(got, " ") != want {
 		t.Errorf("modules\n got %s\nwant %s", strings.Join(got, " "), want)
 	}
 	models := prog.Modules[1]
@@ -429,7 +429,7 @@ func TestLoadPackages(t *testing.T) {
 	for _, m := range prog.Modules {
 		got = append(got, fmt.Sprintf("%s=%s(%d)", m.Path, m.Name, len(m.Files)))
 	}
-	if want := "=main(1) package:charts=charts(1) package:charts/line=line(1) package:fmt=fmt(1) vex:core=core(1)"; strings.Join(got, " ") != want {
+	if want := "=main(1) package:charts=charts(1) package:charts/line=line(1) package:fmt=fmt(1) vex:core=core(2)"; strings.Join(got, " ") != want {
 		t.Errorf("modules\n got %s\nwant %s", strings.Join(got, " "), want)
 	}
 

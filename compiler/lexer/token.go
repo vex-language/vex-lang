@@ -89,6 +89,7 @@ const (
 	Question
 	QuestionDot
 	QuestionQuestion
+	At
 
 	Plus
 	Minus
@@ -239,6 +240,7 @@ var operators = []struct {
 	{"<", Lt},
 	{">", Gt},
 	{"?", Question},
+	{"@", At},
 }
 
 var kindNames = map[Kind]string{

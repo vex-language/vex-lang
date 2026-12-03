@@ -140,6 +140,17 @@ func (c *checker) ifaceMembers(i *Interface) {
 	i.resolved = true
 	c.withEnv(ifaceEnv(i), func() {
 		for _, te := range i.Decl.Supers {
+			if isMarker(te) && c.interfaces[te.Name] == nil {
+				switch {
+				case te.Name == "Codable":
+					c.errorAt(te, "list Codable on each struct or enum", "an interface can extend Equatable and Hashable, but not Codable")
+				case slices.Contains(i.Constraints, te.Name):
+					c.errorAt(te, "", "%s is listed twice", te.Name)
+				default:
+					i.Constraints = append(i.Constraints, te.Name)
+				}
+				continue
+			}
 			j := c.ifaceRef(te, false, "an interface")
 			if j == nil {
 				continue
@@ -300,8 +311,9 @@ type conformer struct {
 	// The type, which `Self` in the requirements stands for.
 	typ Type
 
-	// The module that declares the type.
-	mod *Module
+	// The module that declares the type, and its declaration.
+	mod  *Module
+	decl ast.Node
 
 	// Set for instances of generic types, which are checked through their
 	// generic form, so mismatches are reported in terms of its type
@@ -323,6 +335,7 @@ func (c *checker) conformances(s *Struct) {
 		owns:  func(m *Func) bool { return m.Owner == s },
 		typ:   s,
 		mod:   s.Module,
+		decl:  s.Decl,
 		quiet: s.generic != nil && !s.abstract,
 	})
 }
@@ -336,6 +349,7 @@ func (c *checker) enumConformances(e *Enum) {
 		quiet: e.generic != nil && !e.abstract,
 		typ:   e,
 		mod:   e.Module,
+		decl:  e.Decl,
 	})
 }
 
@@ -363,6 +377,10 @@ func (c *checker) conform(t conformer) {
 		c.checkSealed(te, i, t.mod, t.kind+" "+t.name, t.quiet)
 		for _, j := range i.All() {
 			c.ifaceMembers(j)
+			if other := otherFields(*t.ifaces, j); other != nil {
+				report(te, "list one interface that both kinds of field implement", "%s %s gets both %s and %s, but a type has only one fields()", t.kind, t.name, other, j)
+				continue
+			}
 			if !slices.Contains(*t.ifaces, j) {
 				*t.ifaces = append(*t.ifaces, j)
 			}
@@ -379,6 +397,13 @@ func (c *checker) conform(t conformer) {
 	}
 	if !t.quiet {
 		c.extClashes(*t.ifaces, *t.methods, t.owns)
+	}
+	for _, j := range *t.ifaces {
+		for _, f := range j.Exts {
+			if f.PerType {
+				c.perTypeCopy(t.typ, f)
+			}
+		}
 	}
 }
 
@@ -434,6 +459,8 @@ func (c *checker) conformMember(t conformer, i *Interface, im *Func, report func
 	case m == nil && c.subDefault(t, i, im, report):
 	case m == nil && hasBody(im.Decl):
 		*t.methods = append(*t.methods, im)
+	case m == nil && fieldsElem(i) != nil:
+		c.deriveFields(t, i, im)
 	case m == nil:
 		hint := "add " + memberExample(im)
 		if kind != ast.Method && t.field != nil {

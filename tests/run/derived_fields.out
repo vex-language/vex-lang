@@ -1,0 +1,9 @@
+new: 0 a
+new: 42 kept old: 42 kept
+old: 42 kept ["State(42)", "State(kept)"]
+x []
+  []
+custom ["State(2)"]
+gen ["State(true)"]
+close log
+close data

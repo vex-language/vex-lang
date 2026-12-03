@@ -12,7 +12,7 @@ import (
 const coreKey = "\x00core"
 
 // The names the core module gives every file.
-var coreNames = map[string]bool{"Iterable": true, "Iterator": true}
+var coreNames = map[string]bool{"Iterable": true, "Iterator": true, "Fields": true}
 
 // Reports whether [name], written alone, means the core module's
 // declaration: nothing in scope here declares it.
@@ -73,7 +73,7 @@ func hasYield(body *ast.Block) bool {
 // so a nil value couldn't be told apart from the end.
 func (c *checker) coreArgsOK(g *genericIface, args []Type, at ast.Node) bool {
 	u := c.units[g.decl]
-	if u == nil || u.mod.Path != "vex:"+modules.CoreName || !coreNames[g.decl.Name.Name] || len(args) != 1 {
+	if u == nil || u.mod.Path != "vex:"+modules.CoreName || (g.decl.Name.Name != "Iterable" && g.decl.Name.Name != "Iterator") || len(args) != 1 {
 		return true
 	}
 	o, ok := args[0].(*Optional)

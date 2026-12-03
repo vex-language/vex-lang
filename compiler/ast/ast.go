@@ -91,6 +91,9 @@ type ExternTypeDecl struct {
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
+
+	// The `@deprecated(...)` attribute written before it, or nil.
+	Deprecated *Deprecation
 }
 
 // A function or method: `fn add(a: int, b: int) -> int { ... }`.
@@ -143,6 +146,9 @@ type FuncDecl struct {
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
+
+	// The `@deprecated(...)` attribute written before it, or nil.
+	Deprecated *Deprecation
 }
 
 // A test block: `test "adds numbers" { ... }`. `vex test` runs it as [Fn],
@@ -217,6 +223,9 @@ type StructDecl struct {
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
+
+	// The `@deprecated(...)` attribute written before it, or nil.
+	Deprecated *Deprecation
 }
 
 // A type parameter of a generic function or struct: `T` or
@@ -263,6 +272,9 @@ type Field struct {
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
+
+	// The `@deprecated(...)` attribute written before it, or nil.
+	Deprecated *Deprecation
 }
 
 // An enum: a value that is one of several cases, each of which may carry
@@ -286,6 +298,9 @@ type EnumDecl struct {
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
+
+	// The `@deprecated(...)` attribute written before it, or nil.
+	Deprecated *Deprecation
 }
 
 // An extension: `extension string { ... }` adds methods, properties and
@@ -314,6 +329,9 @@ type TypeAliasDecl struct {
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
+
+	// The `@deprecated(...)` attribute written before it, or nil.
+	Deprecated *Deprecation
 }
 
 // A constant: `const name: type = value` at the top level, or `static
@@ -339,6 +357,9 @@ type ConstDecl struct {
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
+
+	// The `@deprecated(...)` attribute written before it, or nil.
+	Deprecated *Deprecation
 }
 
 // An interface: methods and properties that implementing structs and
@@ -359,6 +380,41 @@ type InterfaceDecl struct {
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
+
+	// The `@deprecated(...)` attribute written before it, or nil.
+	Deprecated *Deprecation
+}
+
+// A `@deprecated` attribute, with the message that names what to use
+// instead, or "" when it has none.
+type Deprecation struct {
+	Span
+	Message string
+}
+
+// Returns the deprecation of declaration or member [n], or nil.
+func DeprecationOf(n Node) *Deprecation {
+	switch n := n.(type) {
+	case *ExternTypeDecl:
+		return n.Deprecated
+	case *FuncDecl:
+		return n.Deprecated
+	case *StructDecl:
+		return n.Deprecated
+	case *Field:
+		return n.Deprecated
+	case *EnumDecl:
+		return n.Deprecated
+	case *TypeAliasDecl:
+		return n.Deprecated
+	case *ConstDecl:
+		return n.Deprecated
+	case *InterfaceDecl:
+		return n.Deprecated
+	case *EnumCase:
+		return n.Deprecated
+	}
+	return nil
 }
 
 // An enum case: `circle(radius: float)` or `empty`.
@@ -374,6 +430,9 @@ type EnumCase struct {
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
+
+	// The `@deprecated(...)` attribute written before it, or nil.
+	Deprecated *Deprecation
 }
 
 func (*FuncDecl) declNode()       {}
