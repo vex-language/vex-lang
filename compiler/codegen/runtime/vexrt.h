@@ -8823,6 +8823,8 @@ static bool vx_test_watch_start(void) {
     if (!t) return false;
     CloseHandle(t);
     return true;
+#elif defined(VX_FREESTANDING)
+    return false;
 #else
     pthread_t t;
     if (pthread_create(&t, NULL, vx_test_watch, NULL) != 0) return false;
