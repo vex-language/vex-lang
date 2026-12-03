@@ -1,5 +1,5 @@
 hook: the program crashed with signal 11 (segmentation fault) at '':0
-  length (fatal/crash.vx:8)
-  main (fatal/crash.vx:18)
+  length (fatal/crash.vx:9)
+  main (fatal/crash.vx:19)
 error: the program crashed with signal 11 (segmentation fault)
 signal: segmentation fault
