@@ -506,7 +506,7 @@ func build(n Node) *tree {
 			els = build(n.Else)
 		}
 		if len(n.More) > 0 {
-			return branch("if", append(conds(n.Bind, n.Cond, n.More), build(n.Then), els)...)
+			return branch("if", append(conds(n.Conds()), build(n.Then), els)...)
 		}
 		if n.Bind != nil {
 			return branch("if let "+n.Bind.Name, buildExpr(n.Cond), build(n.Then), els)
@@ -521,12 +521,12 @@ func build(n Node) *tree {
 		return branch("if", buildExpr(n.Cond), build(n.Then), els)
 	case *GuardStmt:
 		if n.Bind == nil || len(n.More) > 0 {
-			return branch("guard", append(conds(n.Bind, n.Value, n.More), build(n.Else))...)
+			return branch("guard", append(conds(n.Conds()), build(n.Else))...)
 		}
 		return branch("guard let "+n.Bind.Name, buildExpr(n.Value), build(n.Else))
 	case *WhileStmt:
-		if len(n.More) > 0 {
-			return branch("while", append(conds(n.Bind, n.Cond, n.More), build(n.Body))...)
+		if len(n.More) > 0 || n.Case != nil {
+			return branch("while", append(conds(n.Conds()), build(n.Body))...)
 		}
 		if n.Bind != nil {
 			return branch("while let "+n.Bind.Name, buildExpr(n.Cond), build(n.Body))
@@ -776,17 +776,22 @@ func interfacesString(ifaces []*NamedType) string {
 	return s
 }
 
-// Returns the trees of a header's conditions: its first, then [more].
-func conds(bind *Ident, value Expr, more []*Cond) []*tree {
-	one := func(bind *Ident, value Expr) *tree {
-		if bind != nil {
-			return branch("let "+bind.Name, buildExpr(value))
+// Returns the trees of a header's conditions [list].
+func conds(list []*Cond) []*tree {
+	var out []*tree
+	for _, c := range list {
+		switch {
+		case c.Bind != nil:
+			out = append(out, branch("let "+c.Bind.Name, buildExpr(c.Value)))
+		case c.Case != nil:
+			label := "case " + PatternString(c.Case)
+			if c.Guard != nil {
+				label += " when " + Sexpr(c.Guard)
+			}
+			out = append(out, branch(label, buildExpr(c.Value)))
+		default:
+			out = append(out, buildExpr(c.Value))
 		}
-		return buildExpr(value)
-	}
-	out := []*tree{one(bind, value)}
-	for _, c := range more {
-		out = append(out, one(c.Bind, c.Value))
 	}
 	return out
 }

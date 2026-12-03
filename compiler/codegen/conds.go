@@ -11,11 +11,6 @@ import (
 // Headers with several conditions are generated as nested C ifs, one per
 // condition, so each binding is in scope for the conditions after it.
 
-// Returns the conditions of a header: its first, then [more].
-func headerConds(bind *ast.Ident, value ast.Expr, more []*ast.Cond) []*ast.Cond {
-	return append([]*ast.Cond{{Bind: bind, Value: value}}, more...)
-}
-
 // Writes nested checks of [conds] around [inner], which runs when all of
 // them hold. A binding declares its name when [declared] is false;
 // otherwise it assigns the name declared before.
@@ -25,6 +20,10 @@ func (g *gen) condChain(conds []*ast.Cond, declared bool, inner func()) {
 		return
 	}
 	c := conds[0]
+	if c.Case != nil {
+		g.caseCond(c, declared, func() { g.condChain(conds[1:], declared, inner) })
+		return
+	}
 	if c.Bind == nil {
 		g.line("if (%s) {", cond(g.expr(c.Value)))
 		g.ind++
@@ -53,6 +52,51 @@ func (g *gen) condChain(conds []*ast.Cond, declared bool, inner func()) {
 	g.line("}")
 }
 
+// Writes the check of [c], a `case` condition, around [inner], which runs
+// when its pattern matches and its guard holds. Its names are declared
+// when [declared] is false; otherwise they are assigned.
+func (g *gen) caseCond(c *ast.Cond, declared bool, inner func()) {
+	tmp := g.temp()
+	g.line("{")
+	g.ind++
+	g.line("%s = %s;", decl(g.info.Types[c.Value], tmp), g.expr(c.Value))
+	vars := g.info.PatternVars[c.Case]
+	var names []string
+	if declared {
+		for _, v := range vars {
+			names = append(names, g.varName(v))
+		}
+	}
+	for _, d := range g.patTempDecls(vars) {
+		g.line("%s", d)
+	}
+	g.line("if (%s) {", g.patCond(c.Case, tmp))
+	g.ind++
+	if declared {
+		for i, v := range vars {
+			g.line("%s = %s;", names[i], g.patTemps[v])
+			g.vals[v] = names[i]
+		}
+	} else {
+		for _, b := range g.patBinds(vars) {
+			g.line("%s", b)
+		}
+	}
+	if c.Guard != nil {
+		g.line("if (%s) {", cond(g.expr(c.Guard)))
+		g.ind++
+		inner()
+		g.ind--
+		g.line("}")
+	} else {
+		inner()
+	}
+	g.ind--
+	g.line("}")
+	g.ind--
+	g.line("}")
+}
+
 // Generates an `if` with several conditions. A flag records whether the
 // then block ran, so the else branch is written once.
 func (g *gen) ifConds(s *ast.IfStmt) {
@@ -60,7 +104,7 @@ func (g *gen) ifConds(s *ast.IfStmt) {
 	g.line("{")
 	g.ind++
 	g.line("bool %s = false;", ok)
-	g.condChain(headerConds(s.Bind, s.Cond, s.More), false, func() {
+	g.condChain(s.Conds(), false, func() {
 		g.line("%s = true;", ok)
 		g.stmtsIn(s.Then.Stmts, nil)
 	})
@@ -83,7 +127,23 @@ func (g *gen) ifConds(s *ast.IfStmt) {
 func (g *gen) whileConds(s *ast.WhileStmt) {
 	g.line("for (;;) {")
 	g.ind++
-	for _, c := range headerConds(s.Bind, s.Cond, s.More) {
+	for _, c := range s.Conds() {
+		if c.Case != nil {
+			tmp := g.temp()
+			g.line("%s = %s;", decl(g.info.Types[c.Value], tmp), g.expr(c.Value))
+			vars := g.info.PatternVars[c.Case]
+			for _, d := range g.patTempDecls(vars) {
+				g.line("%s", d)
+			}
+			g.line("if (!(%s)) break;", g.patCond(c.Case, tmp))
+			for _, b := range g.patBinds(vars) {
+				g.line("%s", b)
+			}
+			if c.Guard != nil {
+				g.line("if (!(%s)) break;", g.expr(c.Guard))
+			}
+			continue
+		}
 		if c.Bind == nil {
 			g.line("if (!(%s)) break;", g.expr(c.Value))
 			continue
@@ -103,18 +163,23 @@ func (g *gen) whileConds(s *ast.WhileStmt) {
 // Generates `guard`. Its names are declared first, since they stay in
 // scope after it, and set as each condition holds.
 func (g *gen) guardStmt(s *ast.GuardStmt) {
-	if v, ok := g.info.Known[s.Value]; ok && s.Bind == nil && len(s.More) == 0 {
+	if v, ok := g.info.Known[s.Value]; ok && s.Bind == nil && s.Case == nil && len(s.More) == 0 {
 		// A known condition leaves the else block or nothing.
 		if !v {
 			g.block("", s.Else)
 		}
 		return
 	}
-	conds := headerConds(s.Bind, s.Value, s.More)
+	conds := s.Conds()
 	for _, c := range conds {
 		if c.Bind != nil {
 			v := g.info.Defs[c.Bind]
 			g.line("%s;", decl(v.Type, g.declare(v)))
+		}
+		if c.Case != nil {
+			for _, v := range g.info.PatternVars[c.Case] {
+				g.line("%s = {0};", decl(v.Type, g.declare(v)))
+			}
 		}
 	}
 	ok := g.temp()

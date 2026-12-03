@@ -652,12 +652,23 @@ type IfStmt struct {
 	More []*Cond
 }
 
+// Returns the conditions of the header, its first included, in order.
+func (s *IfStmt) Conds() []*Cond {
+	return append([]*Cond{{Bind: s.Bind, Value: s.Cond, Case: s.Case, Guard: s.Guard}}, s.More...)
+}
+
 // A condition after the first in an `if`, `while` or `guard` header: a
-// boolean, or `let name = value` when [Bind] is set.
+// boolean, `let name = value` when [Bind] is set, or `value case pattern`
+// when [Case] is set.
 type Cond struct {
 	Span
 	Bind  *Ident
 	Value Expr
+
+	// For `value case pattern when guard`, the pattern [Value] must match,
+	// and the condition that must also hold, or nil.
+	Case  Pattern
+	Guard Expr
 }
 
 // A `return`, `throw`, `break` or `continue` on the right of `??`, run
@@ -676,8 +687,19 @@ type GuardStmt struct {
 	// The name bound by `guard let`; nil for `guard condition else`.
 	Bind  *Ident
 	Value Expr
-	More  []*Cond
-	Else  *Block
+
+	// For `guard value case pattern when guard else`, the pattern [Value]
+	// must match, and the condition that must also hold, or nil.
+	Case  Pattern
+	Guard Expr
+
+	More []*Cond
+	Else *Block
+}
+
+// Returns the conditions of the header, its first included, in order.
+func (s *GuardStmt) Conds() []*Cond {
+	return append([]*Cond{{Bind: s.Bind, Value: s.Value, Case: s.Case, Guard: s.Guard}}, s.More...)
 }
 
 // A `while` loop.
@@ -689,7 +711,18 @@ type WhileStmt struct {
 	// For `while let name = value`, the name bound each time [Cond], an
 	// optional, holds a value; the loop ends at nil.
 	Bind *Ident
+
+	// For `while value case pattern when guard`, the pattern [Cond] must
+	// match each time, and the condition that must also hold, or nil.
+	Case  Pattern
+	Guard Expr
+
 	More []*Cond
+}
+
+// Returns the conditions of the header, its first included, in order.
+func (s *WhileStmt) Conds() []*Cond {
+	return append([]*Cond{{Bind: s.Bind, Value: s.Cond, Case: s.Case, Guard: s.Guard}}, s.More...)
 }
 
 // A `for` loop: `for x in xs`, `for i, x in xs` or `for i in 0..10`.

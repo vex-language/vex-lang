@@ -4,19 +4,33 @@ import (
 	"github.com/vex-language/vex-lang/compiler/ast"
 )
 
-// Checks the conditions after the first in the header of [keyword], in
-// order: each binding is visible to the conditions after it. Returns the
-// variables bound and how many scopes were pushed, for the caller to pop.
+// Checks the conditions of the header of [keyword], in order: each
+// binding, from `let` or a `case` pattern, is visible to the conditions
+// after it, and a `when` guard is checked as the condition after its
+// pattern. Returns the variables bound and how many scopes were pushed,
+// for the caller to pop.
 func (c *checker) conds(list []*ast.Cond, keyword string) (vars []*Var, pushed int) {
 	for _, cd := range list {
-		if cd.Bind != nil {
+		switch {
+		case cd.Bind != nil:
 			elem := c.unwrapped(c.expr(cd.Value, nil), cd.Value, keyword+" let")
 			vars = append(vars, c.declare(cd.Bind, elem, false, LocalVar))
-			continue
+		case cd.Case != nil:
+			t := c.expr(cd.Value, nil)
+			b := newBinder(PatternVar, false)
+			c.pattern(cd.Case, t, b, false, false)
+			c.info.PatternVars[cd.Case] = b.order
+			vars = append(vars, b.order...)
+			if cd.Guard != nil {
+				c.cond(cd.Guard, "when")
+				c.pushNarrowed(cd.Guard)
+				pushed++
+			}
+		default:
+			c.cond(cd.Value, keyword)
+			c.pushNarrowed(cd.Value)
+			pushed++
 		}
-		c.cond(cd.Value, keyword)
-		c.pushNarrowed(cd.Value)
-		pushed++
 	}
 	return vars, pushed
 }
@@ -32,15 +46,7 @@ func (c *checker) popN(n int) {
 // and makes the names it binds visible after it.
 func (c *checker) guardStmt(s *ast.GuardStmt) {
 	c.push()
-	var vars []*Var
-	if s.Bind != nil {
-		elem := c.unwrapped(c.expr(s.Value, nil), s.Value, "guard let")
-		vars = append(vars, c.declare(s.Bind, elem, false, LocalVar))
-	} else {
-		c.cond(s.Value, "guard")
-	}
-	more, pushed := c.conds(s.More, "guard")
-	vars = append(vars, more...)
+	vars, pushed := c.conds(s.Conds(), "guard")
 	c.popN(pushed)
 	c.pop()
 	c.stmt(s.Else)

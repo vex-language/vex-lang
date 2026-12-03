@@ -1,0 +1,126 @@
+// `case` conditions anywhere in a comma-separated header.
+
+struct Point {
+    x: int
+    y: int
+}
+
+enum Shape {
+    circle(center: Point, radius: int)
+    rect(width: int, height: int)
+    empty
+}
+
+struct Column {
+    children: [string]
+}
+
+fn find(shapes: [Shape], i: int) -> Shape? => if i < shapes.len { shapes[i] } else { nil }
+
+/// Returns the radius of [s] when it is a circle wider than [min].
+fn bigRadius(s: Shape?, min: int) -> int {
+    guard let shape = s, shape case circle(radius: r), r > min else {
+        return -1
+    }
+    return r
+}
+
+/// Returns the area of [s] when it is a rectangle, guarding with `case`
+/// first.
+fn area(s: Shape) -> int {
+    guard s case rect(w, h) when w > 0, h > 0 else {
+        return 0
+    }
+    return w * h
+}
+
+fn describe(s: Shape) -> string => match s {
+    circle(_, r) => "circle {r}"
+    rect(w, h) => "rect {w}x{h}"
+    empty => "empty"
+}
+
+fn main() {
+    let shapes = [
+        Shape.circle(center: Point(x: 1, y: 2), radius: 3),
+        Shape.rect(width: 4, height: 5),
+        Shape.empty,
+    ]
+    let maybe: Shape? = shapes[0]
+    let verbose = true
+
+    // case in the middle, its names used by later conditions and the body.
+    if let v = maybe, v case circle(radius: r), r > 1 {
+        println("middle: radius {r}")
+    }
+
+    // case first, then a plain condition and a let.
+    if shapes[1] case rect(w, h), w < h, let s = find(shapes, 2) {
+        println("first: {w}x{h}, then {describe(s)}")
+    }
+
+    // case last, after plain bools.
+    if verbose, shapes.len == 3, shapes[0] case circle(Point(:x, :y), _) {
+        println("last: center {x},{y}")
+    }
+
+    // when on a case in a chain is the next comma condition.
+    if let v = maybe, v case circle(radius: r) when r > 2, verbose {
+        println("when: {r}")
+    }
+    if let v = maybe, v case circle(radius: r) when r > 5 {
+        println("never")
+    } else {
+        println("when failed, else ran")
+    }
+
+    // Two case conditions, the second using the first's names.
+    if shapes[0] case circle(center: c), c case Point(x: 1, :y) {
+        println("two cases: y {y}")
+    }
+
+    // A failed case skips the rest and runs else.
+    if verbose, shapes[2] case circle(radius: r), r > 0 {
+        println("never {r}")
+    } else if verbose, shapes[2] case empty {
+        println("else if case: empty")
+    }
+
+    // guard with case in the middle and first.
+    println("guard: {bigRadius(shapes[0], 2)} {bigRadius(shapes[0], 3)} {bigRadius(nil, 0)}")
+    println("guard first: {area(shapes[1])} {area(shapes[0])}")
+
+    // while with a case condition.
+    var i = 0
+    while let s = find(shapes, i), s case circle(radius: r) || rect(width: r) {
+        println("while: {r}")
+        i += 1
+    }
+    var queue = [3, 2, 1, 0, 5]
+    while queue.len > 0, queue[0] case 1..=3 {
+        println("while first: {queue.remove(at: 0)}")
+    }
+
+    // if case as a value.
+    let label = if let v = maybe, v case circle(radius: r), r > 1 { "big {r}" } else { "small" }
+    println("value: {label}")
+
+    // A builder block if with a case condition.
+    let column = Column {
+        "top"
+        if let v = maybe, v case circle(radius: r), r > 1 {
+            "radius {r}"
+        }
+        if verbose, shapes[1] case rect(w, _) when w > 9 {
+            "wide"
+        } else {
+            "narrow"
+        }
+    }
+    println("builder: {column.children}")
+
+    // A match after these still checks every case.
+    for s in shapes {
+        println(describe(s))
+    }
+}
