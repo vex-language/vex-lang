@@ -55,7 +55,7 @@ func (g *gen) patCond(p ast.Pattern, x string) string {
 				conds = append(conds, g.patCond(a.Pattern, x))
 				continue
 			}
-			conds = append(conds, g.patCond(a.Pattern, fmt.Sprintf("%s->f_%s", x, a.Name.Name)))
+			conds = append(conds, g.patCond(a.Pattern, fieldRef(g.info.PatternStructs[p], x, a.Name.Name)))
 		}
 		return joinConds(conds)
 	case *ast.RecordPattern:

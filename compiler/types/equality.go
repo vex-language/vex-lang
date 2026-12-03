@@ -244,6 +244,7 @@ func (c *checker) identity(e *ast.BinaryExpr) Type {
 		return Bool
 	}
 	for _, t := range []Type{x, y} {
+		c.noteIdentity(t)
 		if !reference(unwrapOpt(t)) {
 			c.errorAt(e, "use == to compare values", "'%s' compares references, but %s is a value", op, article(t))
 			return Bool
