@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/vex-language/vex-lang/compiler/cc"
+	"github.com/vex-language/vex-lang/compiler/filelock"
 )
 
 func TestIOSBuildErrors(t *testing.T) {
@@ -117,45 +118,93 @@ fn main() {
 	}
 }
 
-// Returns the identifier of a booted iOS simulator, booting an available
-// one when none is, and shutting it down when the test ends. Skips the
-// test when there is no simulator.
+// The one simulator the tests may use: a device of their own, so they never
+// touch simulators someone else set up. It is created when missing and
+// kept for later runs.
+const testSimulator = "vex-temp"
+
+// Returns the identifier of the booted [testSimulator], creating and
+// booting it when needed. Skips the test when no iOS runtime is
+// installed.
 func bootedSimulator(t *testing.T) string {
 	t.Helper()
-	out, err := exec.Command("xcrun", "simctl", "list", "devices", "available", "--json").Output()
+	// Test binaries of other packages or worktrees may run at once; the
+	// lock keeps them from creating two devices.
+	unlock, err := filelock.Lock(filepath.Join(os.TempDir(), testSimulator+".lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	udid, state := findSimulator(t)
+	if udid == "" {
+		runtime := latestIOSRuntime(t)
+		out, err := exec.Command("xcrun", "simctl", "create", testSimulator, "iPhone 16", runtime).CombinedOutput()
+		if err != nil {
+			t.Skipf("creating simulator %s: %v\n%s", testSimulator, err, out)
+		}
+		udid, state = strings.TrimSpace(string(out)), "Shutdown"
+	}
+	if state != "Booted" {
+		if out, err := exec.Command("xcrun", "simctl", "bootstatus", udid, "-b").CombinedOutput(); err != nil {
+			t.Skipf("booting simulator %s: %v\n%s", testSimulator, err, out)
+		}
+	}
+	return udid
+}
+
+// Returns the identifier and state of the device named [testSimulator],
+// or "" when there is none.
+func findSimulator(t *testing.T) (udid, state string) {
+	t.Helper()
+	out, err := exec.Command("xcrun", "simctl", "list", "devices", "--json").Output()
 	if err != nil {
 		t.Skip("simctl can't list simulators")
 	}
 	var list struct {
 		Devices map[string][]struct {
-			UDID, State string
+			Name, UDID, State string
 		}
 	}
 	if err := json.Unmarshal(out, &list); err != nil {
 		t.Fatal(err)
 	}
-	var first string
-	for runtime, devices := range list.Devices {
-		if !strings.Contains(runtime, "iOS") {
-			continue
-		}
+	for _, devices := range list.Devices {
 		for _, d := range devices {
-			if d.State == "Booted" {
-				return d.UDID
-			}
-			if first == "" {
-				first = d.UDID
+			if d.Name == testSimulator {
+				return d.UDID, d.State
 			}
 		}
 	}
-	if first == "" {
-		t.Skip("no iOS simulator is installed")
+	return "", ""
+}
+
+// Returns the identifier of the newest installed iOS runtime, skipping the
+// test when there is none.
+func latestIOSRuntime(t *testing.T) string {
+	t.Helper()
+	out, err := exec.Command("xcrun", "simctl", "list", "runtimes", "--json").Output()
+	if err != nil {
+		t.Skip("simctl can't list runtimes")
 	}
-	if out, err := exec.Command("xcrun", "simctl", "bootstatus", first, "-b").CombinedOutput(); err != nil {
-		t.Skipf("booting simulator %s: %v\n%s", first, err, out)
+	var list struct {
+		Runtimes []struct {
+			Identifier, Platform string
+			IsAvailable          bool
+		}
 	}
-	t.Cleanup(func() { exec.Command("xcrun", "simctl", "shutdown", first).Run() })
-	return first
+	if err := json.Unmarshal(out, &list); err != nil {
+		t.Fatal(err)
+	}
+	best := ""
+	for _, r := range list.Runtimes {
+		if r.Platform == "iOS" && r.IsAvailable {
+			best = r.Identifier
+		}
+	}
+	if best == "" {
+		t.Skip("no iOS simulator runtime is installed")
+	}
+	return best
 }
 
 // The library run on the simulator: an export fn, a timer and the names
@@ -216,7 +265,7 @@ int main(void) {
 `
 
 // Builds [app] as a static library for the simulator, links it into the
-// C host [host] with Xcode's clang and runs it on the booted simulator
+// C host [host] with Xcode's clang and runs it on [testSimulator]
 // [udid] with [env], returning what it printed to stdout.
 func runOnSimulator(t *testing.T, udid, app, host string, env ...string) string {
 	t.Helper()
