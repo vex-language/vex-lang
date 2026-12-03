@@ -2675,7 +2675,14 @@ let separator = match os.target {
 ```
 
 - Every branch is still type-checked, so mistakes in code for other systems show up on yours. Only the C for the branch taken is generated, so a branch may call a C function that exists on one system only.
-- This works for any condition made of constants: `const verbose = false` turns `if verbose { ... }` into nothing.
+- This works for any condition made of constants: `const verbose = false` turns `if verbose { ... }` into nothing. A constant left side of `&&` or `||` that decides the result is enough, since the right side then never runs.
+- `os.isDebug` is a `bool` constant, as Dart's `kDebugMode`: `true` in `vex run`, `vex test` and `vex build --debug`, `false` in other builds, `--traces` and `--sanitize` included. Code for development, such as extra checks and logging, goes in `if os.isDebug { ... }`, `if os.isDebug && verbose`, or `guard !os.isDebug else { ... }`, and a release build carries none of it, though it is still type-checked:
+
+  ```swift
+  if os.isDebug {
+      println("loaded {items.len} items in {elapsed} ms")
+  }
+  ```
 - The program is built for the system the compiler runs on, unless `vex build --target` names another: `linux-x64`, `linux-arm64`, `linux-armv7`, `macos-arm64`, `macos-x64` or `windows-x64`. The constants, the branches compiled and the `[c.<target>]` sections of `package.toml` all follow the target, so `vex build --target linux-arm64` on a Mac compiles the `.linux` branches and gives `os.arch == .arm64`.
 - A Linux target other than the host is built as a static program with musl, by clang and lld, from a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_ARMV7`, `VEX_SYSROOT_LINUX_X64`), else the one the Linux SDK bundles for the other 64-bit Linux processor in `toolchain/sysroots/<target>`: a folder with musl's `usr/include` and `usr/lib` (`crt1.o`, `libc.a`), compiler-rt's builtins (`libclang_rt.builtins.a`, found in `usr/lib`, where Alpine's `compiler-rt` package puts it, or as GCC's `libgcc.a`) and, for `vex:crypto`, OpenSSL's headers and static `libcrypto.a`. Alpine's `musl-dev`, `compiler-rt`, `openssl-dev` and `openssl-libs-static` packages for the target unpacked into one folder make one; `tools/sysroot.sh` in the repository does that. On a Mac, Apple's clang compiles for Linux, and lld comes from `brew install lld`.
 - A Mac builds for either Mac processor with the Command Line Tools alone; Mac programs can't be built on other systems. A Windows program from another system needs `CC` set to the clang of LLVM-MinGW.
