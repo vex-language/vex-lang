@@ -7576,6 +7576,36 @@ static int vx_test_run(int n, const char *const names[], void (*const fns[])(voi
     const char *filter = vx_argc > 1 ? vx_argv[1] : "";
     int64_t secs = vx_argc > 2 ? atoll(vx_argv[2]) : 0;
     if (secs <= 0) secs = 30;
+    if (getenv("VEX_TEST_INLINE")) {
+        // Under a debugger each test runs in this process, so that
+        // breakpoints inside it are hit; there is no time limit.
+        static int marks[2];
+        vx_test_marked = marks;
+        vx_out_open = marks + 1;
+        int ran = 0, failed = 0;
+        for (int i = 0; i < n; i++) {
+            if (!strstr(names[i], filter)) continue;
+            ran++;
+            marks[0] = marks[1] = 0;
+            vx_test_name = names[i];
+            fns[i]();
+            vx_loop();
+            vx_test_name = NULL;
+            vx_end_line();
+            if (marks[0]) {
+                failed++;
+            } else {
+                printf("\u2713 %s\n", names[i]);
+            }
+        }
+        if (ran == 0) {
+            printf(*filter ? "no tests match '%s'\n" : "no tests\n", filter);
+            return *filter ? 1 : 0;
+        }
+        printf("\n%d %s: %d passed, %d failed\n", ran, ran == 1 ? "test" : "tests", ran - failed, failed);
+        fflush(stdout);
+        return failed > 0;
+    }
 #ifdef _WIN32
     const char *child = getenv("VEX_TEST_CHILD");
     if (child) {

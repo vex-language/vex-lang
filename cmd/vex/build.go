@@ -439,6 +439,21 @@ func same(a, b string) bool {
 	return err1 == nil && err2 == nil && os.SameFile(x, y)
 }
 
+// Loads the program at [target] with its tests. A file of a project is
+// loaded with the rest of the project, so that its tests see the whole
+// module, and only its own tests are kept.
+func loadTests(target string, stderr io.Writer) (*modules.Program, *types.Info, int) {
+	opts := modules.Options{Tests: true}
+	if st, err := os.Stat(target); err == nil && !st.IsDir() {
+		dir := filepath.Dir(target)
+		if _, err := os.Stat(filepath.Join(dir, modules.ProjectFile)); err == nil {
+			opts.TestFile = filepath.Base(target)
+			target = dir
+		}
+	}
+	return loadWith(opts, target, stderr)
+}
+
 func runTest(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -465,7 +480,7 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	}
 	stop := catchStop()
 	defer stop.release()
-	prog, info, code := loadWith(modules.Options{Tests: true}, target(files), stderr)
+	prog, info, code := loadTests(target(files), stderr)
 	if code != exitOK {
 		return code
 	}

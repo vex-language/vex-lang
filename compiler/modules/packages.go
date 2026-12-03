@@ -11,6 +11,10 @@ type Options struct {
 	// Loads the root module's tests, as [LoadTests] does.
 	Tests bool
 
+	// With [Tests], the file of the root module whose tests are kept, by
+	// its name within the folder; empty keeps the tests of every file.
+	TestFile string
+
 	// The system to build for; the zero value means the host.
 	Target Target
 
