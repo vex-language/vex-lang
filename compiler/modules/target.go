@@ -18,10 +18,10 @@ type Target = cc.Target
 func Host() Target { return cc.Host() }
 
 // Returns the source of the enums and constants of `vex:os` that name
-// [t]. A microcontroller target adds the cases `none` and `armv6m`, which
-// other builds don't have, so their `match` statements need no case for
-// them.
-func targetSource(t Target) string {
+// [t] and whether the build is a [debug] one. A microcontroller target
+// adds the cases `none` and `armv6m`, which other builds don't have, so
+// their `match` statements need no case for them.
+func targetSource(t Target, debug bool) string {
 	systems, archs := "macos, linux, windows", "arm64, x64, armv7"
 	if t.Freestanding() {
 		systems += ", none"
@@ -45,5 +45,10 @@ pub const target = Target.%s
 
 /// The processor architecture the program is built for.
 pub const arch = Arch.%s
-`, systems, archs, t.OS, t.Arch)
+
+/// Whether the program is a debug build: true in `+"`vex run`, `vex test`"+` and
+/// `+"`vex build --debug`"+`, false in other builds. Branches that test it are
+/// checked, but only the branch taken is compiled.
+pub const isDebug = %t
+`, systems, archs, t.OS, t.Arch, debug)
 }

@@ -18,6 +18,10 @@ type Options struct {
 	// The system to build for; the zero value means the host.
 	Target Target
 
+	// Builds for release, as a plain `vex build` does, so `os.isDebug` is
+	// false. Otherwise it is true, as in `vex run` and `vex test`.
+	Release bool
+
 	// The packages the project's `package:` imports name, by their key in
 	// the project file.
 	Packages map[string]*Package

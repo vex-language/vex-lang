@@ -1414,11 +1414,36 @@ func (c *checker) stmt(s ast.Stmt) {
 	}
 }
 
+// Returns the value of the condition [e] when it is known when compiling.
+// A known left side of `&&` or `||` that decides the result is enough,
+// since the right side then never runs: `os.isDebug && verbose` is false
+// in a release build.
+func (c *checker) knownCond(e ast.Expr) (bool, bool) {
+	switch e := e.(type) {
+	case *ast.UnaryExpr:
+		if e.Op == lexer.Not {
+			v, ok := c.knownCond(e.X)
+			return !v, ok
+		}
+	case *ast.BinaryExpr:
+		if e.Op == lexer.AndAnd || e.Op == lexer.OrOr {
+			x, xok := c.knownCond(e.X)
+			y, yok := c.knownCond(e.Y)
+			if xok && x == (e.Op == lexer.OrOr) {
+				return x, true
+			}
+			return y, xok && yok
+		}
+	}
+	v, ok := c.fold(e, Bool).(bool)
+	return v, ok
+}
+
 // Checks that the condition of [keyword] is a bool.
 func (c *checker) cond(e ast.Expr, keyword string) {
 	t := c.expr(e, Bool)
 	if Identical(t, Bool) {
-		if v, ok := c.fold(e, Bool).(bool); ok && keyword == "if" {
+		if v, ok := c.knownCond(e); ok && (keyword == "if" || keyword == "guard") {
 			c.info.Known[e] = v
 		}
 		return
