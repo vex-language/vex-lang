@@ -963,6 +963,20 @@ struct Square: Shape { ... }                 // needs draw() and area()
 let d: Drawable = Square(side: 2)            // a Shape is a Drawable
 ```
 
+An interface can give a default for a member an interface it extends requires, as Swift protocol extensions and Kotlin interfaces do. A type that implements it gets that default unless it writes its own, and calls through either interface reach the same method:
+
+```swift
+interface View { fn body() -> View }
+interface Leaf: View { fn body() -> View => self }
+
+struct Text: Leaf { content: string }        // body() comes from Leaf
+let v: View = Text(content: "hi")
+v.body()                                     // Leaf's default
+```
+
+- The default's signature must match the requirement. Static, generic and `Self` requirements can't get one, as in their own interface.
+- The most specific default wins: one from `Leaf` replaces one from `View`. A type that gets defaults from two interfaces where neither extends the other must write its own.
+
 **Properties.** `get name -> T` requires a getter and `set name(value: T)` a setter. A struct can provide either with a getter or setter, or with a stored field of that type.
 
 ```swift
@@ -1065,6 +1079,20 @@ fn bigOnes<T: Shape>(xs: [T]) -> [T] => xs.filter { it.isBig() }
 
 - Unlike a default, an added method can't be replaced: a type that implements the interface can't have a method of the same name.
 - An extension can add methods, not getters, setters or static members.
+- An added method can have its own type parameters and constraints, like a generic function, worked out at each call on an interface value, a type that implements the interface, or a type parameter. Each set of type arguments gets its own copy. Used as a value, the expected function type gives the type arguments:
+
+```swift
+extension View {
+    fn onChange<T: Equatable>(of: T, action: fn(T)) -> View {
+        action(of)
+        return self
+    }
+}
+
+Text("x").padding(8).onChange(of: count) { println("now {it}") }
+let f: fn(int, fn(int)) -> View = text.onChange
+```
+
 - A generic interface is extended without type arguments, `extension Iterable { ... }`, and its methods use the interface's own parameters. They may also have their own, as `map<U>` does. A type's own method of the same name is used before the added one.
 - In other modules, an added method needs `pub` (or `pub extension`), and the file needs to import the extension's module.
 
@@ -1365,6 +1393,19 @@ fn main() {
 - `vex get` checks every version new to `package.lock` against the checksum log named by `VEX_SUMDB`, a public record of the hash each version had when it was first fetched, and stops if the download differs. There is no public log yet, so the check is off until one is set. `VEX_PRIVATE=github.com/acme,*.corp.example` keeps private repositories away from it, `VEX_NOSUMCHECK` skips it for some repositories, and `VEX_SUMDB=off` for all. Builds never ask it. See [the checksum log](design/checksum-log.md).
 - Inside a package, `package:` imports name the packages in its own `package.toml`, and folder imports stay within the package. A package's tests and its own `package.lock` aren't used.
 - `git` can be a URL, an address such as `git@github.com:ann/charts`, or a local repository (a `file://` URL or a path relative to the project). `vex get` runs the system `git`.
+
+**Path dependencies.** A package being worked on next to the project is used straight from its folder, with `path` and no `git`:
+
+```toml
+[dependencies]
+ui = { path = "../.." }          # the folder holding ui's package.toml
+```
+
+- The path is relative to the `package.toml` that lists it; absolute paths work too. `import "package:ui"` and `import "package:ui/state"` name that folder and the folders inside it, as for any package.
+- There is no git, tag, version or hash: `vex run`, `vex build`, `vex test` and `vex check` read the folder on every build, so edits to it show up at once, and nothing is copied to the cache. A path package can list path dependencies of its own, relative to its own `package.toml`, and git dependencies, which the project's `package.lock` holds.
+- A project whose only dependencies are path dependencies needs no `package.lock`. `vex get` still records each with a `path` line, relative to the project, in place of a version and hash.
+- One package can't come both from a folder and from git in one build, such as `ui` by path and a git package that uses `ui` from its repository; that is an error naming both.
+- A package used from git can't have path dependencies, since its folders only exist on its author's machine; using one is an error. Path dependencies are for projects, examples inside a package's repository, and packages being developed together.
 
 ## JSON
 
@@ -2647,7 +2688,7 @@ let names = people.map { p in
 
 - A block names its parameters before `in`, on the line of the `{`: `{ a, b in ... }`. Their types come from the function the call expects.
 - A block for a function of one parameter can leave it unnamed and call it `it`, as in Kotlin. A variable named `it` that is already in scope wins; name the parameter then.
-- When the function returns a value, the block's last expression is that value. `return` works too.
+- When the function returns a value, the block's last expression is that value. `return` works too. An `if` with an `else`, or a `match`, that ends the block is the value too: `pick { w in if w > 600 { "wide" } else { "narrow" } }`. When the function's result type isn't fixed, as with a generic `T`, it comes from the branches.
 - In the head of `if`, `while`, `for` and `match`, a `{` starts the body, so a call there needs parentheses: `if xs.any(fn(x) => x > 1) { ... }`.
 
 **Builder blocks.** When the last parameter is a list, a trailing block builds that list: each line is one element. `let`, `var`, `if`, `for` and `...` work inside, with braces as in ordinary code:
@@ -3224,6 +3265,7 @@ $ vex test
 - Each test runs in its own process, so a runtime error or crash fails that test and the others still run. `vex test -filter parse` runs only the tests whose names contain `parse`. A test that runs longer than 30 seconds fails, and the others still run; `vex test -timeout 120` sets another limit.
 - A test can't await; use `run(future)` to wait for async work.
 - The exit status is 1 when a test fails.
+- `vex test ./...` runs the tests of every project folder under the current one, each with its own `package.toml`, such as a package and the examples inside it, one at a time, then lists each as `ok`, `FAIL`, or `-` when it has no tests, with a count. `vex test packages/...` starts from another folder. Folders starting with `.` or `_` and `testdata` folders are skipped, and the exit status is 1 when any folder fails.
 
 ## Documentation
 

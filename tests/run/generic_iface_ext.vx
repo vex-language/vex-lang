@@ -1,0 +1,100 @@
+// Methods with their own type parameters added to an interface by an extension.
+pub interface View {
+    fn body() -> View
+    fn describe() -> string
+}
+
+pub interface Named {
+    fn name() -> string
+}
+
+pub struct Text: View {
+    pub text: string
+    fn body() -> View => self
+    fn describe() -> string => "Text({text})"
+}
+
+pub struct Padding: View {
+    pub child: View
+    pub amount: int
+    fn body() -> View => self
+    fn describe() -> string => "Padding({amount}, {child.describe()})"
+}
+
+struct User: Named, Hashable {
+    id: int
+    fn name() -> string => "user{id}"
+}
+
+enum Tag: View {
+    plain
+    bold(size: int)
+
+    fn body() -> View => self
+    fn describe() -> string => "Tag"
+}
+
+pub extension View {
+    fn padding(amount: int) -> View => Padding(child: self, amount: amount)
+
+    /// Calls [action] with [of] and returns this view.
+    fn onChange<T: Equatable>(of: T, action: fn(T)) -> View {
+        action(of)
+        return self
+    }
+
+    fn tagged<T>(value: T) -> (View, T) => (self, value)
+
+    fn keyed<K: Hashable>(keys: [K]) -> [K: string] {
+        var out: [K: string] = [:]
+        for k in keys {
+            out[k] = describe()
+        }
+        return out
+    }
+
+    fn label<N: Named>(n: N) -> string => "{n.name()}: {describe()}"
+
+    // Calls another generic extension method.
+    fn twice<T: Equatable>(of: T, action: fn(T)) -> View => onChange(of: of, action: action).onChange(of: of, action: action)
+
+    fn mapped<T, U>(xs: [T], f: fn(T) -> U) -> [U] => xs.map(f)
+}
+
+fn show<V: View>(v: V, n: int) -> string {
+    return v.onChange(of: n) { println("generic got {it}") }.describe()
+}
+
+fn handle(x: int) {
+    println("handled {x}")
+}
+
+fn main() {
+    let n = 3
+    let v = Text(text: "x").padding(8).onChange(of: n) { println("changed to {it}") }
+    println(v.describe())
+
+    let t = Text(text: "hi")
+    t.onChange(of: "s") { s in println("string {s}") }
+    let pair = t.tagged(value: 2.5)
+    println(pair.$2, pair.$1.describe())
+
+    let views: [View] = [Text(text: "a"), Tag.bold(size: 1)]
+    for w in views {
+        w.onChange(of: true, action: fn(b: bool) { println("bool {b}") })
+    }
+    Tag.plain.onChange(of: 7, action: handle)
+
+    let keys = t.keyed(keys: [User(id: 1), User(id: 2)])
+    println(keys.len)
+    println(keys[User(id: 2)] ?? "none")
+    println(t.label(n: User(id: 9)))
+
+    t.twice(of: 1) { println("twice {it}") }
+    println(t.mapped(xs: [1, 2, 3]) { "<{it}>" })
+    println(show(t, n: 4))
+    println(show(Padding(child: t, amount: 1), n: 5))
+
+    let act: fn(int, fn(int)) -> View = t.onChange
+    act(6, handle)
+}

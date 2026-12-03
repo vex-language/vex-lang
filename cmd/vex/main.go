@@ -106,8 +106,9 @@ func init() {
 		{"monitor", "[--port path] [--baud n]", "Show a board's serial console", runMonitor, monitorHelp},
 		{"emit-c", "[file or folder]", "Print the generated C code", runEmitC, ""},
 		{"check", "[file or folder]", "Check a program for errors", runCheck, ""},
-		{"test", "[file or folder] [flags]", "Run the program's tests", runTest,
-			"Flags:\n  -filter text      run only the tests whose names contain text\n" +
+		{"test", "[file or folder | dir/...] [flags]", "Run the program's tests", runTests,
+			"A target ending in /... runs the tests of every project folder under it, as\nGo does for packages: vex test ./... tests each folder with a package.toml,\none at a time, as vex test <folder> would, then prints ok or FAIL for each,\nor - for a project without tests. Folders starting with . or _ and testdata\nfolders are skipped. The exit status is 1 when any folder fails.\n\n" +
+				"Flags:\n  -filter text      run only the tests whose names contain text\n" +
 				"  -timeout seconds  fail a test that runs longer (default 30)\n" + modeHelp},
 		{"bind", "c <header> [flags]", "Write Vex declarations for a C header", runBind, bindHelp},
 		{"get", "[flags] [repo[@version]]...", "Add dependencies and lock their versions", runGet, getHelp},

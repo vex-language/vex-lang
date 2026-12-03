@@ -203,7 +203,7 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 		}
 	}
 	if c.self != nil {
-		if t, ok := c.extCall(e, nil, id, c.self.Type, name); ok {
+		if t, ok := c.extCall(e, nil, id, c.self.Type, name, want); ok {
 			c.info.Uses[id] = c.info.Calls[e].Func
 			c.use(c.self)
 			return t
@@ -419,7 +419,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 			if name == "copy" && s.Field(name) == nil && s.Property(name) == nil {
 				return c.copyCall(e, m, s)
 			}
-			if t, ok := c.extCall(e, m.X, m.Name, s, name); ok {
+			if t, ok := c.extCall(e, m.X, m.Name, s, name, want); ok {
 				return t
 			}
 			if s.Field(name) == nil && s.Property(name) == nil {
@@ -460,7 +460,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		method := en.Method(name)
 		switch {
 		case method == nil:
-			if t, ok := c.extCall(e, m.X, m.Name, en, name); ok {
+			if t, ok := c.extCall(e, m.X, m.Name, en, name, want); ok {
 				return t
 			}
 			if t := c.recvCall(e, m, en, want); t != nil {
@@ -498,7 +498,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 			}
 			return c.ifaceCall(e, method, m.X)
 		}
-		if t, ok := c.extCall(e, m.X, m.Name, recv, name); ok {
+		if t, ok := c.extCall(e, m.X, m.Name, recv, name, want); ok {
 			return t
 		}
 		if t := c.recvCall(e, m, recv, want); t != nil {

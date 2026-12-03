@@ -170,7 +170,7 @@ func (c *checker) ifaceMembers(i *Interface) {
 				continue
 			}
 			if j, prev := c.inheritedClash(i, m); prev != nil {
-				c.errorAt(md.Name, "", "'%s' is already required by %s", m.Name, j.Name)
+				c.inheritedDefault(i, m, j, prev)
 				continue
 			}
 			i.Methods = append(i.Methods, m)
@@ -363,13 +363,18 @@ func (c *checker) conform(t conformer) {
 		c.checkSealed(te, i, t.mod, t.kind+" "+t.name, t.quiet)
 		for _, j := range i.All() {
 			c.ifaceMembers(j)
-			if slices.Contains(*t.ifaces, j) {
-				continue
+			if !slices.Contains(*t.ifaces, j) {
+				*t.ifaces = append(*t.ifaces, j)
 			}
-			*t.ifaces = append(*t.ifaces, j)
-			for _, im := range j.Methods {
-				c.conformMember(t, j, im, report)
-			}
+		}
+	}
+	// Interfaces come before those they extend, so the defaults they give
+	// for inherited members are found first.
+	order := slices.Clone(*t.ifaces)
+	slices.SortStableFunc(order, func(a, b *Interface) int { return ifaceDepth(b) - ifaceDepth(a) })
+	for _, j := range order {
+		for _, im := range j.Methods {
+			c.conformMember(t, j, im, report)
 		}
 	}
 	if !t.quiet {
@@ -426,6 +431,7 @@ func (c *checker) conformMember(t conformer, i *Interface, im *Func, report func
 			}
 			report(f.Decl.Name, "", "field '%s' is %s, so it can't provide the setter %s requires", f.Name, what, i.Name)
 		}
+	case m == nil && c.subDefault(t, i, im, report):
 	case m == nil && hasBody(im.Decl):
 		*t.methods = append(*t.methods, im)
 	case m == nil:
@@ -857,4 +863,79 @@ func (c *checker) substType(t Type, bound map[*TypeParam]Type) Type {
 		}
 	}
 	return t
+}
+
+// Checks [m], declared by [i] with the name of [prev], a member of [j],
+// an interface [i] extends. With a body it is [i]'s default for [prev];
+// otherwise it is reported as a clash.
+func (c *checker) inheritedDefault(i *Interface, m *Func, j *Interface, prev *Func) {
+	md := m.Decl
+	if !hasBody(md) || md.Accessor != prev.Decl.Accessor {
+		c.errorAt(md.Name, "", "'%s' is already required by %s", m.Name, j.Name)
+		return
+	}
+	if !prev.InTable() || len(md.TypeParams) > 0 || md.Static {
+		c.errorAt(md.Name, "leave out the body: each type writes its own", "%s's %s can't have a default", j.Name, memberDesc(prev))
+		return
+	}
+	if prev := memberOf(i.Defaults, m.Name, md.Accessor); prev != nil {
+		c.errorAt(md.Name, "", "'%s' is already declared on line %d", m.Name, prev.Decl.Pos().Line)
+		return
+	}
+	c.signature(m)
+	if !Identical(methodType(m), methodType(prev)) || m.Async != prev.Async {
+		c.errorAt(md.Name, "", "'%s' doesn't match %s: expected %s, found %s", m.Name, j.Name, memberType(prev), memberType(m))
+		return
+	}
+	i.Defaults = append(i.Defaults, m)
+	if !i.abstract {
+		c.info.FuncOf[md] = m
+		c.info.Funcs = append(c.info.Funcs, m)
+	}
+}
+
+// Adds to [t]'s members the default that an interface it implements gives
+// for [im], a member of [i] that interface extends, and reports whether
+// there is one. Two defaults where neither interface extends the other
+// are reported.
+func (c *checker) subDefault(t conformer, i *Interface, im *Func, report func(ast.Node, string, string, ...any)) bool {
+	var found []*Func
+	for _, k := range *t.ifaces {
+		if k == i || !k.Extends(i) {
+			continue
+		}
+		if d := memberOf(k.Defaults, im.Name, im.Decl.Accessor); d != nil {
+			found = append(found, d)
+		}
+	}
+	// Keeps only the most specific defaults.
+	var best []*Func
+	for _, d := range found {
+		shadowed := false
+		for _, e := range found {
+			shadowed = shadowed || e != d && e.Iface.Extends(d.Iface)
+		}
+		if !shadowed {
+			best = append(best, d)
+		}
+	}
+	switch len(best) {
+	case 0:
+		return false
+	case 1:
+		*t.methods = append(*t.methods, best[0])
+	default:
+		report(t.node, fmt.Sprintf("write its own %s to choose", memberExample(im)), "%s gets a default %s from both %s and %s", t.name, memberDesc(im), best[0].Iface.Name, best[1].Iface.Name)
+	}
+	return true
+}
+
+// Returns the length of the longest chain of interfaces [i] extends,
+// counting itself.
+func ifaceDepth(i *Interface) int {
+	d := 0
+	for _, s := range i.Supers {
+		d = max(d, ifaceDepth(s))
+	}
+	return d + 1
 }

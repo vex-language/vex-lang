@@ -177,6 +177,7 @@ vex new myapp               # create a project: package.toml, main.vx, a test, R
 vex new --lib mylib         # create a package for other projects to import
 vex check hello.vx          # check for errors without building
 vex test                    # run the tests of the project in this folder
+vex test ./...              # run the tests of every project folder under this one
 vex run hello.vx            # compile and run
 vex build hello.vx -o hello # build a standalone native binary
 vex emit-c hello.vx         # print the generated C
@@ -195,6 +196,7 @@ vex flash blink.vx --monitor  # build for a Pico, copy it to the board in BOOTSE
 vex monitor --port /dev/ttyUSB0  # a serial console at 115200 baud; Ctrl-C or Ctrl-] quits
 vex run --sanitize=address,undefined app.vx  # stop at memory errors and undefined behaviour
 vex get https://github.com/ann/charts  # add a package from git and lock it in package.lock
+# a package in a folder needs no git: ui = { path = "../ui" } in package.toml
 vex clean                   # empty the build cache and the package cache
 vex bind c sqlite3.h --prefix sqlite3_,SQLITE_ -o sqlite.vx  # Vex declarations for a C header
 vex repl                    # type lines of Vex and see their results

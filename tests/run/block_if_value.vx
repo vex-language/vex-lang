@@ -1,0 +1,35 @@
+// An if or match that ends a trailing block is the block's value.
+fn pick(f: fn(int) -> string) -> string => f(700)
+fn apply<T>(x: int, f: fn(int) -> T) -> T => f(x)
+fn each(f: fn(int)) { f(1) }
+fn maybe(x: int) -> int? => x
+
+fn main() {
+    println(pick { w in if w > 600 { "wide" } else { "narrow" } })
+    println(pick { w in
+        let half = w / 2
+        if half > 600 {
+            "huge"
+        } else if half > 300 {
+            if w == 700 { "seven" } else { "wide" }
+        } else {
+            "narrow"
+        }
+    })
+    println(pick { w in
+        if w > 1000 { return "early" }
+        if w > 0 { "positive" } else { "negative" }
+    })
+    println(pick { w in if w > 1 { return "returned" } else { return "other" } })
+    println(pick { w in match w { 700 => "matched", _ => "missed" } })
+
+    // The result type comes from the branches.
+    let n = apply(3) { x in if x > 2 { x * 10 } else { 0 } }
+    println(n)
+    println(apply(1) { x in if let y = maybe(x) { "got {y}" } else { "none" } })
+
+    // A block that gives no value keeps its if as a statement.
+    each { x in if x > 0 { println("each positive") } else { println("each negative") } }
+
+    println(pick { w in pick { v in if v == w { "same" } else { "different" } } })
+}
