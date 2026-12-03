@@ -37,7 +37,7 @@ Scanning the stacks conservatively can keep a dead object alive when an unrelate
 
 | Variable | Effect |
 |---|---|
-| `VEX_GC_STATS=1` | Prints collections, total bytes allocated, the peak heap and the live heap at exit, and the memory held from the system then, the most it held, and how much was given back |
+| `VEX_GC_STATS=1` | Prints collections, total bytes allocated, the peak heap and the live heap at exit, the memory held from the system then, the most it held, and how much was given back, the major collections, and the bytes of objects that marking scanned |
 | `VEX_GC_STRESS=N` | Collects every N allocations; `1` collects on every one, and every fourth collection is major. The tests run every program this way to catch objects freed too early |
 | `VEX_GC_VERIFY=1` | Each collection keeps a copy of the old objects, and the next minor collection fails if an old object changed since to point at a young one isn't in the remembered set, which would mean a write barrier is missing. The tests set it along with `VEX_GC_STRESS` |
 

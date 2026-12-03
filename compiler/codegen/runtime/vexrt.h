@@ -325,6 +325,8 @@ typedef struct {
     vx_kind kinds[2][VX_CLASSES]; // objects with all pointers and with none, by class
     size_t gc_countdown;
     size_t gc_total, gc_peak, gc_count;
+    size_t gc_majors;          // major collections, for VEX_GC_STATS
+    size_t gc_scanned;         // bytes of objects scanned by marking, for VEX_GC_STATS
     size_t gc_base;            // heap_bytes when the last collection ended
     uintptr_t lo, hi;          // bounds of all objects
     vx_page **pages;           // every page
@@ -981,10 +983,13 @@ __attribute__((no_sanitize_address))
 static void vx_mark_gray(void) {
     vx_heap *h = &vx_h;
     vx_marker m = vx_marker_of(h);
+    size_t scanned = 0;
     while (h->gray_len > 0) {
         vx_span s = h->gray[--h->gray_len];
+        scanned += s.info & (VX_SPAN_ALL | VX_SPAN_LARGE) ? s.info >> 2 : ((const vx_page *)s.info)->size;
         vx_scan_object(&m, s.ptr, s.info);
     }
+    h->gc_scanned += scanned;
 }
 
 static bool vx_gc_verify;           // VEX_GC_VERIFY=1: check every minor collection
@@ -1316,6 +1321,7 @@ static void vx_collect_now(void) {
     bool stalled = vx_h.minors >= 16 && vx_h.gc_base < vx_h.major_next / 2 + vx_h.major_next / 8;
     bool major = vx_gc_stress ? vx_gc_count % 4 == 0 : vx_h.gc_base >= vx_h.major_next || stalled;
     vx_h.minors = major ? 0 : vx_h.minors + 1;
+    vx_h.gc_majors += major;
     if (vx_gc_verify && !major) vx_verify_writes();
     vx_mark_remembered(major);
     if (major) {
@@ -1755,9 +1761,10 @@ static void vx_gc_report(void) {
     vx_gc_total += vx_heap_bytes - vx_h.gc_base;
     vx_h.gc_base = vx_heap_bytes;
     if (vx_heap_bytes > vx_gc_peak) vx_gc_peak = vx_heap_bytes;
-    fprintf(stderr, "gc: %zu collections, %zu KB allocated, %zu KB peak heap, %zu KB live, %zu KB from the system, %zu KB at most, %zu KB given back\n",
+    fprintf(stderr, "gc: %zu collections, %zu KB allocated, %zu KB peak heap, %zu KB live, %zu KB from the system, %zu KB at most, %zu KB given back, %zu major, %zu KB scanned\n",
         vx_gc_count, vx_gc_total / 1024, vx_gc_peak / 1024, vx_heap_bytes / 1024,
-        vx_h.committed / 1024, vx_h.committed_peak / 1024, vx_h.released_total / 1024);
+        vx_h.committed / 1024, vx_h.committed_peak / 1024, vx_h.released_total / 1024,
+        vx_h.gc_majors, vx_h.gc_scanned / 1024);
 }
 
 // Starts the collector of the running thread; [base] is the top of the
