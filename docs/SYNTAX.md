@@ -1240,6 +1240,7 @@ fn show(r: Result) -> string => match r {
   }
   ```
 
+- Types declared in test code (`_test.vx` files and modules under `test/`) may implement a sealed interface of their package, as fakes, but matches don't count them: the package's own `match` stays complete without an arm for them, and the same `_` arm would be unreachable in every build. A value of such a type that reaches a match with no arm for it stops the test with `match has no arm for TestBox, a type declared in tests`.
 - In other packages, a struct, enum or interface can't list a sealed interface, or one that extends it, after `:`. A match there must still name each type; one that is private to its module needs a `_` arm.
 - A generic sealed interface works the same for types that name an instance, `struct Word: Token<string>`. When a generic struct or enum implements a sealed interface, a match on it needs `_`, since it can't list every instance.
 - `sealed` is only a keyword before `interface`, so it can still name a variable.

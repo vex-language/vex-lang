@@ -616,6 +616,7 @@ func (c *checker) match(m *ast.MatchExpr, want Type, stmt bool) Type {
 	if sound {
 		c.checkExhaustive(m, subject, rows)
 		info.Known = c.knownArm(m)
+		info.TestTypes = c.sealedTestTypes(subject)
 	}
 	if stmt {
 		return Void

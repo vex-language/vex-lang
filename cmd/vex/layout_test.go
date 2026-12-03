@@ -207,3 +207,29 @@ func TestTestsImportOwnPackage(t *testing.T) {
 		t.Errorf("check: code %d, stderr %q", code, errOut)
 	}
 }
+
+// A package whose own match on a sealed interface leaves out a type that a
+// test support module declares.
+var sealedTestPackage = map[string]string{
+	"ui/lib/src/core/core.vx":            "import \"../widgets\"\n\npub sealed interface Primitive {}\n\npub struct Text: Primitive {\n    pub s: string\n}\n\ninternal fn render(p: Primitive) -> string => match p {\n    t: Text => \"text \" + t.s,\n    b: widgets.Button => \"button \" + b.label,\n}\n\npub fn show(p: Primitive) -> string => render(p)\n",
+	"ui/lib/src/widgets/button.vx":       "import \"../core\"\n\npub struct Button: core.Primitive {\n    pub label: string\n}\n",
+	"ui/lib/ui.vx":                       "export \"src/core\"\nexport \"src/widgets\"\n",
+	"ui/package.toml":                    "[package]\nname = \"ui\"\n",
+	"ui/test/src/widgets/button_test.vx": "import \"test/support\"\nimport \"../core\"\n\ntest \"renders real types\" {\n    expect(core.show(Button(label: \"ok\")) == \"button ok\")\n}\n\ntest \"test type reaches the match\" {\n    println(core.show(support.TestBox()))\n}\n",
+	"ui/test/support/box.vx":             "import \"../../lib/src/core\"\n\npub struct TestBox: core.Primitive {}\n",
+}
+
+func TestSealedTestTypes(t *testing.T) {
+	needCC(t)
+	base := t.TempDir()
+	writeProject(t, base, sealedTestPackage)
+	ui := filepath.Join(base, "ui")
+	if code, out, errOut := runCLI("check", ui); code != exitOK {
+		t.Fatalf("check: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	code, out, errOut := runCLI("test", ui)
+	if code != exitError || !strings.Contains(out, "✓ renders real types") || !strings.Contains(out, "✗ test type reaches the match") ||
+		!strings.Contains(out+errOut, "match has no arm for support.TestBox, a type declared in tests") {
+		t.Errorf("test: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
