@@ -663,6 +663,7 @@ u.tags.push("admin")             // ok: the list itself can still change
 - `let` stops the field from being assigned, not the value inside it from changing: a `let` list can still be pushed to.
 - A default that is `nil` or an empty `[]` or `[:]` needs a type: `parent: Node? = nil`.
 - Fields of generic structs always need a type.
+- A small struct whose fields are all `let` and hold only `int`, `float`, `bool`, optionals of those, or other such structs (at most 64 bytes in all), that lists no interfaces besides `Equatable` and has no `init`, and that no code compares with `===` or `!==`, is stored inline and passed by value instead of being allocated: `struct Size: Equatable { let width: float; let height: float }` costs no more than two floats, in a list, a field or a return value. Nothing can change such a struct or tell two copies apart, so this is invisible apart from the speed; it is how small geometry types such as sizes, points and rectangles avoid the collector.
 
 **Fields only the struct changes.** `private(set)` lets a field be read wherever it is visible but only assigned inside the struct's own methods, as in Swift:
 
@@ -2837,7 +2838,7 @@ let separator = match os.target {
 
 - Every branch is still type-checked, so mistakes in code for other systems show up on yours. Only the C for the branch taken is generated, so a branch may call a C function that exists on one system only.
 - This works for any condition made of constants: `const verbose = false` turns `if verbose { ... }` into nothing. A constant left side of `&&` or `||` that decides the result is enough, since the right side then never runs.
-- `os.isDebug` is a `bool` constant, as Dart's `kDebugMode`: `true` in `vex run`, `vex test` and `vex build --debug`, `false` in other builds, `--traces` and `--sanitize` included. Code for development, such as extra checks and logging, goes in `if os.isDebug { ... }`, `if os.isDebug && verbose`, or `guard !os.isDebug else { ... }`, and a release build carries none of it, though it is still type-checked:
+- `os.isDebug` is a `bool` constant, as Dart's `kDebugMode`: `true` in `vex run`, `vex test` and `vex build --debug`, `false` in other builds, `--traces` and `--sanitize` included, and in `vex test --release`. Code for development, such as extra checks and logging, goes in `if os.isDebug { ... }`, `if os.isDebug && verbose`, or `guard !os.isDebug else { ... }`, and a release build carries none of it, though it is still type-checked:
 
   ```swift
   if os.isDebug {
@@ -3585,6 +3586,7 @@ ui/
 - Each test runs in its own process, so a runtime error or crash fails that test and the others still run. `vex test -filter parse` runs only the tests whose names contain `parse`. A test that runs longer than 30 seconds fails, and the others still run; `vex test -timeout 120` sets another limit.
 - A test can't await; use `run(future)` to wait for async work.
 - The exit status is 1 when a test fails.
+- `vex test --release` builds the tests as a plain `vex build` builds a program: `os.isDebug` is `false`, so `if os.isDebug { ... }` code is left out, and stack traces are left out too (tests are optimized with `-O3` in both modes). It works with every target, a file, a module folder, a project and `./...`, and with `-filter`, `--update-snapshots` and `--sanitize`, which adds the flags the sanitizers need but keeps `os.isDebug` `false`; with `--debug` it is a usage error. A failing test is still reported by name, and a failing `expect` still shows its own file and line and both compared values, since those are built into the test rather than read from a stack trace. A runtime error in a test shows the line it happened on, without the `at` lines of the calls that led there, so an `expect` or error inside a helper names the helper's line, not the test's.
 - `vex test ./...` runs the tests of every project folder under the current one, each with its own `package.toml`, such as a package and the examples inside it, and of every module with tests in each, one at a time, then lists each as `ok`, `FAIL`, or `-` when a project has no tests, with a count. With `-filter`, a module where no test matches is listed with `-` rather than failing. `vex test packages/...` starts from another folder. Folders starting with `.` or `_` and `testdata` folders are skipped, and the exit status is 1 when any folder fails.
 
 **Test clock.** Code that sleeps, sets timeouts or reads the time can be tested without waiting. `time.testClock()` gives the test a clock that moves only when told to; `advance(ms)` moves it forward:

@@ -179,6 +179,7 @@ vex check hello.vx          # check for errors without building
 vex test                    # run the tests of the project in this folder
 vex test ./...              # run the tests of every project folder under this one
 vex test --update-snapshots # rewrite the snapshot files tests compare with
+vex test --release          # run them as vex build compiles: os.isDebug false, no traces
 vex run hello.vx            # compile and run
 vex build hello.vx -o hello # build a standalone native binary
 vex emit-c hello.vx         # print the generated C

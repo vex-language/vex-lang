@@ -35,7 +35,7 @@ func (g *gen) copyCall(c *types.Call, rank []int) string {
 				continue
 			}
 			if c.Keep[i] {
-				args = append(args, fmt.Sprintf("%s->f_%s", src, f.Name))
+				args = append(args, fieldRef(c.Struct, src, f.Name))
 			} else {
 				args = append(args, cs[next])
 				next++
@@ -46,6 +46,6 @@ func (g *gen) copyCall(c *types.Call, rank []int) string {
 		if types.IsExternUnion(c.Struct) {
 			return fmt.Sprintf("({ %s *%s = %s; %s *o = new_%s(); o->u = %s->u; o; })", name, src, cs[0], name, name, src)
 		}
-		return fmt.Sprintf("({ %s *%s = %s; new_%s(%s); })", name, src, cs[0], name, strings.Join(args, ", "))
+		return fmt.Sprintf("({ %s = %s; new_%s(%s); })", decl(c.Struct, src), cs[0], name, strings.Join(args, ", "))
 	})
 }

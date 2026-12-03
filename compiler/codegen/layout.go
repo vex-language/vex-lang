@@ -30,7 +30,7 @@ func cLayout(c string) string {
 		return "1"
 	case c == "vx_fn":
 		return "VX_PM_FN"
-	case strings.HasPrefix(c, "rec_"), strings.HasPrefix(c, "opt_"):
+	case strings.HasPrefix(c, "rec_"), strings.HasPrefix(c, "opt_"), strings.HasPrefix(c, "S_"):
 		return "VXPM_" + c
 	}
 	switch c {

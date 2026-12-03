@@ -33,6 +33,10 @@ Scanning the stacks conservatively can keep a dead object alive when an unrelate
 
 **Why the stacks stay conservative.** A precise stack needs a shadow stack: each function that holds pointers links a frame of root slots into a thread-local chain and stores each pointer it holds there, which also keeps those pointers out of registers across calls. Measured by hand on the generated C of the binary-trees benchmark, that costs 13% more cycles when only the functions that allocate keep slots, and 27% when every function with a pointer does, for no gain in a collector that doesn't move objects. Go and Dart find stack pointers precisely through stack maps that their own code generators emit; a compiler that emits C gets no stack maps, which leaves a shadow stack, as Kotlin/Native uses, or conservative scanning. A collector that moves objects needs the former, but Vex's never moves one, so conservative stacks with precise objects keep almost all of the benefit, as in the collectors of WebKit and Mono.
 
+### Structs stored by value
+
+A struct the checker can prove is a plain value is not a heap object at all: its fields are all `let` and hold an `int`, `float`, `bool`, an optional one or another such struct, it takes at most 8 words, it implements no interfaces, derives only `Equatable`, has no `init`, and no `===` or `!==` in the program compares it. Such a struct becomes a C struct passed and returned by value and stored inline in fields, records, enum cases, optionals and list buffers, as records already are, so making one allocates nothing. Since it can't change and nothing can see its address, a copy behaves exactly as the shared object would. Its fields hold no pointers, so its layout is 0 and the collector never looks at it; holding strings or references would need its words in the layouts of whatever holds it, which records already support. The rule is whole-program: adding a `===` on such a struct anywhere moves it back to the heap.
+
 ### Environment variables
 
 | Variable | Effect |
