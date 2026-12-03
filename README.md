@@ -479,10 +479,12 @@ for s in shapes {
     if s is Circle { println(s.radius) }    // s is a Circle here
 }
 let rect = shapes[1] as? Rect                // Rect?
+println(shapes[0].runtimeType == shapes[1].runtimeType)   // false: a Type compares and hashes
 
 struct Point: Hashable { x: int; y: int }   // == compares fields; usable as a map key
 let seen = [Point(x: 1, y: 2): "home"]
 println(Point(x: 1, y: 2) == Point(x: 1, y: 2), seen[Point(x: 1, y: 2)] ?? "?")
+let key: AnyHashable = Point(x: 1, y: 2)    // any hashable value, type erased
 
 interface Ordered<T> { fn compare(other: T) -> int }
 interface Sized { get size -> int }
