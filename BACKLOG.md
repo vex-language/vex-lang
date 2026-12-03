@@ -281,6 +281,9 @@ Goal: editor support and a debugger on par with Flutter's. Tools that inspect ru
 - [x] **V-611** Local path dependencies: `ui = { path = "../.." }` in `package.toml` uses a folder on disk, read on every build, with path dependencies of its own; `package.lock` records its path, not a hash (S)
 - [x] **V-612** `vex test ./...` runs the tests of every project folder under a directory, as Go does, with a summary per folder (S)
 - [ ] **V-613** `vex test <module folder>` and `vex test ./...` run the tests of module subfolders inside a package (such as `ui/state/`), not only folders with a `package.toml`; needs the test loader, so it waits for the editor work on test loading to merge (S)
+- [ ] **V-614** Build a dependency's `[c]` section into the program: its `sources` (`.c`, `.m`, `.o`, `.a`), headers, flags, `libs` and `bind` entries, per target, cached like the standard library's C; needed by `package:ui`'s C runtime and platform layers (L)
+- [ ] **V-615** `vex:process`: start programs with an argument list (no shell), environment and working folder; stream stdin, stdout and stderr asynchronously; wait for the exit status; kill; with a timeout (M)
+- [ ] **V-616** Library outputs: `vex build --archive` (a static `.a`) and `--shared` (`.dylib`, `.so`, `.dll`) with exported entry points, for embedding Vex code in an iOS or Android host app (M)
 
 ---
 
