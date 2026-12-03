@@ -455,7 +455,7 @@ func (c *checker) implicitStaticCall(e *ast.CallExpr, im *ast.ImplicitMember, ow
 		c.errorAt(im.Name, "", "'.%s' gives %s, but %s is expected", name, m.Result, want)
 		return Invalid
 	}
-	c.info.Calls[e] = &Call{Kind: StaticCall, Func: m, Args: c.bind(e, paramSlots(m), "."+name)}
+	c.info.Calls[e] = &Call{Kind: StaticCall, Func: m, Args: c.bind(e, c.paramSlots(m), "."+name)}
 	return m.Result
 }
 

@@ -1,0 +1,20 @@
+// An internal parameter needs a default, and only functions called by
+// name can have one.
+
+fn id(key: string, internal at: int) -> int => at
+
+extern fn c_abs(internal x: int = 0) -> int as "abs"
+
+interface Keyed {
+    fn key(internal at: int = 0) -> int
+}
+
+fn main() {
+    fn local(internal x: int = 1) {}
+}
+
+// Expected errors:
+// error: 4:20: internal parameter 'at' needs a default value, since calls from other packages always leave it out
+// error: 6:17: parameters of extern functions can't be internal
+// error: 9:12: parameters of interface methods can't be internal
+// error: 13:14: parameters of local functions can't be internal

@@ -202,6 +202,79 @@ func TestInternalFieldsInInitializer(t *testing.T) {
 	}
 }
 
+func TestInternalParameters(t *testing.T) {
+	needCC(t)
+	useCache(t)
+	base := t.TempDir()
+	core := `pub struct View {
+    pub name: string
+
+    pub fn id(key: string, internal at: SourceLocation = #callerLocation) -> int => at.line
+    pub static fn make(name: string, internal at: SourceLocation = #callerLocation) -> int => at.line
+}
+
+pub fn id(key: string, internal at: SourceLocation = #callerLocation) -> int => at.line
+
+pub fn each(times: int, body: fn(), internal at: SourceLocation = #callerLocation) -> int {
+    for _ in 0..times { body() }
+    return at.line
+}
+
+pub fn first<T>(items: [T], internal at: SourceLocation = #callerLocation) -> int => at.line
+
+extension string {
+    pub fn tag(internal at: SourceLocation = #callerLocation) -> int => at.line
+}
+`
+	writeProject(t, base, map[string]string{
+		"ui/package.toml":         "[package]\nname = \"ui\"\nversion = \"0.1.0\"\n",
+		"ui/lib/ui.vx":            "export \"src/core\"\nexport \"src/rows\"\n",
+		"ui/lib/src/core/core.vx": core,
+		"ui/lib/src/rows/rows.vx": "import \"../core\"\n\npub fn rows() -> int {\n    let here = SourceLocation(file: \"x.vx\", line: 9, column: 1)\n" +
+			"    return core.id(\"k\", here) + core.id(\"k\", at: here) + core.View(name: \"v\").id(\"k\", at: here) + core.first([1], at: here) + \"s\".tag(at: here)\n}\n",
+		"app/package.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nui = { path = \"../ui\" }\n",
+		"app/main.vx": "import \"package:ui\"\n\nfn main() {\n    let v = ui.View(name: \"v\")\n" +
+			"    println(ui.id(\"k\"), v.id(\"k\"), ui.View.make(\"m\"), ui.first([1]), \"s\".tag(), ui.rows())\n" +
+			"    let n = ui.each(2) { print(\"x\") }\n    println(n)\n}\n",
+	})
+	app := filepath.Join(base, "app")
+	want := "5 5 5 5 5 45\nxx6\n"
+	if code, out, errOut := runCLI("run", app); code != exitOK || out != want {
+		t.Fatalf("run: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	writeProject(t, base, map[string]string{"app/main.vx": "import \"package:ui\"\n\nfn main() {\n    let here = SourceLocation(file: \"a.vx\", line: 1, column: 1)\n" +
+		"    let a = ui.id(\"k\", at: here)\n    let b = ui.View(name: \"v\").id(\"k\", at: here)\n    let c = ui.View.make(\"m\", at: here)\n" +
+		"    let d = ui.first([1], at: here)\n    let e = \"s\".tag(at: here)\n    let f = ui.id(\"k\", here)\n    let g = ui.id\n    let h = ui.View(name: \"v\").id\n}\n"})
+	code, _, errOut := runCLI("check", app)
+	main := filepath.Join(app, "main.vx")
+	for _, want := range []string{
+		"parameter 'at' of core.id is internal to its package, so it isn't an argument here\n --> " + main + ":5:24",
+		"leave it out: only code in its own package can pass it",
+		"parameter 'at' of core.View.id is internal to its package, so it isn't an argument here\n --> " + main + ":6:40",
+		"parameter 'at' of core.View.make is internal to its package, so it isn't an argument here\n --> " + main + ":7:31",
+		"parameter 'at' of core.first is internal to its package, so it isn't an argument here\n --> " + main + ":8:27",
+		"parameter 'at' of string.tag is internal to its package, so it isn't an argument here\n --> " + main + ":9:21",
+		"too many arguments: ui.id takes 1 argument",
+		"core.id has the internal parameter 'at', so outside its package it can only be called, not used as a value\n  --> " + main + ":11:13",
+		"core.View.id has the internal parameter 'at', so outside its package it can only be called, not used as a value\n  --> " + main + ":12:32",
+	} {
+		if code == exitOK || !strings.Contains(errOut, want) {
+			t.Errorf("check: code %d, stderr lacks %q:\n%s", code, want, errOut)
+		}
+	}
+	writeProject(t, base, map[string]string{"ui/lib/src/core/core.vx": "pub fn id(key: string, internal at: int) -> int => at\n\npub interface Keyed {\n    fn key(internal at: int = 0) -> int\n}\n"})
+	code, _, errOut = runCLI("check", filepath.Join(base, "ui"))
+	for _, want := range []string{
+		"internal parameter 'at' needs a default value, since calls from other packages always leave it out",
+		"give it a default: at: int = ...",
+		"parameters of interface methods can't be internal",
+	} {
+		if code == exitOK || !strings.Contains(errOut, want) {
+			t.Errorf("check ui: code %d, stderr lacks %q:\n%s", code, want, errOut)
+		}
+	}
+}
+
 func TestCheckLibrary(t *testing.T) {
 	needCC(t)
 	base := t.TempDir()

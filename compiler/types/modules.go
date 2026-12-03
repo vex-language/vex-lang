@@ -594,7 +594,7 @@ func (c *checker) moduleIdent(id *ast.Ident) Type {
 			return Invalid
 		}
 		c.info.Uses[id] = f
-		if c.variadicValue(id, f) {
+		if c.variadicValue(id, f) || c.internalValue(id, f) {
 			return Invalid
 		}
 		return funcValue(f)

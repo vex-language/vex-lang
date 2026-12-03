@@ -126,7 +126,7 @@ func (c *checker) forSelf(im *Func, t Type) *Func {
 	cp := *im
 	cp.Params = nil
 	for _, p := range im.Params {
-		cp.Params = append(cp.Params, &Param{Name: p.Name, Type: c.substType(p.Type, bound), Default: p.Default})
+		cp.Params = append(cp.Params, &Param{Name: p.Name, Type: c.substType(p.Type, bound), Default: p.Default, Internal: p.Internal})
 	}
 	cp.Result = c.substType(im.Result, bound)
 	return &cp

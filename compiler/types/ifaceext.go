@@ -133,7 +133,7 @@ func (c *checker) extCall(e *ast.CallExpr, recv ast.Expr, at ast.Node, t Type, n
 	if f = c.methodInst(e, f, want); f == nil {
 		return Invalid, true
 	}
-	c.info.Calls[e] = &Call{Kind: MethodCall, Func: f, Recv: recv, Args: c.bind(e, paramSlots(f), name)}
+	c.info.Calls[e] = &Call{Kind: MethodCall, Func: f, Recv: recv, Args: c.bind(e, c.paramSlots(f), name)}
 	return f.Result, true
 }
 

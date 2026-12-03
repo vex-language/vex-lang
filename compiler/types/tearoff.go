@@ -25,6 +25,9 @@ func (c *checker) funcSig(at ast.Node, f *Func) *tearSig {
 		c.errorAt(at, fmt.Sprintf("call it in a closure: fn(...) => %s(...)", f.Name), "generic method '%s' can't be used as a value", f.Name)
 		return nil
 	}
+	if c.internalValue(at, f) {
+		return nil
+	}
 	s := &tearSig{result: f.Result, throws: f.Throws, async: f.Async}
 	for _, p := range f.Params {
 		s.names = append(s.names, p.Name)

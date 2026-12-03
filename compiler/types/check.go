@@ -732,6 +732,10 @@ func (c *checker) signature(f *Func) {
 	for _, p := range f.Decl.Params {
 		t, ct := c.nativeType(p.Type, native)
 		param := &Param{Name: p.Name.Name, Type: t, Default: p.Default}
+		if p.Internal {
+			param.Internal = c.mod
+			c.internalParam(f, p)
+		}
 		f.Params = append(f.Params, param)
 		if native {
 			f.CParams = append(f.CParams, ct)
@@ -757,6 +761,22 @@ func (c *checker) signature(f *Func) {
 	}
 	if f.Name == "toString" && (f.Owner != nil || f.Enum != nil) && f.Decl.Accessor == ast.Method {
 		c.checkToString(f)
+	}
+}
+
+// Reports when parameter [p] of [f] can't be marked internal: it needs a
+// default, which callers outside the package always get, and only
+// functions those callers call by name can have one.
+func (c *checker) internalParam(f *Func, p *ast.Param) {
+	switch {
+	case f.Decl.Extern:
+		c.errorAt(p, "remove internal: C takes every argument", "parameters of extern functions can't be internal")
+	case f.Decl.Export:
+		c.errorAt(p, "remove internal: C passes every argument", "parameters of export functions can't be internal")
+	case f.Iface != nil && f.Ext == nil:
+		c.errorAt(p, "remove internal, or declare the method in an extension of the interface", "parameters of interface methods can't be internal")
+	case p.Default == nil:
+		c.errorAt(p, fmt.Sprintf("give it a default: %s: %s = ...", p.Name.Name, ast.TypeString(p.Type)), "internal parameter '%s' needs a default value, since calls from other packages always leave it out", p.Name.Name)
 	}
 }
 

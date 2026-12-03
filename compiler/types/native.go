@@ -250,12 +250,12 @@ func optionalElem(t Type) Type {
 // and must be values C's default argument promotions apply to.
 func (c *checker) bindCall(e *ast.CallExpr, f *Func, callee string) []ast.Expr {
 	if !f.Decl.Variadic {
-		return c.bind(e, paramSlots(f), callee)
+		return c.bind(e, c.paramSlots(f), callee)
 	}
 	fixed := *e
 	n := min(len(f.Params), len(e.Args))
 	fixed.Args, fixed.Trailing = e.Args[:n], nil
-	args := c.bind(&fixed, paramSlots(f), callee)
+	args := c.bind(&fixed, c.paramSlots(f), callee)
 	if e.Trailing != nil {
 		c.errorAt(e.Trailing, "pass the arguments inside ( )", "%s takes '...', so it can't take a trailing block", callee)
 	}
@@ -277,6 +277,19 @@ func (c *checker) bindCall(e *ast.CallExpr, f *Func, callee string) []ast.Expr {
 
 // Reports, at [id], that extern function [f] takes `...` and so can only
 // be called, when it does.
+// Reports, and returns true, when [f] has an internal parameter of
+// another package, so it can't be used as a value here: its function type
+// would have a parameter the caller can't pass.
+func (c *checker) internalValue(at ast.Node, f *Func) bool {
+	for _, p := range f.Params {
+		if p.Internal != nil && !samePackage(p.Internal, c.mod) {
+			c.errorAt(at, fmt.Sprintf("call it in a closure: fn(...) => %s(...)", qualifiedName(f)), "%s has the internal parameter '%s', so outside its package it can only be called, not used as a value", qualifiedName(f), p.Name)
+			return true
+		}
+	}
+	return false
+}
+
 func (c *checker) variadicValue(id *ast.Ident, f *Func) bool {
 	if f.Decl.Variadic {
 		c.errorAt(id, "call it, or wrap it in a closure with fixed parameters", "'%s' takes '...', so it can only be called", f.Name)

@@ -662,6 +662,11 @@ type Param struct {
 	Name    string
 	Type    Type
 	Default ast.Expr
+
+	// The module that declares the function when the parameter is marked
+	// `internal`, or nil. Outside that module's package the parameter
+	// isn't part of a call.
+	Internal *Module
 }
 
 // A local variable, parameter, loop variable or `self`.

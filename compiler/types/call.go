@@ -25,7 +25,15 @@ type slot struct {
 	// one outside its package. Such a slot isn't a parameter, and always
 	// takes the field's default.
 	hiddenIn *Struct
+
+	// The function whose internal parameter this slot is, when the call is
+	// outside the parameter's package. Such a slot isn't an argument, and
+	// always takes the parameter's default.
+	hiddenOf *Func
 }
+
+// Reports whether the call can't set [s], so it takes its default.
+func (s slot) hidden() bool { return s.hiddenIn != nil || s.hiddenOf != nil }
 
 // The signature of a built-in list or string member.
 type memberSig struct {
@@ -62,7 +70,7 @@ func (c *checker) staticOwner(e *ast.CallExpr, g *genericStruct, name string, wa
 	if method == nil || !method.Static {
 		return tmpl
 	}
-	args := c.inferTypeArgs(e, g.params, paramSlots(method), method.Result, want, g.decl.Name.Name+"."+name)
+	args := c.inferTypeArgs(e, g.params, c.paramSlots(method), method.Result, want, g.decl.Name.Name+"."+name)
 	if args == nil {
 		return nil
 	}
@@ -127,6 +135,10 @@ func (c *checker) ctorSlots(s *Struct) []slot {
 // Reports that the field of the hidden slot [s] can't be set from here, at
 // the argument name [at] of a call of [callee], such as "the initializer".
 func (c *checker) hiddenArg(at ast.Node, s slot, callee string) {
+	if s.hiddenOf != nil {
+		c.errorAt(at, "leave it out: only code in its own package can pass it", "parameter '%s' of %s is internal to its package, so it isn't an argument here", s.name, qualifiedName(s.hiddenOf))
+		return
+	}
 	st := s.hiddenIn
 	if f := st.Field(s.name); f.Decl.Internal {
 		c.errorAt(at, "leave it out: only code in its own package can set it", "field '%s' of %s is internal to its package, so it isn't a parameter of %s here", s.name, st, callee)
@@ -224,7 +236,7 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 			} else {
 				c.use(c.self)
 			}
-			c.info.Calls[e] = &Call{Kind: kind, Func: m, Args: c.bind(e, paramSlots(m), m.Name)}
+			c.info.Calls[e] = &Call{Kind: kind, Func: m, Args: c.bind(e, c.paramSlots(m), m.Name)}
 			return m.Result
 		}
 		if f := owner.Field(name); f != nil {
@@ -273,7 +285,7 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 				kind = MethodCall
 				c.use(c.self)
 			}
-			c.info.Calls[e] = &Call{Kind: kind, Func: m, Args: c.bind(e, paramSlots(m), m.Name)}
+			c.info.Calls[e] = &Call{Kind: kind, Func: m, Args: c.bind(e, c.paramSlots(m), m.Name)}
 			return m.Result
 		}
 	}
@@ -415,7 +427,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 			if method = c.methodInst(e, method, want); method == nil {
 				return Invalid
 			}
-			c.info.Calls[e] = &Call{Kind: StaticCall, Func: method, Args: c.bind(e, paramSlots(method), en.Name+"."+name)}
+			c.info.Calls[e] = &Call{Kind: StaticCall, Func: method, Args: c.bind(e, c.paramSlots(method), en.Name+"."+name)}
 			return method.Result
 		}
 		return c.caseCall(e, en, m.Name, en.Name+"."+name)
@@ -455,7 +467,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		if method = c.methodInst(e, method, want); method == nil {
 			return Invalid
 		}
-		c.info.Calls[e] = &Call{Kind: StaticCall, Func: method, Args: c.bind(e, paramSlots(method), s.Name+"."+name)}
+		c.info.Calls[e] = &Call{Kind: StaticCall, Func: method, Args: c.bind(e, c.paramSlots(method), s.Name+"."+name)}
 		return method.Result
 	}
 
@@ -501,7 +513,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		if method = c.methodInst(e, method, want); method == nil {
 			return Invalid
 		}
-		c.info.Calls[e] = &Call{Kind: MethodCall, Func: method, Recv: m.X, Args: c.bind(e, paramSlots(method), name)}
+		c.info.Calls[e] = &Call{Kind: MethodCall, Func: method, Recv: m.X, Args: c.bind(e, c.paramSlots(method), name)}
 		return method.Result
 	}
 	if r, ok := recv.(*Record); ok {
@@ -534,7 +546,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		if method = c.methodInst(e, method, want); method == nil {
 			return Invalid
 		}
-		c.info.Calls[e] = &Call{Kind: MethodCall, Func: method, Recv: m.X, Args: c.bind(e, paramSlots(method), name)}
+		c.info.Calls[e] = &Call{Kind: MethodCall, Func: method, Recv: m.X, Args: c.bind(e, c.paramSlots(method), name)}
 		return method.Result
 	}
 	if recv == Invalid {
@@ -658,12 +670,32 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 	return sig.result
 }
 
-func paramSlots(f *Func) []slot {
+// Returns the parameters of [f] as a call from here sees them, with the
+// internal ones of another package hidden.
+func (c *checker) paramSlots(f *Func) []slot {
 	slots := make([]slot, len(f.Params))
 	for i, p := range f.Params {
 		slots[i] = slot{name: p.Name, typ: p.Type, def: p.Default}
+		if p.Internal != nil && !samePackage(p.Internal, c.mod) {
+			slots[i].hiddenOf = f
+		}
 	}
 	return slots
+}
+
+// Returns the name of [f] as errors show it, such as `ui.View.id`.
+func qualifiedName(f *Func) string {
+	switch {
+	case f.Owner != nil:
+		return f.Owner.String() + "." + f.Name
+	case f.Enum != nil:
+		return f.Enum.String() + "." + f.Name
+	case f.Iface != nil:
+		return f.Iface.String() + "." + f.Name
+	case f.Recv != nil:
+		return f.Recv.String() + "." + f.Name
+	}
+	return qualified(f.Module, f.Name)
 }
 
 // Matches the arguments of [e] to [slots] and returns the values in slot
@@ -677,12 +709,12 @@ func (c *checker) bind(e *ast.CallExpr, slots []slot, callee string) []ast.Expr 
 	next, named, misplaced := 0, false, false
 	visible := 0
 	for _, s := range slots {
-		if s.hiddenIn == nil {
+		if !s.hidden() {
 			visible++
 		}
 	}
 	for _, a := range e.Args {
-		for next < len(slots) && slots[next].hiddenIn != nil {
+		for next < len(slots) && slots[next].hidden() {
 			next++
 		}
 		i := -1
@@ -705,13 +737,13 @@ func (c *checker) bind(e *ast.CallExpr, slots []slot, callee string) []ast.Expr 
 			if i < 0 {
 				var names []string
 				for _, s := range slots {
-					if s.hiddenIn == nil {
+					if !s.hidden() {
 						names = append(names, s.name)
 					}
 				}
 				c.errorAt(a.Name, didYouMean(a.Name.Name, names), "%s has no parameter '%s'", callee, a.Name.Name)
 				misplaced = true
-			} else if slots[i].hiddenIn != nil {
+			} else if slots[i].hidden() {
 				c.hiddenArg(a.Name, slots[i], "the initializer")
 				i, misplaced = -1, true
 			} else if set[i] {
@@ -746,6 +778,9 @@ func (c *checker) bind(e *ast.CallExpr, slots []slot, callee string) []ast.Expr 
 		case set[i]:
 		case s.def != nil:
 			out[i] = c.defaultArg(e, s.def)
+		case s.hiddenOf != nil:
+			// The parameter's own declaration reports the missing default.
+			misplaced = true
 		case s.hiddenIn != nil:
 			if !misplaced {
 				c.hiddenNoDefault(e, s)
@@ -786,7 +821,7 @@ func (s slot) describe() string {
 // skipped.
 func trailingSlot(slots []slot) (i, blocker int) {
 	for j := len(slots) - 1; j >= 0; j-- {
-		if slots[j].hiddenIn != nil {
+		if slots[j].hidden() {
 			continue
 		}
 		if blockable(slots[j].typ) {
@@ -813,7 +848,7 @@ func blockable(t Type) bool {
 // Reports an error and returns -1 when there is none or it is taken.
 func (c *checker) trailing(e *ast.CallExpr, slots []slot, set []bool, callee string) int {
 	last := len(slots) - 1
-	for last >= 0 && slots[last].hiddenIn != nil {
+	for last >= 0 && slots[last].hidden() {
 		last--
 	}
 	if last < 0 {
@@ -824,7 +859,7 @@ func (c *checker) trailing(e *ast.CallExpr, slots []slot, set []bool, callee str
 	if i < 0 {
 		before := -1
 		for j := blocker - 1; j >= 0; j-- {
-			if slots[j].hiddenIn == nil && blockable(slots[j].typ) {
+			if !slots[j].hidden() && blockable(slots[j].typ) {
 				before = j
 				break
 			}
