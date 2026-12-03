@@ -79,6 +79,9 @@ test("provides tasks", async () => {
 
 test("gets the outline from the language server", async () => {
   assert.equal(internals.serverHasOutline(), true);
+  assert.equal(internals.activeProject(), root);
+  assert.match(internals.vexPath(), /vex(\.exe)?$/);
+  assert.equal(internals.client()?.isRunning(), true);
   const symbols = await vscode.commands.executeCommand("vscode.executeDocumentSymbolProvider", main.uri);
   assert.deepEqual(symbols.map((s) => s.name), ["greet", "Counter", "main"]);
   assert.equal(symbols[1].children[0].detail, "int");
