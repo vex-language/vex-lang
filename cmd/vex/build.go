@@ -182,6 +182,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	shared := fs.Bool("shared", false, "build a shared library for a host app, with a C header")
 	minOS := fs.String("min-os", "", "the oldest iOS or macOS version to run on, such as 18.0")
 	xcode := fs.Bool("xcode", false, "build the library, header and Generated.xcconfig of an Xcode app, in a Run Script build phase")
+	infoPlist := fs.Bool("xcode-info-plist", false, "set the version in the Info.plist Xcode built, in the last Run Script build phase")
 	platform := fs.String("platform", "", "the Xcode platform, with --xcode: iphoneos, iphonesimulator or macosx")
 	archs := fs.String("archs", "", "the architectures, with --xcode, such as \"arm64 x86_64\"")
 	configuration := fs.String("configuration", "", "the Xcode build configuration, with --xcode, such as Debug")
@@ -194,6 +195,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--archive | --shared] [--target os-arch] [--min-os version] [--sysroot dir] [--heap size] [--traces] [--debug] [--sanitize=list]")
 		fmt.Fprintln(stderr, "       vex build --xcode [project folder] [--platform name] [--archs list] [--configuration name] [--min-os version] [--build-name version] [--build-number n] [--traces]")
+		fmt.Fprintln(stderr, "       vex build --xcode-info-plist [project folder] [--build-name version] [--build-number n]")
 		fmt.Fprintln(stderr, "       vex build --print-app-info --json [project folder] [--build-name version] [--build-number n]")
 	}
 	// Accept the flag after the file name too: vex build app.vx -o app.
@@ -217,6 +219,19 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	if msg := version.check(); msg != "" {
 		fmt.Fprintf(stderr, "vex: %s\n", msg)
 		return exitUsage
+	}
+	if *infoPlist {
+		for _, name := range []string{"o", "archive", "shared", "target", "sysroot", "heap", "debug", "sanitize", "xcode", "platform", "archs", "configuration", "min-os", "traces", "print-app-info", "json"} {
+			if set[name] {
+				fmt.Fprintf(stderr, "vex: --xcode-info-plist only sets the version in the built Info.plist, so it takes only a project folder, --build-name and --build-number\n")
+				return exitUsage
+			}
+		}
+		arg := ""
+		if len(files) == 1 {
+			arg = files[0]
+		}
+		return runXcodeInfoPlist(arg, version, os.Getenv, stdout, stderr)
 	}
 	if *printInfo || *jsonOut {
 		if !*printInfo || !*jsonOut {

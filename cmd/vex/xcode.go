@@ -313,14 +313,84 @@ func runXcode(arg string, s xcodeSettings, version versionFlags, traces bool, st
 		fmt.Fprintf(stdout, "%s for %s (%s) is up to date\n", libPath, strings.Join(names, ", "), mode)
 	}
 	// Xcode read the build settings before this phase ran, so a link line
-	// that changed only takes effect in the next build.
-	stale := !hasFlags(os.Getenv("OTHER_LDFLAGS"), links) ||
-		app.VersionName != "" && os.Getenv("MARKETING_VERSION") != app.VersionName ||
-		os.Getenv("CURRENT_PROJECT_VERSION") != strconv.Itoa(app.BuildNumber)
-	if s.InXcode && slices.Contains(changed, configPath) && stale {
-		return fail("%s changed, and Xcode read the old one before this build began; build again", configPath)
+	// that changed only takes effect in the next build. Versions reach the
+	// built Info.plist through --xcode-info-plist instead.
+	if s.InXcode && slices.Contains(changed, configPath) {
+		if !hasFlags(os.Getenv("OTHER_LDFLAGS"), links) {
+			return fail("%s changed, and Xcode read the old one before this build began; build again", configPath)
+		}
+		if app.IOS != "" && os.Getenv("VEX_IOS_DEPLOYMENT_TARGET") != app.IOS {
+			fmt.Fprintf(stderr, "warning: the iOS deployment target is now %s, which Xcode uses from the next build\n", app.IOS)
+		}
 	}
 	return exitOK
+}
+
+// Sets CFBundleShortVersionString and CFBundleVersion in the Info.plist
+// Xcode built, at $TARGET_BUILD_DIR/$INFOPLIST_PATH, to the app's version
+// from package.toml or [version], where they differ. A key the source
+// Info.plist at $SRCROOT/$INFOPLIST_FILE sets to a literal value, rather
+// than a build setting such as $(MARKETING_VERSION), is left alone.
+func runXcodeInfoPlist(arg string, version versionFlags, getenv func(string) string, stdout, stderr io.Writer) int {
+	fail := func(format string, a ...any) int {
+		fmt.Fprintf(stderr, "error: "+format+"\n", a...)
+		return exitError
+	}
+	dir, plistPath := getenv("TARGET_BUILD_DIR"), getenv("INFOPLIST_PATH")
+	if dir == "" || plistPath == "" {
+		return fail("vex build --xcode-info-plist runs in an Xcode Run Script phase, which sets TARGET_BUILD_DIR and INFOPLIST_PATH")
+	}
+	built := filepath.Join(dir, plistPath)
+	if _, err := os.Stat(built); err != nil {
+		return fail("%s isn't built yet; place the phase last, with $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH) as its input file", built)
+	}
+	srcRoot := getenv("SRCROOT")
+	project, err := xcodeProject(arg, srcRoot)
+	if err != nil {
+		return fail("%v", err)
+	}
+	app, _, err := readAppInfo(project, version, xcodeWriter{stderr})
+	if err != nil {
+		return report(nil, err, xcodeWriter{stderr})
+	}
+	source := ""
+	if f := getenv("INFOPLIST_FILE"); f != "" {
+		source = f
+		if !filepath.IsAbs(source) {
+			source = filepath.Join(srcRoot, f)
+		}
+	}
+	for _, kv := range []struct{ key, value string }{
+		{"CFBundleShortVersionString", app.VersionName},
+		{"CFBundleVersion", strconv.Itoa(app.BuildNumber)},
+	} {
+		if kv.value == "" {
+			continue
+		}
+		if source != "" {
+			if v, ok := plistValue(source, kv.key); ok && !strings.Contains(v, "$(") && !strings.Contains(v, "${") {
+				continue
+			}
+		}
+		if v, ok := plistValue(built, kv.key); ok && v == kv.value {
+			continue
+		}
+		if out, err := exec.Command("plutil", "-replace", kv.key, "-string", kv.value, built).CombinedOutput(); err != nil {
+			return fail("plutil couldn't set %s in %s: %v\n%s", kv.key, built, err, bytes.TrimSpace(out))
+		}
+		fmt.Fprintf(stdout, "Set %s to %s in %s\n", kv.key, kv.value, built)
+	}
+	return exitOK
+}
+
+// Returns the value of the string or number [key] in the property list
+// at [path], and whether it has one.
+func plistValue(path, key string) (string, bool) {
+	out, err := exec.Command("plutil", "-extract", key, "raw", "-o", "-", path).Output()
+	if err != nil {
+		return "", false
+	}
+	return strings.TrimSuffix(string(out), "\n"), true
 }
 
 // Returns the linker arguments [links] followed by those of [more] that

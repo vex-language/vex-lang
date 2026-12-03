@@ -83,14 +83,22 @@ version without its +N build number, which is CURRENT_PROJECT_VERSION;
 --build-name and --build-number replace them. VEX_IOS_DEPLOYMENT_TARGET is
 the iOS version the app's [app] table or its packages' [platforms] ask for,
 and the deployment target when IPHONEOS_DEPLOYMENT_TARGET isn't set. When
-the link flags or version settings change, the build stops and asks to
-build again. Set ENABLE_USER_SCRIPT_SANDBOXING = NO.
+the link flags change, the build stops and asks to build again; a new
+version doesn't, and a new deployment target warns that it applies from the
+next build. Set ENABLE_USER_SCRIPT_SANDBOXING = NO.
 Outside Xcode, give the settings as flags, as tools do before the first
 build:
   --platform name       iphoneos, iphonesimulator or macosx
   --archs list          such as arm64 or "arm64 x86_64"
   --configuration name  such as Debug or Release
   --min-os version      the deployment target
+
+Info.plist: a second Run Script phase, placed last with input file
+$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH), runs "$VEX_ROOT/bin/vex" build
+--xcode-info-plist. It sets CFBundleShortVersionString and CFBundleVersion in
+the built Info.plist to the app's version where they differ, so a version
+bump needs one build, and leaves alone a key the source Info.plist at
+$(SRCROOT)/$(INFOPLIST_FILE) sets to a literal value.
 
 App info: vex build --print-app-info --json [project folder] prints the
 app's versionName, buildNumber, ios, androidMin, androidTarget and
