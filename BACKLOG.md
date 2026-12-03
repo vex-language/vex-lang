@@ -291,6 +291,7 @@ Goal: editor support and a debugger on par with Flutter's. Tools that inspect ru
 - [ ] **V-616** Library outputs: `vex build --archive` (a static `.a`) and `--shared` (`.dylib`, `.so`, `.dll`) with exported entry points, for embedding Vex code in an iOS or Android host app; a library has no C `main`: `vex_start()` initialises the runtime and runs `main`'s setup, then returns, the host's thread drives the loop through `vex_poll` from then on, and the collector's stack base is right for threads the host owns (UIKit's `UIApplicationMain`, a JNI call on Android) (M)
 - [ ] **V-617** Waking a host run loop: `vex_wake_fd()` gives a descriptor that becomes readable when the event loop has work (isolate results, channels, C threads, descriptors, timers due), so a host sleeps on it (a CFRunLoop source, `ALooper_addFd`) instead of calling `vex_poll` every 10 ms (S)
 - [ ] **V-618** `vex_poll` called from inside a task is a runtime error that names the cause, instead of returning 0 and running nothing; `Future.isDone` (S)
+- [ ] **V-620** Callbacks C doesn't keep: a way to declare a `fn(...)` parameter as used only during the call (as Swift's non-escaping closures), whose context is released when the extern call returns, so C that calls back synchronously and never calls `vex_release` doesn't leave a kept context per call; `vex bind` marks them where the header shows it; and a count of kept callback contexts that tests can read, to check that C released what it should (M)
 
 ---
 
