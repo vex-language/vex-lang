@@ -129,9 +129,65 @@ func (r *resolver) fetch(s source, v version) (*fetched, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, d := range m.deps {
+		if d.src.local != "" {
+			return nil, fmt.Errorf("%s %s depends on '%s' by path (%s), which only works on the machine it was written on.\n"+
+				"A package used from git can't have path dependencies; its author must change '%s' to a git dependency.",
+				s, v, d.key, d.src.path, d.key)
+		}
+	}
 	f := &fetched{src: s, version: v, dir: dir, commit: commit, hash: hash, manifest: m}
 	r.fetched[key] = f
 	return f, nil
+}
+
+// Returns the package of path dependency [d], read from its folder on
+// disk with no download and no hash, so edits there show up in the next
+// build. [owner] is the package that lists it, or empty for the project.
+func (r *resolver) local(d *dependency, owner string) (*fetched, error) {
+	key := d.src.id(r.root)
+	if f := r.fetched[key]; f != nil {
+		return f, nil
+	}
+	if owner == "" {
+		owner = modules.ProjectFile
+	}
+	if info, err := os.Stat(filepath.Join(d.src.local, modules.ProjectFile)); err != nil || info.IsDir() {
+		return nil, fmt.Errorf("%s depends on '%s' at path %s, but %s has no %s", owner, d.key, d.src.path, d.src.local, modules.ProjectFile)
+	}
+	m, err := readManifest(d.src.local)
+	if err != nil {
+		return nil, err
+	}
+	f := &fetched{src: d.src, dir: d.src.local, manifest: m}
+	r.fetched[key] = f
+	return f, nil
+}
+
+// Keeps the source of every package of a build by the name it gives
+// itself, to stop one package coming both from a folder and from git.
+type sources map[string]source
+
+// Records that package [name] comes from [s], and fails when a path
+// dependency and another source both provide it.
+func (seen sources) add(name string, s source, root string) error {
+	old, ok := seen[name]
+	if !ok {
+		seen[name] = s
+		return nil
+	}
+	if old.id(root) == s.id(root) || old.local == "" && s.local == "" {
+		return nil
+	}
+	describe := func(s source) string {
+		if s.local != "" {
+			return "the folder " + s.local
+		}
+		return "the git repository " + s.String()
+	}
+	return fmt.Errorf("package '%s' comes both from %s and from %s.\n"+
+		"A build holds one copy of each package; make every dependency on '%s' use the same path or the same git repository.",
+		name, describe(old), describe(s), name)
 }
 
 // A requirement on a package while choosing versions.
@@ -139,6 +195,9 @@ type requirement struct {
 	src  source
 	min  version
 	want string
+
+	// The name the first to ask for it gives it.
+	key string
 
 	// Who asks for it, for messages.
 	from string
@@ -154,8 +213,11 @@ func (r *resolver) choose(m *manifest) ([]*fetched, error) {
 		id := d.src.id(r.root)
 		cur := reqs[id]
 		if cur == nil {
-			reqs[id] = &requirement{d.src, d.min, d.want, from}
+			reqs[id] = &requirement{src: d.src, min: d.min, want: d.want, key: d.key, from: from}
 			order = append(order, id)
+			return nil
+		}
+		if d.src.local != "" {
 			return nil
 		}
 		if cur.min.major != d.min.major {
@@ -177,6 +239,27 @@ func (r *resolver) choose(m *manifest) ([]*fetched, error) {
 		changed = false
 		for i := 0; i < len(order); i++ {
 			req := reqs[order[i]]
+			if req.src.local != "" {
+				if chosen[order[i]] != nil {
+					continue
+				}
+				owner := req.from
+				if owner == modules.ProjectFile {
+					owner = ""
+				}
+				f, err := r.local(&dependency{key: req.key, src: req.src}, owner)
+				if err != nil {
+					return nil, err
+				}
+				chosen[order[i]] = f
+				changed = true
+				for _, d := range f.manifest.deps {
+					if err := add(d, f.manifest.name); err != nil {
+						return nil, err
+					}
+				}
+				continue
+			}
 			v, err := r.lowest(req.src, req.min)
 			if err != nil {
 				return nil, err
@@ -198,8 +281,13 @@ func (r *resolver) choose(m *manifest) ([]*fetched, error) {
 		}
 	}
 	var out []*fetched
+	seen := sources{}
 	for _, id := range order {
-		out = append(out, chosen[id])
+		f := chosen[id]
+		if err := seen.add(f.manifest.name, f.src, r.root); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
 	}
 	return out, nil
 }
@@ -333,15 +421,38 @@ func Resolve(dir string, log io.Writer) (map[string]*modules.Package, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r.lock == nil {
-		return nil, fmt.Errorf("%s lists dependencies, but there is no %s yet; run 'vex get' to download them", modules.ProjectFile, LockFile)
-	}
 	pkgs := map[string]*modules.Package{}
+	seen := sources{}
 	var deps func(m *manifest, owner string) (map[string]*modules.Package, error)
 	deps = func(m *manifest, owner string) (map[string]*modules.Package, error) {
 		out := map[string]*modules.Package{}
 		for _, d := range m.deps {
 			id := d.src.id(r.root)
+			if d.src.local != "" {
+				// Path dependencies need no lock entry: they are read
+				// from disk on every build.
+				if p := pkgs[id]; p != nil {
+					out[d.key] = p
+					continue
+				}
+				f, err := r.local(d, owner)
+				if err != nil {
+					return nil, err
+				}
+				if err := seen.add(f.manifest.name, f.src, r.root); err != nil {
+					return nil, err
+				}
+				p := &modules.Package{Name: f.manifest.name, Dir: f.dir}
+				pkgs[id] = p
+				if p.Deps, err = deps(f.manifest, f.manifest.name); err != nil {
+					return nil, err
+				}
+				out[d.key] = p
+				continue
+			}
+			if r.lock == nil {
+				return nil, fmt.Errorf("%s lists dependencies, but there is no %s yet; run 'vex get' to download them", modules.ProjectFile, LockFile)
+			}
 			e := r.lock[id]
 			if e == nil {
 				if owner == "" {
@@ -362,6 +473,9 @@ func Resolve(dir string, log io.Writer) (map[string]*modules.Package, error) {
 			}
 			f, err := r.fetch(e.src, e.version)
 			if err != nil {
+				return nil, err
+			}
+			if err := seen.add(f.manifest.name, f.src, r.root); err != nil {
 				return nil, err
 			}
 			p := &modules.Package{Name: f.manifest.name, Dir: f.dir}
