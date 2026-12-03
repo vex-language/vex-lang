@@ -31,6 +31,17 @@ type Module struct {
 	// Set for a module of a program in the package's bench folder.
 	bench bool
 
+	// Set for a module under its package's lib/src folder.
+	private bool
+
+	// Set for the package's public module, which `package:name` imports.
+	pkgRoot bool
+
+	// The package's public module, for each name declared here that it
+	// exports, and how the program's names are being shown.
+	shownIn map[string]*Module
+	view    *viewer
+
 	// The modules it exports, and the export each exported name came
 	// through.
 	exports      []*export
@@ -167,6 +178,7 @@ func (c *checker) enter(n ast.Node) func() {
 func (c *checker) setUnit(u *unit) {
 	c.unit = u
 	c.mod = u.mod
+	c.view.from = u.mod
 	c.file = u.file
 	c.imports = u.imports
 	c.tables = u.mod.tables
@@ -309,7 +321,7 @@ func CheckProgram(prog *modules.Program) (*Info, error) {
 	c.info.CHeaders = prog.CHeaderPaths()
 	mods := map[*modules.Module]*Module{}
 	for i, pm := range prog.Modules {
-		mods[pm] = &Module{Path: pm.Path, Name: pm.Name, Index: i, pkg: pm.PackageID(), pkgName: pm.PackageName(), test: pm.Test(), bench: pm.Bench(), tables: newTables()}
+		mods[pm] = &Module{Path: pm.Path, Name: pm.Name, Index: i, pkg: pm.PackageID(), pkgName: pm.PackageName(), test: pm.Test(), bench: pm.Bench(), private: pm.Private(), pkgRoot: pm.PackageRoot(), view: c.view, tables: newTables()}
 	}
 	for pm, m := range mods {
 		for _, ex := range pm.Exports {

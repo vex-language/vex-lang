@@ -276,6 +276,7 @@ Goal: editor support and a debugger on par with Flutter's. Tools that inspect ru
 - [x] **V-821** Caller location: a built-in `SourceLocation` struct (`file` relative to the project folder, `line`, `column`, printed as `file:line:column`) and `#callerLocation`, allowed only as the whole default value of a parameter or field, which becomes the location of each call that leaves the argument out, in every build (S)
 - [x] **V-824** Static caller locations: each call site's `SourceLocation` from `#callerLocation` is one read-only object made when compiling, outside the heap, so the collector never scans or frees it and using it allocates nothing, in every build (S)
 - [x] **V-830** Internal parameters: `internal` before a parameter with a default keeps it out of calls from other packages, which always get the default, so a `#callerLocation` default records the outside caller (S)
+- [x] **V-831** Package names in messages: outside a package, error messages name a type or function from one of its `lib/src` modules as the package's root module exports it (`ui.Text`, not `views.Text`), and an internal field or parameter passed from outside reports only that, with its value still checked (S)
 
 ---
 

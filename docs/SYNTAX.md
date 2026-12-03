@@ -1581,7 +1581,7 @@ fn main() {
 }
 ```
 
-- An exported name is the same declaration, not a copy: `ui.State` and the `State` of `src/core` are one type, so values pass between them and compare equal. Error messages name the type by its declaring module, as in `core.State`.
+- An exported name is the same declaration, not a copy: `ui.State` and the `State` of `src/core` are one type, so values pass between them and compare equal. Error messages name it as the code they point at writes it: `ui.State` in another package, since the root module exports it, and `core.State`, its declaring module, inside `ui`. A name the root module doesn't export, or one in a module outside `lib/src`, keeps its declaring module.
 - Exports pass through: a module can export a module that exports others. Every module that imports the exporting one sees the names; the exporting module itself can use them without a module name, as if it declared them.
 - `show` keeps only the names listed, `hide` leaves the listed ones out; an export has at most one list, and each name in it must be a `pub` name of that module. Extensions come with their module either way: importing `package:ui` makes the extension methods of every module it exports usable.
 - Two exports giving one name, or an export giving a name the module declares itself, is an error at the `export` line; `hide` one of them.

@@ -83,7 +83,7 @@ func (c *checker) pointerType(at ast.Node, args []ast.TypeExpr) Type {
 		return &Pointer{Name: h.Name, Elem: &Optional{Elem: h}, Handle: h}
 	}
 	if p, ok := t.(*Pointer); ok {
-		return &Pointer{Name: p.String(), Elem: &Optional{Elem: p}, Inner: p}
+		return &Pointer{Name: c.view.plain(p.String), Elem: &Optional{Elem: p}, Inner: p}
 	}
 	if t != Invalid {
 		c.errorAt(args[0], pointerHint, "a Pointer can't hold %s", t)

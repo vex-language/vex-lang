@@ -166,14 +166,66 @@ func (i *Interface) Extends(j *Interface) bool {
 }
 
 // Returns the interface's name.
-func (i *Interface) String() string { return qualified(i.Module, i.Name) }
+func (i *Interface) String() string {
+	return typeName(i.Module, i.Name, i.Base, i.Args, i.generic != nil)
+}
 
 // Returns [name] prefixed with its module unless that is the root module.
+//
+// Code outside a package sees a name that the package's public module
+// exports from one of its lib/src modules under that public module, as
+// in `ui.Text`, since that is how it writes it.
 func qualified(m *Module, name string) string {
+	if m != nil && m.shownIn[name] != nil {
+		if from := m.view.viewer(); from != nil && from.pkg != m.pkg {
+			return m.shownIn[name].Name + "." + name
+		}
+	}
+	return plainName(m, name)
+}
+
+// Returns the name of a struct, enum or interface in module [m]. An
+// instance of a generic one is named from [base] and its type arguments
+// [args], each shown as it reads where the message is.
+func typeName(m *Module, name, base string, args []Type, instance bool) string {
+	if !instance {
+		return qualified(m, name)
+	}
+	return qualified(m, base) + "<" + typeList(args) + ">"
+}
+
+// Returns [name] prefixed with its module unless that is the root module,
+// the same from every module.
+func plainName(m *Module, name string) string {
 	if m == nil || m.Index == 0 || m.Path == "vex:"+modules.CoreName {
 		return name
 	}
 	return m.Name + "." + name
+}
+
+// Which module's point of view messages name types and functions from.
+type viewer struct {
+	// The module whose code is being checked, or nil once checking is
+	// done, when names keep their modules.
+	from *Module
+}
+
+// Returns the module names are shown to, or nil.
+func (v *viewer) viewer() *Module {
+	if v == nil {
+		return nil
+	}
+	return v.from
+}
+
+// Returns what [f] gives with every name shown under its own module,
+// for text that must not depend on where it is written, such as the
+// names of generic instances.
+func (v *viewer) plain(f func() string) string {
+	saved := v.from
+	v.from = nil
+	defer func() { v.from = saved }()
+	return f()
 }
 
 // Returns the method called [name], or nil.
@@ -337,7 +389,7 @@ type Struct struct {
 }
 
 // Returns the struct's name.
-func (s *Struct) String() string { return qualified(s.Module, s.Name) }
+func (s *Struct) String() string { return typeName(s.Module, s.Name, s.Base, s.Args, s.generic != nil) }
 
 // Returns the field called [name], or nil.
 func (s *Struct) Field(name string) *Field {
@@ -465,7 +517,7 @@ type Enum struct {
 }
 
 // Returns the enum's name.
-func (e *Enum) String() string { return qualified(e.Module, e.Name) }
+func (e *Enum) String() string { return typeName(e.Module, e.Name, e.Base, e.Args, e.generic != nil) }
 
 // Returns the case called [name], or nil.
 func (e *Enum) Case(name string) *Case {

@@ -187,14 +187,14 @@ func TestInternalFieldsInInitializer(t *testing.T) {
 		"    let g = ui.ForEach<int>(items: [1], origin: f.origin)\n    let n = ui.Node(name: \"x\", tag: 2)\n    let k = ui.Key(name: \"k\")\n    let m = ui.Node(\"x\", 2, 3)\n    let c = n.copy(tag: 3)\n}\n"})
 	code, _, errOut := runCLI("check", app)
 	for _, want := range []string{
-		"field 'origin' of core.ForEach<int> is internal to its package, so it isn't a parameter of the initializer here\n --> " + filepath.Join(app, "main.vx") + ":4:36",
-		"field 'origin' of core.ForEach<int> is internal to its package, so it isn't a parameter of the initializer here\n --> " + filepath.Join(app, "main.vx") + ":5:41",
-		"field 'tag' of core.Node is internal to its package, so it isn't a parameter of the initializer here\n --> " + filepath.Join(app, "main.vx") + ":6:32",
+		"field 'origin' of ui.ForEach<int> is internal to its package, so it isn't a parameter of the initializer here\n --> " + filepath.Join(app, "main.vx") + ":4:36",
+		"field 'origin' of ui.ForEach<int> is internal to its package, so it isn't a parameter of the initializer here\n --> " + filepath.Join(app, "main.vx") + ":5:41",
+		"field 'tag' of ui.Node is internal to its package, so it isn't a parameter of the initializer here\n --> " + filepath.Join(app, "main.vx") + ":6:32",
 		"leave it out: only code in its own package can set it",
-		"core.Key can't be created outside its package because field 'id' is internal and has no default\n --> " + filepath.Join(app, "main.vx") + ":7:13",
+		"ui.Key can't be created outside its package because field 'id' is internal and has no default\n --> " + filepath.Join(app, "main.vx") + ":7:13",
 		"give 'id' a default, or add a pub static fn to src/core that creates it",
-		"too many arguments: core.Node takes 2 arguments",
-		"field 'tag' of core.Node is internal to its package, so it isn't a parameter of copy here",
+		"too many arguments: ui.Node takes 2 arguments",
+		"field 'tag' of ui.Node is internal to its package, so it isn't a parameter of copy here",
 	} {
 		if code == exitOK || !strings.Contains(errOut, want) {
 			t.Errorf("check: code %d, stderr lacks %q:\n%s", code, want, errOut)
@@ -248,15 +248,15 @@ extension string {
 	code, _, errOut := runCLI("check", app)
 	main := filepath.Join(app, "main.vx")
 	for _, want := range []string{
-		"parameter 'at' of core.id is internal to its package, so it isn't an argument here\n --> " + main + ":5:24",
+		"parameter 'at' of ui.id is internal to its package, so it isn't an argument here\n --> " + main + ":5:24",
 		"leave it out: only code in its own package can pass it",
-		"parameter 'at' of core.View.id is internal to its package, so it isn't an argument here\n --> " + main + ":6:40",
-		"parameter 'at' of core.View.make is internal to its package, so it isn't an argument here\n --> " + main + ":7:31",
-		"parameter 'at' of core.first is internal to its package, so it isn't an argument here\n --> " + main + ":8:27",
+		"parameter 'at' of ui.View.id is internal to its package, so it isn't an argument here\n --> " + main + ":6:40",
+		"parameter 'at' of ui.View.make is internal to its package, so it isn't an argument here\n --> " + main + ":7:31",
+		"parameter 'at' of ui.first is internal to its package, so it isn't an argument here\n --> " + main + ":8:27",
 		"parameter 'at' of string.tag is internal to its package, so it isn't an argument here\n --> " + main + ":9:21",
 		"too many arguments: ui.id takes 1 argument",
-		"core.id has the internal parameter 'at', so outside its package it can only be called, not used as a value\n  --> " + main + ":11:13",
-		"core.View.id has the internal parameter 'at', so outside its package it can only be called, not used as a value\n  --> " + main + ":12:32",
+		"ui.id has the internal parameter 'at', so outside its package it can only be called, not used as a value\n  --> " + main + ":11:13",
+		"ui.View.id has the internal parameter 'at', so outside its package it can only be called, not used as a value\n  --> " + main + ":12:32",
 	} {
 		if code == exitOK || !strings.Contains(errOut, want) {
 			t.Errorf("check: code %d, stderr lacks %q:\n%s", code, want, errOut)
@@ -272,6 +272,42 @@ extension string {
 		if code == exitOK || !strings.Contains(errOut, want) {
 			t.Errorf("check ui: code %d, stderr lacks %q:\n%s", code, want, errOut)
 		}
+	}
+}
+
+func TestPackageTypeNames(t *testing.T) {
+	base := t.TempDir()
+	writeProject(t, base, map[string]string{
+		"ui/package.toml":         "[package]\nname = \"ui\"\nversion = \"0.1.0\"\n",
+		"ui/lib/ui.vx":            "export \"src/views\"\nexport \"src/core\" hide Secret\n",
+		"ui/lib/src/core/core.vx": "pub struct Secret {\n    pub n: int\n}\n\npub struct Box<T> {\n    pub item: T\n}\n\npub fn secret() -> Secret => Secret(n: 1)\n",
+		"ui/lib/src/views/views.vx": "pub struct Text {\n    pub text: string\n    internal origin: SourceLocation = #callerLocation\n}\n\n" +
+			"pub fn label(text: string, internal at: SourceLocation = #callerLocation) -> Text => Text(text, origin: at)\n\n" +
+			"pub fn wrong() {\n    let n: int = Text(\"y\")\n}\n",
+		"app/package.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nui = { path = \"../ui\" }\n",
+		"app/main.vx": "import \"package:ui\"\n\nfn main() {\n    let t = ui.Text(\"x\", origin: nil)\n    let c = t.copy(origin: nil)\n    let l = ui.label(\"x\", at: nil)\n" +
+			"    let n: int = ui.Text(\"y\")\n    let s: int = ui.secret()\n    let b: int = ui.Box(item: ui.Text(\"z\"))\n}\n",
+	})
+	app := filepath.Join(base, "app")
+	main := filepath.Join(app, "main.vx")
+	code, _, errOut := runCLI("check", app)
+	for _, want := range []string{
+		"field 'origin' of ui.Text is internal to its package, so it isn't a parameter of the initializer here\n --> " + main + ":4:26",
+		"field 'origin' of ui.Text is internal to its package, so it isn't a parameter of copy here\n --> " + main + ":5:20",
+		"parameter 'at' of ui.label is internal to its package, so it isn't an argument here\n --> " + main + ":6:27",
+		"expected int, found ui.Text\n --> " + main + ":7:18",
+		"expected int, found core.Secret\n --> " + main + ":8:18",
+		"expected int, found ui.Box<ui.Text>\n --> " + main + ":9:18",
+		"expected int, found views.Text\n --> ",
+		"views.vx:9:18",
+		"7 errors",
+	} {
+		if code == exitOK || !strings.Contains(errOut, want) {
+			t.Errorf("check: code %d, stderr lacks %q:\n%s", code, want, errOut)
+		}
+	}
+	if strings.Contains(errOut, "the type of nil") || strings.Contains(errOut, "nil can't be used") {
+		t.Errorf("check: a hidden argument gave a second error:\n%s", errOut)
 	}
 }
 
