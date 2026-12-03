@@ -1,0 +1,25 @@
+// Mistakes with an if that ends a trailing block.
+fn pick(f: fn(int) -> string) -> string => f(700)
+fn apply<T>(x: int, f: fn(int) -> T) -> T => f(x)
+
+fn main() {
+    println(pick { w in if w > 1 { 1 } else { "b" } })
+    println(pick { w in if w > 1 { "a" } })
+    println(pick { w in
+        if w > 1 {
+            let a = "x"
+            a
+        } else {
+            "b"
+        }
+    })
+    let n = apply(3) { x in if x > 2 { x } else { "no" } }
+    if n > 0 { "a" } else { "b" }
+}
+
+// error: 6:36: expected string, found int
+// error: 7:25: an if used as a value needs an else
+// error: 9:18: each branch of an if used as a value must be a single expression
+// error: 16:51: expected int, found string
+// error: 17:16: this value isn't used
+// error: 17:29: this value isn't used
