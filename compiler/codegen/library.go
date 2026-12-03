@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/types"
@@ -107,6 +108,25 @@ func Header(info *types.Info, name string) string {
 	fmt.Fprintf(&b, "\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n")
 	return b.String()
 }
+
+// Returns the symbols a shared library built from the program described
+// by [info] exports: the runtime's entry points and the program's
+// exported functions.
+func LibraryExports(info *types.Info) []string {
+	var out []string
+	for _, m := range apiName.FindAllStringSubmatch(libraryAPI, -1) {
+		out = append(out, m[1])
+	}
+	for _, f := range info.Funcs {
+		if f.Decl.Export {
+			out = append(out, f.Name)
+		}
+	}
+	return out
+}
+
+// Matches the name of each function [libraryAPI] declares.
+var apiName = regexp.MustCompile(`(?m)^[a-z0-9_]+ \*?(vex_[a-z0-9_]+)\(`)
 
 // The runtime's entry points, as the header declares them.
 const libraryAPI = `// Prepares the Vex runtime on the calling thread and runs the program's

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/diag"
@@ -219,15 +220,16 @@ func (l *loader) packageC(p *Package, s *scope) {
 		return
 	}
 	c := proj.CFor(l.prog.Target)
-	if len(c.CSources)+len(c.CLibs)+len(c.CFlags)+len(c.CFrameworks)+len(c.CHeaders) == 0 {
+	if len(c.CSources)+len(c.CLibs)+len(c.CFlags)+len(c.CFrameworks)+len(c.CHeaders)+len(c.CHost)+len(c.CExports) == 0 {
 		return
 	}
-	for _, src := range c.CSources {
+	for _, src := range slices.Concat(c.CSources, c.CHost) {
 		if _, err := fs.Stat(l.fsys, path.Join(s.base, src)); err != nil {
 			l.errs = append(l.errs, diag.Diagnostic{File: f, Pos: diag.Pos{Line: 1, Col: 1}, Len: 1,
 				Message: fmt.Sprintf("C source '%s' of package '%s' not found", src, p.Name)})
 		}
 	}
 	l.prog.CPackages = append(l.prog.CPackages, &CPackage{Name: p.Name, Dir: p.Dir,
-		Sources: c.CSources, Libs: c.CLibs, Flags: c.CFlags, Frameworks: c.CFrameworks, Headers: c.CHeaders})
+		Sources: c.CSources, Libs: c.CLibs, Flags: c.CFlags, Frameworks: c.CFrameworks, Headers: c.CHeaders,
+		Host: c.CHost, Exports: c.CExports})
 }

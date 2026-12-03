@@ -189,9 +189,11 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	heap := fs.String("heap", "", "the heap of a microcontroller build, such as 64k")
 	archive := fs.Bool("archive", false, "build a static library for a host app, with a C header")
 	shared := fs.Bool("shared", false, "build a shared library for a host app, with a C header")
+	reloadable := fs.Bool("reloadable", false, "build a shared library an iOS or macOS app can replace while it runs, and a static library of its host sources")
 	minOS := fs.String("min-os", "", "the oldest iOS or macOS version to run on, such as 18.0")
 	xcode := fs.Bool("xcode", false, "build the library, header and Generated.xcconfig of an Xcode app, in a Run Script build phase")
 	infoPlist := fs.Bool("xcode-info-plist", false, "set the version in the Info.plist Xcode built, in the last Run Script build phase")
+	embed := fs.Bool("xcode-embed", false, "copy App.framework into the app Xcode built and sign it, in a Run Script build phase after linking")
 	platform := fs.String("platform", "", "the Xcode platform, with --xcode: iphoneos, iphonesimulator or macosx")
 	archs := fs.String("archs", "", "the architectures, with --xcode, such as \"arm64 x86_64\"")
 	configuration := fs.String("configuration", "", "the Xcode build configuration, with --xcode, such as Debug")
@@ -202,9 +204,10 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	jsonOut := fs.Bool("json", false, "print the app info as JSON")
 	mode := addModeFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--archive | --shared] [--target os-arch] [--min-os version] [--sysroot dir] [--heap size] [--traces] [--debug] [--opt level] [--sanitize=list]")
-		fmt.Fprintln(stderr, "       vex build --xcode [project folder] [--platform name] [--archs list] [--configuration name] [--min-os version] [--build-name version] [--build-number n] [--traces]")
+		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--archive | --shared | --reloadable] [--target os-arch] [--min-os version] [--sysroot dir] [--heap size] [--traces] [--debug] [--opt level] [--sanitize=list]")
+		fmt.Fprintln(stderr, "       vex build --xcode [project folder] [--platform name] [--archs list] [--configuration name] [--min-os version] [--reloadable] [--build-name version] [--build-number n] [--traces]")
 		fmt.Fprintln(stderr, "       vex build --xcode-info-plist [project folder] [--build-name version] [--build-number n]")
+		fmt.Fprintln(stderr, "       vex build --xcode-embed [project folder]")
 		fmt.Fprintln(stderr, "       vex build --print-app-info --json [project folder] [--build-name version] [--build-number n]")
 	}
 	// Accept the flag after the file name too: vex build app.vx -o app.
@@ -219,7 +222,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		files = append(files, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
-	if len(files) > 1 || *archive && *shared {
+	if len(files) > 1 || *archive && *shared || *reloadable && (*archive || *shared) {
 		fs.Usage()
 		return exitUsage
 	}
@@ -229,8 +232,21 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "vex: %s\n", msg)
 		return exitUsage
 	}
+	if *embed {
+		for name := range set {
+			if name != "xcode-embed" {
+				fmt.Fprintf(stderr, "vex: --xcode-embed only copies App.framework into the built app, so it takes only a project folder\n")
+				return exitUsage
+			}
+		}
+		arg := ""
+		if len(files) == 1 {
+			arg = files[0]
+		}
+		return runXcodeEmbed(arg, os.Getenv, stdout, stderr)
+	}
 	if *infoPlist {
-		for _, name := range []string{"o", "archive", "shared", "target", "sysroot", "heap", "debug", "sanitize", "opt", "xcode", "platform", "archs", "configuration", "min-os", "traces", "print-app-info", "json"} {
+		for _, name := range []string{"o", "archive", "shared", "reloadable", "target", "sysroot", "heap", "debug", "sanitize", "opt", "xcode", "platform", "archs", "configuration", "min-os", "traces", "print-app-info", "json"} {
 			if set[name] {
 				fmt.Fprintf(stderr, "vex: --xcode-info-plist only sets the version in the built Info.plist, so it takes only a project folder, --build-name and --build-number\n")
 				return exitUsage
@@ -247,7 +263,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "vex: --print-app-info prints JSON; give both --print-app-info and --json")
 			return exitUsage
 		}
-		for _, name := range []string{"o", "archive", "shared", "target", "sysroot", "heap", "debug", "sanitize", "opt", "xcode", "platform", "archs", "configuration", "min-os", "traces"} {
+		for _, name := range []string{"o", "archive", "shared", "reloadable", "target", "sysroot", "heap", "debug", "sanitize", "opt", "xcode", "platform", "archs", "configuration", "min-os", "traces"} {
 			if set[name] {
 				fmt.Fprintf(stderr, "vex: --print-app-info builds nothing, so it takes only a project folder, --build-name and --build-number\n")
 				return exitUsage
@@ -283,6 +299,9 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		if set["min-os"] {
 			s.MinOS = *minOS
 		}
+		if set["reloadable"] {
+			s.Reloadable = *reloadable
+		}
 		arg := ""
 		if len(files) == 1 {
 			arg = files[0]
@@ -300,6 +319,8 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		output = cc.Archive
 	} else if *shared {
 		output = cc.Shared
+	} else if *reloadable {
+		output = cc.Reloadable
 	}
 	path := target(files)
 	sys := cc.Host()
@@ -310,6 +331,10 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 		sys = t
+	}
+	if output == cc.Reloadable && !sys.Apple() {
+		fmt.Fprintf(stderr, "vex: --reloadable builds a library an iOS or macOS app replaces while it runs, not one for %s; use --shared\n", sys)
+		return exitUsage
 	}
 	if sys.OS == "ios" && output == cc.Program {
 		fmt.Fprintf(stderr, "vex: an iOS app is built and launched by Xcode, so vex can't build a program for %s; build a static library with --archive and link it into the app\n", sys)
@@ -379,6 +404,17 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 	}
+	if output == cc.Shared || output == cc.Reloadable {
+		opts.Exports = append(codegen.LibraryExports(info), opts.Exports...)
+	}
+	if output == cc.Reloadable {
+		opts.HostArchive = hostArchiveFile(*out)
+		opts.InstallName = "lib" + name + ".dylib"
+		if msg := checkOutput(opts.HostArchive, sources); msg != "" {
+			fmt.Fprintf(stderr, "vex: %s\n", msg)
+			return exitUsage
+		}
+	}
 	if opts.Debug {
 		keep := *out
 		if sys.OS == "windows" || uf2 || output != cc.Program {
@@ -425,9 +461,15 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "vex: %v\n", err)
 			return exitError
 		}
-		fmt.Fprintf(stdout, "Built %s and its header %s\n", *out, header)
-		if output == cc.Archive {
+		switch output {
+		case cc.Reloadable:
+			fmt.Fprintf(stdout, "Built %s, its host library %s and its header %s\n", *out, opts.HostArchive, header)
+			fmt.Fprintf(stdout, "Link the app with: %s\n", strings.Join(append([]string{"-force_load", opts.HostArchive}, opts.HostLinkArgs()...), " "))
+		case cc.Archive:
+			fmt.Fprintf(stdout, "Built %s and its header %s\n", *out, header)
 			fmt.Fprintf(stdout, "Link it with: %s\n", strings.Join(opts.HostLinkArgs(), " "))
+		default:
+			fmt.Fprintf(stdout, "Built %s and its header %s\n", *out, header)
 		}
 		if opts.KeepC != "" {
 			fmt.Fprintf(stdout, "Kept the C code in %s\n", opts.KeepC)
@@ -453,7 +495,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 // name.dll.
 func libraryFile(out string, named bool, sys cc.Target, output cc.Output) string {
 	ext := ".a"
-	if output == cc.Shared {
+	if output == cc.Shared || output == cc.Reloadable {
 		switch sys.OS {
 		case "macos", "ios":
 			ext = ".dylib"
@@ -474,6 +516,12 @@ func libraryFile(out string, named bool, sys cc.Target, output cc.Output) string
 		base = "lib" + base
 	}
 	return filepath.Join(filepath.Dir(out), base+ext)
+}
+
+// Returns the path of the static library of a reloadable library's host
+// sources, next to the library at [lib]: libapp-host.a for libapp.dylib.
+func hostArchiveFile(lib string) string {
+	return strings.TrimSuffix(lib, filepath.Ext(lib)) + "-host.a"
 }
 
 // Returns the path of the C header of the library at [lib], next to it
