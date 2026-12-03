@@ -24,7 +24,7 @@ fn main() {
 }
 ```
 
-A folder is one module: all `.vx` files in it share their names and use each other without imports. Code in another module refers to a name through the module, as in `math.max` or `models.User`, and only names marked `pub` are visible there. See [Modules](../SYNTAX.md#modules).
+A folder is one module: all `.vx` files in it share their names and use each other without imports. Code in another module that imports it uses its names alone, as in `max` or `User`, or through the module, as in `math.max` or `models.User`, and only names marked `pub` are visible there. See [Modules](../SYNTAX.md#modules).
 
 ## Using a package
 

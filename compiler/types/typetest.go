@@ -91,6 +91,7 @@ func (c *checker) anyInstance(te ast.TypeExpr) *AnyInstance {
 	if !ok || len(nt.Args) > 0 {
 		return nil
 	}
+	c.qualifyType(nt)
 	gs, ge := c.genStructs[nt.Name], c.genEnums[nt.Name]
 	name := nt.Name
 	if nt.Module != "" {

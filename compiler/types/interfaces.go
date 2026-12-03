@@ -69,7 +69,7 @@ func (c *checker) instIface(g *genericIface, args []Type, at ast.Node) *Interfac
 		return nil
 	}
 	defer c.enter(g.decl)()
-	i := &Interface{Name: g.decl.Name.Name + "<" + typeList(args) + ">", Module: c.mod, Base: g.decl.Name.Name, Args: args, Decl: g.decl, Sealed: g.decl.Sealed, generic: g, abstract: abstract}
+	i := &Interface{Name: g.decl.Name.Name + "<" + c.instanceArgs(args) + ">", Module: c.mod, Base: g.decl.Name.Name, Args: args, Decl: g.decl, Sealed: g.decl.Sealed, generic: g, abstract: abstract}
 	if !abstract {
 		i.Decl = ast.Clone(g.decl)
 		c.callerDefaults(i.Decl)
@@ -246,9 +246,7 @@ func (c *checker) ifaceRef(te *ast.NamedType, quiet bool, what string) *Interfac
 			c.errorAt(n, hint, format, args...)
 		}
 	}
-	if te.Module == "" && c.fromCore(te.Name) {
-		te.Module = coreKey
-	}
+	c.qualifyType(te)
 	if te.Module != "" {
 		return c.qualifiedIface(te, quiet)
 	}

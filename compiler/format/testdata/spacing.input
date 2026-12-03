@@ -1,4 +1,6 @@
 import   "vex:strings"
+import   "vex:math"  as m   hide pi,e
+import "package:ui"  show Text,Column
 struct Box<T>{
   value:T
   operator ==(other:Box<T>)->bool=>true

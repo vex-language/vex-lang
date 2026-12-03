@@ -16,16 +16,20 @@ type export struct {
 }
 
 // Reports whether [ex] passes on [name], given its `show` or `hide` list.
-func (ex *export) passes(name string) bool {
-	if len(ex.decl.Show) > 0 {
-		for _, id := range ex.decl.Show {
+func (ex *export) passes(name string) bool { return passes(ex.decl, name) }
+
+// Reports whether the import or export [d] gives [name], given its
+// `show` or `hide` list.
+func passes(d *ast.Import, name string) bool {
+	if len(d.Show) > 0 {
+		for _, id := range d.Show {
 			if id.Name == name {
 				return true
 			}
 		}
 		return false
 	}
-	for _, id := range ex.decl.Hide {
+	for _, id := range d.Hide {
 		if id.Name == name {
 			return false
 		}
@@ -239,6 +243,7 @@ func (c *checker) reexport(final bool) {
 	if !final {
 		return
 	}
+	c.showExported()
 	for _, m := range c.info.Modules {
 		for _, ex := range m.exports {
 			for _, id := range append(append([]*ast.Ident{}, ex.decl.Show...), ex.decl.Hide...) {
@@ -251,31 +256,74 @@ func (c *checker) reexport(final bool) {
 	}
 }
 
+// Records, for each name a package's public module exports from one of
+// its lib/src modules, that code outside the package sees it under the
+// public module.
+func (c *checker) showExported() {
+	for _, r := range c.info.Modules {
+		if !r.pkgRoot {
+			continue
+		}
+		for name, ex := range r.exportedFrom {
+			d := ex.mod
+			for seen := map[*Module]bool{}; d.exportedFrom[name] != nil && !seen[d]; {
+				seen[d] = true
+				d = d.exportedFrom[name].mod
+			}
+			if d.private && d.pkg == r.pkg {
+				if d.shownIn == nil {
+					d.shownIn = map[string]*Module{}
+				}
+				d.shownIn[name] = r
+			}
+		}
+	}
+}
+
 // Reports whether a top-level name found by [tables.lookupName] is public.
 func isPub(obj any) bool {
+	pub, internal := declFlags(obj)
+	return pub && !internal
+}
+
+// Returns whether a top-level name found by [tables.lookupName] is marked
+// pub, and whether it is internal.
+func declFlags(obj any) (pub, internal bool) {
 	switch x := obj.(type) {
 	case *Struct:
-		return x.Decl != nil && x.Decl.Pub && !x.Decl.Internal
+		if x.Decl != nil {
+			return x.Decl.Pub, x.Decl.Internal
+		}
 	case *Enum:
-		return x.Decl != nil && x.Decl.Pub && !x.Decl.Internal
+		if x.Decl != nil {
+			return x.Decl.Pub, x.Decl.Internal
+		}
 	case *Func:
-		return x.Decl != nil && x.Decl.Pub && !x.Decl.Internal
+		if x.Decl != nil {
+			return x.Decl.Pub, x.Decl.Internal
+		}
 	case *Interface:
-		return x.Decl != nil && x.Decl.Pub && !x.Decl.Internal
+		if x.Decl != nil {
+			return x.Decl.Pub, x.Decl.Internal
+		}
 	case *genericFunc:
-		return x.decl.Pub && !x.decl.Internal
+		return x.decl.Pub, x.decl.Internal
 	case *genericStruct:
-		return x.decl.Pub && !x.decl.Internal
+		return x.decl.Pub, x.decl.Internal
 	case *genericEnum:
-		return x.decl.Pub && !x.decl.Internal
+		return x.decl.Pub, x.decl.Internal
 	case *genericIface:
-		return x.decl.Pub && !x.decl.Internal
+		return x.decl.Pub, x.decl.Internal
 	case *Handle:
-		return x.Decl != nil && x.Decl.Pub && !x.Decl.Internal
+		if x.Decl != nil {
+			return x.Decl.Pub, x.Decl.Internal
+		}
 	case *Const:
-		return x.Decl != nil && x.Decl.Pub && !x.Decl.Internal
+		if x.Decl != nil {
+			return x.Decl.Pub, x.Decl.Internal
+		}
 	case *typeAlias:
-		return x.decl.Pub && !x.decl.Internal
+		return x.decl.Pub, x.decl.Internal
 	}
-	return false
+	return false, false
 }

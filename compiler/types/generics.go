@@ -73,6 +73,7 @@ func (c *checker) typeParams(tps []*ast.TypeParam) []*TypeParam {
 	for n, tp := range tps {
 		p := out[n]
 		for _, id := range tp.Constraints {
+			c.qualifyType(id)
 			if len(id.Args) > 0 || c.genIfaces[id.Name] != nil || c.aliases[id.Name] != nil {
 				switch t := c.resolveType(id).(type) {
 				case *Interface:
@@ -315,16 +316,27 @@ func keyOf(t Type) string {
 		if t.generic != nil {
 			return t.Base + "<" + typeKey(t.Args) + ">"
 		}
+		return plainName(t.Module, t.Name)
 	case *Enum:
 		if t.generic != nil {
 			return t.Base + "<" + typeKey(t.Args) + ">"
 		}
+		return plainName(t.Module, t.Name)
 	case *Interface:
 		if t.generic != nil {
 			return t.Base + "<" + typeKey(t.Args) + ">"
 		}
+		return plainName(t.Module, t.Name)
+	case *Handle:
+		return plainName(t.Module, t.Name)
 	}
 	return t.String()
+}
+
+// Returns the type arguments [ts] as an instance's name holds them, the
+// same from every module.
+func (c *checker) instanceArgs(ts []Type) string {
+	return c.view.plain(func() string { return typeList(ts) })
 }
 
 func typeList(ts []Type) string {
@@ -536,7 +548,7 @@ func (c *checker) instStruct(g *genericStruct, args []Type, at ast.Node) *Struct
 		return nil
 	}
 	defer c.enter(g.decl)()
-	s := &Struct{Name: g.decl.Name.Name + "<" + typeList(args) + ">", Module: c.mod, Base: g.decl.Name.Name, Args: args, Decl: g.decl, generic: g, abstract: abstract}
+	s := &Struct{Name: g.decl.Name.Name + "<" + c.instanceArgs(args) + ">", Module: c.mod, Base: g.decl.Name.Name, Args: args, Decl: g.decl, generic: g, abstract: abstract}
 	if !abstract {
 		s.Decl = ast.Clone(g.decl)
 		c.callerDefaults(s.Decl)

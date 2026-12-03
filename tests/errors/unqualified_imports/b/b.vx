@@ -1,0 +1,7 @@
+pub struct Text {
+    pub label: string
+}
+
+pub fn shared() -> int => 10
+
+pub enum Mode { on, off }
