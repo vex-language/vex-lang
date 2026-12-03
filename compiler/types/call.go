@@ -403,7 +403,7 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 		c.errorAt(id, "move the declaration of "+name+" above this line", "local function '%s' is used before it is declared", name)
 		return Invalid
 	}
-	c.errorAt(id, didYouMean(name, names), "unknown function '%s'", name)
+	c.errorAt(id, c.orRenamed(name, didYouMean(name, names)), "unknown function '%s'", name)
 	return Invalid
 }
 

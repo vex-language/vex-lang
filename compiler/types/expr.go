@@ -351,7 +351,7 @@ func (c *checker) ident(id *ast.Ident) Type {
 		c.errorAt(id, "move the declaration of "+id.Name+" above this line", "local function '%s' is used before it is declared", id.Name)
 		return Invalid
 	}
-	c.errorAt(id, hint, "unknown name '%s'", id.Name)
+	c.errorAt(id, c.orRenamed(id.Name, hint), "unknown name '%s'", id.Name)
 	return Invalid
 }
 
