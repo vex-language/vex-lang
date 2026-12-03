@@ -1,0 +1,7 @@
+pub struct Thing {}
+
+pub fn shared() -> int => 1
+
+pub fn onlyA() -> int => 2
+
+fn secret() -> int => 3

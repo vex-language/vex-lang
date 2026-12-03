@@ -79,6 +79,55 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+func TestLoadLibLayout(t *testing.T) {
+	fsys := fstest.MapFS{
+		"app/package.toml":         {Data: []byte(project)},
+		"app/README.md":            {Data: []byte("# app")},
+		"app/lib/main.vx":          {Data: []byte("import \"kit\"\nexport \"src/core\" show Point\nfn main() {}\n")},
+		"app/lib/kit/kit.vx":       {Data: []byte("export \"../src/core\"\n")},
+		"app/lib/src/core/core.vx": {Data: []byte("import \"../draw\"\npub struct Point {}\n")},
+		"app/lib/src/draw/draw.vx": {Data: []byte("pub fn line() {}\n")},
+		"app/tools/tool.vx":        {Data: []byte("not loaded")},
+		"plain/package.toml":       {Data: []byte(project)},
+		"plain/main.vx":            {Data: []byte("import \"lib\"\nfn main() {}\n")},
+		"plain/lib/lib.vx":         {Data: []byte("pub fn f() {}\n")},
+		"outside/package.toml":     {Data: []byte(project)},
+		"outside/lib/main.vx":      {Data: []byte("import \"../tools\"\nfn main() {}\n")},
+		"outside/tools/tool.vx":    {Data: []byte("pub fn f() {}\n")},
+	}
+	prog, err := LoadFS(fsys, "app", "app", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range prog.Modules {
+		got = append(got, fmt.Sprintf("%s=%s(%d,%v)", m.Path, m.Name, len(m.Exports), m.Private()))
+	}
+	if want := "=main(1,false) kit=kit(1,false) src/core=core(0,true) ../draw=draw(0,true) vex:core=core(0,false)"; strings.Join(got, " ") != want {
+		t.Errorf("modules\n got %s\nwant %s", strings.Join(got, " "), want)
+	}
+	if name := prog.Root.Files[0].Name; filepath.ToSlash(name) != "app/lib/main.vx" {
+		t.Errorf("root file %s", name)
+	}
+	if ex := prog.Modules[1].Exports[0]; ex.Module != prog.Modules[2] {
+		t.Errorf("kit exports %v", ex.Module.Path)
+	}
+
+	// With .vx files beside package.toml, lib is an ordinary module.
+	prog, err = LoadFS(fsys, "plain", "plain", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prog.Modules) != 3 || prog.Modules[1].Path != "lib" || prog.Modules[1].Private() {
+		t.Errorf("plain layout: %d modules", len(prog.Modules))
+	}
+
+	// Imports from lib stay inside lib.
+	if _, err := LoadFS(fsys, "outside", "outside", true); err == nil || !strings.Contains(err.Error(), "'../tools' is outside the project") {
+		t.Errorf("outside lib: %v", err)
+	}
+}
+
 func TestLoadErrors(t *testing.T) {
 	tests := []struct {
 		name  string

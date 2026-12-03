@@ -1490,6 +1490,73 @@ ui = { path = "../.." }          # the folder holding ui's package.toml
 - One package can't come both from a folder and from git in one build, such as `ui` by path and a git package that uses `ui` from its repository; that is an error naming both.
 - A package used from git can't have path dependencies, since its folders only exist on its author's machine; using one is an error. Path dependencies are for projects, examples inside a package's repository, and packages being developed together.
 
+### Package layout and exports
+
+A package or app can keep its code in a `lib/` folder, as in Dart and Flutter, leaving the top folder for `package.toml`, docs, examples and tests:
+
+```
+ui/
+  package.toml
+  README.md
+  lib/
+    ui.vx              // package:ui, the root module
+    testing/
+      fake.vx          // package:ui/testing
+    src/
+      core/
+        view.vx        // only modules of ui can import it
+      layout/
+        column.vx
+  examples/
+    counter/           // an app using ui by path
+```
+
+- When the top folder holds no `.vx` files (other than `_test.vx` ones) and has a `lib/` folder, `lib/*.vx` is the root module, `package:ui`, and `lib/<folder>/` is `package:ui/<folder>`. Otherwise the top folder is the root module, as before, and a `lib/` folder beside `.vx` files is an ordinary module.
+- Apps work the same way: `lib/main.vx` with `fn main()` is the root module, as in Flutter, or the files stay in the top folder.
+- Folder imports inside `lib/` stay inside it, relative to the importing file as always: `import "src/core"` from `lib/ui.vx`, `import "../core"` from `lib/src/layout`, and `import ".." as ui` for the root module.
+- Modules under `lib/src/`, at any depth, are private to their package: any module of the package can import them, and a `pub` name in them is visible to the whole package. Importing one from another package is an error. Names without `pub` stay private to their module, as everywhere.
+
+```text
+error: module 'src/core' is private to package 'ui'
+ --> main.vx:2:8
+  |
+2 | import "package:ui/src/core"
+  |        ^^^^^^^^^^^^^^^^^^^^^ import "package:ui" and use what it exports
+```
+
+**Exports.** `export` at the top of a file, among the imports, makes every `pub` name of another module a name of this one, as Dart's `export` does. The package's root module usually exports the modules under `lib/src`:
+
+```swift
+// lib/ui.vx
+export "src/core"                        // View, State, ...
+export "src/layout" show Column, Row     // only these names
+export "src/debug" hide Inspector        // all but this one
+
+pub fn version() -> string => "1.0"
+```
+
+```swift
+// an app
+import "package:ui"
+
+struct Label: ui.View {
+    fn build() -> string => "label"
+}
+
+fn main() {
+    let state = ui.State()
+    println(ui.Column(children: [Label()]).build())
+}
+```
+
+- An exported name is the same declaration, not a copy: `ui.State` and the `State` of `src/core` are one type, so values pass between them and compare equal. Error messages name the type by its declaring module, as in `core.State`.
+- Exports pass through: a module can export a module that exports others. Every module that imports the exporting one sees the names; the exporting module itself can use them without a module name, as if it declared them.
+- `show` keeps only the names listed, `hide` leaves the listed ones out; an export has at most one list, and each name in it must be a `pub` name of that module. Extensions come with their module either way: importing `package:ui` makes the extension methods of every module it exports usable.
+- Two exports giving one name, or an export giving a name the module declares itself, is an error at the `export` line; `hide` one of them.
+- An export can name any module the file could import: a folder, `package:` or `vex:`. It doesn't import the module: to write `core.View` in the same file, import it too. `export` is a keyword only at the top of a file, before a quoted path.
+- Sealed interfaces stay sealed to the module that declares them: an app sees `ui.Shape` and can `match` over it, but only `src/core` can implement it.
+- `vex doc` lists the exported declarations on the exporting module's page and leaves out the modules under `lib/src`.
+
 ## JSON
 
 A struct or enum that lists `Codable` can be written as JSON and read back, as in Swift. The compiler writes the conversion from the fields, with no generated files to keep up to date:
@@ -2541,7 +2608,7 @@ on_tap(button, fn(n: int) { taps = taps + n })
 busy_handler(fn(tries: int) -> int { return if tries < 3 { 1 } else { 0 } })
 ```
 
-The function C calls is declared with Vex's own copy of each extern struct and with `void *` for extern types, so clang's `-fsanitize=function` reports calls to callbacks that take them: build that C code without it, or mark the calling function `__attribute__((no_sanitize("function")))`.
+The function C calls is declared with Vex's own copy of each extern struct, `void *` for extern types, the raw type of extern enums (`int32_t` unless declared otherwise) and `uint8_t` where C has `char`, as in `Pointer<Pointer<uint8>>` for `char **`, so clang's `-fsanitize=function` reports calls to callbacks that take them: build that C code without it, or mark the calling function `__attribute__((no_sanitize("function")))`.
 
 C may keep the context and call it later. The closure stays alive until C passes the context to `vex_release`, which it declares as `void vex_release(void *ctx);`. A `fn(...)` callback must be called on the thread that runs the Vex isolate that passed it; a call from another thread stops the program with a message.
 
@@ -2573,7 +2640,22 @@ export fn vex_frame(t: float) -> int {
 }
 ```
 
-Exported functions can't be generic or throw, and can't return strings yet. C can call them while the Vex program runs: from code that Vex called, or from a callback.
+Exported functions can't be generic or throw, and can't return strings yet. C can call them while the Vex program runs: from code that Vex called, or from a callback. A call from a thread that doesn't run Vex stops the program with a message.
+
+**Libraries for a host app.** `vex build --archive` writes a static library (`libapp.a`) and `vex build --shared` a shared one (`libapp.dylib`, `libapp.so` or `app.dll`), each with a C header (`app.h`) declaring the runtime's entry points and the program's `export fn`s, so an iOS or Android app, or any C program, can embed Vex code. A library has no C `main`; its host calls:
+
+```c
+void vex_start(void);    // once, on the thread that runs Vex code from then on
+int64_t vex_poll(void);  // from the host's run loop, as often as it asks
+```
+
+- `vex_start` prepares the runtime on the calling thread, runs the program's `main` and returns. Tasks, timers and callbacks that `main` left pending run in the host's later calls of `vex_poll`, which returns the milliseconds until the next timer, or -1 when nothing is pending.
+- An `async fn main()` runs as the first task until it first waits, and `vex_poll` runs the rest. An error it throws stops the program, from `vex_start` or from the `vex_poll` that finds it.
+- The collector scans the whole stack of the thread that called `vex_start`, so `export fn`s and callbacks may be entered from any depth of the host's frames, deeper or shallower than the call of `vex_start`.
+- Calling an `export fn` or `vex_poll` before `vex_start`, or from another thread, stops the program with a message that names the function. Other threads reach Vex through `async fn` callbacks, as above.
+- A library leaves the host's signal handlers alone, so running out of stack is reported by the host's crash handling rather than by Vex.
+- Instead of calling `vex_poll` on a timer, a host can sleep on `int vex_wake_fd(void)`, a descriptor that becomes readable whenever `vex_poll` has work that didn't come from the host's thread: a timer coming due, an isolate's result, a channel message, a call of an `async fn` callback from a C thread, or a socket or other descriptor a task waits for. iOS registers it with `CFFileDescriptor`, Android with `ALooper_addFd`, other hosts with `poll`; `vex_poll` drains it. Once a host has asked for it, `vex_poll` returns -1 rather than a short wait while only the descriptor can bring work. It is a kqueue on Apple systems and an epoll descriptor on Linux and Android; on Windows it is -1.
+- A static library holds one object with the runtime and the program's C sources; `vex build` prints the libraries and frameworks the host links with it, such as `-lm`. Shared libraries are built for this system, macOS for either processor, or Windows with LLVM-MinGW; static libraries for any `--target` with an operating system.
 
 A project adds its own C code in `package.toml`:
 
@@ -3265,7 +3347,7 @@ let first = try await any([fetch("x.com"), fetch("y.com")])   // the first to fi
 - `run(future)` waits for a future from code that isn't async, running the other tasks meanwhile: `let page = try run(fetch("a.com"))`. Async functions use `await` instead.
 - Methods, static methods and interface methods can be async; `extern fn` and `export fn` can't be. A struct method that implements an async interface method must be async too.
 - Each task has its own stack, so an `await` deep inside nested calls costs no more than one at the top, and code that doesn't await pays nothing. A task's stack holds 4 MB (1 MB on Windows), less than the main thread's, so very deep recursion fits better in plain `main`.
-- Apps with their own run loop, such as iOS and Android, call the C function `int64_t vex_poll(void)` from it. It runs everything that is ready and returns the milliseconds until the next timer, or -1 when nothing is pending.
+- Apps with their own run loop, such as iOS and Android, call the C function `int64_t vex_poll(void)` from it. It runs everything that is ready and returns the milliseconds until the next timer, or -1 when nothing is pending. Such apps build the program as a library (see Libraries for a host app).
 - `all`, `any` and `run` are ordinary names: a function of the program with the same name replaces them.
 
 **Async closures and function values.** `async fn(T) -> R` is the type of an async function used as a value. Calling such a value works like calling an async function: `await` gives the result, and a call without `await` gives a future.
@@ -3426,13 +3508,26 @@ $ vex test
 2 tests: 1 passed, 1 failed
 ```
 
-- Tests go in any file, or in files ending in `_test.vx`, which only `vex test` reads. Both see the private declarations of their module. Tests of imported modules don't run.
+- Tests go in any file, or in files ending in `_test.vx`, which only `vex test` reads. Both see the private declarations of their module.
+- `vex test` runs the tests of every module of the project, each module on its own, so each sees its own private declarations: the root module, then each module folder with tests, with `=== folder` before each and an `ok` or `FAIL` line for each at the end. `vex test models` (or `vex test lib/src/state`) runs one module folder's tests. A project whose only tests are in the root module prints just those, as before.
+- Tests can also go in a `test/` folder beside `package.toml` that mirrors the modules: `test/x_test.vx` tests the root module and `test/src/state/x_test.vx` tests `lib/src/state` (or `src/state` without the `lib/` layout). Such a file belongs to the module it mirrors, as if it were in its folder: it sees the module's private declarations, and its folder imports are relative to the module's folder. Only `_test.vx` files are read there.
+
+```
+ui/
+  lib/
+    ui.vx
+    src/state/state.vx
+  test/
+    ui_test.vx               // tests package:ui
+    src/state/state_test.vx  // tests lib/src/state, sees its private names
+```
+
 - `expect(cond)` reports a failure and lets the test go on, so one run shows every problem. When `cond` compares two values (`==`, `!=`, `<`, `<=`, `>`, `>=`), the failure shows both; an optional second argument adds a message. `expect` only works in tests.
 - A test with `throws` may use `try`; an error passed up out of it fails the test.
 - Each test runs in its own process, so a runtime error or crash fails that test and the others still run. `vex test -filter parse` runs only the tests whose names contain `parse`. A test that runs longer than 30 seconds fails, and the others still run; `vex test -timeout 120` sets another limit.
 - A test can't await; use `run(future)` to wait for async work.
 - The exit status is 1 when a test fails.
-- `vex test ./...` runs the tests of every project folder under the current one, each with its own `package.toml`, such as a package and the examples inside it, one at a time, then lists each as `ok`, `FAIL`, or `-` when it has no tests, with a count. `vex test packages/...` starts from another folder. Folders starting with `.` or `_` and `testdata` folders are skipped, and the exit status is 1 when any folder fails.
+- `vex test ./...` runs the tests of every project folder under the current one, each with its own `package.toml`, such as a package and the examples inside it, and of every module with tests in each, one at a time, then lists each as `ok`, `FAIL`, or `-` when a project has no tests, with a count. With `-filter`, a module where no test matches is listed with `-` rather than failing. `vex test packages/...` starts from another folder. Folders starting with `.` or `_` and `testdata` folders are skipped, and the exit status is 1 when any folder fails.
 
 **Test clock.** Code that sleeps, sets timeouts or reads the time can be tested without waiting. `time.testClock()` gives the test a clock that moves only when told to; `advance(ms)` moves it forward:
 

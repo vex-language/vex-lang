@@ -67,3 +67,45 @@ func TestRecursiveTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestTestModules(t *testing.T) {
+	needCC(t)
+	root := t.TempDir()
+	writeProject(t, root, map[string]string{
+		"package.toml":             "[package]\nname = \"app\"\n",
+		"main.vx":                  "import \"models\"\n\nfn main() {}\n\ntest \"root\" {\n    expect(models.total() == 3)\n}\n",
+		"models/models.vx":         "import \"../util\"\n\npub fn total() -> int => secret() + util.one()\n\nfn secret() -> int => 2\n\ntest \"beside\" {\n    expect(secret() == 2)\n}\n",
+		"util/util.vx":             "pub fn one() -> int => 1\n\nfn hidden() -> int => 5\n",
+		"test/models/more_test.vx": "import \"../util\"\n\ntest \"mirrored\" {\n    expect(secret() + util.one() == 3)\n}\n",
+		"test/util/util_test.vx":   "test \"fails\" {\n    expect(hidden() == 6)\n}\n",
+		"test/app_test.vx":         "import \"models\"\n\ntest \"root mirror\" {\n    expect(models.total() == 3)\n}\n",
+		"docs/notes_test.vx":       "test \"not a module\" {\n    expect(false)\n}\n",
+	})
+	code, out, errOut := runCLI("test", root)
+	if code != exitError {
+		t.Fatalf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	for _, want := range []string{"=== .\n✓ root\n✓ root mirror\n", "=== models\n✓ beside\n✓ mirrored\n", "=== util\n✗ fails\n", "ok    .\nok    models\nFAIL  util\n\n3 folders: 2 passed, 1 failed\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "not a module") {
+		t.Errorf("ran a folder of test files only:\n%s", out)
+	}
+
+	// One module folder, with a filter.
+	code, out, errOut = runCLI("test", filepath.Join(root, "models"), "-filter", "mirror")
+	if code != exitOK || out != "✓ mirrored\n\n1 test: 1 passed, 0 failed\n" {
+		t.Errorf("module folder: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, _, errOut := runCLI("test", filepath.Join(root, "test", "util")); code == exitOK || !strings.Contains(errOut, "isn't a module folder of the project") {
+		t.Errorf("test folder: code %d, stderr %q", code, errOut)
+	}
+
+	// ./... lists each module.
+	code, out, _ = runCLI("test", filepath.Join(root, "..."), "-filter", "beside")
+	if code != exitOK || !strings.Contains(out, "-     . (no tests match)\nok    models\n-     util (no tests match)\n\n1 folder: 1 passed, 0 failed\n") {
+		t.Errorf("recursive: code %d, stdout %q", code, out)
+	}
+}
