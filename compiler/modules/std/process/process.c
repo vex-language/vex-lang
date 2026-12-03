@@ -343,14 +343,17 @@ vxh_proc *vxh_proc_start(const char **argv, const char **env, bool clear, const 
     int64_t modes[3] = {in, out, err};
     int e = 0;
     pid_t pid = -1;
+    // Text this program printed goes out before the child's. Only stdout
+    // and stderr: fflush(NULL) also locks stdin, which input() holds while
+    // it waits for a line on another isolate.
+    fflush(stdout);
+    fflush(stderr);
     pthread_mutex_lock(&vxh_spawn_mu);
     for (int i = 0; i < 3 && !e; i++) {
         if (vxh_stream(i, modes[i], &child[i], &p->fds[i]) < 0) e = errno;
     }
     if (!e && (vxh_pipe(report) < 0 || vxh_pipe(exits) < 0)) e = errno;
     if (!e) {
-        // Text this program printed goes out before the child's.
-        fflush(NULL);
         pid = fork();
         if (pid == 0) vxh_child(report[1], child, dir, file, (char **)argv, envp);
         if (pid < 0) e = errno;
