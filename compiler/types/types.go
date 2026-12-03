@@ -1004,6 +1004,10 @@ type Info struct {
 	// Enum cases used as values without a call: `Shape.empty`, `.up`.
 	CaseValues map[ast.Expr]*Case
 
+	// Static constants and variables named by `.name` where their type is
+	// expected, as in `.title` for `Font.title`.
+	ImplicitConsts map[*ast.ImplicitMember]*Const
+
 	// Problems that don't stop the program from building, such as a local
 	// variable that is never used.
 	Warnings diag.List

@@ -2211,6 +2211,9 @@ func (g *gen) value(e ast.Expr) string {
 	case *ast.FuncLit:
 		return g.funcLit(e)
 	case *ast.ImplicitMember:
+		if k := g.info.ImplicitConsts[e]; k != nil {
+			return g.constRef(k)
+		}
 		return caseFunc(g.info.CaseValues[e]) + "()"
 	case *ast.TryExpr:
 		return g.tryExpr(e)

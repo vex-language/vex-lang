@@ -153,10 +153,14 @@ func (c *checker) exprType(e ast.Expr, want Type) Type {
 	case *ast.FuncLit:
 		return c.funcLit(e, want)
 	case *ast.ImplicitMember:
-		if en := c.implicitEnum(e, want); en != nil {
+		owner := c.implicitOwner(e, want)
+		if en, ok := owner.(*Enum); ok && en.Case(e.Name.Name) != nil {
 			return c.caseValue(e, en, e.Name, "."+e.Name.Name)
 		}
-		return Invalid
+		if owner == nil {
+			return Invalid
+		}
+		return c.implicitStatic(e, owner, want)
 	case *ast.IfExpr:
 		return c.ifValue(e, want)
 	case *ast.JumpExpr:

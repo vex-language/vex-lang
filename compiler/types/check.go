@@ -182,6 +182,7 @@ func newChecker() *checker {
 			Selves:         map[*ast.FuncDecl]*Var{},
 			Captures:       map[*ast.FuncLit][]*Var{},
 			CaseValues:     map[ast.Expr]*Case{},
+			ImplicitConsts: map[*ast.ImplicitMember]*Const{},
 			Wraps:          map[ast.Expr]*Optional{},
 			Converts:       map[ast.Expr]Type{},
 			ThrowingRefs:   map[ast.Expr]bool{},

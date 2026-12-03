@@ -158,6 +158,7 @@ func (c *checker) scratch(keepErrors bool, f func()) {
 	i.Selves = map[*ast.FuncDecl]*Var{}
 	i.Captures = map[*ast.FuncLit][]*Var{}
 	i.CaseValues = map[ast.Expr]*Case{}
+	i.ImplicitConsts = map[*ast.ImplicitMember]*Const{}
 	i.Wraps = map[ast.Expr]*Optional{}
 	i.Converts = map[ast.Expr]Type{}
 	i.ThrowingRefs = map[ast.Expr]bool{}
@@ -202,7 +203,7 @@ func (c *checker) scratch(keepErrors bool, f func()) {
 		i.Iterables = saved.Iterables
 		i.Operators, i.IndexSets = saved.Operators, saved.IndexSets
 		i.Chains, i.Matches, i.Throwing, i.Tries = saved.Chains, saved.Matches, saved.Throwing, saved.Tries
-		i.Known = saved.Known
+		i.Known, i.ImplicitConsts = saved.Known, saved.ImplicitConsts
 		i.PatternTypes, i.PatternCases, i.PatternStructs, i.PatternVars = saved.PatternTypes, saved.PatternCases, saved.PatternStructs, saved.PatternVars
 		if !keepErrors {
 			c.errs = errs
