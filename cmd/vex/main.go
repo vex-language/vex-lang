@@ -63,6 +63,29 @@ out; --debug builds it for debugging. vex build bench/<name>.vx -o out
 writes it. Nothing else compiles bench/, and vex test skips it.
 `
 
+// More about `vex build --xcode`.
+const xcodeHelp = `
+Xcode: an app's Run Script build phase runs "$VEX_ROOT/bin/vex" build --xcode.
+It reads PLATFORM_NAME (iphoneos, iphonesimulator or macosx), ARCHS,
+CONFIGURATION, IPHONEOS_DEPLOYMENT_TARGET or MACOSX_DEPLOYMENT_TARGET, and
+SRCROOT, above which the nearest package.toml names the project unless a
+folder is given. It builds each architecture, joins them with lipo, and writes
+lib<name>.a, <name>.h and Generated.xcconfig (VEX_ROOT, VEX_PROJECT,
+OTHER_LDFLAGS, LIBRARY_SEARCH_PATHS, HEADER_SEARCH_PATHS) into $SRCROOT/Vex,
+normally ios/Vex, rewriting only what changed. A configuration named like
+Debug builds as vex run does: os.isDebug true and stack traces, still -O3.
+Errors print as path:line:col: error: message, for Xcode's Issue navigator.
+Include the file from a committed .xcconfig with
+#include? "Vex/Generated.xcconfig"; when the link flags change, the build
+stops and asks to build again. Set ENABLE_USER_SCRIPT_SANDBOXING = NO.
+Outside Xcode, give the settings as flags, as tools do before the first
+build:
+  --platform name       iphoneos, iphonesimulator or macosx
+  --archs list          such as arm64 or "arm64 x86_64"
+  --configuration name  such as Debug or Release
+  --min-os version      the deployment target
+`
+
 // More about `vex build --target`.
 const targetHelp = `
 Cross builds: os.target, os.arch and the [c.<target>] sections of
@@ -121,14 +144,16 @@ func init() {
 				"  --min-os version  the oldest iOS or macOS version the code runs on, such\n" +
 				"                    as 17.0 (default: 18.0 for iOS, clang's for macOS)\n" +
 				"  --sysroot dir     the C library of a Linux target (see below)\n" +
-				"  --heap size       the heap of a board, such as 128k (default 64k)\n" + modeHelp +
+				"  --heap size       the heap of a board, such as 128k (default 64k)\n" +
+				"  --xcode           build an Xcode app's library, header and Generated.xcconfig\n" +
+				"                    into ios/Vex, in a Run Script build phase (see below)\n" + modeHelp +
 				"  VEX_SYSROOT_LINUX_ARM64, VEX_SYSROOT_LINUX_ARMV7, VEX_SYSROOT_LINUX_X64\n" +
 				"                    the sysroot of a Linux target when --sysroot isn't given\n" +
 				"                    (default: the SDK's, in toolchain/sysroots)\n" +
 				"\nWith --debug, a debugger such as lldb or gdb shows the Vex source: set\nbreakpoints by .vx line (breakpoint set --file app.vx --line 12) and step from\nstatement to statement. The generated C is kept next to the program as\n<out>.c, for the code that comes from no statement, such as the runtime.\n" +
 				"\nRuntime errors show their source line. Stack traces, on for vex run and vex\ntest, cost time in programs made of many small calls, so a build leaves them\nout unless --traces or --debug is given.\n" +
 				"\nos.isDebug is true with --debug, as in vex run and vex test, and false\notherwise, so code in if os.isDebug { ... } is left out of the program.\n" +
-				"\nA library has no C main. Its host calls vex_start() once, which runs main on\nthe calling thread and returns, then vex_poll() from its run loop, which runs\nthe tasks and timers that are ready. The header declares them and the\nprogram's export fn functions, and vex_wake_fd(), a descriptor the host can\nsleep on until vex_poll has work. For a static library, vex build prints the\nlibraries the host links with it, such as -lm.\n" + targetHelp},
+				"\nA library has no C main. Its host calls vex_start() once, which runs main on\nthe calling thread and returns, then vex_poll() from its run loop, which runs\nthe tasks and timers that are ready. The header declares them and the\nprogram's export fn functions, and vex_wake_fd(), a descriptor the host can\nsleep on until vex_poll has work. For a static library, vex build prints the\nlibraries the host links with it, such as -lm.\n" + xcodeHelp + targetHelp},
 		{"deploy", "[file or folder] [user@host[:dir]] [flags] [-- args]", "Run a program on a board over SSH", runDeploy, deployHelp},
 		{"flash", "[file or folder] [flags]", "Copy a program to a microcontroller over USB", runFlash, flashHelp},
 		{"monitor", "[--port path] [--baud n]", "Show a board's serial console", runMonitor, monitorHelp},
@@ -299,6 +324,12 @@ func runTokens(args []string, stdout, stderr io.Writer) int {
 // exit code to use.
 // Prints the warnings found in [tree].
 func warn(warnings diag.List, stderr io.Writer) {
+	if _, ok := stderr.(xcodeWriter); ok {
+		for _, d := range warnings {
+			fmt.Fprint(stderr, xcodeDiagnostic(nil, d))
+		}
+		return
+	}
 	color := useColor(stderr)
 	for _, d := range warnings {
 		fmt.Fprintln(stderr, diag.Format(nil, d, color))
@@ -307,8 +338,19 @@ func warn(warnings diag.List, stderr io.Writer) {
 
 func report(f *diag.File, err error, stderr io.Writer) int {
 	var list diag.List
-	if !errors.As(err, &list) {
+	_, xcode := stderr.(xcodeWriter)
+	switch {
+	case !errors.As(err, &list) && xcode:
+		fmt.Fprintf(stderr, "error: vex: %v\n", err)
+		return exitError
+	case !errors.As(err, &list):
 		fmt.Fprintf(stderr, "vex: %v\n", err)
+		return exitError
+	case xcode:
+		list.Sort()
+		for _, d := range list {
+			fmt.Fprint(stderr, xcodeDiagnostic(f, d))
+		}
 		return exitError
 	}
 	list.Sort()
