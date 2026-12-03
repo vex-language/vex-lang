@@ -1,0 +1,12 @@
+start
+hook: the cart is empty
+at fatal/panic.vx:10
+  Cart.check (fatal/panic.vx:10)
+  checkout (fatal/panic.vx:16)
+  main (fatal/panic.vx:28)
+error: the cart is empty
+ --> fatal/panic.vx:10
+  at Cart.check (fatal/panic.vx:10)
+  at checkout (fatal/panic.vx:16)
+  at main (fatal/panic.vx:28)
+exit status 1

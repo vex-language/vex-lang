@@ -1,0 +1,15 @@
+// An index out of range reaches the hook; a later registration replaces
+// the earlier hook.
+import "vex:os"
+
+fn main() {
+    os.onFatalError { e in
+        println("first hook")
+    }
+    os.onFatalError { e in
+        println("hook: {e.message} at {e.file}:{e.line}, {e.frames.len} frames")
+    }
+    let xs = [1, 2, 3]
+    let i = xs.len + 2
+    println(xs[i])
+}

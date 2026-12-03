@@ -1,0 +1,18 @@
+// Each isolate has its own hook: a failure in an isolate runs that
+// isolate's hook on its thread, not the one main registered.
+import "vex:isolate"
+import "vex:os"
+
+fn work() -> int {
+    os.onFatalError { e in
+        println("isolate hook: {e.message}")
+    }
+    panic("failed in the isolate")
+}
+
+async fn main() {
+    os.onFatalError { e in
+        println("main hook: {e.message}")
+    }
+    println(await isolate.run(fn() -> int => work()))
+}

@@ -195,7 +195,8 @@ static VX_TLS void *vx_thrown;
 static VX_TLS int vx_thrown_line;
 static VX_TLS vx_trace_buf vx_thrown_trace;
 
-static void vx_trace(vx_frame *f, int line);
+__attribute__((noreturn))
+static void vx_fatal(const char *msg, int line, bool has_line, const vx_trace_buf *trace, bool print_trace);
 
 // Prints a runtime error with the source line and the calls that led to
 // it, and stops the program.
@@ -203,16 +204,26 @@ __attribute__((noreturn, format(printf, 2, 3)))
 static void vx_fail(int line, const char *fmt, ...) {
     vx_test_mark();
     fflush(stdout);
-    fputs("error: ", stderr);
+    char small[256];
     va_list ap;
     va_start(ap, fmt);
-    vfprintf(stderr, fmt, ap);
+    int n = vsnprintf(small, sizeof small, fmt, ap);
     va_end(ap);
-    fprintf(stderr, "\n --> %s:%d\n", vx_files[line >> 20], line & 0xFFFFF);
+    char *msg = small;
+    if (n >= (int)sizeof small) {
+        char *big = malloc((size_t)n + 1);
+        if (big) {
+            va_start(ap, fmt);
+            vsnprintf(big, (size_t)n + 1, fmt, ap);
+            va_end(ap);
+            msg = big;
+        }
+    }
 #ifdef VX_TRACES
-    vx_trace(vx_top, line);
+    vx_fatal(msg, line, true, NULL, true);
+#else
+    vx_fatal(msg, line, true, NULL, false);
 #endif
-    exit(1);
 }
 
 // --- Memory ---
@@ -504,12 +515,6 @@ static void vx_trace_print(const vx_trace_buf *b) {
     if (b->more) fputs("  ... and more calls\n", stderr);
 }
 
-static void vx_trace(vx_frame *f, int line) {
-    vx_trace_buf b;
-    vx_trace_collect(&b, f, line);
-    vx_trace_print(&b);
-}
-
 // Records [err], thrown at [line], with the calls that led to it.
 static void *vx_throw(void *err, int line) {
     vx_thrown = err;
@@ -525,13 +530,236 @@ static void *vx_rethrow(void *old, void *err) {
     return err;
 }
 
+// --- Fatal errors ---
+//
+// Every runtime error that ends the program goes through [vx_fatal], which
+// first calls the hook os.onFatalError registered on the failing thread,
+// then prints the usual message and ends the program with the usual
+// status, whatever the hook did.
+
+// The function C calls for the hook: the message, the failing file and
+// line, and the stack as lines of "function\tfile\tline", innermost first.
+typedef void (*vx_fatal_fn)(void *ctx, const char *msg, const char *file, int64_t line, const char *frames);
+
+// The hook of the isolate running on this thread, and its context.
+static VX_TLS vx_fatal_fn vx_fatal_cb;
+static VX_TLS void *vx_fatal_ctx;
+
+// Set on the thread ending the program, from the first fatal error on.
+static VX_TLS bool vx_fatal_mine;
+
+// Set while the hook runs, which may run on a signal stack the collector
+// can't scan; the heap just grows instead.
+static VX_TLS bool vx_gc_held;
+
+// Set once a thread has started ending the program.
+static int vx_fatal_claimed;
+
+// The first fatal error, kept so that its message is what ends the
+// program even when the hook fails again.
+static struct {
+    const char *msg;
+    int line;                 // the failing line, valid when [has_line] is set
+    bool has_line;
+    bool print_trace;         // whether the message shows [trace]
+    vx_trace_buf trace;
+    int overflow;             // 1 for a stack overflow, 2 for one in a task
+    int sig;                  // the signal that ends the program, or 0
+    unsigned long code;       // the Windows exception that ends it, or 0
+} vx_fatal_info;
+
+static const char *vx_overflow_text(bool in_task, size_t *len);
+static void vx_end_with_signal(int sig) __attribute__((noreturn));
+
+// Ends the program as the first fatal error asks: its message on standard
+// error, then the status it implies.
+__attribute__((noreturn))
+static void vx_fatal_finish(void) {
+    fflush(stdout);
+    if (vx_fatal_info.overflow) {
+        size_t len;
+        const char *text = vx_overflow_text(vx_fatal_info.overflow == 2, &len);
+#ifdef _WIN32
+        DWORD n;
+        WriteFile(GetStdHandle(STD_ERROR_HANDLE), text, (DWORD)len, &n, NULL);
+#else
+        ssize_t n = write(STDERR_FILENO, text, len);
+        (void)n;
+#endif
+        _exit(1);
+    }
+    fprintf(stderr, "error: %s\n", vx_fatal_info.msg);
+    if (vx_fatal_info.has_line) {
+        fprintf(stderr, " --> %s:%d\n", vx_files[vx_fatal_info.line >> 20], vx_fatal_info.line & 0xFFFFF);
+    }
+    if (vx_fatal_info.print_trace) vx_trace_print(&vx_fatal_info.trace);
+    if (vx_fatal_info.sig) vx_end_with_signal(vx_fatal_info.sig);
+#ifdef _WIN32
+    if (vx_fatal_info.code) {
+        fflush(stderr);
+        TerminateProcess(GetCurrentProcess(), (UINT)vx_fatal_info.code);
+    }
+#endif
+    exit(1);
+}
+
+// Appends [s] to the growing text [*buf] of length [*len] and capacity
+// [*cap]. Returns false when memory runs out.
+static bool vx_fatal_append(char **buf, size_t *len, size_t *cap, const char *s) {
+    size_t n = strlen(s);
+    if (*len + n + 1 > *cap) {
+        size_t c = (*len + n + 1) * 2;
+        char *p = realloc(*buf, c);
+        if (!p) return false;
+        *buf = p;
+        *cap = c;
+    }
+    memcpy(*buf + *len, s, n + 1);
+    *len += n;
+    return true;
+}
+
+// Returns the frames of [b] as the hook takes them, with repeated calls
+// written out up to [VX_TRACE_MAX] frames, or NULL when memory runs out.
+static char *vx_fatal_frames(const vx_trace_buf *b) {
+    char *buf = NULL;
+    size_t len = 0, cap = 0;
+    if (!vx_fatal_append(&buf, &len, &cap, "")) return NULL;
+    int count = 0;
+    for (int i = 0; i < b->n && count < VX_TRACE_MAX; i++) {
+        const vx_trace_entry *e = &b->e[i];
+        char line[32];
+        snprintf(line, sizeof line, "\t%d\n", e->line & 0xFFFFF);
+        for (int r = 0; r <= e->repeat && count < VX_TRACE_MAX; r++, count++) {
+            if (!vx_fatal_append(&buf, &len, &cap, e->name) || !vx_fatal_append(&buf, &len, &cap, "\t")
+                || !vx_fatal_append(&buf, &len, &cap, (e->line & 0xFFFFF) ? vx_files[e->line >> 20] : "")
+                || !vx_fatal_append(&buf, &len, &cap, line)) {
+                free(buf);
+                return NULL;
+            }
+        }
+    }
+    return buf;
+}
+
+// Starts ending the program for a fatal error on this thread. Returns
+// whether this thread goes on to call the hook and print the message;
+// another thread's error already doing so leaves this one waiting for the
+// end, and an error inside the hook ends the program with the first one.
+static bool vx_fatal_claim(void) {
+    if (vx_fatal_mine) vx_fatal_finish();
+#ifdef VX_FREESTANDING
+    vx_fatal_claimed = 1;
+#else
+    if (__atomic_exchange_n(&vx_fatal_claimed, 1, __ATOMIC_SEQ_CST)) {
+        for (;;) {
+#ifdef _WIN32
+            Sleep(1000);
+#else
+            sleep(1);
+#endif
+        }
+    }
+#endif
+    vx_fatal_mine = true;
+    return true;
+}
+
+// Calls this thread's hook, if any, with the fatal error kept in
+// [vx_fatal_info].
+static void vx_fatal_call_hook(void) {
+    if (!vx_fatal_cb) return;
+    vx_fatal_fn cb = vx_fatal_cb;
+    vx_fatal_cb = NULL;
+    vx_gc_held = true;
+    const char *file = vx_fatal_info.has_line ? vx_files[vx_fatal_info.line >> 20] : "";
+    int64_t line = vx_fatal_info.has_line ? vx_fatal_info.line & 0xFFFFF : 0;
+    char *frames = vx_fatal_frames(&vx_fatal_info.trace);
+    cb(vx_fatal_ctx, vx_fatal_info.msg, file, line, frames ? frames : "");
+    fflush(stdout);
+}
+
+// Collects the calls that led to a fatal error at [line] into the record
+// of the error, in builds that keep them.
+static void vx_fatal_trace(int line) {
+#ifdef VX_TRACES
+    vx_trace_collect(&vx_fatal_info.trace, vx_top, line);
+#else
+    (void)line;
+    vx_fatal_info.trace.n = 0;
+#endif
+}
+
+// Ends the program for the runtime error [msg] at [line], or at no line
+// of its own when [has_line] is false, after calling the hook. [trace]
+// holds the calls that led to it, or NULL to collect them here, and
+// [print_trace] says whether the message shows them.
+__attribute__((noreturn))
+static void vx_fatal(const char *msg, int line, bool has_line, const vx_trace_buf *trace, bool print_trace) {
+    vx_fatal_claim();
+    vx_fatal_info.msg = msg;
+    vx_fatal_info.line = line;
+    vx_fatal_info.has_line = has_line;
+    vx_fatal_info.print_trace = print_trace;
+    if (trace) vx_fatal_info.trace = *trace;
+    else vx_fatal_trace(has_line ? line : (vx_top ? vx_top->line : 0));
+    vx_fatal_call_hook();
+    vx_fatal_finish();
+}
+
+// Whether a hook is registered on this thread, so that a fatal signal is
+// worth sending through [vx_fatal_signal].
+static inline bool vx_fatal_hooked(void) { return vx_fatal_cb != NULL || vx_fatal_mine; }
+
+// Calls the hook for a crash caught in a signal or exception handler:
+// the fatal signal [sig] or Windows exception [code] with the message
+// [msg], or a stack overflow, [overflow] as in [vx_fatal_info]. Ends the
+// program when the hook fails again; otherwise returns, for the handler
+// to end it as it always does.
+static void vx_fatal_signal(const char *msg, int overflow, int sig, unsigned long code) {
+    vx_fatal_claim();
+    static char text[256];
+    if (overflow) {
+        // The message without its "error: " and line break.
+        size_t len;
+        const char *full = vx_overflow_text(overflow == 2, &len);
+        len = len - 8 < sizeof text - 1 ? len - 8 : sizeof text - 1;
+        memcpy(text, full + 7, len);
+        text[len] = 0;
+        msg = text;
+    }
+    vx_fatal_info.msg = msg;
+    vx_fatal_info.has_line = false;
+    vx_fatal_info.print_trace = false;
+    vx_fatal_info.overflow = overflow;
+    vx_fatal_info.sig = sig;
+    vx_fatal_info.code = code;
+    vx_fatal_trace(vx_top ? vx_top->line : 0);
+    vx_fatal_call_hook();
+}
+
+// Ends the program with the signal [sig], as the crash it stands for
+// would have, from a signal handler or outside one.
+__attribute__((noreturn))
+static void vx_end_with_signal(int sig) {
+    fflush(stderr);
+#if !defined(_WIN32) && !defined(VX_FREESTANDING)
+    signal(sig, SIG_DFL);
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, sig);
+    sigprocmask(SIG_UNBLOCK, &set, NULL);
+    raise(sig);
+#endif
+    _exit(128 + sig);
+}
+
 
 static size_t vx_gc_stress;         // VEX_GC_STRESS=N: collect every N allocations
 
 __attribute__((noreturn))
 static void vx_out_of_memory(void) {
-    fputs("error: out of memory\n", stderr);
-    exit(1);
+    vx_fatal("out of memory", 0, false, NULL, false);
 }
 
 // Returns the size in bytes of [n] elements of [esz] bytes, stopping with
@@ -1325,6 +1553,7 @@ static void vx_overflow_report(bool in_task);
 // then releases the C pointers of the values found unreachable.
 __attribute__((noinline))
 static void vx_collect(void) {
+    if (vx_gc_held) return;
 #ifdef VX_FREESTANDING
     if (vx_cur == &vx_main_task && !vx_mcu_stack_ok()) {
         vx_overflow_report(false);
@@ -1960,19 +2189,27 @@ static const char vx_task_overflow_msg[] = "error: stack overflow: too many nest
 static const char vx_overflow_print_msg[] = "error: stack overflow while printing a value nested too deeply, "
                                             "such as a long linked list; print its parts in a loop instead\n";
 
+// Returns the message for running out of stack, naming the task's stack
+// when [in_task] is set, and stores its length in [len].
+static const char *vx_overflow_text(bool in_task, size_t *len) {
+    if (vx_repr_count > 0) {
+        *len = sizeof(vx_overflow_print_msg) - 1;
+        return vx_overflow_print_msg;
+    }
+    if (in_task) {
+        *len = sizeof(vx_task_overflow_msg) - 1;
+        return vx_task_overflow_msg;
+    }
+    *len = sizeof(vx_overflow_msg) - 1;
+    return vx_overflow_msg;
+}
+
 // Writes the message for running out of stack to standard error, naming
 // the task's stack when [in_task] is set.
 static void vx_overflow_report(bool in_task) {
     fflush(stdout);
-    const char *msg = vx_overflow_msg;
-    size_t len = sizeof(vx_overflow_msg) - 1;
-    if (vx_repr_count > 0) {
-        msg = vx_overflow_print_msg;
-        len = sizeof(vx_overflow_print_msg) - 1;
-    } else if (in_task) {
-        msg = vx_task_overflow_msg;
-        len = sizeof(vx_task_overflow_msg) - 1;
-    }
+    size_t len;
+    const char *msg = vx_overflow_text(in_task, &len);
 #ifdef _WIN32
     DWORD n;
     WriteFile(GetStdHandle(STD_ERROR_HANDLE), msg, (DWORD)len, &n, NULL);
@@ -1999,7 +2236,9 @@ static LONG WINAPI vx_on_fault(EXCEPTION_POINTERS *e) {
     uintptr_t guard = vx_cur && vx_cur->stack ? (uintptr_t)vx_cur->stack + VX_STACK_GUARD - VX_GUARD_PAGE : 0;
     bool task_guard = code == STATUS_GUARD_PAGE_VIOLATION && guard && addr >= guard && addr < guard + VX_GUARD_PAGE;
     if (code != EXCEPTION_STACK_OVERFLOW && !task_guard) return EXCEPTION_CONTINUE_SEARCH;
-    vx_overflow_report(vx_cur && vx_cur->stack);
+    bool in_task = vx_cur && vx_cur->stack;
+    if (vx_fatal_hooked()) vx_fatal_signal(NULL, in_task ? 2 : 1, 0, 0);
+    vx_overflow_report(in_task);
     _exit(1);
 }
 
@@ -2021,6 +2260,11 @@ static LONG WINAPI vx_on_crash(EXCEPTION_POINTERS *e) {
     char msg[160];
     int len = snprintf(msg, sizeof msg, "error: the program crashed with exception 0x%08lX%s at address %p\n",
                        (unsigned long)code, what, e->ExceptionRecord->ExceptionAddress);
+    if (len > 0 && vx_fatal_hooked()) {
+        static char text[160];
+        snprintf(text, sizeof text, "%.*s", len - 8, msg + 7);
+        vx_fatal_signal(text, 0, 0, (unsigned long)code);
+    }
     DWORD n;
     if (len > 0) WriteFile(GetStdHandle(STD_ERROR_HANDLE), msg, (DWORD)len, &n, NULL);
     TerminateProcess(GetCurrentProcess(), code);
@@ -2072,6 +2316,7 @@ static void vx_on_fault(int sig, siginfo_t *info, void *ctx) {
     uintptr_t addr = (uintptr_t)info->si_addr, base = (uintptr_t)vx_stack_base;
     bool task_guard = vx_cur && vx_cur->stack && addr >= (uintptr_t)vx_cur->stack && addr < (uintptr_t)vx_cur->stack + VX_STACK_GUARD;
     if (task_guard || ((!vx_cur || vx_cur == &vx_main_task) && addr < base && base - addr <= vx_stack_limit + ((size_t)1 << 20))) {
+        if (vx_fatal_hooked()) vx_fatal_signal(NULL, task_guard ? 2 : 1, 0, 0);
         vx_overflow_report(task_guard);
         _exit(1);
     }
@@ -2081,6 +2326,11 @@ static void vx_on_fault(int sig, siginfo_t *info, void *ctx) {
     char msg[96];
     int len = snprintf(msg, sizeof msg, "error: the program crashed with signal %d (%s)\n",
                        sig, sig == SIGSEGV ? "segmentation fault" : "bus error");
+    if (len > 0 && vx_fatal_hooked()) {
+        static char text[96];
+        snprintf(text, sizeof text, "%.*s", len - 8, msg + 7);
+        vx_fatal_signal(text, 0, sig, 0);
+    }
     if (len > 0) {
         ssize_t n = write(STDERR_FILENO, msg, (size_t)len);
         (void)n;
@@ -2110,7 +2360,9 @@ static void vx_catch_stack_overflow(void) {
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_sigaction = vx_on_fault;
-    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    // SA_NODEFER lets a crash inside the fatal error hook reach the
+    // handler again, which ends the program with the first crash.
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGSEGV, &sa, NULL);
     sigaction(SIGBUS, &sa, NULL);
@@ -4240,12 +4492,14 @@ __attribute__((noreturn))
 static void vx_uncaught(vx_str message, void *err) {
     vx_test_mark();
     fflush(stdout);
-    fprintf(stderr, "error: %.*s\n", (int)message.len, message.ptr);
-    if (err && err == vx_thrown) {
-        fprintf(stderr, " --> %s:%d\n", vx_files[vx_thrown_line >> 20], vx_thrown_line & 0xFFFFF);
-        vx_trace_print(&vx_thrown_trace);
+    char *msg = malloc((size_t)message.len + 1);
+    if (msg) {
+        memcpy(msg, message.ptr, (size_t)message.len);
+        msg[message.len] = 0;
     }
-    exit(1);
+    static const vx_trace_buf none;
+    bool known = err && err == vx_thrown;
+    vx_fatal(msg ? msg : "out of memory", vx_thrown_line, known, known ? &vx_thrown_trace : &none, known);
 }
 
 // --- Arithmetic ---
@@ -5070,6 +5324,9 @@ static const char *vx_os_arg(int64_t i) { return i >= 0 && i < vx_argc ? vx_argv
 
 __attribute__((noreturn))
 static void vx_os_exit(int64_t code) {
+    // Leaving from the fatal error hook ends the program as the error
+    // would have.
+    if (vx_fatal_mine) vx_fatal_finish();
     fflush(stdout);
     exit((int)code);
 }
@@ -7673,6 +7930,15 @@ void vex_release(void *ctx) {
     vx_cb_ctx *c = ctx;
     if (c->owner == vx_self) vx_cb_forget(ctx, NULL);
     else vx_cb_post(ctx, vx_cb_forget, NULL);
+}
+
+// Makes the closure behind [cb] and [ctx] this isolate's fatal error hook,
+// in place of the one before.
+__attribute__((unused))
+static void vx_os_on_fatal(vx_fatal_fn cb, void *ctx) {
+    if (vx_fatal_ctx) vex_release(vx_fatal_ctx);
+    vx_fatal_cb = cb;
+    vx_fatal_ctx = ctx;
 }
 
 // Completes the futures of the messages that have arrived. Returns
