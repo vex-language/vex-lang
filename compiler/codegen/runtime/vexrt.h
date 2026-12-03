@@ -7017,7 +7017,18 @@ static int64_t vx_poll(void) {
     return wait <= 0 ? 0 : wait / 1000000 + (wait % 1000000 != 0);
 }
 
-int64_t vex_poll(void) { return vx_poll(); }
+// Runs the loop for platform code, as [vx_poll] does. A call from inside
+// a task, through C that async code called, would run nothing and spin
+// its caller, so it stops the program instead.
+int64_t vex_poll(void) {
+    if (!vx_outside_tasks()) {
+        vx_test_mark();
+        fflush(stdout);
+        fputs("error: vex_poll called from async code; call it from the platform's run loop\n", stderr);
+        exit(1);
+    }
+    return vx_poll();
+}
 
 static void vx_idle(void);
 
