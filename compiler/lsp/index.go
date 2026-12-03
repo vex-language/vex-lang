@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"sort"
+	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
 	"github.com/vex-language/vex-lang/compiler/modules"
@@ -80,6 +81,10 @@ type index struct {
 
 	// The core module's index, or -1.
 	core int
+
+	// The public names of each module, by module index, as
+	// [index.pubNames] finds them.
+	pub map[int]map[string]*symbol
 }
 
 // Builds the index of [a]'s program.
@@ -91,6 +96,7 @@ func buildIndex(a *analysis) *index {
 		loose:    map[any]*symbol{},
 		modIndex: map[*modules.Module]int{},
 		core:     -1,
+		pub:      map[int]map[string]*symbol{},
 	}
 	x.top = make([]map[string]*symbol, len(a.prog.Modules))
 	for i, m := range a.prog.Modules {
@@ -498,6 +504,99 @@ func (x *index) topLevel(mod int, name string) *symbol {
 	return nil
 }
 
+// Returns the public symbol called [name] that an import of file [f]
+// gives without a prefix, or nil. Imports renamed with `as` give none;
+// when several give the name, the first by import name wins, as in the
+// checker.
+func (x *index) importedTop(f *fileInfo, name string) *symbol {
+	if types.BuiltinName(name) {
+		return nil
+	}
+	imps := f.mod.Imports[f.file]
+	keys := make([]string, 0, len(imps))
+	for key := range imps {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		d := imps[key].Decl
+		if d == nil || d.As != nil || !importGives(d, name) {
+			continue
+		}
+		if mod := x.imported(f, key); mod >= 0 {
+			if s := x.pubNames(mod)[name]; s != nil {
+				return s
+			}
+		}
+	}
+	return nil
+}
+
+// Returns the public names of module [mod], with those it passes on
+// through `export` lines.
+func (x *index) pubNames(mod int) map[string]*symbol {
+	if names := x.pub[mod]; names != nil {
+		return names
+	}
+	names := map[string]*symbol{}
+	x.pub[mod] = names
+	for n, s := range x.top[mod] {
+		if declPub(s.decl) {
+			names[n] = s
+		}
+	}
+	for _, ex := range x.a.prog.Modules[mod].Exports {
+		m, ok := x.modIndex[ex.Module]
+		if !ok || ex.Decl == nil {
+			continue
+		}
+		for n, s := range x.pubNames(m) {
+			if names[n] == nil && importGives(ex.Decl, n) {
+				names[n] = s
+			}
+		}
+	}
+	return names
+}
+
+// Returns the symbol that `module.name` names for module [mod]: a public
+// name, or else, for code the checker rejects, a private one.
+func (x *index) inModule(mod int, name string) *symbol {
+	if s := x.pubNames(mod)[name]; s != nil {
+		return s
+	}
+	return x.top[mod][name]
+}
+
+// Reports whether the import [d] gives [name], given its `show` or
+// `hide` list.
+func importGives(d *ast.Import, name string) bool {
+	if len(d.Show) > 0 {
+		for _, id := range d.Show {
+			if id.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+	for _, id := range d.Hide {
+		if id.Name == name {
+			return false
+		}
+	}
+	return true
+}
+
+// Returns the top-level symbol called [name] that code in file [f] can
+// use without a prefix: its module's own, the core module's, or an
+// imported one.
+func (x *index) visible(f *fileInfo, name string) *symbol {
+	if s := x.topLevel(f.modIndex, name); s != nil {
+		return s
+	}
+	return x.importedTop(f, name)
+}
+
 // Returns the module that file [f] imports as [name], or -1.
 func (x *index) imported(f *fileInfo, name string) int {
 	imp := f.mod.Imports[f.file][name]
@@ -737,7 +836,7 @@ func (w *useWalker) ident(id *ast.Ident) {
 		s := w.x.symOf(w.info.Uses[id])
 		if s == nil {
 			if mod := w.x.imported(w.f, id.Module); mod >= 0 {
-				s = w.x.top[mod][id.Name]
+				s = w.x.inModule(mod, id.Name)
 			}
 		}
 		w.use(start, start+len(id.Name), s)
@@ -747,7 +846,7 @@ func (w *useWalker) ident(id *ast.Ident) {
 		w.useIdent(id, w.x.symOf(u))
 		return
 	}
-	w.useIdent(id, w.x.topLevel(w.f.modIndex, id.Name))
+	w.useIdent(id, w.x.visible(w.f, id.Name))
 }
 
 // Records what the member access [m] refers to.
@@ -884,17 +983,19 @@ func (w *useWalker) moduleUse(start int, name string) {
 }
 
 // Records what a written type such as `User` or `models.User` names.
+// The checker fills in the module of a type written alone, so the
+// source tells whether the prefix is there.
 func (w *useWalker) namedType(t *ast.NamedType) {
 	src := w.f.file.Src
 	start := t.Pos().Offset
-	if t.Module != "" {
+	if t.Module != "" && textIs(src, start, t.Module) && strings.HasPrefix(src[start+len(t.Module):], ".") {
 		w.moduleUse(start, t.Module)
 		start += len(t.Module) + 1
 		if !textIs(src, start, t.Name) {
 			return
 		}
 		if mod := w.x.imported(w.f, t.Module); mod >= 0 {
-			w.use(start, start+len(t.Name), w.x.top[mod][t.Name])
+			w.use(start, start+len(t.Name), w.x.inModule(mod, t.Name))
 		}
 		return
 	}
@@ -903,7 +1004,7 @@ func (w *useWalker) namedType(t *ast.NamedType) {
 	}
 	s := w.tparams[t.Name]
 	if s == nil {
-		s = w.x.topLevel(w.f.modIndex, t.Name)
+		s = w.x.visible(w.f, t.Name)
 	}
 	if s != nil {
 		switch s.kind {
