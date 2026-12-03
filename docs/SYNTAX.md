@@ -857,7 +857,7 @@ let grid: [(int, int): string] = [(0, 0): "origin"]
 - A struct that writes its own `operator ==` and lists `Hashable` must also write `fn hash() -> int`, so that equal values hash the same. `hash` takes no parameters.
 - `hash(a, b, ...)` combines the hashes of its arguments into an `int`. Inside a type whose `hash` method takes parameters, `hash(x)` calls that method.
 - Lists compare element by element, maps entry by entry and sets item by item whatever their order, optionals by their value or both `nil`, and records field by field. Each works when its elements have `==`.
-- `===` and `!==` tell whether two references are the same object: structs, lists, maps, sets, `Bytes`, interface values, C handles, enums whose cases carry values, and functions. They don't apply to ints, strings and other values.
+- `===` and `!==` tell whether two references are the same object: structs, lists, maps, sets, `Bytes`, interface values, C handles, enums whose cases carry values (a case of such an enum that carries none is one object, identical wherever it is used), and functions. They don't apply to ints, strings and other values.
 - They work on optionals of these too, as in Swift: two `nil`s are identical and `nil` is never identical to an object, so `old === new` with `old: Element?` and `new: Element` tells whether `old` holds that same element, and `child === nil` whether there is none.
 - Function values are identical when they are copies of one value: `let g = f` gives `f === g`. Two closures made separately are different, even from the same code, since each has its own captured variables; closures that capture nothing and tear-offs of the same function are one value wherever they are made.
 - A field holding a function, or an optional one, compares by identity in a derived `==`, so `struct Button: Equatable { label: string; action: fn() }` works. A closure made anew each time makes the struct unequal to the old one, which errs on the side of "changed". Such a struct can't be `Hashable`.
@@ -3174,6 +3174,7 @@ let f: Font = .title                       // Font.title
 - Patterns still name only cases.
 - The values a case carries are read with `match`, not with `.`.
 - Enum values never change after they are created.
+- Each case that carries no values is one read-only object made when compiling, outside the heap, so the collector never scans or frees it and `.fill`, `Size.fill`, `Size(rawValue:)`, `allCases`, JSON decoding and isolate messages give it without allocating. Every use of such a case is the same object: in an enum whose other cases carry values, `Size.fill === Size.fill` is `true`, while two `.fixed(value: 1)` made separately are `==` but not `===`.
 - `==` and `!=` work on enums whose cases carry no values, like `Light`, and on enums that list `Equatable` or `Hashable`, which compare the case and then its values. As with structs, an enum whose cases carry values gets `==` only by listing `Equatable` or defining `operator ==`.
 - `.name` is the name of a value's case as a string, on every enum: `a.name` is `"circle"`. An enum's own `name` member takes its place.
 - Enums define operators the way [structs do](#structs), except `[]=`, since their values never change.

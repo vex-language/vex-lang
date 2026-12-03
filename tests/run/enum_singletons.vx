@@ -1,0 +1,113 @@
+// Cases without values are static objects: making, comparing, storing and
+// sending them allocates nothing, and every use of a case is the same object.
+import "vex:isolate"
+import "vex:json"
+import "vex:runtime"
+
+enum Axis {
+    horizontal
+    vertical
+}
+
+enum Align: string, Codable {
+    start
+    center = "middle"
+    end
+}
+
+interface Named {
+    fn name() -> string
+}
+
+enum Weight: Named, Hashable {
+    regular
+    bold
+
+    fn name() -> string => match self {
+        regular => "Regular"
+        bold => "Bold"
+    }
+}
+
+enum Size: Codable, Hashable {
+    fixed(value: float)
+    fill
+    fit
+}
+
+struct Layout: Codable {
+    let axis: string
+    let align: Align
+    let size: Size
+}
+
+fn pick(flag: bool) -> Axis => if flag { .horizontal } else { .vertical }
+
+fn label(s: Size) -> string => match s {
+    fixed(value) => "fixed {value}"
+    fill => "fill"
+    fit => "fit"
+}
+
+async fn main() throws {
+    // Making and comparing simple cases.
+    let before = runtime.stats()
+    var n = 0
+    for i in 0..999 {
+        if pick(i % 2 == 0) == .vertical { n += 1 }
+    }
+    println("{n} vertical, {runtime.stats().since(before).allocations} allocations")
+
+    // Cases without values in an enum whose other cases carry some.
+    let mixed = runtime.stats()
+    var fills = 0
+    for i in 0..999 {
+        let s: Size = if i % 3 == 0 { .fill } else { .fit }
+        if s == .fill { fills += 1 }
+    }
+    println("{fills} fill, {runtime.stats().since(mixed).allocations} allocations")
+    println(label(.fixed(value: 2.5)), label(.fill), label(.fit))
+    println(Size.fixed(value: 1) == .fixed(value: 1), Size.fill == .fit)
+
+    // Identity: every use of a case without values is the same object.
+    let a: Axis = .vertical
+    let f: Size = .fill
+    println(f === Size.fill, f === Size.fit, f !== Size.fill)
+    println(Size.fixed(value: 1) === Size.fixed(value: 1))
+    let named: [Named] = [Weight.regular, Weight.bold, Weight.regular]
+    println(named[0] === named[2], named[0] === named[1])
+
+    // Printing, names, raw values and allCases.
+    println(a, Size.fit, Size.fixed(value: 3))
+    println(Align.center.rawValue, Align(rawValue: "middle") ?? .start, Align(rawValue: "x") ?? .end)
+    println(Align.allCases)
+
+    // Interfaces and hashing.
+    println(named.map { w in w.name() })
+    let weights: Set<Weight> = [.bold, .regular, .bold]
+    println(weights.len, weights.contains(.bold))
+    var counts: [Size: int] = [:]
+    for s in [Size.fill, .fit, .fill, .fixed(value: 1), .fixed(value: 1)] {
+        counts[s] = (counts[s] ?? 0) + 1
+    }
+    println(counts[.fill] ?? 0, counts[.fit] ?? 0, counts[.fixed(value: 1)] ?? 0)
+    let any: AnyHashable = Weight.bold
+    println(any == AnyHashable(Weight.bold), any == AnyHashable(Weight.regular))
+
+    // JSON round trips give back the same static objects.
+    let layout = Layout(axis: "row", align: .center, size: .fill)
+    let text = json.encode(layout)
+    println(text)
+    let back = try json.decode<Layout>(text)
+    println(back.align == Align.center, back.size === Size.fill, back.size == layout.size)
+    let fixed = try json.decode<Layout>(json.encode(Layout(axis: "col", align: .end, size: .fixed(value: 4))))
+    println(fixed.align, label(fixed.size))
+
+    // Copies sent across isolates decode to the same static objects.
+    let sent = await isolate.run(fn() -> [Size] => [.fill, .fixed(value: 2), .fit, .fill])
+    println(sent.map(label), sent[0] === Size.fill, sent[3] === sent[0], sent[2] === Size.fit)
+    let one: Named = await isolate.run(fn() -> Weight => .bold)
+    println(one === named[1])
+    let w = await isolate.run(fn() -> Weight => .bold)
+    println(w.name(), w == Weight.bold)
+}
