@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -259,6 +260,16 @@ func runXcode(arg string, s xcodeSettings, traces bool, stdout, stderr io.Writer
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return fail("can't create %s: %v", outDir, err)
 	}
+	// The folder may also hold committed files, such as the project's own
+	// .xcconfig files, so only what vex writes is ignored, and an existing
+	// .gitignore is the project's to keep.
+	ignore := filepath.Join(outDir, ".gitignore")
+	if _, err := os.Stat(ignore); errors.Is(err, fs.ErrNotExist) {
+		text := fmt.Sprintf("# Written by vex build --xcode.\n/Generated.xcconfig\n/lib%s.a\n/%s.h\n/.vex-*\n", name, name)
+		if err := os.WriteFile(ignore, []byte(text), 0o644); err != nil {
+			return fail("%v", err)
+		}
+	}
 	config := xcodeConfig(project, outDir, links)
 	configPath := filepath.Join(outDir, "Generated.xcconfig")
 	libPath := filepath.Join(outDir, "lib"+name+".a")
@@ -267,7 +278,6 @@ func runXcode(arg string, s xcodeSettings, traces bool, stdout, stderr io.Writer
 		path string
 		data []byte
 	}{
-		{filepath.Join(outDir, ".gitignore"), []byte("# Built by vex build --xcode.\n*\n")},
 		{libPath, data},
 		{filepath.Join(outDir, name+".h"), []byte(header)},
 		{configPath, []byte(config)},
