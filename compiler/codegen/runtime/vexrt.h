@@ -6953,12 +6953,12 @@ static int64_t vx_poll(void);
 // time.testClock. Timers already set keep the time left until they are
 // due. Returns 0, or 1 when one is already running, 2 outside `vex test`
 // and 3 when [unix] is out of range.
-static int64_t vx_clock_start(int64_t unix) {
+static int64_t vx_clock_start(int64_t start_unix) {
 #ifdef VX_TEST_CLOCK
     if (vx_clock_on) return 1;
-    if (unix < 0 || unix > INT64_MAX / 2000000000) return 3;
+    if (start_unix < 0 || start_unix > INT64_MAX / 2000000000) return 3;
     int64_t real = vx_time_ns();
-    vx_clock_ns = unix * 1000000000;
+    vx_clock_ns = start_unix * 1000000000;
     for (size_t i = 0; i < vx_timers_len; i++) {
         int64_t left = vx_timers[i].at - real;
         vx_timers[i].at = left > INT64_MAX - vx_clock_ns ? INT64_MAX : vx_clock_ns + (left < 0 ? 0 : left);
@@ -6966,7 +6966,7 @@ static int64_t vx_clock_start(int64_t unix) {
     vx_clock_on = true;
     return 0;
 #else
-    (void)unix;
+    (void)start_unix;
     return 2;
 #endif
 }
