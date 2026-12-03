@@ -1876,3 +1876,21 @@ fn main() {
 		t.Errorf("wrong callees:\n%s", src)
 	}
 }
+
+// Each `#callerLocation` is a read-only static object, not a constructor
+// call, so evaluating it allocates nothing.
+func TestCallerLocationIsStatic(t *testing.T) {
+	src := "struct Row {\n    id: int\n    origin: SourceLocation = #callerLocation\n}\n\nfn here(at: SourceLocation = #callerLocation) -> SourceLocation => at\n\nfn main() {\n    println(Row(id: 1).origin)\n    println(here())\n}\n"
+	c := generate(t, src)
+	if strings.Contains(c, "new_S_1core_SourceLocation(VX_LIT") {
+		t.Errorf("a caller location is constructed at run time")
+	}
+	for _, want := range []string{
+		`static const S_1core_SourceLocation vx_loc = {.f_file = {"main.vx", 7}, .f_line = INT64_C(9), .f_column = INT64_C(13)};`,
+		`static const S_1core_SourceLocation vx_loc = {.f_file = {"main.vx", 7}, .f_line = INT64_C(10), .f_column = INT64_C(13)};`,
+	} {
+		if !strings.Contains(c, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+}
