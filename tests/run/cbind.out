@@ -18,3 +18,10 @@ visit 1 1.5
 visit 2 3.0
 visit 3 4.5
 9.0
+3 a+b+c 1009
+circle rect nil
+step 0 GeomKind.circle
+step 1 GeomKind.rect
+step 2 GeomKind.circle
+5 4
+later -7

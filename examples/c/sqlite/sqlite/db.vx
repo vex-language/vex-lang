@@ -30,7 +30,8 @@ pub struct Db {
     pub fn prepare(sql: string) throws(SqliteError) -> Statement {
         let out = Pointer<raw.Sqlite3Stmt>(count: 1)
         defer { out.free() }
-        try check(raw.sqlite3_prepare_v2(handle, sql, -1, out, nil), handle)
+        let (code, pzTail: _) = raw.sqlite3_prepare_v2(handle, sql, -1, out)
+        try check(code, handle)
         guard let stmt = out[0] else {
             throw .misuse(message: "no SQL statement in \"{sql}\"")
         }
@@ -60,6 +61,24 @@ pub struct Db {
 
     /// The rowid of the last row inserted.
     pub get lastInsertId -> int => raw.sqlite3_last_insert_rowid(handle)
+
+    /// Runs the statements of [sql], separated by semicolons, returning
+    /// each row they give as its text values joined by `|`.
+    pub fn script(sql: string) throws(SqliteError) -> [string] {
+        var rows: [string] = []
+        let (code, :errmsg) = raw.sqlite3_exec(handle, sql, fn(n: int, values: Pointer<Pointer<uint8>>, names: Pointer<Pointer<uint8>>) -> int {
+            var row: [string] = []
+            for i in 0..n {
+                row.push(values[i]?.copyString() ?? "NULL")
+            }
+            rows.push(row.join("|"))
+            return 0
+        })
+        if code != raw.SQLITE_OK {
+            throw .failed(code: code, message: errmsg ?? raw.sqlite3_errstr(code))
+        }
+        return rows
+    }
 
     /// Runs [body] in a transaction, committed when it returns and rolled
     /// back when it throws, passing the error on.

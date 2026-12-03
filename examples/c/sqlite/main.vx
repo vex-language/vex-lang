@@ -74,6 +74,12 @@ fn main() throws {
         println(row.text("label"))
     }
 
+    // Several statements at once, and the message SQLite gives for a bad one.
+    println(try db.script("SELECT name, stock FROM items WHERE stock > 30 ORDER BY id; SELECT count(*) FROM items"))
+    try db.script("SELECT * FROM nowhere") catch e {
+        println("script: {e.message()}")
+    }
+
     let total = try db.query("SELECT SUM(price * stock) AS value FROM items")[0]
     println("stock value: {total.get("value")}")
 }
