@@ -1,5 +1,5 @@
-// An index out of range reaches the hook; a later registration replaces
-// the earlier hook.
+// An index out of range reaches the hooks; a later registration adds a
+// hook that runs before the earlier one.
 import "vex:os"
 
 fn main() {
