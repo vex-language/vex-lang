@@ -1,0 +1,9 @@
+import "shapes"
+
+struct Square: shapes.Shape {
+    side = 3
+
+    fn area() -> int => side * side
+}
+
+fn nine() -> int => Square().area()

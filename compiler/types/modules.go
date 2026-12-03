@@ -20,6 +20,11 @@ type Module struct {
 	// The module's place in the program; 0 for the root module.
 	Index int
 
+	// The modules it exports, and the export each exported name came
+	// through.
+	exports      []*export
+	exportedFrom map[string]*export
+
 	tables
 }
 
@@ -270,6 +275,11 @@ func CheckProgram(prog *modules.Program) (*Info, error) {
 	mods := map[*modules.Module]*Module{}
 	for i, pm := range prog.Modules {
 		mods[pm] = &Module{Path: pm.Path, Name: pm.Name, Index: i, tables: newTables()}
+	}
+	for pm, m := range mods {
+		for _, ex := range pm.Exports {
+			m.exports = append(m.exports, &export{mod: mods[ex.Module], decl: ex.Decl, file: ex.File})
+		}
 	}
 	root := mods[prog.Root]
 	c.root = root

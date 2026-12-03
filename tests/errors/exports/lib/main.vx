@@ -1,0 +1,9 @@
+import "kit"
+
+fn main() {
+    println(kit.onlyA())
+    println(kit.secret())
+    let s = kit.Thing()
+}
+
+// error: 5:13: kit has no 'secret'

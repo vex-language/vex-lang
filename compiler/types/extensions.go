@@ -203,9 +203,9 @@ func (c *checker) useRecv(r *recvFunc) {
 // Records that this file uses module [m] through one of its extensions,
 // and reports whether the file imports it.
 func (c *checker) useModule(m *Module) bool {
-	found := false
+	found := c.mod.reaches(m) && c.mod != m
 	for name, imp := range c.imports {
-		if imp == m {
+		if imp.reaches(m) {
 			c.unit.used[name] = true
 			found = true
 		}
@@ -213,15 +213,36 @@ func (c *checker) useModule(m *Module) bool {
 	return found
 }
 
+// Returns the modules this file imports, and those they and this module
+// export, each once.
+func (c *checker) visibleModules() []*Module {
+	var out []*Module
+	seen := map[*Module]bool{c.mod: true}
+	var add func(*Module)
+	add = func(m *Module) {
+		if !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+		for _, ex := range m.exports {
+			if !seen[ex.mod] {
+				add(ex.mod)
+			}
+		}
+	}
+	add(c.mod)
+	for _, m := range c.imports {
+		add(m)
+	}
+	return out
+}
+
 // Returns the members called [name] of extensions of built-in types that
 // can be used here: those of this module, and the public ones of the
 // modules this file imports.
 func (c *checker) visibleRecvs(name string) []*recvFunc {
 	out := slices.Clone(c.recvs[name])
-	for _, m := range c.imports {
-		if m == c.mod {
-			continue
-		}
+	for _, m := range c.visibleModules() {
 		for _, r := range m.recvs[name] {
 			if r.decl.Pub {
 				out = append(out, r)
@@ -414,10 +435,7 @@ func (c *checker) recvUnavailable(at ast.Node, recv Type, name string) bool {
 			} else if f.Recv == nil || !Identical(f.Recv, recv) {
 				continue
 			}
-			imported := false
-			for _, imp := range c.imports {
-				imported = imported || imp == m
-			}
+			imported := slices.Contains(c.visibleModules(), m)
 			if !imported {
 				c.errorAt(at, "import that module to use it", "'%s' comes from an extension in module %s", name, m.Name)
 			} else {
