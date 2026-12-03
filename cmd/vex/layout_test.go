@@ -185,6 +185,22 @@ func TestExportClashHint(t *testing.T) {
 	}
 }
 
+func TestDocExports(t *testing.T) {
+	base := t.TempDir()
+	writeProject(t, base, map[string]string{
+		"ui/package.toml":                 "[package]\nname = \"ui\"\n",
+		"ui/lib/ui.vx":                    "export \"src/core\"\nexport \"src/reactive\"\nexport \"src/view\"\n",
+		"ui/lib/src/core/core.vx":         "pub interface Props<T> {\n    fn props() -> [T]\n}\n",
+		"ui/lib/src/reactive/reactive.vx": "pub interface AnyState {}\n",
+		"ui/lib/src/view/view.vx": "import \"../core\"\nimport \"../reactive\"\n\npub interface View: core.Props<reactive.AnyState> {}\n\n" +
+			"pub interface Primitive {}\n\ninternal interface Parent {}\n\npub struct Group: Primitive, Parent {}\n",
+	})
+	code, out, errOut := runCLI("doc", "--text", filepath.Join(base, "ui"))
+	if code != exitOK || !strings.Contains(out, "interface View: Props<AnyState>") || !strings.Contains(out, "struct Group: Primitive\n") {
+		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
 func TestTestsImportOwnPackage(t *testing.T) {
 	needCC(t)
 	base := t.TempDir()
