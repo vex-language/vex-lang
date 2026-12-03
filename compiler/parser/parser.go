@@ -59,6 +59,22 @@ type parser struct {
 	tryMin int
 }
 
+// Turns each `internal` that starts a declaration or member into a [lexer.Pub]
+// token, keeping its text, since it is a keyword only there: before a
+// keyword that starts one, or a name, on the same line.
+func markInternal(toks []lexer.Token) {
+	for i := 0; i+1 < len(toks); i++ {
+		t, next := toks[i], toks[i+1]
+		if t.Kind != lexer.Ident || t.Text != "internal" || next.Pos.Line != t.Pos.Line {
+			continue
+		}
+		switch next.Kind {
+		case lexer.Fn, lexer.Async, lexer.Struct, lexer.Enum, lexer.Interface, lexer.Extern, lexer.Const, lexer.Typedef, lexer.Static, lexer.Let, lexer.Var, lexer.Ident:
+			toks[i].Kind = lexer.Pub
+		}
+	}
+}
+
 // Parses [f] into a syntax tree.
 //
 // On syntax errors the returned error is a [diag.List] and the tree may be
@@ -68,6 +84,7 @@ func Parse(f *diag.File) (*ast.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	markInternal(toks)
 	p := &parser{file: f, toks: toks}
 	file := p.parseFile()
 	file.Warnings = p.warns
@@ -443,44 +460,45 @@ func (p *parser) decl() ast.Decl {
 	}
 	t := p.tok()
 	if t.Kind == lexer.Pub {
+		internal := t.Text == "internal"
 		p.next()
 		if p.at(lexer.Pub) {
 			p.fail(p.tok(), "one pub is enough", "unexpected 'pub'")
 		}
 		switch d := p.decl().(type) {
 		case *ast.FuncDecl:
-			d.Pub = true
+			d.Pub, d.Internal = true, internal
 			return d
 		case *ast.StructDecl:
-			d.Pub = true
+			d.Pub, d.Internal = true, internal
 			if d.Extension {
 				for _, f := range d.Fields {
-					f.Pub = true
+					f.Pub, f.Internal = true, internal
 				}
 			}
 			return d
 		case *ast.EnumDecl:
-			d.Pub = true
+			d.Pub, d.Internal = true, internal
 			return d
 		case *ast.InterfaceDecl:
-			d.Pub = true
+			d.Pub, d.Internal = true, internal
 			return d
 		case *ast.ExternTypeDecl:
-			d.Pub = true
+			d.Pub, d.Internal = true, internal
 			return d
 		case *ast.ConstDecl:
-			d.Pub = true
+			d.Pub, d.Internal = true, internal
 			return d
 		case *ast.TypeAliasDecl:
-			d.Pub = true
+			d.Pub, d.Internal = true, internal
 			return d
 		case *ast.ExtensionDecl:
-			d.Pub = true
+			d.Pub, d.Internal = true, internal
 			for _, m := range d.Methods {
-				m.Pub = true
+				m.Pub, m.Internal = true, internal
 			}
 			for _, k := range d.Consts {
-				k.Pub = true
+				k.Pub, k.Internal = true, internal
 			}
 			return d
 		}
@@ -1041,9 +1059,9 @@ func rawTypeName(t *ast.NamedType) bool {
 
 // Parses one case or method inside an enum body.
 func (p *parser) enumMember(e *ast.EnumDecl) {
-	pub := false
+	pub, internal := false, false
 	if p.at(lexer.Pub) {
-		p.next()
+		internal = p.next().Text == "internal"
 		pub = true
 	}
 	t := p.tok()
@@ -1051,6 +1069,7 @@ func (p *parser) enumMember(e *ast.EnumDecl) {
 	case lexer.Fn, lexer.Async:
 		m := p.funcDecl(false)
 		m.Pub = pub
+		m.Internal = internal
 		e.Methods = append(e.Methods, m)
 		return
 	case lexer.Static:
@@ -1058,6 +1077,7 @@ func (p *parser) enumMember(e *ast.EnumDecl) {
 		if p.at(lexer.Const) || p.at(lexer.Let) || p.at(lexer.Var) {
 			k := p.constDecl()
 			k.Pub = pub
+			k.Internal = internal
 			e.Consts = append(e.Consts, k)
 			return
 		}
@@ -1066,6 +1086,7 @@ func (p *parser) enumMember(e *ast.EnumDecl) {
 		}
 		m := p.funcDecl(true)
 		m.Pub = pub
+		m.Internal = internal
 		e.Methods = append(e.Methods, m)
 		return
 	case lexer.Const:
@@ -1077,12 +1098,14 @@ func (p *parser) enumMember(e *ast.EnumDecl) {
 		if isOperatorDecl(t, p.peek(1)) {
 			m := p.operatorDecl()
 			m.Pub = pub
+			m.Internal = internal
 			e.Methods = append(e.Methods, m)
 			return
 		}
 		if t.Text == "get" && p.peek(1).Kind == lexer.Ident {
 			m := p.accessor()
 			m.Pub = pub
+			m.Internal = internal
 			e.Methods = append(e.Methods, m)
 			return
 		}
@@ -1338,9 +1361,9 @@ func (p *parser) literalPattern() ast.Expr {
 
 // Parses one field or method inside a struct body.
 func (p *parser) member(s *ast.StructDecl) {
-	pub := false
+	pub, internal := false, false
 	if p.at(lexer.Pub) {
-		p.next()
+		internal = p.next().Text == "internal"
 		pub = true
 	}
 	t := p.tok()
@@ -1348,6 +1371,7 @@ func (p *parser) member(s *ast.StructDecl) {
 	case lexer.Fn, lexer.Async:
 		m := p.funcDecl(false)
 		m.Pub = pub
+		m.Internal = internal
 		s.Methods = append(s.Methods, m)
 		return
 	case lexer.Static:
@@ -1355,6 +1379,7 @@ func (p *parser) member(s *ast.StructDecl) {
 		if p.at(lexer.Const) || p.at(lexer.Let) || p.at(lexer.Var) {
 			k := p.constDecl()
 			k.Pub = pub
+			k.Internal = internal
 			s.Consts = append(s.Consts, k)
 			return
 		}
@@ -1366,6 +1391,7 @@ func (p *parser) member(s *ast.StructDecl) {
 		}
 		m := p.funcDecl(true)
 		m.Pub = pub
+		m.Internal = internal
 		s.Methods = append(s.Methods, m)
 		return
 	case lexer.Const:
@@ -1376,7 +1402,7 @@ func (p *parser) member(s *ast.StructDecl) {
 		p.fail(t, "fields change unless declared with let: write name: type", "fields don't use 'var'")
 	case lexer.Let:
 		p.next()
-		p.field(s, pub, false, true, t.Pos)
+		p.field(s, pub, internal, "", true, t.Pos)
 		return
 	case lexer.Ident:
 		if t.Text == "init" && p.peek(1).Kind == lexer.LBrace {
@@ -1386,37 +1412,40 @@ func (p *parser) member(s *ast.StructDecl) {
 		if t.Text == "init" && p.peek(1).Kind == lexer.LParen {
 			p.fail(p.peek(1), "write init { ... }: the fields are its parameters, already set when it runs", "init takes no parameters")
 		}
-		if t.Text == "private" && p.peek(1).Kind == lexer.LParen {
+		if (t.Text == "private" || t.Text == "internal") && p.peek(1).Kind == lexer.LParen {
 			p.privateSet()
 			if p.at(lexer.Let) {
-				p.fail(p.tok(), "remove private(set): a let field can't be set at all after creation", "a let field can't be private(set)")
+				p.fail(p.tok(), fmt.Sprintf("remove %s(set): a let field can't be set at all after creation", t.Text), "a let field can't be %s(set)", t.Text)
 			}
-			p.field(s, pub, true, false, t.Pos)
+			p.field(s, pub, internal, t.Text, false, t.Pos)
 			return
 		}
 		if (t.Text == "get" || t.Text == "set") && p.peek(1).Kind == lexer.Ident {
 			m := p.accessor()
 			m.Pub = pub
+			m.Internal = internal
 			s.Methods = append(s.Methods, m)
 			return
 		}
 		if t.Text == "operator" && p.peek(1).Kind != lexer.Colon && p.peek(1).Kind != lexer.Assign {
 			m := p.operatorDecl()
 			m.Pub = pub
+			m.Internal = internal
 			s.Methods = append(s.Methods, m)
 			return
 		}
 	default:
 		p.fail(t, "", "expected a field or method, found %s", describe(t))
 	}
-	p.field(s, pub, false, false, t.Pos)
+	p.field(s, pub, internal, "", false, t.Pos)
 }
 
 // Parses a field: `name: T`, `name: T = value` or `name = value`, after
-// any `let` or `private(set)` that starts at [start].
-func (p *parser) field(s *ast.StructDecl, pub, privateSet, let bool, start diag.Pos) {
+// any `let`, or `private(set)` or `internal(set)` as [set] names, that
+// starts at [start].
+func (p *parser) field(s *ast.StructDecl, pub, internal bool, set string, let bool, start diag.Pos) {
 	name := p.ident("a field name")
-	f := &ast.Field{Pub: pub, Name: name, Let: let, PrivateSet: privateSet}
+	f := &ast.Field{Pub: pub, Internal: internal, Name: name, Let: let, PrivateSet: set == "private", InternalSet: set == "internal"}
 	switch {
 	case p.at(lexer.Colon):
 		p.next()
@@ -1456,11 +1485,14 @@ func (p *parser) field(s *ast.StructDecl, pub, privateSet, let bool, start diag.
 	s.Fields = append(s.Fields, f)
 }
 
-// Parses `private(set)`.
+// Parses `private(set)` or `internal(set)`.
 func (p *parser) privateSet() {
-	p.next()
+	kw := p.next()
 	p.next()
 	if t := p.tok(); t.Kind != lexer.Ident || t.Text != "set" {
+		if kw.Text == "internal" {
+			p.fail(t, "write internal(set) before a field that only its package changes", "expected 'set' after 'internal(', found %s", describe(t))
+		}
 		p.fail(t, "write private(set) before a field that only the struct changes", "expected 'set' after 'private(', found %s", describe(t))
 	}
 	p.next()
