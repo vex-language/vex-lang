@@ -1,0 +1,56 @@
+// Mistakes with defaults that interfaces give for inherited members.
+interface View {
+    fn body() -> View
+    get size -> int
+}
+
+interface Maker {
+    fn map<T>(x: T) -> T
+    static fn make() -> int
+}
+
+interface Red: View {
+    fn body() -> View => self
+}
+
+interface Blue: View {
+    fn body() -> View => self
+}
+
+interface Bad: View {
+    fn body() -> int => 1
+    fn size() -> int => 1
+}
+
+interface Again: View {
+    fn body() -> View => self
+    fn body() -> View => self
+}
+
+interface Missing: View {
+    fn body() -> View
+}
+
+interface BadMaker: Maker {
+    fn map<T>(x: T) -> T => x
+    static fn make() -> int => 1
+}
+
+struct Both: Red, Blue {
+    get size -> int => 1
+}
+
+struct Chosen: Red, Blue {
+    fn body() -> View => self
+    get size -> int => 1
+}
+
+fn main() {}
+
+// error: 21:8: 'body' doesn't match View: expected fn() -> View, found fn() -> int
+// error: 22:8: 'size' is already required by View
+// error: 27:8: 'body' is already declared on line 26
+// error: 31:8: 'body' is already required by View
+// error: 35:8: Maker's 'map' can't have a default
+// error: 36:15: Maker's 'make' can't have a default
+// error: 39:8: Both gets a default 'body' from both Red and Blue

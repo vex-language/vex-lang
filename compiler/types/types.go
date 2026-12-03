@@ -87,6 +87,10 @@ type Interface struct {
 	// type gets and can't replace.
 	Exts []*Func
 
+	// Defaults it gives for members that interfaces it extends require,
+	// as in `interface Leaf: View { fn body() -> View => self }`.
+	Defaults []*Func
+
 	generic  *genericIface
 	abstract bool
 	resolved bool

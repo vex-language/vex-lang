@@ -568,13 +568,13 @@ func funcName(f *types.Func) string {
 		prefix := map[ast.Accessor]string{ast.Method: "x", ast.Getter: "xg"}[f.Decl.Accessor]
 		return fmt.Sprintf("%s%s%d%s_%s", prefix, modTag(f.Module), len(recv), recv, cid(f.Name)) + typeArgsTag(f)
 	}
-	if f.TypeArgs != nil {
-		return "fn_" + modTag(f.Module) + cid(f.Name) + "__" + mangleList(f.TypeArgs)
-	}
 	if f.Iface != nil {
 		id := strings.TrimPrefix(ifaceName(f.Iface), "I")
 		prefix := map[ast.Accessor]string{ast.Method: "i", ast.Getter: "ig", ast.Setter: "is"}[f.Decl.Accessor]
-		return prefix + id + "_" + cid(f.Name)
+		return prefix + id + "_" + cid(f.Name) + typeArgsTag(f)
+	}
+	if f.TypeArgs != nil {
+		return "fn_" + modTag(f.Module) + cid(f.Name) + "__" + mangleList(f.TypeArgs)
 	}
 	return "fn_" + modTag(f.Module) + cid(f.Name)
 }
