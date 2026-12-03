@@ -441,6 +441,7 @@ func (c *checker) collect() {
 			}
 		}
 	})
+	c.reexport(false)
 	each(func(d ast.Decl) {
 		if xd, ok := d.(*ast.ExtensionDecl); ok {
 			c.declareExtension(xd)
@@ -460,6 +461,7 @@ func (c *checker) collect() {
 			}
 		}
 	})
+	c.reexport(true)
 	c.queueGenericBodies()
 	for _, i := range c.info.Interfaces {
 		c.ifaceMembers(i)

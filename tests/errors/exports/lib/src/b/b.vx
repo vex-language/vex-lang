@@ -1,0 +1,3 @@
+pub struct Box {}
+
+pub fn shared() -> int => 4
