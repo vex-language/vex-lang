@@ -22,7 +22,9 @@ func keyKind(t types.Type) string {
 	case types.String:
 		return "VX_KEY_STR"
 	}
-	if e, ok := t.(*types.Enum); ok && e.Simple() {
+	// The runtime reads the tag as an object's first word, which a
+	// descriptor takes when the enum implements interfaces.
+	if e, ok := t.(*types.Enum); ok && e.Simple() && len(e.Interfaces) == 0 && e.Operator("==") == nil && e.HashMethod() == nil {
 		return "VX_KEY_ENUM"
 	}
 	return ""
