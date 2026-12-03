@@ -75,6 +75,7 @@ func (c *checker) perTypeCopy(t Type, f *Func) *Func {
 		f.copies = map[Type]*Func{}
 	}
 	md := ast.Clone(f.Decl)
+	c.callerDefaults(md)
 	cp := &Func{Name: f.Name, Module: f.Module, Decl: md, Owner: owner, Enum: enum, Ext: f.Ext, copied: true}
 	f.copies[t] = cp
 	f.Copies = append(f.Copies, cp)

@@ -58,6 +58,21 @@ type Module struct {
 	// Set for a package module outside the root and lib/src that imports
 	// vex:testing, which makes it test support only tests may import.
 	testOnly bool
+
+	// The path of each file as [Module.SourcePath] gives it.
+	paths map[*diag.File]string
+}
+
+// Returns the path of [f], one of the module's files, as
+// `#callerLocation` gives it: relative to the project folder with forward
+// slashes, as in `lib/cart.vx`; `package:name/` and the path inside the
+// package for a package's files; and `vex:name/file.vx` for the standard
+// library.
+func (m *Module) SourcePath(f *diag.File) string {
+	if p, ok := m.paths[f]; ok {
+		return p
+	}
+	return filepath.ToSlash(f.Name)
 }
 
 // Returns a value that is the same for the modules of one package or
@@ -628,6 +643,10 @@ func (l *loader) addFile(m *Module, p, shown string) error {
 	}
 	m.Files = append(m.Files, f)
 	m.Trees = append(m.Trees, tree)
+	if m.paths == nil {
+		m.paths = map[*diag.File]string{}
+	}
+	m.paths[f] = m.scope.sourcePath(p)
 	return nil
 }
 

@@ -99,6 +99,8 @@ func (c *checker) exprType(e ast.Expr, want Type) Type {
 		return Float
 	case *ast.BoolLit:
 		return Bool
+	case *ast.CallerLocation:
+		return c.callerLocation(e, e)
 	case *ast.StringLit:
 		return String
 	case *ast.InterpolatedString:

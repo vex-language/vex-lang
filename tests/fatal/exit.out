@@ -1,0 +1,4 @@
+hook: assertion failed: needs an argument
+error: assertion failed: needs an argument
+ --> fatal/exit.vx:9
+exit status 1

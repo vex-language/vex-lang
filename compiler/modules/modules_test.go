@@ -70,7 +70,7 @@ func TestLoad(t *testing.T) {
 	}
 	// The root comes first, then modules in the order they are imported;
 	// util and models import each other. The core module comes last.
-	if want := "=main(2) models=models(1) vex:math=math(1) ../util=util(1) vex:core=core(2)"; strings.Join(got, " ") != want {
+	if want := "=main(2) models=models(1) vex:math=math(1) ../util=util(1) vex:core=core(3)"; strings.Join(got, " ") != want {
 		t.Errorf("modules\n got %s\nwant %s", strings.Join(got, " "), want)
 	}
 	models := prog.Modules[1]
@@ -455,6 +455,42 @@ func TestLoadTests(t *testing.T) {
 	}
 }
 
+// File paths for #callerLocation are relative to the project folder,
+// with the package's name in front for a package's files.
+func TestSourcePath(t *testing.T) {
+	fsys := fstest.MapFS{
+		"app/package.toml":         {Data: []byte(project)},
+		"app/main.vx":              {Data: []byte("import \"models\"\nimport \"package:charts/line\"\nfn main() {}\n")},
+		"app/models/user.vx":       {Data: []byte("pub fn f() {}\n")},
+		"cache/charts/a.vx":        {Data: []byte("pub fn g() {}\n")},
+		"cache/charts/line/lin.vx": {Data: []byte("pub fn h() {}\n")},
+	}
+	charts := &Package{Name: "charts", Dir: "cache/charts"}
+	prog, err := loadFS(fsys, "app", "app", true, Options{Packages: map[string]*Package{"charts": charts}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range prog.Modules {
+		if m.Std() {
+			continue
+		}
+		for _, f := range m.Files {
+			got = append(got, m.SourcePath(f))
+		}
+	}
+	if want := "main.vx models/user.vx package:charts/line/lin.vx"; strings.Join(got, " ") != want {
+		t.Errorf("got %s, want %s", strings.Join(got, " "), want)
+	}
+	single, err := LoadFS(fstest.MapFS{"dir/app.vx": {Data: []byte("fn main() {}\n")}}, "dir/app.vx", "dir/app.vx", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := single.Root.SourcePath(single.Root.Files[0]); got != "app.vx" {
+		t.Errorf("single file: got %s, want app.vx", got)
+	}
+}
+
 func TestLoadPackages(t *testing.T) {
 	fsys := fstest.MapFS{
 		"app/package.toml":       {Data: []byte(project)},
@@ -478,7 +514,7 @@ func TestLoadPackages(t *testing.T) {
 	for _, m := range prog.Modules {
 		got = append(got, fmt.Sprintf("%s=%s(%d)", m.Path, m.Name, len(m.Files)))
 	}
-	if want := "=main(1) package:charts=charts(1) package:charts/line=line(1) package:fmt=fmt(1) vex:core=core(2)"; strings.Join(got, " ") != want {
+	if want := "=main(1) package:charts=charts(1) package:charts/line=line(1) package:fmt=fmt(1) vex:core=core(3)"; strings.Join(got, " ") != want {
 		t.Errorf("modules\n got %s\nwant %s", strings.Join(got, " "), want)
 	}
 

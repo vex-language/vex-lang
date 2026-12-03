@@ -72,6 +72,7 @@ func (c *checker) instIface(g *genericIface, args []Type, at ast.Node) *Interfac
 	i := &Interface{Name: g.decl.Name.Name + "<" + typeList(args) + ">", Module: c.mod, Base: g.decl.Name.Name, Args: args, Decl: g.decl, Sealed: g.decl.Sealed, generic: g, abstract: abstract}
 	if !abstract {
 		i.Decl = ast.Clone(g.decl)
+		c.callerDefaults(i.Decl)
 		c.register(i.Decl, c.units[g.decl])
 		i.Index = len(c.info.Interfaces)
 		c.info.Interfaces = append(c.info.Interfaces, i)

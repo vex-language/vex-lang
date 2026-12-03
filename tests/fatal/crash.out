@@ -1,0 +1,3 @@
+hook: the program crashed with signal 11 (segmentation fault) at '':0
+error: the program crashed with signal 11 (segmentation fault)
+signal: segmentation fault

@@ -1,0 +1,9 @@
+// Locations name files relative to the project folder, wherever the
+// function taking them is declared.
+import "logging"
+import "screens"
+
+fn main() {
+    logging.log("from main")
+    screens.open()
+}

@@ -176,6 +176,27 @@ greet("Sam")                       // Hi, Sam!
 greet("Sam", greeting: "Welcome")  // Welcome, Sam!
 ```
 
+A default value is worked out at each call that leaves the argument out.
+
+**Caller location.** A parameter that defaults to `#callerLocation` gets the place of each call that leaves it out, as a `SourceLocation`, as Swift's `#fileID` and `#line` defaults do. Logging, assertion and test helpers use it to report the line that called them:
+
+```swift
+fn check(ok: bool, at: SourceLocation = #callerLocation) {
+    if !ok {
+        println("check failed at {at}")   // check failed at lib/cart.vx:12:5
+    }
+}
+
+check(total > 0)                           // at gets this line
+```
+
+- `SourceLocation` is a built-in struct with `file`, `line` and `column`, which prints as `file:line:column`. It is `Hashable` and `Codable`, and can be created like any struct: `SourceLocation(file: "a.vx", line: 1, column: 1)`.
+- `file` is relative to the project folder, with forward slashes on every system: `main.vx`, `lib/cart.vx`, `test/cart_test.vx`. A program of one file gives its file name. A package's files start with `package:` and the package's name, as in `package:charts/lib/line.vx`.
+- `line` and `column` are where the call starts, counted from 1; for `cart.add(item)` that is the `c` of `cart`. Each is a constant written into the call, in every build.
+- It works for functions, methods, static methods, extension methods, interface methods, generic functions and closures' calls of them. A function only sees its own caller: to report its caller's caller, take a `SourceLocation` parameter of its own and pass it on, as in `log(msg, at: at)`.
+- A struct field defaulting to `#callerLocation` gets the place where the struct is created, since fields are the parameters of its constructor: `Event(name: "start")` records that line in `struct Event { name: string; origin: SourceLocation = #callerLocation }`. JSON decoding that leaves the field out gives the location of the `#callerLocation` in the struct.
+- `#callerLocation` must be the whole default value: `= #callerLocation` and nothing else. Anywhere else, such as `let here = #callerLocation`, is an error, `#callerLocation can only be the default value of a parameter or field`.
+
 ## Control flow
 
 ```swift
@@ -1422,7 +1443,7 @@ warning: 'draw' is deprecated: use render() instead
   - `vex:storage`: a `Storage` of strings, numbers, bools, `Bytes` and Codable values by key in the app's data folder, and the `StorageError` enum (see [Key-value storage](#key-value-storage))
   - `vex:sqlite`: SQLite built in, with `Database`, prepared `Statement`s, `Row`s with typed columns and Codable decoding, transactions, and the `SqliteError` enum (see [SQLite](#sqlite))
   - `vex:testing`: `updateSnapshots`, `testFile` and `testName`, what the running test knows about itself, for snapshot tests; only code that `vex test` builds can import it (see [Snapshot tests](#tests))
-  - `vex:os`: `args()`, `env`, `setEnv`, `exit`, `cwd`, `run` (a shell command, printing to the terminal; returns its exit status) and `output` (returns what it printed; throws on a non-zero status), `stdout` and `stderr`, writers with `write(text)`, `writeln(text)` and `flush()`, and `target` and `arch`, the system the program is built for (see [Platform conditionals](#platform-conditionals))
+  - `vex:os`: `args()`, `env`, `setEnv`, `exit`, `cwd`, `run` (a shell command, printing to the terminal; returns its exit status) and `output` (returns what it printed; throws on a non-zero status), `stdout` and `stderr`, writers with `write(text)`, `writeln(text)` and `flush()`, `onFatalError`, a hook for runtime errors that stop the program (see [Runtime errors](#runtime-errors)), and `target` and `arch`, the system the program is built for (see [Platform conditionals](#platform-conditionals))
 
 On Windows, `os.run` and `os.output` run the command with `cmd` instead of `sh`, and `os.output` gives its lines ending in `\n`. Arguments, environment variables, file names and console output are UTF-8 there too, and files are read and written byte for byte. Setting an environment variable to `""` with `os.setEnv` keeps it, empty, for the program and the commands it runs.
 
@@ -3772,6 +3793,38 @@ error: index 5 is out of range for a list of length 3
 - Recursion shows a repeated call once, followed by `... repeated N more times`.
 - Each async task has its own chain, which ends with the call that started it: `in a task started by main (app.vx:20)`. A generator's chain goes on with the code asking it for its next value.
 - An error thrown with `throw` and passed up out of `main` shows where it was thrown and the calls that led there, the same way.
+
+**Fatal error hook.** `os.onFatalError` registers a function the runtime calls once when a runtime error is about to stop the program, as Flutter's `FlutterError.onError` or a crash reporter's handler, to log the error or send it somewhere:
+
+```swift
+import "vex:os"
+
+fn main() {
+    os.onFatalError { e in
+        log.write("{e.message} at {e.file}:{e.line}")
+        for f in e.frames {
+            log.write("  {f.function} ({f.file}:{f.line})")
+        }
+    }
+    run()
+}
+```
+
+- The hook gets an `os.FatalError` with `message` (the text after `error: `), `file` and `line` (where the error happened) and `frames`, the calls that led there, innermost first, each an `os.StackFrame` with `function` (named as in stack traces), `file` and `line`.
+- It runs for every runtime error listed above, for an error thrown out of `main`, for running out of memory and out of stack, and for a crash in C code that the runtime catches (a segmentation fault or bus error, or an access violation on Windows). Vex has no force unwrap, so no other operation can fail.
+- It runs on the failing thread, before the usual message, which follows once it returns. The program then exits with the status it would have had without a hook (1, or the crash's signal or exception code), whatever the hook does: calling `os.exit` in it ends it there, with that same status.
+- A runtime error or crash inside the hook cuts it short: the rest doesn't run, and the program ends with the first error's message and status. The hook never runs twice.
+- Each isolate has its own hook, since a closure belongs to the isolate that made it: an error in an isolate runs the hook that isolate's own code registered, if any, and never main's. When two threads fail at once, the first one's hook runs and the other waits for the program to end. A later call of `os.onFatalError` replaces the earlier hook.
+- While the hook runs, the collector doesn't, so the hook should do little: write a log line, flush a file, or set a flag for the next start.
+- It works in libraries too (see Libraries for a host app under [C functions](#c-functions)): an error in code that `vex_start`, `vex_poll` or an `export fn` runs calls the hook before the program stops.
+
+What the hook gets depends on the build:
+
+| Build | `file` and `line` | `frames` |
+|---|---|---|
+| `vex run`, `vex test`, `vex build --debug` or `--traces` | Where the error happened | The calls that led there |
+| Plain `vex build` | Where the error happened, except for an error thrown out of `main` | Empty |
+| Any, for a crash, running out of memory or stack | `""` and 0 | As above; the innermost frame shows the line of the last call it made |
 
 ## Debugging
 
