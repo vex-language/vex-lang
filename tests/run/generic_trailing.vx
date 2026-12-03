@@ -1,0 +1,49 @@
+// Generic structs built with type arguments and a trailing block.
+struct Keyed<K, V> {
+    make: fn(K) -> V
+
+    static fn of(make: fn(K) -> V) -> Keyed<K, V> => Keyed<K, V>(make: make)
+}
+
+struct Plain {
+    make: fn(int) -> string
+}
+
+struct Group<T> {
+    items: [T]
+}
+
+fn apply<T>(f: fn() -> T) -> T => f()
+
+fn main() {
+    let k = Keyed<int, string> { id in "k{id}" }
+    println(k.make(1))
+    let p = Keyed<int, string>() { id in "p{id}" }
+    println(p.make(2))
+    let s = Keyed<int, string>.of { id in "s{id}" }
+    println(s.make(3))
+    let t = Keyed<int, string>.of() { id in "t{id}" }
+    println(t.make(4))
+    let plain = Plain { id in "plain{id}" }
+    println(plain.make(5))
+    let g = Group<int> {
+        1
+        2
+    }
+    println(g.items)
+    println(apply<int> { 42 })
+
+    // Comparisons stay comparisons.
+    let a = 1
+    let b = 2
+    if a < b {
+        println("a<b")
+    }
+    var i = 0
+    while i < b {
+        i += 1
+    }
+    println(i)
+    let lt = a < b
+    println(lt)
+}
