@@ -222,12 +222,46 @@ func (o Options) HostLinkArgs() []string {
 	for _, f := range o.Frameworks {
 		out = append(out, "-framework", f)
 	}
+	out = append(out, o.objcLinkArgs()...)
 	out = append(out, o.LinkArgs...)
 	out = append(out, "-lm")
 	if o.target().OS == "windows" {
 		out = append(out, "-lbcrypt")
 	}
 	return out
+}
+
+// Returns the linker arguments that Objective-C sources of an Apple
+// program need: Foundation, whose classes literals such as `@[@1]` make,
+// and the Objective-C runtime. Xcode adds them to an app on its own, but a
+// shared library or program links them itself.
+func (o Options) objcLinkArgs() []string {
+	if !o.target().Apple() || !o.hasObjC() {
+		return nil
+	}
+	var out []string
+	if !slices.Contains(o.Frameworks, "Foundation") {
+		out = append(out, "-framework", "Foundation")
+	}
+	if !slices.Contains(o.Libs, "objc") {
+		out = append(out, "-lobjc")
+	}
+	return out
+}
+
+// Reports whether the program or one of its packages has an Objective-C
+// source.
+func (o Options) hasObjC() bool {
+	isObjC := func(s string) bool { return filepath.Ext(s) == ".m" }
+	if slices.ContainsFunc(o.Sources, isObjC) {
+		return true
+	}
+	for _, p := range o.Packages {
+		if slices.ContainsFunc(p.Sources, isObjC) {
+			return true
+		}
+	}
+	return false
 }
 
 // Returns the system [o] builds for.
@@ -428,6 +462,7 @@ func CompileWith(src, out string, opts Options) error {
 	for _, f := range opts.Frameworks {
 		args = append(args, "-framework", f)
 	}
+	args = append(args, opts.objcLinkArgs()...)
 	args = append(args, opts.LinkArgs...)
 	args = append(args, "-lm")
 	if target.OS == "windows" {

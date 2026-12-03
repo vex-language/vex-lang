@@ -2791,7 +2791,7 @@ flags = ["-DSQLITE_OMIT_LOAD_EXTENSION", "-Inative"]
 headers = ["native/sqlite3.h"]                     # for extern const
 ```
 
-`.m` files are Objective-C, compiled with automatic reference counting (`-fobjc-arc`). Together with `frameworks`, this is how Vex code reaches Apple's APIs. Frameworks can only be linked on macOS and iOS.
+`.m` files are Objective-C, compiled with automatic reference counting (`-fobjc-arc`). Together with `frameworks`, this is how Vex code reaches Apple's APIs. Frameworks can only be linked on macOS and iOS. A program or shared library with Objective-C, its own or a package's, also links Foundation and the Objective-C runtime (`-framework Foundation -lobjc`), and a static library lists them among the flags `vex build` prints for the host.
 
 Paths are relative to the project. Flags may start with `-D`, `-U`, `-I`, `-L`, `-O`, `-f`, `-W`, `-m` or `-std=`.
 
