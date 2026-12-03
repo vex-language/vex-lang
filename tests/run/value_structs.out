@@ -1,0 +1,31 @@
+Size(width: 2.0, height: 3.0) 6.0 Size(width: 4.0, height: 6.0) Size(width: 4.0, height: 4.0)
+Size(width: 2.0, height: 3.0)
+true true
+nil -1.0
+has 3.0
+6.0
+Rect(x: 2, y: 4, width: 10, height: 20) 5 true
+[3, 4] Rect(x: 0, y: 0, width: 10, height: 20)
+4
+1.0 nil
+Rect(x: 1, y: 1, width: 5, height: 2) Size(width: 1.0, height: 1.0) [Rect(x: 1, y: 1, width: 5, height: 2)]
+fixed 2.0x3.0 flexible
+2.0 Rect(x: 0, y: 0, width: 1, height: 1)
+6.0
+Size(width: 6.0, height: 9.0)
+origin row 0
+Proposal(width: nil, height: 0.0, fixed: false)
+Proposal(width: 1.0, height: nil, fixed: true)
+Proposal(width: nil, height: 2.0, fixed: false)
+Proposal(width: 3.0, height: nil, fixed: true)
+66.0
+[Size(width: 4.0, height: 6.0), Size(width: 1.0, height: 1.0)]
+Frame(origin: Point(x: 1.0, y: 2.0), size: Size(width: 2.0, height: 3.0), insets: nil) 3.0 false true
+Size(width: 3.0, height: 2.0) Size(width: 1.0, height: 1.0) Size(width: 3.0, height: 2.0) true false
+Size(width: 1.0, height: 1.5) Size(width: 10.0, height: 10.0)
+2
+Size(width: 5.0, height: 2.0)
+Size(width: 2.0, height: 2.0)
+Size(width: 7.0, height: 20.0)
+true false
+7495000.0 0

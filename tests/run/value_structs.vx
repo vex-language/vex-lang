@@ -1,0 +1,207 @@
+import "vex:isolate"
+import "vex:runtime"
+
+/// A size, small and unchanging, so it is passed by value.
+struct Size: Equatable {
+    let width: float
+    let height: float
+
+    get area -> float => width * height
+
+    fn scaled(k: float) -> Size => Size(width: width * k, height: height * k)
+
+    static fn square(side: float) -> Size => Size(width: side, height: side)
+}
+
+struct Proposal {
+    let width: float?
+    let height: float?
+    let fixed: bool = false
+}
+
+struct Rect: Equatable {
+    let x: int
+    let y: int
+    let width: int
+    let height: int
+}
+
+struct Point: Equatable {
+    let x: float
+    let y: float
+}
+
+struct EdgeInsets: Equatable {
+    let left: float
+    let top: float
+}
+
+/// Holds other by-value structs inline.
+struct Frame: Equatable {
+    let origin: Point
+    let size: Size
+    let insets: EdgeInsets?
+}
+
+/// Holds itself through an optional, so it stays a reference.
+struct Chain {
+    let value: int
+    let next: Chain?
+}
+
+interface View {
+    fn measure(p: Proposal) -> Size
+}
+
+struct Label: View {
+    text: string
+
+    fn measure(p: Proposal) -> Size => Size(width: p.width ?? float(text.len), height: p.height ?? 1.0)
+}
+
+extension Size {
+    fn flipped() -> Size => Size(width: height, height: width)
+}
+
+let unit = Size(width: 1.0, height: 1.0)
+
+async fn grown(s: Size) -> Size => s.scaled(10.0)
+
+/// Compared with `===`, so it keeps its identity.
+struct Token {
+    let id: int
+}
+
+/// Holds by-value structs in its fields.
+struct Node {
+    frame: Rect
+    size: Size?
+    children: [Rect] = []
+}
+
+enum Layout {
+    fixed(size: Size)
+    flexible
+}
+
+struct Box<T> {
+    let value: T
+}
+
+fn first<T>(xs: [T]) -> T => xs[0]
+
+fn propose(i: int) -> Proposal {
+    if i % 2 == 0 {
+        return Proposal(width: nil, height: float(i))
+    }
+    return Proposal(width: float(i), height: nil, fixed: true)
+}
+
+fn measure(p: Proposal) -> Size => Size(width: p.width ?? 10.0, height: p.height ?? 20.0)
+
+fn describe(l: Layout) -> string {
+    return match l {
+        fixed(:size) => "fixed {size.width}x{size.height}"
+        flexible => "flexible"
+    }
+}
+
+async fn main() {
+    let s = Size(width: 2.0, height: 3.0)
+    println(s, s.area, s.scaled(2.0), Size.square(side: 4.0))
+    println("{s}")
+    let t = s
+    println(t == s, t != s.scaled(2.0))
+
+    // Optionals.
+    var maybe: Size? = nil
+    println(maybe, maybe?.width ?? -1.0)
+    maybe = s
+    if let m = maybe {
+        println("has", m.height)
+    }
+    println(maybe?.area)
+
+    // Lists and maps of values.
+    var rects: [Rect] = []
+    for i in 0..5 {
+        rects.push(Rect(x: i, y: i * 2, width: 10, height: 20))
+    }
+    println(rects[2], rects.len, rects.contains(Rect(x: 1, y: 2, width: 10, height: 20)))
+    let wide = rects.filter(fn(r) => r.x > 2).map(fn(r) => r.x)
+    println(wide, first(rects))
+    var sorted = rects.copy()
+    sorted.sort(by: fn(a, b) => a.x > b.x)
+    println(sorted[0].x)
+    let named = ["a": Size.square(side: 1.0)]
+    println(named["a"]?.width, named["b"])
+
+    // Fields of heap structs and enum cases.
+    let n = Node(frame: Rect(x: 1, y: 1, width: 2, height: 2), size: nil)
+    n.frame = n.frame.copy(width: 5)
+    n.size = Size(width: 1.0, height: 1.0)
+    n.children.push(n.frame)
+    println(n.frame, n.size, n.children)
+    println(describe(Layout.fixed(size: s)), describe(Layout.flexible))
+
+    // Records, generics and closures.
+    let pair = (s, Rect(x: 0, y: 0, width: 1, height: 1))
+    println(pair.$1.width, pair.$2)
+    let b = Box(value: s)
+    println(b.value.area)
+    let grow = fn(k: float) -> Size => s.scaled(k)
+    println(grow(3.0))
+
+    // Patterns.
+    let label = match rects[0] {
+        Rect(x: 0, :y) => "origin row {y}"
+        _ => "elsewhere"
+    }
+    println(label)
+
+    // Proposals with optional fields, as a layout pass makes them.
+    var total = 0.0
+    for i in 0..4 {
+        let m = measure(propose(i))
+        total += m.width + m.height
+        println(propose(i))
+    }
+    println(total)
+
+    // Copies cross isolates.
+    let doubled = await isolate.run(fn() -> [Size] {
+        return [s.scaled(2.0), Size.square(side: 1.0)]
+    })
+    println(doubled)
+
+    // Nested values, extensions, globals, tear-offs and async results.
+    let f = Frame(origin: Point(x: 1.0, y: 2.0), size: s, insets: nil)
+    let g = f.copy(insets: EdgeInsets(left: 3.0, top: 4.0))
+    println(f, g.insets?.left, f == g, f == g.copy(insets: nil))
+    println(s.flipped(), unit, maybe?.flipped(), maybe == s, maybe == unit)
+    let scale = s.scaled
+    println(scale(0.5), await grown(unit))
+    let chain = Chain(value: 1, next: Chain(value: 2, next: nil))
+    println(chain.next?.value)
+
+    // Interface methods and function values that take and return values.
+    let views: [View] = [Label(text: "hello"), Label(text: "hi")]
+    for v in views {
+        println(v.measure(Proposal(width: nil, height: 2.0)))
+    }
+    let measureFn: fn(Proposal) -> Size = measure
+    println(measureFn(Proposal(width: 7.0, height: nil)))
+
+    // A struct compared with === stays a reference.
+    let a = Token(id: 1)
+    let c = a
+    println(a === c, a === Token(id: 1))
+
+    // Making and passing values allocates nothing.
+    let before = runtime.stats()
+    var sum = 0.0
+    for i in 0..1000 {
+        sum += measure(propose(i)).area
+    }
+    println(sum, runtime.stats().since(before).allocations)
+}

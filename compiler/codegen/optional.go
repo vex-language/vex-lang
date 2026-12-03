@@ -19,8 +19,10 @@ func nullable(o *types.Optional) bool {
 		}
 		return nullable(&types.Optional{Elem: u})
 	}
-	switch o.Elem.(type) {
-	case *types.Struct, *types.Enum:
+	switch t := o.Elem.(type) {
+	case *types.Struct:
+		return !t.ByValue()
+	case *types.Enum:
 		return true
 	}
 	return false
