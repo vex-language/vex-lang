@@ -198,9 +198,13 @@ const (
 // A function parameter: `name: string = "Hi"`.
 type Param struct {
 	Span
-	Name    *Ident
-	Type    TypeExpr
-	Default Expr
+
+	// Set for `internal`: outside its package the parameter isn't part of
+	// a call, and always takes its default.
+	Internal bool
+	Name     *Ident
+	Type     TypeExpr
+	Default  Expr
 }
 
 // A struct with fields and methods.

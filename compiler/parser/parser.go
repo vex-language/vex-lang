@@ -837,17 +837,22 @@ func (p *parser) cString(hint, what string) string {
 var cIdent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 func (p *parser) param() *ast.Param {
+	start, internal := p.tok().Pos, false
+	if t := p.tok(); t.Kind == lexer.Pub && t.Text == "internal" {
+		p.next()
+		internal = true
+	}
 	name := p.ident("a parameter name")
 	if !p.at(lexer.Colon) {
 		p.fail(p.tok(), fmt.Sprintf("write it as %s: int", name.Name), "parameter '%s' needs a type", name.Name)
 	}
 	p.next()
-	param := &ast.Param{Name: name, Type: p.typeExpr()}
+	param := &ast.Param{Internal: internal, Name: name, Type: p.typeExpr()}
 	if p.at(lexer.Assign) {
 		p.next()
 		param.Default = p.expr()
 	}
-	param.Span = p.span(name.Start)
+	param.Span = p.span(start)
 	return param
 }
 

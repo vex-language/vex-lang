@@ -301,7 +301,7 @@ func (c *checker) ident(id *ast.Ident) Type {
 	}
 	if f := c.funcs[id.Name]; f != nil {
 		c.info.Uses[id] = f
-		if c.variadicValue(id, f) {
+		if c.variadicValue(id, f) || c.internalValue(id, f) {
 			return Invalid
 		}
 		return funcValue(f)

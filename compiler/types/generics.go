@@ -638,7 +638,7 @@ func (c *checker) runInstance(depth int, failed bool, f func()) {
 func (c *checker) genericFuncCall(e *ast.CallExpr, g *genericFunc, want Type) Type {
 	tmpl := c.funcTemplate(g)
 	name := g.decl.Name.Name
-	args := c.inferTypeArgs(e, g.params, paramSlots(tmpl), tmpl.Result, want, name)
+	args := c.inferTypeArgs(e, g.params, c.paramSlots(tmpl), tmpl.Result, want, name)
 	if args == nil {
 		return Invalid
 	}
@@ -647,7 +647,7 @@ func (c *checker) genericFuncCall(e *ast.CallExpr, g *genericFunc, want Type) Ty
 		c.checkArgs(e)
 		return Invalid
 	}
-	c.info.Calls[e] = &Call{Kind: FuncCall, Func: f, Args: c.bind(e, paramSlots(f), name)}
+	c.info.Calls[e] = &Call{Kind: FuncCall, Func: f, Args: c.bind(e, c.paramSlots(f), name)}
 	return f.Result
 }
 
@@ -792,6 +792,9 @@ func satisfies(t Type, constraint string) bool {
 func (c *checker) inferFromArgs(e *ast.CallExpr, slots []slot, b *binding) {
 	next, set := 0, make([]bool, len(slots))
 	for _, a := range e.Args {
+		for next < len(slots) && slots[next].hidden() {
+			next++
+		}
 		i := -1
 		if a.Name == nil {
 			i = next
@@ -803,7 +806,7 @@ func (c *checker) inferFromArgs(e *ast.CallExpr, slots []slot, b *binding) {
 				}
 			}
 		}
-		if i < 0 || i >= len(slots) {
+		if i < 0 || i >= len(slots) || slots[i].hidden() {
 			continue
 		}
 		set[i] = true
@@ -1122,6 +1125,9 @@ func (c *checker) funcInstValue(id *ast.Ident, g *genericFunc, args []Type) Type
 		return Invalid
 	}
 	c.info.Uses[id] = f
+	if c.internalValue(id, f) {
+		return Invalid
+	}
 	return funcValue(f)
 }
 

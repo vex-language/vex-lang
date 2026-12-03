@@ -105,7 +105,7 @@ func (c *checker) methodInst(e *ast.CallExpr, m *Func, want Type) *Func {
 		return m
 	}
 	c.methodSignature(m)
-	args := c.inferTypeArgs(e, m.gen.params, paramSlots(m), m.Result, want, m.Name)
+	args := c.inferTypeArgs(e, m.gen.params, c.paramSlots(m), m.Result, want, m.Name)
 	if args == nil {
 		return nil
 	}

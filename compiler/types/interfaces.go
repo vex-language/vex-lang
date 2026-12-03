@@ -701,7 +701,7 @@ func (c *checker) ifaceCall(e *ast.CallExpr, m *Func, recv ast.Expr) Type {
 		}
 		sig = inst
 	}
-	c.info.Calls[e] = &Call{Kind: InterfaceCall, Func: m, Recv: recv, Args: c.bind(e, paramSlots(sig), m.Name)}
+	c.info.Calls[e] = &Call{Kind: InterfaceCall, Func: m, Recv: recv, Args: c.bind(e, c.paramSlots(sig), m.Name)}
 	return sig.Result
 }
 
@@ -709,7 +709,7 @@ func (c *checker) ifaceCall(e *ast.CallExpr, m *Func, recv ast.Expr) Type {
 // type arguments of the call [e], or nil after an error. Only generic code
 // calls it, so no body is made.
 func (c *checker) genericRequirement(e *ast.CallExpr, sig, m *Func) *Func {
-	args := c.inferTypeArgs(e, m.gen.params, paramSlots(sig), sig.Result, nil, m.Name)
+	args := c.inferTypeArgs(e, m.gen.params, c.paramSlots(sig), sig.Result, nil, m.Name)
 	if args == nil {
 		return nil
 	}
@@ -717,7 +717,7 @@ func (c *checker) genericRequirement(e *ast.CallExpr, sig, m *Func) *Func {
 	cp := *sig
 	cp.Params = nil
 	for _, p := range sig.Params {
-		cp.Params = append(cp.Params, &Param{Name: p.Name, Type: c.substType(p.Type, bound), Default: p.Default})
+		cp.Params = append(cp.Params, &Param{Name: p.Name, Type: c.substType(p.Type, bound), Default: p.Default, Internal: p.Internal})
 	}
 	cp.Result = c.substType(sig.Result, bound)
 	return &cp
@@ -778,7 +778,7 @@ func (c *checker) staticRequirementCall(e *ast.CallExpr, m *ast.MemberExpr, tp *
 			return Invalid
 		}
 	}
-	c.info.Calls[e] = &Call{Kind: StaticCall, Func: im, Args: c.bind(e, paramSlots(sig), tp.Name+"."+m.Name.Name)}
+	c.info.Calls[e] = &Call{Kind: StaticCall, Func: im, Args: c.bind(e, c.paramSlots(sig), tp.Name+"."+m.Name.Name)}
 	return sig.Result
 }
 

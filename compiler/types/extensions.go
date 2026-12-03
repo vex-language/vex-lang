@@ -333,7 +333,7 @@ func (c *checker) recvCall(e *ast.CallExpr, m *ast.MemberExpr, recv Type, want T
 	}
 	f := r.plain
 	if f == nil {
-		args := c.inferBound(e, b, paramSlots(c.funcTemplate(r.gen)), c.funcTemplate(r.gen).Result, want, m.Name.Name)
+		args := c.inferBound(e, b, c.paramSlots(c.funcTemplate(r.gen)), c.funcTemplate(r.gen).Result, want, m.Name.Name)
 		if args == nil {
 			return Invalid
 		}
@@ -342,7 +342,7 @@ func (c *checker) recvCall(e *ast.CallExpr, m *ast.MemberExpr, recv Type, want T
 			return Invalid
 		}
 	}
-	c.info.Calls[e] = &Call{Kind: MethodCall, Func: f, Recv: m.X, Args: c.bind(e, paramSlots(f), f.Name)}
+	c.info.Calls[e] = &Call{Kind: MethodCall, Func: f, Recv: m.X, Args: c.bind(e, c.paramSlots(f), f.Name)}
 	return f.Result
 }
 
