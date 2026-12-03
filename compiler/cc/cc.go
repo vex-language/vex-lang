@@ -102,7 +102,7 @@ func Find() (Compiler, error) {
 // none. Symbolic links to vex are followed, so a link on PATH still finds
 // the SDK.
 func Bundled(exe string) string {
-	clang := filepath.Join(sdkRoot(exe), "toolchain", "bin", Executable("clang"))
+	clang := filepath.Join(SDKRoot(exe), "toolchain", "bin", Executable("clang"))
 	if info, err := os.Stat(clang); err == nil && !info.IsDir() {
 		return clang
 	}
@@ -113,7 +113,7 @@ func Bundled(exe string) string {
 // the vex binary at [exe] belongs to, `<sdk>/toolchain/sysroots/linux-arm64`
 // for linux-arm64, or "" when there is none.
 func BundledSysroot(exe string, t Target) string {
-	dir := filepath.Join(sdkRoot(exe), "toolchain", "sysroots", t.String())
+	dir := filepath.Join(SDKRoot(exe), "toolchain", "sysroots", t.String())
 	if info, err := os.Stat(dir); err == nil && info.IsDir() {
 		return dir
 	}
@@ -122,7 +122,7 @@ func BundledSysroot(exe string, t Target) string {
 
 // Returns the SDK folder of the vex binary at [exe], the folder above its
 // bin, after following symbolic links.
-func sdkRoot(exe string) string {
+func SDKRoot(exe string) string {
 	if real, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = real
 	}
@@ -523,7 +523,11 @@ func archive(compiler string, target Target, obj, out string) error {
 		return fmt.Errorf("building a static library for %s needs llvm-ar; install LLVM, such as with brew install llvm or apt install llvm", target)
 	}
 	os.Remove(out)
-	if output, err := exec.Command(ar, "rcs", out, obj).CombinedOutput(); err != nil {
+	cmd := exec.Command(ar, "rcs", out, obj)
+	// Apple's ar records no timestamps then, so equal code gives an equal
+	// library; llvm-ar records none anyway.
+	cmd.Env = append(os.Environ(), "ZERO_AR_DATE=1")
+	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%s failed writing %s\n%s", filepath.Base(ar), out, strings.TrimSpace(string(output)))
 	}
 	return nil
