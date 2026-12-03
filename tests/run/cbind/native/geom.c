@@ -6,6 +6,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+// The step callback takes int32_t where C has geom_kind, which
+// -fsanitize=function would report.
+#if defined(__clang__)
+#define ANY_FN __attribute__((no_sanitize("function")))
+#else
+#define ANY_FN
+#endif
+
 struct geom_shape {
     geom_kind kind;
     double radius;
@@ -145,11 +153,11 @@ void geom_label(int32_t i, const char **label) {
     *label = i == 0 ? "circle" : i == 1 ? "rect" : NULL;
 }
 
-void geom_steps(int32_t steps, void (*step)(void *ctx, int32_t i, geom_kind kind), void *ctx) {
+ANY_FN void geom_steps(int32_t steps, void (*step)(void *ctx, int32_t i, geom_kind kind), void *ctx) {
     for (int32_t i = 0; i < steps; i++) step(ctx, i, i % 2 ? GEOM_KIND_RECT : GEOM_KIND_CIRCLE);
 }
 
-void geom_data(void (*cb)(void *ctx, const uint8_t *data, size_t len), void *ctx) {
+void geom_data(void (*cb)(void *ctx, const uint8_t *data, int64_t len), void *ctx) {
     static const uint8_t bytes[] = {3, 1, 4, 1, 5};
     cb(ctx, bytes, sizeof bytes);
 }

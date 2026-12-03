@@ -2558,7 +2558,7 @@ on_tap(button, fn(n: int) { taps = taps + n })
 busy_handler(fn(tries: int) -> int { return if tries < 3 { 1 } else { 0 } })
 ```
 
-The function C calls is declared with Vex's own copy of each extern struct and with `void *` for extern types, so clang's `-fsanitize=function` reports calls to callbacks that take them: build that C code without it, or mark the calling function `__attribute__((no_sanitize("function")))`.
+The function C calls is declared with Vex's own copy of each extern struct, `void *` for extern types, the raw type of extern enums (`int32_t` unless declared otherwise) and `uint8_t` where C has `char`, as in `Pointer<Pointer<uint8>>` for `char **`, so clang's `-fsanitize=function` reports calls to callbacks that take them: build that C code without it, or mark the calling function `__attribute__((no_sanitize("function")))`.
 
 C may keep the context and call it later. The closure stays alive until C passes the context to `vex_release`, which it declares as `void vex_release(void *ctx);`. A `fn(...)` callback must be called on the thread that runs the Vex isolate that passed it; a call from another thread stops the program with a message.
 

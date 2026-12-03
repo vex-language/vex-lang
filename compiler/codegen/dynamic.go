@@ -18,7 +18,8 @@ import (
 //
 // An AnyHashable is a pointer to a box holding its value after a pointer
 // to the value type's `vx_hdesc`, whose functions compare, hash and print
-// the value through a pointer to it.
+// the value in boxes of that type. Only they know where the value starts,
+// which on 32-bit systems depends on its alignment.
 
 // The state of the type identities written so far.
 type dynTypes struct {
@@ -43,13 +44,12 @@ func (g *gen) dynamicTypes(n int) {
 	g.line("typedef struct { const vx_tyinfo *ty; bool (*eq)(void *, void *); uint64_t (*hash)(void *); " +
 		"void (*wr)(vx_buf *, void *); vx_str (*show)(void *); } vx_hdesc;")
 	g.line("#define VX_AH_DESC(p) (*(const vx_hdesc *const *)(p))")
-	g.line("#define VX_AH_VALUE(p) ((void *)((char *)(p) + sizeof(void *)))")
 	g.line("static inline bool vx_ty_eq(const vx_tyinfo *a, const vx_tyinfo *b) { return a->id == b->id; }")
-	g.line("static inline bool vx_ah_eq(void *a, void *b) { return a == b || (vx_ty_eq(VX_AH_DESC(a)->ty, VX_AH_DESC(b)->ty) && VX_AH_DESC(a)->eq(VX_AH_VALUE(a), VX_AH_VALUE(b))); }")
-	g.line("static inline uint64_t vx_ah_hash(void *a) { return vx_hash_add(VX_AH_DESC(a)->ty->id, VX_AH_DESC(a)->hash(VX_AH_VALUE(a))); }")
-	g.line("static inline void vx_ah_wr(vx_buf *b, void *a) { VX_AH_DESC(a)->wr(b, VX_AH_VALUE(a)); }")
+	g.line("static inline bool vx_ah_eq(void *a, void *b) { return a == b || (vx_ty_eq(VX_AH_DESC(a)->ty, VX_AH_DESC(b)->ty) && VX_AH_DESC(a)->eq(a, b)); }")
+	g.line("static inline uint64_t vx_ah_hash(void *a) { return vx_hash_add(VX_AH_DESC(a)->ty->id, VX_AH_DESC(a)->hash(a)); }")
+	g.line("static inline void vx_ah_wr(vx_buf *b, void *a) { VX_AH_DESC(a)->wr(b, a); }")
 	g.line("static inline vx_str vx_ah_repr(void *a) { vx_buf b = {0}; vx_ah_wr(&b, a); return vx_buf_done(&b); }")
-	g.line("static inline vx_str vx_ah_show(void *a) { return VX_AH_DESC(a)->show(VX_AH_VALUE(a)); }")
+	g.line("static inline vx_str vx_ah_show(void *a) { return VX_AH_DESC(a)->show(a); }")
 	g.line("static inline bool vx_fn_same(vx_fn a, vx_fn b) { return a.fn == b.fn && a.env == b.env; }")
 }
 
@@ -226,12 +226,11 @@ func (g *gen) hdesc(t types.Type) string {
 	}
 	g.codecs[name] = true
 	ty := g.tyinfo(t)
-	ct := ctype(t)
-	val := fmt.Sprintf("(*(%s *)v)", ct)
+	val := fmt.Sprintf("(((ah_%s *)v)->v)", m)
 	b := &g.codecDefs
 	fmt.Fprintf(b, "typedef struct { const vx_hdesc *d; %s; } ah_%s;\n", decl(t, "v"), m)
 	fmt.Fprintf(b, "#define VXPM_ah_%s %s\n", m, structLayout("ah_"+m, cFields([]string{"const vx_hdesc *d;", decl(t, "v") + ";"})))
-	fmt.Fprintf(b, "static bool ahe_%s(void *a, void *b) { return %s; }\n", m, g.eq(t, fmt.Sprintf("(*(%s *)a)", ct), fmt.Sprintf("(*(%s *)b)", ct)))
+	fmt.Fprintf(b, "static bool ahe_%s(void *a, void *b) { return %s; }\n", m, g.eq(t, fmt.Sprintf("(((ah_%s *)a)->v)", m), fmt.Sprintf("(((ah_%s *)b)->v)", m)))
 	fmt.Fprintf(b, "static uint64_t ahh_%s(void *v) { return %s; }\n", m, g.hashOf(t, val))
 	fmt.Fprintf(b, "static void ahw_%s(vx_buf *b, void *v) { %s }\n", m, write(t, "b", val))
 	fmt.Fprintf(b, "static vx_str ahs_%s(void *v) { return %s; }\n", m, show(t, val))
