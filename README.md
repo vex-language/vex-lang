@@ -598,10 +598,13 @@ enum Shape {
         rect(w, h) => w * h
         empty => 0.0
     }
+
+    static fn square(side: float) -> Shape => .rect(width: side, height: side)
 }
 
 let s: Shape = .rect(width: 2, height: 3)
 println(s.area())                              // 6.0
+let q: Shape = .square(side: 2)                // static members work with . too
 ```
 
 **Optionals.** `T?` holds a value or `nil`, and must be checked before use, so there are no null crashes.

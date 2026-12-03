@@ -2961,6 +2961,32 @@ println(a.area(), b)                         // 12.56 Shape.rect(width: 2.0, hei
 ```
 
 - `.case` works wherever the enum is expected: a typed `let`, an argument, a `return`, a list of that enum, or a `==` comparison.
+
+**Static members with `.name`.** As in Swift, `.name` and `.name(...)` where a struct or enum `T` (or `T?`) is expected look first for a case of `T`, then for a static method of `T` that returns a `T` (or `T?`), and for a static constant or variable of `T` that holds one. With default parameters, this is how presets read:
+
+```swift
+enum Curve {
+    linear
+    spring(response: float, damping: float)
+
+    static fn gentle(response: float = 0.5) -> Curve => .spring(response: response, damping: 0.8)
+    static let snappy = Curve.spring(response: 0.2, damping: 1)
+}
+
+struct Font {
+    size: float
+    static let title = Font(size: 28)
+}
+
+fn animate(curve: Curve = .gentle()) { ... }
+
+animate(curve: .gentle(response: 0.3))     // Curve.gentle(response: 0.3)
+animate(curve: .snappy)                    // Curve.snappy
+let f: Font = .title                       // Font.title
+```
+
+- A static method is always called: `.gentle()`, not `.gentle`. Instance methods and static members of other types aren't found.
+- Patterns still name only cases.
 - The values a case carries are read with `match`, not with `.`.
 - Enum values never change after they are created.
 - `==` and `!=` work on enums whose cases carry no values, like `Light`, and on enums that list `Equatable` or `Hashable`, which compare the case and then its values. As with structs, an enum whose cases carry values gets `==` only by listing `Equatable` or defining `operator ==`.

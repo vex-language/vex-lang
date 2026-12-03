@@ -77,12 +77,15 @@ func (c *checker) callTarget(e *ast.CallExpr, want Type) Type {
 		}
 		return c.callMember(e, fn, want)
 	case *ast.ImplicitMember:
-		en := c.implicitEnum(fn, want)
-		if en == nil {
+		owner := c.implicitOwner(fn, want)
+		if en, ok := owner.(*Enum); ok && en.Case(fn.Name.Name) != nil {
+			return c.caseCall(e, en, fn.Name, "."+fn.Name.Name)
+		}
+		if owner == nil {
 			c.checkArgs(e)
 			return Invalid
 		}
-		return c.caseCall(e, en, fn.Name, "."+fn.Name.Name)
+		return c.implicitStaticCall(e, fn, owner, want)
 	}
 	return c.callValue(e)
 }

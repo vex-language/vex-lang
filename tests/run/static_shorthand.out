@@ -1,0 +1,15 @@
+Curve.spring(response: 0.5, damping: 0.8)
+Curve.spring(response: 0.3, damping: 0.8)
+Curve.spring(response: 0.2, damping: 1.0)
+Curve.linear
+Curve.spring(response: 0.5, damping: 0.8)
+28.0
+255
+128
+255
+nil
+3
+4
+Result2<string>.ok(value: "w")
+[Curve.linear, Curve.spring(response: 0.5, damping: 0.8), Curve.spring(response: 0.2, damping: 1.0)]
+0.5

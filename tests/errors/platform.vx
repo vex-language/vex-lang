@@ -20,5 +20,5 @@ fn main() {
 // error: 5:22: expected int, found string
 // error: 7:8: can't compare os.Target with string
 // error: 10:16: match doesn't handle 'windows'
-// error: 14:20: Arch has no case 'x86'
+// error: 14:20: os.Arch has no case or static member 'x86'
 // error: 17:5: can't change constant 'target'
