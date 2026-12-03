@@ -1,0 +1,77 @@
+/// Old helpers kept for a release, each naming its replacement.
+@deprecated("use render() instead")
+pub fn draw() -> string => "draw"
+
+pub fn render() -> string => draw()
+
+@deprecated("use Color.primary")
+pub const accent = 1
+
+@deprecated
+pub fn bare() {}
+
+@deprecated("use View")
+pub interface Widget {
+    fn name() -> string
+}
+
+pub interface View {
+    @deprecated("use describe()")
+    fn title() -> string
+    fn describe() -> string
+}
+
+@deprecated("use Label")
+pub struct Text: View {
+    pub value: string
+    fn title() -> string => value
+    fn describe() -> string => value
+}
+
+pub struct Label: View {
+    @deprecated("use text")
+    pub value: string = ""
+    pub text: string = ""
+
+    @deprecated("use describe()")
+    pub fn old() -> string => value
+
+    @deprecated("use Label.make()")
+    pub static fn create() -> Label => Label()
+
+    @deprecated("use size")
+    pub get length -> int => text.len
+
+    @deprecated("use Label.limit")
+    pub static const max = 9
+
+    fn title() -> string => text
+    fn describe() -> string => old()
+}
+
+pub enum Color {
+    @deprecated("use primary")
+    blue
+    primary
+    @deprecated("use custom(rgb:)")
+    named(name: string)
+    custom(rgb: int)
+}
+
+@deprecated("use [string: int]")
+pub typedef Table = [string: int]
+
+pub extension string {
+    @deprecated("use upper()")
+    pub fn shout() -> string => upper()
+}
+
+@deprecated("use the text helpers")
+pub extension View {
+    pub fn loud() -> string => describe().upper()
+}
+
+fn internal(t: Text, w: Widget) -> int {
+    println(draw(), accent, Color.blue, t.value, Label().old(), "a".shout())
+    return Label.max
+}

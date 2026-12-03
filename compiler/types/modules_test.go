@@ -138,3 +138,18 @@ func TestErrorsSortedByModule(t *testing.T) {
 		t.Errorf("got\n%s\nwant\n%s", errs, want)
 	}
 }
+
+func TestDeprecatedUses(t *testing.T) {
+	lib := "@deprecated(\"use b()\")\npub fn a() {}\n\npub fn b() {\n    a()\n}\n\npub struct S {\n    @deprecated\n    pub x: int = 0\n}\n"
+	got, errs := checkProject(t, map[string]string{
+		"main.vx":    "import \"lib\"\n\nfn main() {\n    lib.a()\n    println(lib.S().x)\n}\n",
+		"lib/lib.vx": lib,
+	})
+	if errs != "" {
+		t.Fatalf("errors:\n%s", errs)
+	}
+	want := "app/main.vx:4:5: 'a' is deprecated: use b()\napp/main.vx:5:21: 'x' is deprecated"
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}

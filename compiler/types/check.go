@@ -226,6 +226,7 @@ func (c *checker) run() (*Info, error) {
 	c.fileTable()
 	c.warnUnused(0)
 	c.warnUnusedImports()
+	c.warnDeprecated()
 	if len(c.errs) > 0 {
 		c.errs = dedupe(c.errs)
 		c.errs.Sort()
