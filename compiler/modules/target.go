@@ -8,7 +8,7 @@ import (
 
 // The operating systems a program can be built for, as named by the
 // cases of `os.Target` and by [c.<target>] sections of the project file.
-var Targets = []string{"macos", "linux", "windows"}
+var Targets = []string{"macos", "linux", "windows", "ios"}
 
 // The system a program is built for.
 type Target = cc.Target
@@ -19,13 +19,17 @@ func Host() Target { return cc.Host() }
 
 // Returns the source of the enums and constants of `vex:os` that name
 // [t] and whether the build is a [debug] one. A microcontroller target
-// adds the cases `none` and `armv6m`, which other builds don't have, so
-// their `match` statements need no case for them.
+// adds the cases `none` and `armv6m`, and an iOS target the case `ios`,
+// which other builds don't have, so their `match` statements need no case
+// for them.
 func targetSource(t Target, debug bool) string {
 	systems, archs := "macos, linux, windows", "arm64, x64, armv7"
-	if t.Freestanding() {
+	switch {
+	case t.Freestanding():
 		systems += ", none"
 		archs += ", armv6m"
+	case t.OS == "ios":
+		systems += ", ios"
 	}
 	return fmt.Sprintf(`/// An operating system a program can be built for. `+"`os.target`"+` is the one
 /// the program is built for.
@@ -50,5 +54,9 @@ pub const arch = Arch.%s
 /// `+"`vex build --debug`"+`, false in other builds and in `+"`vex test --release`"+`. Branches that test it are
 /// checked, but only the branch taken is compiled.
 pub const isDebug = %t
-`, systems, archs, t.OS, t.Arch, debug)
+
+/// Whether the program is built for the iOS Simulator rather than a
+/// device; false for every other target.
+pub const isSimulator = %t
+`, systems, archs, t.OS, t.Arch, debug, t.Simulator)
 }

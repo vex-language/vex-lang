@@ -47,6 +47,14 @@
 #endif
 #endif
 
+// iOS, on a device or the simulator, where a program can't start others.
+#if defined(__APPLE__) && !defined(VX_FREESTANDING)
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#define VX_IOS 1
+#endif
+#endif
+
 // Runtime state is per thread, so each isolate has its own heap and loop.
 // A microcontroller build has one thread.
 #ifdef VX_FREESTANDING
@@ -4739,6 +4747,10 @@ static void vx_test_error(vx_str message) {
 
 static VX_TLS int vx_errno;
 static int vx_argc;
+
+// The vx_errno of a call that would start a program where none can be
+// started; no errno has this value.
+#define VX_NO_SPAWN (-1)
 static char **vx_argv;
 
 #ifdef _WIN32
@@ -4789,7 +4801,12 @@ static void vx_windows_init(void) {
 }
 #endif
 
-static const char *vx_os_error(void) { return strerror(vx_errno); }
+static const char *vx_os_error(void) {
+#ifdef VX_IOS
+    if (vx_errno == VX_NO_SPAWN) return "iOS apps can't start other programs";
+#endif
+    return strerror(vx_errno);
+}
 
 // Writes [text] to standard output when [fd] is 1, or standard error.
 static void vx_os_write(int64_t fd, vx_str text) {
@@ -5417,10 +5434,16 @@ static int64_t vx_os_status(int status) {
 // Runs [cmd] with the shell; returns its exit status, or -1 if it couldn't
 // start.
 static int64_t vx_os_run(const char *cmd) {
+#ifdef VX_IOS
+    (void)cmd;
+    vx_errno = VX_NO_SPAWN;
+    return -1;
+#else
     fflush(stdout);
     int status = system(cmd);
     if (status == -1) { vx_errno = errno; return -1; }
     return vx_os_status(status);
+#endif
 }
 
 static int64_t vx_os_last_status;
@@ -5428,6 +5451,11 @@ static int64_t vx_os_last_status;
 // Runs [cmd] with the shell and returns what it printed; its exit status
 // is left in vx_os_last_status.
 static const char *vx_os_output(const char *cmd) {
+#ifdef VX_IOS
+    (void)cmd;
+    vx_errno = VX_NO_SPAWN;
+    return NULL;
+#endif
     fflush(stdout);
     FILE *p = popen(cmd, "r");
     if (!p) { vx_errno = errno; return NULL; }
