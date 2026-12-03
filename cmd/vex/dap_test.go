@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -338,6 +339,57 @@ func TestDAP(t *testing.T) {
 	c.mu.Unlock()
 	if !strings.Contains(out, "r = 7\nsum = 3\n") {
 		t.Errorf("program output: %q", out)
+	}
+	c.ok("disconnect", nil)
+}
+
+// Debugging with "test" runs the tests in the debugged process, so a
+// breakpoint inside one is hit.
+func TestDAPTest(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the debug adapter's test needs lldb on macOS or Linux")
+	}
+	if _, err := exec.LookPath("lldb"); err != nil {
+		dapSkip(t, "no lldb to debug with")
+	}
+	dir := t.TempDir()
+	writeProject(t, dir, map[string]string{
+		"package.toml": "[package]\nname = \"calc\"\n",
+		"main.vx":      "fn add(a: int, b: int) -> int => a + b\n\nfn main() {}\n",
+		"main_test.vx": "test \"adds\" {\n    let sum = add(2, 3)\n    expect(sum == 5)\n}\n\ntest \"skipped\" {\n    expect(false)\n}\n",
+	})
+	path := filepath.Join(dir, "main_test.vx")
+	c := newDAPClient(t)
+	c.ok("initialize", map[string]any{"adapterID": "vex", "linesStartAt1": true})
+	if r := c.request("launch", map[string]any{"program": path, "test": "adds"}); r["success"] != true {
+		if msg := fmt.Sprint(r["message"]); strings.Contains(msg, "Python") {
+			dapSkip(t, "lldb can't debug here: %s", msg)
+		}
+		t.Fatalf("launch: %v", r["message"])
+	}
+	c.event("initialized")
+	c.ok("setBreakpoints", map[string]any{"source": map[string]any{"path": path}, "breakpoints": []any{map[string]any{"line": 3}}})
+	if r := c.request("configurationDone", nil); r["success"] != true {
+		dapSkip(t, "lldb can't run the program here: %v", r["message"])
+	}
+	thread, reason := c.stopped()
+	if reason != "breakpoint" {
+		t.Fatalf("stopped for %s, want breakpoint", reason)
+	}
+	_, frames := c.stack(thread)
+	if v := c.locals(frames[0]["id"])["sum"]["value"]; v != "5" {
+		t.Errorf("sum = %v", v)
+	}
+	c.ok("continue", map[string]any{"threadId": thread})
+	if exited := c.event("exited"); exited["exitCode"] != float64(0) {
+		t.Errorf("exit code %v", exited["exitCode"])
+	}
+	c.event("terminated")
+	c.mu.Lock()
+	out := c.output.String()
+	c.mu.Unlock()
+	if !strings.Contains(out, "✓ adds\n\n1 test: 1 passed, 0 failed\n") {
+		t.Errorf("test output: %q", out)
 	}
 	c.ok("disconnect", nil)
 }

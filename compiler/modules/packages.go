@@ -38,7 +38,9 @@ type Options struct {
 	// load in place of the root module's when [Tests] is set.
 	TestDir string
 
-	// A file of [TestDir], by absolute path, whose tests alone to load.
+	// With [Tests], the one file whose tests are loaded: a file of
+	// [TestDir], or of the root module when [TestDir] is empty. Empty
+	// loads the tests of every file.
 	TestFile string
 
 	// The start of absolute paths, which [Package.Dir] is made relative

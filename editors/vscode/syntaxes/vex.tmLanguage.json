@@ -338,6 +338,42 @@
           }
         },
         {
+          "match": "^\\s*(didSet)(?=\\s*\\{)",
+          "captures": {
+            "1": {
+              "name": "storage.type.accessor.vex"
+            }
+          }
+        },
+        {
+          "match": "\\b(private)(\\()(set)(\\))",
+          "captures": {
+            "1": {
+              "name": "storage.modifier.vex"
+            },
+            "3": {
+              "name": "storage.modifier.vex"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(?:(pub)\\s+)?(extension)\\s+(type)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.modifier.vex"
+            },
+            "2": {
+              "name": "storage.type.vex"
+            },
+            "3": {
+              "name": "storage.type.vex"
+            },
+            "4": {
+              "name": "entity.name.type.vex"
+            }
+          }
+        },
+        {
           "match": "^\\s*(?:(pub)\\s+)?(?:(sealed)\\s+)?\\b(struct|enum|interface|typedef|extension)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": {
@@ -468,6 +504,14 @@
         {
           "name": "variable.language.self.vex",
           "match": "\\bself\\b"
+        },
+        {
+          "name": "storage.type.vex",
+          "match": "\\bunion(?=\\s+[A-Z])"
+        },
+        {
+          "name": "variable.language.vex",
+          "match": "\\b(oldValue|it)\\b(?!\\s*[(:])"
         }
       ]
     },
@@ -503,7 +547,7 @@
         },
         {
           "name": "support.type.vex",
-          "match": "\\b(Bytes|Set|Future|Iterable|Range|Pointer|Error|Self)\\b"
+          "match": "\\b(Bytes|Set|Future|Stream|StreamController|Channel|Iterable|Iterator|Range|Pointer|Error|Self|Equatable|Hashable|Comparable|Codable)\\b"
         },
         {
           "name": "variable.other.constant.vex",

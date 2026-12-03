@@ -1,0 +1,181 @@
+>extension type UserId(value: int) {
+#^^^^^^^^^ source.vex storage.type.vex
+#         ^ source.vex
+#          ^^^^ source.vex storage.type.vex
+#              ^ source.vex
+#               ^^^^^^ source.vex entity.name.type.vex
+#                     ^^^^^^ source.vex
+#                           ^ source.vex punctuation.separator.colon.vex
+#                            ^ source.vex
+#                             ^^^ source.vex support.type.primitive.vex
+#                                ^^^^ source.vex
+>    fn isAdmin() -> bool => value < 100
+#^^^^ source.vex
+#    ^^ source.vex storage.type.function.vex
+#      ^ source.vex
+#       ^^^^^^^ source.vex entity.name.function.vex
+#              ^^^ source.vex
+#                 ^^ source.vex keyword.operator.arrow.vex
+#                   ^ source.vex
+#                    ^^^^ source.vex support.type.primitive.vex
+#                        ^ source.vex
+#                         ^^ source.vex keyword.operator.arrow.vex
+#                           ^^^^^^^ source.vex
+#                                  ^ source.vex keyword.operator.comparison.vex
+#                                   ^ source.vex
+#                                    ^^^ source.vex constant.numeric.integer.vex
+>}
+#^^ source.vex
+>
+>sealed interface Node {}
+#^^^^^^ source.vex storage.modifier.vex
+#      ^ source.vex
+#       ^^^^^^^^^ source.vex storage.type.vex
+#                ^ source.vex
+#                 ^^^^ source.vex entity.name.type.vex
+#                     ^^^^ source.vex
+>
+>pub struct Counter: Equatable, Codable {
+#^^^ source.vex storage.modifier.vex
+#   ^ source.vex
+#    ^^^^^^ source.vex storage.type.vex
+#          ^ source.vex
+#           ^^^^^^^ source.vex entity.name.type.vex
+#                  ^ source.vex punctuation.separator.colon.vex
+#                   ^ source.vex
+#                    ^^^^^^^^^ source.vex support.type.vex
+#                             ^ source.vex punctuation.separator.comma.vex
+#                              ^ source.vex
+#                               ^^^^^^^ source.vex support.type.vex
+#                                      ^^^ source.vex
+>    pub private(set) count = 0 {
+#^^^^ source.vex
+#    ^^^ source.vex storage.modifier.vex
+#       ^ source.vex
+#        ^^^^^^^ source.vex storage.modifier.vex
+#               ^ source.vex
+#                ^^^ source.vex storage.modifier.vex
+#                   ^ source.vex
+#                    ^^^^^^^ source.vex
+#                           ^ source.vex keyword.operator.assignment.vex
+#                            ^ source.vex
+#                             ^ source.vex constant.numeric.integer.vex
+#                              ^^^ source.vex
+>        didSet {
+#^^^^^^^^ source.vex
+#        ^^^^^^ source.vex storage.type.accessor.vex
+#              ^^^ source.vex
+>            println(oldValue)
+#^^^^^^^^^^^^ source.vex
+#            ^^^^^^^ source.vex entity.name.function.call.vex
+#                   ^ source.vex
+#                    ^^^^^^^^ source.vex variable.language.vex
+#                            ^^ source.vex
+>        }
+#^^^^^^^^^^ source.vex
+>    }
+#^^^^^^ source.vex
+>    let ticks: Stream<int>
+#^^^^ source.vex
+#    ^^^ source.vex storage.type.vex
+#       ^ source.vex
+#        ^^^^^ source.vex variable.other.declaration.vex
+#             ^ source.vex punctuation.separator.colon.vex
+#              ^ source.vex
+#               ^^^^^^ source.vex support.type.vex
+#                     ^ source.vex keyword.operator.comparison.vex
+#                      ^^^ source.vex support.type.primitive.vex
+#                         ^ source.vex keyword.operator.comparison.vex
+>    init {
+#^^^^ source.vex
+#    ^^^^ source.vex storage.type.function.vex
+#        ^^^ source.vex
+>        count = 1
+#^^^^^^^^^^^^^^ source.vex
+#              ^ source.vex keyword.operator.assignment.vex
+#               ^ source.vex
+#                ^ source.vex constant.numeric.integer.vex
+>    }
+#^^^^^^ source.vex
+>}
+#^^ source.vex
+>
+>async fn main() throws {
+#^^^^^ source.vex storage.modifier.vex
+#     ^ source.vex
+#      ^^ source.vex storage.type.function.vex
+#        ^ source.vex
+#         ^^^^ source.vex entity.name.function.vex
+#             ^^^ source.vex
+#                ^^^^^^ source.vex storage.modifier.vex
+#                      ^^^ source.vex
+>    let jobs = Channel<int>()
+#^^^^ source.vex
+#    ^^^ source.vex storage.type.vex
+#       ^ source.vex
+#        ^^^^ source.vex variable.other.declaration.vex
+#            ^ source.vex
+#             ^ source.vex keyword.operator.assignment.vex
+#              ^ source.vex
+#               ^^^^^^^ source.vex support.type.vex
+#                      ^ source.vex keyword.operator.comparison.vex
+#                       ^^^ source.vex support.type.primitive.vex
+#                          ^ source.vex keyword.operator.comparison.vex
+#                           ^^^ source.vex
+>    for await t in ticks(3) {
+#^^^^ source.vex
+#    ^^^ source.vex keyword.control.vex
+#       ^ source.vex
+#        ^^^^^ source.vex keyword.control.vex
+#             ^^^ source.vex
+#                ^^ source.vex keyword.control.vex
+#                  ^ source.vex
+#                   ^^^^^ source.vex entity.name.function.call.vex
+#                        ^ source.vex
+#                         ^ source.vex constant.numeric.integer.vex
+#                          ^^^^ source.vex
+>        println(t)
+#^^^^^^^^ source.vex
+#        ^^^^^^^ source.vex entity.name.function.call.vex
+#               ^^^^ source.vex
+>    }
+#^^^^^^ source.vex
+>    let doubled = xs.map { it * 2 }
+#^^^^ source.vex
+#    ^^^ source.vex storage.type.vex
+#       ^ source.vex
+#        ^^^^^^^ source.vex variable.other.declaration.vex
+#               ^ source.vex
+#                ^ source.vex keyword.operator.assignment.vex
+#                 ^^^ source.vex
+#                    ^ source.vex punctuation.accessor.vex
+#                     ^^^^^^ source.vex
+#                           ^^ source.vex variable.language.vex
+#                             ^ source.vex
+#                              ^ source.vex keyword.operator.arithmetic.vex
+#                               ^ source.vex
+#                                ^ source.vex constant.numeric.integer.vex
+#                                 ^^^ source.vex
+>    if shape case circle(r) when r > 1 {
+#^^^^ source.vex
+#    ^^ source.vex keyword.control.vex
+#      ^^^^^^^ source.vex
+#             ^^^^ source.vex keyword.control.vex
+#                 ^ source.vex
+#                  ^^^^^^ source.vex entity.name.function.call.vex
+#                        ^^^^ source.vex
+#                            ^^^^ source.vex keyword.control.vex
+#                                ^^^ source.vex
+#                                   ^ source.vex keyword.operator.comparison.vex
+#                                    ^ source.vex
+#                                     ^ source.vex constant.numeric.integer.vex
+#                                      ^^^ source.vex
+>        yield r
+#^^^^^^^^ source.vex
+#        ^^^^^ source.vex keyword.control.vex
+#             ^^^ source.vex
+>    }
+#^^^^^^ source.vex
+>}
+#^^ source.vex
+>

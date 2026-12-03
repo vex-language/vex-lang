@@ -664,7 +664,8 @@ u.tags.push("admin")             // ok: the list itself can still change
 - `let` stops the field from being assigned, not the value inside it from changing: a `let` list can still be pushed to.
 - A default that is `nil` or an empty `[]` or `[:]` needs a type: `parent: Node? = nil`.
 - Fields of generic structs always need a type.
-- A small struct whose fields are all `let` and hold only `int`, `float`, `bool`, optionals of those, or other such structs (at most 64 bytes in all), that lists no interfaces besides `Equatable` and has no `init`, and that no code compares with `===` or `!==`, is stored inline and passed by value instead of being allocated: `struct Size: Equatable { let width: float; let height: float }` costs no more than two floats, in a list, a field or a return value. Nothing can change such a struct or tell two copies apart, so this is invisible apart from the speed; it is how small geometry types such as sizes, points and rectangles avoid the collector.
+- A small struct whose fields are all `let` and hold only `int`, `float`, `bool`, `string`, optionals of those, or other such structs (at most 64 bytes in all, where a `string` takes 16 bytes, an optional 8 more and the other types 8), that lists no interfaces besides `Equatable` and `Hashable` and has no `init`, and that no code compares with `===` or `!==`, is stored inline and passed by value instead of being allocated: `struct Size: Equatable { let width: float; let height: float }` costs no more than two floats, in a list, a field or a return value. Nothing can change such a struct or tell two copies apart, so this is invisible apart from the speed; it is how small geometry types such as sizes, points and rectangles, and styles such as `struct Font { let family: string; let size: float }`, avoid the collector. A string field shares its text with every copy, as strings always do.
+- A `Hashable` one, such as `struct Font: Hashable { let size: float = 16 }`, still hashes and compares by its fields. Sets and maps keep it inline in their entries; turning it into an `AnyHashable` allocates a box holding a copy, as for an `int`.
 
 **Fields only the struct changes.** `private(set)` lets a field be read wherever it is visible but only assigned inside the struct's own methods, as in Swift:
 
@@ -857,7 +858,7 @@ let grid: [(int, int): string] = [(0, 0): "origin"]
 - A struct that writes its own `operator ==` and lists `Hashable` must also write `fn hash() -> int`, so that equal values hash the same. `hash` takes no parameters.
 - `hash(a, b, ...)` combines the hashes of its arguments into an `int`. Inside a type whose `hash` method takes parameters, `hash(x)` calls that method.
 - Lists compare element by element, maps entry by entry and sets item by item whatever their order, optionals by their value or both `nil`, and records field by field. Each works when its elements have `==`.
-- `===` and `!==` tell whether two references are the same object: structs, lists, maps, sets, `Bytes`, interface values, C handles, enums whose cases carry values, and functions. They don't apply to ints, strings and other values.
+- `===` and `!==` tell whether two references are the same object: structs, lists, maps, sets, `Bytes`, interface values, C handles, enums whose cases carry values (a case of such an enum that carries none is one object, identical wherever it is used), and functions. They don't apply to ints, strings and other values.
 - They work on optionals of these too, as in Swift: two `nil`s are identical and `nil` is never identical to an object, so `old === new` with `old: Element?` and `new: Element` tells whether `old` holds that same element, and `child === nil` whether there is none.
 - Function values are identical when they are copies of one value: `let g = f` gives `f === g`. Two closures made separately are different, even from the same code, since each has its own captured variables; closures that capture nothing and tear-offs of the same function are one value wherever they are made.
 - A field holding a function, or an optional one, compares by identity in a derived `==`, so `struct Button: Equatable { label: string; action: fn() }` works. A closure made anew each time makes the struct unequal to the old one, which errs on the side of "changed". Such a struct can't be `Hashable`.
@@ -1355,6 +1356,40 @@ store/
 name = "store"
 version = "0.1.0"
 ```
+
+`package.toml` holds `[package]`, the project's [C code](#c-functions) in `[c]` and `[c.<target>]`, `[deploy]` for [`vex deploy`](#platform-conditionals), and `[dependencies]` for [packages](#packages). An app built with an app framework keeps the framework's settings in `[app]` and any `[app.<name>]` table:
+
+```toml
+[app]
+title = "Store"
+
+[app.ios]
+bundle-id = "com.example.store"
+capabilities = ["push"]
+```
+
+These tables belong to the framework. vex checks only their TOML syntax (keys, and values that are strings in quotes, numbers, `true` or `false`, lists or inline tables) and passes them on to the framework's commands, so the keys and what they mean are documented by the framework. The exceptions are the platform keys below, which vex reads from `[app]`.
+
+**Versions and platforms.** An app's `version` can end in its build number, `version = "1.2.0+7"`, as in Flutter's `pubspec.yaml`: `1.2.0` is the version name people see and `7` the build number the stores compare (1 when left out; a whole number from 1 to 2100000000). Package versions are compared without it, as semantic versions ignore build metadata, so `1.2.0+7` meets `version = "1.2"`.
+
+A package declares the oldest systems it supports in `[platforms]`, and an app gets the highest each of its packages asks for, directly or through other packages, unless its `[app]` table sets the key itself:
+
+```toml
+[platforms]              # in a package
+ios = "17.0"             # the oldest iOS version
+android-min = 24         # Android SDK levels
+android-target = 34
+android-compile = 35
+```
+
+```toml
+[app]                    # in the app: overrides what its packages ask for
+ios = "18.0"
+android-min = 26
+```
+
+- Other keys in `[platforms]` are errors. When packages ask for different values, the highest wins and `vex check` prints a note naming each, such as `note: ios: using 18.0 from pay over 17.0 by maps`.
+- `vex build --xcode` writes the version and the iOS version into Xcode's settings (see [Targets](#platform-conditionals)), and `vex build --print-app-info --json [project]` prints them for other tools, building nothing: `{"versionName":"1.2.0","buildNumber":7,"ios":"18.0","androidMin":26,"androidTarget":34,"androidCompile":35}`, leaving out keys nothing sets. `--build-name 1.3.0` and `--build-number 12` replace the version name and build number in both, as for a CI build.
 
 Imports go at the top of a file and belong to that file:
 
@@ -2704,10 +2739,11 @@ int64_t vex_poll(void);  // from the host's run loop, as often as it asks
 - Instead of calling `vex_poll` on a timer, a host can sleep on `int vex_wake_fd(void)`, a descriptor that becomes readable whenever `vex_poll` has work that didn't come from the host's thread: a timer coming due, an isolate's result, a channel message, a call of an `async fn` callback from a C thread, or a socket or other descriptor a task waits for. iOS and macOS apps watch it with a `dispatch_source` read source on the main queue (`DISPATCH_SOURCE_TYPE_READ`; a `CFFileDescriptor` never fires for a kqueue), Android with `ALooper_addFd`, other hosts with `poll`; `vex_poll` drains it. Once a host has asked for it, `vex_poll` returns -1 rather than a short wait while only the descriptor can bring work. It is a kqueue on Apple systems and an epoll descriptor on Linux and Android; on Windows it is -1.
 - A static library holds one object with the runtime and the program's C sources; `vex build` prints the libraries and frameworks the host links with it, such as `-lm`. Shared libraries are built for this system, macOS for either processor, iOS, or Windows with LLVM-MinGW; static libraries for any `--target` with an operating system.
 - **iOS.** On a Mac with Xcode, `vex build --target ios-arm64 --archive` builds the library for iPhones and iPads, and `ios-sim-arm64` or `ios-sim-x64` for the iOS Simulator on Apple silicon or Intel Macs, each with Xcode's SDK for it (found with `xcrun`) and its clang target, such as `arm64-apple-ios18.0-simulator`. Add the library, its header and the frameworks `vex build` prints to the Xcode project, call `vex_start` once the app has launched and register `vex_wake_fd` with the main run loop. `--min-os 17.0` sets the deployment target to match the app's; without it the library runs on iOS 18 and later, the current and the previous iOS major release. An iOS app is built and launched by Xcode, so `vex build --target ios-arm64` without `--archive` or `--shared` is an error, as is `vex run --target ios-arm64`. iOS apps can't start other programs: `os.run`, `os.output` and `process.start` throw there.
-- **Xcode build phase.** `vex build --xcode [project folder]` is meant for a Run Script build phase of an app's own Xcode project, so the phase is one line that never changes: `"$VEX_ROOT/bin/vex" build --xcode`. It reads what to build from Xcode's environment: `PLATFORM_NAME` (`iphoneos`, `iphonesimulator` or `macosx`), `ARCHS` (`arm64`, and `x86_64` for the simulator and the Mac), `CONFIGURATION`, the deployment target (`IPHONEOS_DEPLOYMENT_TARGET`, or `MACOSX_DEPLOYMENT_TARGET` for `macosx`) and `SRCROOT`. The project is the folder named, else the nearest folder with a `package.toml` at or above `SRCROOT`. It builds the library for each architecture, joins them with `lipo` into one `lib<name>.a`, and writes it with `<name>.h` and `Generated.xcconfig` into `Vex` in `SRCROOT` (normally `ios/Vex`; `<project>/ios/Vex` when `SRCROOT` isn't set or lies outside the project), with a `.gitignore` that keeps the folder out of git. `Generated.xcconfig` sets `VEX_ROOT` (the SDK folder holding `bin/vex`), `VEX_PROJECT`, `OTHER_LDFLAGS` (`$(inherited) -l<name>` and the libraries and frameworks the program needs) and `LIBRARY_SEARCH_PATHS` and `HEADER_SEARCH_PATHS`. Files are rewritten only when they change, so Xcode relinks only when the code did.
+- **Xcode build phase.** `vex build --xcode [project folder]` is meant for a Run Script build phase of an app's own Xcode project, so the phase is one line that never changes: `"$VEX_ROOT/bin/vex" build --xcode`. It reads what to build from Xcode's environment: `PLATFORM_NAME` (`iphoneos`, `iphonesimulator` or `macosx`), `ARCHS` (`arm64`, and `x86_64` for the simulator and the Mac), `CONFIGURATION`, the deployment target (`IPHONEOS_DEPLOYMENT_TARGET`, or `MACOSX_DEPLOYMENT_TARGET` for `macosx`) and `SRCROOT`. The project is the folder named, else the nearest folder with a `package.toml` at or above `SRCROOT`. It builds the library for each architecture, joins them with `lipo` into one `lib<name>.a`, and writes it with `<name>.h` and `Generated.xcconfig` into `Vex` in `SRCROOT` (normally `ios/Vex`; `<project>/ios/Vex` when `SRCROOT` isn't set or lies outside the project), with a `.gitignore` that keeps the folder out of git. `Generated.xcconfig` sets `VEX_ROOT` (the SDK folder holding `bin/vex`), `VEX_PROJECT`, `OTHER_LDFLAGS` (`$(inherited) -l<name>` and the libraries and frameworks the program needs), `LIBRARY_SEARCH_PATHS` and `HEADER_SEARCH_PATHS`, and the app's [version](#modules): `MARKETING_VERSION` (the version without its `+N`, or `--build-name`), `CURRENT_PROJECT_VERSION` (the build number, or `--build-number`) and `VEX_IOS_DEPLOYMENT_TARGET` (the iOS version the app and its packages resolve to, when any sets one). When Xcode's `IPHONEOS_DEPLOYMENT_TARGET` isn't set, that iOS version is also the library's deployment target, as `--min-os` would set it. Files are rewritten only when they change, so Xcode relinks only when the code did.
   - A configuration whose name contains `debug`, in any case, builds as `vex run` does: `os.isDebug` true, `VEX_DEBUG` defined and stack traces on, still optimized with `-O3`. Others build as `vex build` does. `--traces` adds stack traces to a release build; `-o`, `--target`, `--archive`, `--debug` and the other build flags can't be combined with `--xcode`.
   - Errors are printed as Xcode reads them, so they show in the Issue navigator at their line: `/path/to/app/main.vx:3:5: error: unknown function 'foo'`, with hints as `note:` lines.
-  - Xcode reads build settings before the phase runs. The project's base configuration should include the file with `#include? "Vex/Generated.xcconfig"` from a committed `.xcconfig` (or `#include? "Generated.xcconfig"` from one kept beside it in `Vex/`: the `.gitignore` vex writes there, only when the folder has none, lists just the files vex writes, so committed files in the folder stay tracked) (Xcode refuses a missing base configuration file). When the link flags change, as in the first build of a fresh checkout, the build stops with `Generated.xcconfig changed ... build again`, and the next build links with them.
+  - Xcode reads build settings before the phase runs. The project's base configuration should include the file with `#include? "Vex/Generated.xcconfig"` from a committed `.xcconfig` (or `#include? "Generated.xcconfig"` from one kept beside it in `Vex/`: the `.gitignore` vex writes there, only when the folder has none, lists just the files vex writes, so committed files in the folder stay tracked) (Xcode refuses a missing base configuration file). When the link flags change, as in the first build of a fresh checkout, the build stops with `Generated.xcconfig changed ... build again`, and the next build links with them. A new version or deployment target never stops the build: vex writes it to `Generated.xcconfig` so the next build's settings agree, and warns that a new deployment target applies from the next build.
+  - A version bump reaches the app in the same build through a second Run Script phase, placed last, with `$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)` as its input file so it runs after Xcode writes the app's Info.plist and before code signing: `"$VEX_ROOT/bin/vex" build --xcode-info-plist`. It sets `CFBundleShortVersionString` and `CFBundleVersion` in the built Info.plist to the version (or `--build-name` and `--build-number`), only where they differ, keeping the file's binary or XML format. A key the source Info.plist (`$(SRCROOT)/$(INFOPLIST_FILE)`) sets to a literal value rather than `$(MARKETING_VERSION)` or `$(CURRENT_PROJECT_VERSION)` is left as the app wrote it; a generated Info.plist has no source, so both are set.
   - Outside Xcode, without `PLATFORM_NAME`, `vex build --xcode` is an error. Tools write `ios/Vex` before the first Xcode build by giving the settings as flags: `vex build --xcode --platform iphonesimulator --archs arm64 --configuration Debug [--min-os 17.0]`.
   - The target must set `ENABLE_USER_SCRIPT_SANDBOXING = NO`, since the phase reads the project's sources and writes `Vex`; vex says so when it is on. Mac Catalyst isn't supported.
 
@@ -3195,6 +3231,7 @@ let f: Font = .title                       // Font.title
 - Patterns still name only cases.
 - The values a case carries are read with `match`, not with `.`.
 - Enum values never change after they are created.
+- Each case that carries no values is one read-only object made when compiling, outside the heap, so the collector never scans or frees it and `.fill`, `Size.fill`, `Size(rawValue:)`, `allCases`, JSON decoding and isolate messages give it without allocating. Every use of such a case is the same object: in an enum whose other cases carry values, `Size.fill === Size.fill` is `true`, while two `.fixed(value: 1)` made separately are `==` but not `===`.
 - `==` and `!=` work on enums whose cases carry no values, like `Light`, and on enums that list `Equatable` or `Hashable`, which compare the case and then its values. As with structs, an enum whose cases carry values gets `==` only by listing `Equatable` or defining `operator ==`.
 - `.name` is the name of a value's case as a string, on every enum: `a.name` is `"circle"`. An enum's own `name` member takes its place.
 - Enums define operators the way [structs do](#structs), except `[]=`, since their values never change.
@@ -3582,7 +3619,7 @@ $ vex test
 ```
 
 - Tests go in any file, or in files ending in `_test.vx`, which only `vex test` reads. Both see the private declarations of their module.
-- `vex test` runs the tests of every module of the project, each module on its own, so each sees its own private declarations: the root module, then each module folder with tests, with `=== folder` before each and an `ok` or `FAIL` line for each at the end. `vex test models` (or `vex test lib/src/state`) runs one module folder's tests. A project whose only tests are in the root module prints just those, as before.
+- `vex test` runs the tests of every module of the project, each module on its own, so each sees its own private declarations: the root module, then each module folder with tests, with `=== folder` before each and an `ok` or `FAIL` line for each at the end. `vex test models` (or `vex test lib/src/state`) runs one module folder's tests. `vex test main_test.vx` for a file beside `package.toml` builds the whole project, so the file's tests see the rest of the root module, and runs only that file's tests. A project whose only tests are in the root module prints just those, as before.
 - Tests can also go in a `test/` folder beside `package.toml` that mirrors the modules: `test/x_test.vx` tests the root module and `test/src/state/x_test.vx` tests `lib/src/state` (or `src/state` without the `lib/` layout). Such a file belongs to the module it mirrors, as if it were in its folder: it sees the module's private declarations, and its folder imports are relative to the module's folder. Only `_test.vx` files are read there.
 
 ```
@@ -3907,7 +3944,7 @@ lldb ./app
 - `--sanitize` adds the same line information, so sanitizer reports show `.vx` lines. `vex run --debug` and `vex test --debug` build the same way.
 - A build without `--debug` or `--sanitize` carries no debug information or `#line` directives. Line information changes no code, and stack traces record their lines themselves.
 
-`vex dap` is a debug adapter for editors that speak the Debug Adapter Protocol, such as VS Code and Neovim's nvim-dap. It builds the program with `--debug`, runs it under lldb, and shows it in Vex terms: functions by their Vex names (`Cart.add`, `closure in main`), variables as `println` shows them inside a list (strings quoted), structs and lists expandable into their fields and elements, and only the locals whose declarations have run. Stepping in goes into Vex functions and closures, never into the runtime. See `vex help dap` for the launch arguments and editor setup.
+`vex dap` is a debug adapter for editors that speak the Debug Adapter Protocol, such as VS Code and Neovim's nvim-dap. It builds the program with `--debug`, runs it under lldb, and shows it in Vex terms: functions by their Vex names (`Cart.add`, `closure in main`), variables as `println` shows them inside a list (strings quoted), structs and lists expandable into their fields and elements, and only the locals whose declarations have run. Stepping in goes into Vex functions and closures, never into the runtime. A launch with `"test": "parse"` debugs the tests whose names contain `parse` instead of `main` (`"test": ""` debugs them all): they run one after another in the debugged process, without a time limit, so breakpoints inside them are hit. See `vex help dap` for the launch arguments and editor setup.
 
 ## Planned
 

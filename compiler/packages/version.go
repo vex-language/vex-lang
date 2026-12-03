@@ -14,9 +14,16 @@ type version struct {
 	parts int
 }
 
-// Parses a version such as `0.3.1`, `0.3` or `v1`.
+// Parses a version such as `0.3.1`, `0.3` or `v1`. An app's build
+// number, as in `1.2.0+7`, is build metadata and doesn't count.
 func parseVersion(s string) (version, bool) {
 	s = strings.TrimPrefix(s, "v")
+	if base, build, ok := strings.Cut(s, "+"); ok {
+		if build == "" {
+			return version{}, false
+		}
+		s = base
+	}
 	fields := strings.Split(s, ".")
 	if len(fields) > 3 {
 		return version{}, false

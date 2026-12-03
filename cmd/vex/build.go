@@ -182,13 +182,21 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	shared := fs.Bool("shared", false, "build a shared library for a host app, with a C header")
 	minOS := fs.String("min-os", "", "the oldest iOS or macOS version to run on, such as 18.0")
 	xcode := fs.Bool("xcode", false, "build the library, header and Generated.xcconfig of an Xcode app, in a Run Script build phase")
+	infoPlist := fs.Bool("xcode-info-plist", false, "set the version in the Info.plist Xcode built, in the last Run Script build phase")
 	platform := fs.String("platform", "", "the Xcode platform, with --xcode: iphoneos, iphonesimulator or macosx")
 	archs := fs.String("archs", "", "the architectures, with --xcode, such as \"arm64 x86_64\"")
 	configuration := fs.String("configuration", "", "the Xcode build configuration, with --xcode, such as Debug")
+	var version versionFlags
+	fs.StringVar(&version.name, "build-name", "", "the app's version name, in place of package.toml's, such as 1.2.0")
+	fs.StringVar(&version.number, "build-number", "", "the app's build number, in place of the +N of package.toml's version")
+	printInfo := fs.Bool("print-app-info", false, "print the app's version and platforms, with --json, and build nothing")
+	jsonOut := fs.Bool("json", false, "print the app info as JSON")
 	mode := addModeFlags(fs)
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--archive | --shared] [--target os-arch] [--min-os version] [--sysroot dir] [--heap size] [--traces] [--debug] [--sanitize=list]")
-		fmt.Fprintln(stderr, "       vex build --xcode [project folder] [--platform name] [--archs list] [--configuration name] [--min-os version] [--traces]")
+		fmt.Fprintln(stderr, "       vex build --xcode [project folder] [--platform name] [--archs list] [--configuration name] [--min-os version] [--build-name version] [--build-number n] [--traces]")
+		fmt.Fprintln(stderr, "       vex build --xcode-info-plist [project folder] [--build-name version] [--build-number n]")
+		fmt.Fprintln(stderr, "       vex build --print-app-info --json [project folder] [--build-name version] [--build-number n]")
 	}
 	// Accept the flag after the file name too: vex build app.vx -o app.
 	var files []string
@@ -208,6 +216,36 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	}
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if msg := version.check(); msg != "" {
+		fmt.Fprintf(stderr, "vex: %s\n", msg)
+		return exitUsage
+	}
+	if *infoPlist {
+		for _, name := range []string{"o", "archive", "shared", "target", "sysroot", "heap", "debug", "sanitize", "xcode", "platform", "archs", "configuration", "min-os", "traces", "print-app-info", "json"} {
+			if set[name] {
+				fmt.Fprintf(stderr, "vex: --xcode-info-plist only sets the version in the built Info.plist, so it takes only a project folder, --build-name and --build-number\n")
+				return exitUsage
+			}
+		}
+		arg := ""
+		if len(files) == 1 {
+			arg = files[0]
+		}
+		return runXcodeInfoPlist(arg, version, os.Getenv, stdout, stderr)
+	}
+	if *printInfo || *jsonOut {
+		if !*printInfo || !*jsonOut {
+			fmt.Fprintln(stderr, "vex: --print-app-info prints JSON; give both --print-app-info and --json")
+			return exitUsage
+		}
+		for _, name := range []string{"o", "archive", "shared", "target", "sysroot", "heap", "debug", "sanitize", "xcode", "platform", "archs", "configuration", "min-os", "traces"} {
+			if set[name] {
+				fmt.Fprintf(stderr, "vex: --print-app-info builds nothing, so it takes only a project folder, --build-name and --build-number\n")
+				return exitUsage
+			}
+		}
+		return printAppInfo(target(files), version, stdout, stderr)
+	}
 	if *xcode {
 		for _, name := range []string{"o", "archive", "shared", "target", "sysroot", "heap", "debug", "sanitize"} {
 			if set[name] {
@@ -236,7 +274,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		if len(files) == 1 {
 			arg = files[0]
 		}
-		return runXcode(arg, s, *traces, stdout, stderr)
+		return runXcode(arg, s, version, *traces, stdout, stderr)
 	}
 	for _, name := range []string{"platform", "archs", "configuration"} {
 		if set[name] {
@@ -690,6 +728,41 @@ func same(a, b string) bool {
 	return err1 == nil && err2 == nil && os.SameFile(x, y)
 }
 
+// Returns the options that load the tests at [target], and the folder or
+// file to load. A module folder of a project is loaded with its project,
+// keeping that module's tests; a file of a project is loaded with the rest
+// of the project, so that its tests see the whole module, keeping only its
+// own tests.
+func testOptions(target string) (modules.Options, string) {
+	opts := modules.Options{Tests: true}
+	if dir := modules.IntegrationProject(target); dir != "" {
+		// A file of integration tests runs alone in its folder's module.
+		opts.TestDir = target
+		if st, err := os.Stat(target); err == nil && !st.IsDir() {
+			opts.TestDir, opts.TestFile = filepath.Dir(target), target
+		}
+		return opts, dir
+	}
+	if dir, ok := moduleTarget(target); ok {
+		opts.TestDir = target
+		return opts, dir
+	}
+	if st, err := os.Stat(target); err == nil && !st.IsDir() {
+		dir := filepath.Dir(target)
+		if _, err := os.Stat(filepath.Join(dir, modules.ProjectFile)); err == nil {
+			opts.TestFile = target
+			return opts, dir
+		}
+	}
+	return opts, target
+}
+
+// Loads the program at [target] with its tests, as [testOptions] says.
+func loadTests(target string, stderr io.Writer) (*modules.Program, *types.Info, int) {
+	opts, project := testOptions(target)
+	return loadWith(opts, project, stderr)
+}
+
 func runTest(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -745,18 +818,8 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	}
 	stop := catchStop()
 	defer stop.release()
-	opts := modules.Options{Tests: true, Release: *release, Target: sys}
-	project := target(files)
-	if dir := modules.IntegrationProject(project); dir != "" {
-		// A file of integration tests runs alone in its folder's module.
-		opts.TestDir = project
-		if info, err := os.Stat(project); err == nil && !info.IsDir() {
-			opts.TestDir, opts.TestFile = filepath.Dir(project), project
-		}
-		project = dir
-	} else if dir, ok := moduleTarget(project); ok {
-		opts.TestDir, project = project, dir
-	}
+	opts, project := testOptions(target(files))
+	opts.Release, opts.Target = *release, sys
 	prog, info, code := loadWith(opts, project, stderr)
 	if code != exitOK {
 		return code

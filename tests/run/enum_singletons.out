@@ -1,0 +1,20 @@
+499 vertical, 0 allocations
+333 fill, 0 allocations
+fixed 2.5 fill fit
+true false
+true false false
+false
+true false
+Axis.vertical Size.fit Size.fixed(value: 3.0)
+middle Align.center Align.end
+[Align.start, Align.center, Align.end]
+["Regular", "Bold", "Regular"]
+2 true
+2 1 2
+true false
+{"axis":"row","align":"middle","size":"fill"}
+true true true
+Align.end fixed 4.0
+["fill", "fixed 2.0", "fit", "fill"] true true true
+true
+Bold true
