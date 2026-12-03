@@ -268,8 +268,8 @@ type Import struct {
 	// The name the module is used by, when it is renamed with `as`.
 	As *Ident
 
-	// For an export, the only names it exports, after `show`, or the
-	// names it leaves out, after `hide`.
+	// The only names it gives, after `show`, or the names it leaves
+	// out, after `hide`.
 	Show []*Ident
 	Hide []*Ident
 }

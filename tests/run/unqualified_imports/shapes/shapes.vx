@@ -1,0 +1,33 @@
+pub interface Shape {
+    fn area() -> int
+}
+
+pub struct Circle: Shape {
+    pub radius: int
+
+    pub fn area() -> int => 3 * radius * radius
+}
+
+pub struct Pair<T> {
+    pub first: T
+    pub second: T
+}
+
+pub enum Kind { round, square }
+
+pub typedef Size = int
+
+pub let unit = 1
+
+pub fn describe(kind: Kind) -> string {
+    return match kind {
+        round => "round"
+        square => "square"
+    }
+}
+
+pub fn scale(x: int) -> int => x * 10
+
+pub extension Shape {
+    fn doubled() -> int => area() * 2
+}

@@ -258,6 +258,23 @@ func funcTree(label string, params []*Param, th *Throws, result TypeExpr, body *
 	return t
 }
 
+// Returns the `show` or `hide` list of an import or export, as written.
+func nameList(im *Import) string {
+	label := ""
+	for kw, names := range map[string][]*Ident{"show": im.Show, "hide": im.Hide} {
+		if len(names) > 0 {
+			label += " " + kw
+			for i, id := range names {
+				if i > 0 {
+					label += ","
+				}
+				label += " " + id.Name
+			}
+		}
+	}
+	return label
+}
+
 func build(n Node) *tree {
 	switch n := n.(type) {
 	case nil:
@@ -269,22 +286,10 @@ func build(n Node) *tree {
 			if im.As != nil {
 				label += " as " + im.As.Name
 			}
-			t.kids = append(t.kids, leaf(label))
+			t.kids = append(t.kids, leaf(label+nameList(im)))
 		}
 		for _, ex := range n.Exports {
-			label := "export " + strconv.Quote(ex.Path)
-			for kw, names := range map[string][]*Ident{"show": ex.Show, "hide": ex.Hide} {
-				if len(names) > 0 {
-					label += " " + kw
-					for i, id := range names {
-						if i > 0 {
-							label += ","
-						}
-						label += " " + id.Name
-					}
-				}
-			}
-			t.kids = append(t.kids, leaf(label))
+			t.kids = append(t.kids, leaf("export "+strconv.Quote(ex.Path)+nameList(ex)))
 		}
 		for _, d := range n.Decls {
 			t.kids = append(t.kids, build(d))

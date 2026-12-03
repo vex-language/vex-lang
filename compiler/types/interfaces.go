@@ -246,9 +246,7 @@ func (c *checker) ifaceRef(te *ast.NamedType, quiet bool, what string) *Interfac
 			c.errorAt(n, hint, format, args...)
 		}
 	}
-	if te.Module == "" && c.fromCore(te.Name) {
-		te.Module = coreKey
-	}
+	c.qualifyType(te)
 	if te.Module != "" {
 		return c.qualifiedIface(te, quiet)
 	}

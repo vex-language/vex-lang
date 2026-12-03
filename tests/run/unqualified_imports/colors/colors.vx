@@ -1,0 +1,5 @@
+pub enum Color { red, blue }
+
+pub fn mix() -> string => "mixed"
+
+pub fn hidden() -> string => "hidden"

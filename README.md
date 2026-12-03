@@ -509,15 +509,15 @@ enum Suit: Sized {
 fn largest<T: Ordered<T>>(xs: [T]) -> T? { ... }
 ```
 
-**Modules.** A folder is a module, and a project is a folder with a `package.toml`. Names are used through their module, and only those marked `pub` are visible outside it.
+**Modules.** A folder is a module, and a project is a folder with a `package.toml`. Only names marked `pub` are visible outside a module, and an import makes them usable without a prefix, as in Dart and Swift; the module's name still works as one, and `as` gives only the prefixed names.
 
 ```swift
 import "vex:math"
 import "models"
 
 fn main() {
-    let cart = models.Cart(owner: "Ana")     // pub struct Cart in models/
-    println(math.max(cart.total(), 10))
+    let cart = Cart(owner: "Ana")            // pub struct Cart in models/
+    println(max(cart.total(), 10), models.Cart(owner: "Bo").owner)
 }
 ```
 

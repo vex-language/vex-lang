@@ -7,9 +7,7 @@ import (
 // Returns the generic interface that [nt], written without type
 // arguments, names, or nil.
 func (c *checker) genIfaceNamed(nt *ast.NamedType) *genericIface {
-	if nt.Module == "" && c.fromCore(nt.Name) {
-		nt.Module = coreKey
-	}
+	c.qualifyType(nt)
 	if nt.Module == "" {
 		if _, ok := c.env[nt.Name]; ok {
 			return nil
