@@ -632,10 +632,12 @@ func (b *builder) fn(f *ast.FuncDecl, parent *Decl) *Decl {
 		name = strings.TrimPrefix(name, "unary ")
 	}
 	x := b.new(kind, name, f, f.Doc)
-	x.Signature = funcString(f)
+	x.Signature = funcString(f, b.all)
 	x.Params = typeParamNames(f.TypeParams)
 	for _, p := range f.Params {
-		x.Params = append(x.Params, p.Name.Name)
+		if b.all || !p.Internal {
+			x.Params = append(x.Params, p.Name.Name)
+		}
 	}
 	return x
 }

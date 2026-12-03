@@ -9,8 +9,9 @@ import (
 )
 
 // Returns the signature of a function, method, accessor or operator,
-// such as `static fn parse(text: string) throws -> Json`.
-func funcString(f *ast.FuncDecl) string {
+// such as `static fn parse(text: string) throws -> Json`. Internal
+// parameters are left out unless [all] is set.
+func funcString(f *ast.FuncDecl, all bool) string {
 	var b strings.Builder
 	if f.Static {
 		b.WriteString("static ")
@@ -28,12 +29,12 @@ func funcString(f *ast.FuncDecl) string {
 	case ast.Getter:
 		b.WriteString("get " + f.Name.Name)
 	case ast.Setter:
-		b.WriteString("set " + f.Name.Name + paramsString(f.Params))
+		b.WriteString("set " + f.Name.Name + paramsString(f.Params, all))
 	case ast.Operator:
-		b.WriteString("operator " + strings.TrimPrefix(f.Name.Name, "unary ") + paramsString(f.Params))
+		b.WriteString("operator " + strings.TrimPrefix(f.Name.Name, "unary ") + paramsString(f.Params, all))
 	default:
-		params := paramsString(f.Params)
-		if f.Variadic && len(f.Params) > 0 {
+		params := paramsString(f.Params, all)
+		if f.Variadic && params != "()" {
 			params = strings.TrimSuffix(params, ")") + ", ...)"
 		} else if f.Variadic {
 			params = "(...)"
@@ -47,18 +48,25 @@ func funcString(f *ast.FuncDecl) string {
 	return b.String()
 }
 
-// Returns parameters as written: `(a: int, b: string = "x")`.
-func paramsString(params []*ast.Param) string {
-	parts := make([]string, len(params))
-	for i, p := range params {
+// Returns parameters as written: `(a: int, b: string = "x")`, without the
+// internal ones unless [all] is set.
+func paramsString(params []*ast.Param, all bool) string {
+	var parts []string
+	for _, p := range params {
+		if p.Internal && !all {
+			continue
+		}
 		s := p.Name.Name
+		if p.Internal {
+			s = "internal " + s
+		}
 		if p.Type != nil {
 			s += ": " + ast.TypeString(p.Type)
 		}
 		if p.Default != nil {
 			s += " = " + exprString(p.Default)
 		}
-		parts[i] = s
+		parts = append(parts, s)
 	}
 	return "(" + strings.Join(parts, ", ") + ")"
 }
