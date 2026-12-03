@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/vex-language/vex-lang/compiler/bind"
+	"github.com/vex-language/vex-lang/compiler/cc"
 	"github.com/vex-language/vex-lang/compiler/modules"
 )
 
@@ -168,5 +169,46 @@ func TestGitDependencyC(t *testing.T) {
 	})
 	if len(cached(t, build, "pkg-geom-geom-*.o")) != 1 || len(cached(t, build, "pkg-cmath-cmath-*.o")) != 1 {
 		t.Errorf("objects: %q", cached(t, build, "pkg-*.o"))
+	}
+}
+
+// Package C, the project's C and the generated C see VEX_DEBUG exactly
+// when `os.isDebug` is true, and debug and release objects of a package
+// are kept apart in the build cache.
+func TestPackageCDebug(t *testing.T) {
+	needCC(t)
+	useCache(t)
+	build := filepath.Join(t.TempDir(), "build")
+	t.Setenv("VEX_BUILD_CACHE", build)
+	base := t.TempDir()
+	check := "#include <stdint.h>\n#ifdef VEX_DEBUG\n#define ON VEX_DEBUG\n#else\n#define ON 0\n#endif\n"
+	writeProject(t, base, map[string]string{
+		"dbg/package.toml": "[package]\nname = \"dbg\"\nversion = \"0.1.0\"\n\n[c]\nsources = [\"dbg.c\"]\n",
+		"dbg/dbg.c":        check + "int64_t dbg_on(void) { return ON; }\n",
+		"dbg/dbg.vx":       "extern fn dbg_on() -> int\n\npub fn on() -> int => dbg_on()\n",
+		"app/package.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndbg = { path = \"../dbg\" }\n\n[c]\nsources = [\"app.c\"]\n",
+		"app/app.c":        check + "int64_t app_on(void) { return ON; }\n",
+		"app/main.vx": "import \"package:dbg\"\n\nextern fn app_on() -> int\n\nfn main() {\n    println(\"{dbg.on()} {app_on()}\")\n}\n\n" +
+			"test \"debug\" {\n    println(\"debug {dbg.on()} {app_on()}\")\n}\n",
+	})
+	app := filepath.Join(base, "app")
+	if code, out, errOut := runCLI("run", app); code != exitOK || out != "1 1\n" {
+		t.Fatalf("run: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	exe := filepath.Join(t.TempDir(), "app")
+	if code, _, errOut := runCLI("build", app, "-o", exe); code != exitOK {
+		t.Fatalf("build: code %d, stderr %q", code, errOut)
+	}
+	if out, err := exec.Command(cc.Executable(exe)).Output(); err != nil || string(out) != "0 0\n" {
+		t.Errorf("build: output %q, %v", out, err)
+	}
+	if code, out, errOut := runCLI("test", app); code != exitOK || !strings.Contains(out, "debug 1 1\n") {
+		t.Errorf("test: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, errOut := runCLI("test", "--release", app); code != exitOK || !strings.Contains(out, "debug 0 0\n") {
+		t.Errorf("test --release: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if objs := cached(t, build, "pkg-dbg-dbg-*.o"); len(objs) != 2 {
+		t.Errorf("objects: %q", objs)
 	}
 }
