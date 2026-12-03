@@ -133,9 +133,21 @@ func (l *loader) packageModule(m *Module, imp *Import) (*Module, string) {
 		}
 	}
 	p := m.scope.deps[key]
+	if p == nil && m.scope == l.main && key == l.main.name && (strings.HasSuffix(imp.File.Name, "_test.vx") || inside(m.dir, path.Join(l.main.base, "test"))) {
+		// Tests name their own package as its users do, as in Dart.
+		target := l.folder(path.Join(l.main.root, sub), imp, l.main)
+		name := path.Base(spec)
+		if target != nil && target.Path == "" && !target.Root {
+			target.Path = imp.Decl.Path
+			target.Name = name
+		}
+		return target, name
+	}
 	if p == nil {
 		if m.scope.pkg != nil {
 			l.errorAt(imp, "the package's own package.toml must list it", "package '%s' doesn't depend on '%s'", m.scope.pkg.Name, key)
+		} else if key == l.main.name {
+			l.errorAt(imp, "only tests import their own package by name; import its modules by path here", "no package '%s' in %s", key, ProjectFile)
 		} else {
 			l.errorAt(imp, "add it with: vex get <repository URL>", "no package '%s' in %s", key, ProjectFile)
 		}

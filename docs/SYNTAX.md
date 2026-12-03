@@ -1240,6 +1240,7 @@ fn show(r: Result) -> string => match r {
   }
   ```
 
+- Types declared in test code (`_test.vx` files and modules under `test/`) may implement a sealed interface of their package, as fakes, but matches don't count them: the package's own `match` stays complete without an arm for them, and the same `_` arm would be unreachable in every build. A value of such a type that reaches a match with no arm for it stops the test with `match has no arm for TestBox, a type declared in tests`.
 - In other packages, a struct, enum or interface can't list a sealed interface, or one that extends it, after `:`. A match there must still name each type; one that is private to its module needs a `_` arm.
 - A generic sealed interface works the same for types that name an instance, `struct Word: Token<string>`. When a generic struct or enum implements a sealed interface, a match on it needs `_`, since it can't list every instance.
 - `sealed` is only a keyword before `interface`, so it can still name a variable.
@@ -3529,6 +3530,7 @@ ui/
     support/fakes.vx         // helpers for any test: import "test/support"
 ```
 
+- Tests, and modules under `test/`, can import their own package as its users do, `import "package:ui"` and `import "package:ui/testing"`, as in Dart; the package's other code imports its modules by path.
 - Code that several tests share goes in a module under `test/`, such as `test/support`. A test file anywhere in the project imports it as `import "test/support"`, a path from the project's folder whatever the test's own place. It belongs to the package, so it sees `internal` names, and it imports the package's modules relative to its own folder (`import "../../lib/src/state"`). Only tests can import it: `vex build`, `vex run` and the package's users never compile it, and importing it from other code is an error.
 
 - `expect(cond)` reports a failure and lets the test go on, so one run shows every problem. When `cond` compares two values (`==`, `!=`, `<`, `<=`, `>`, `>=`), the failure shows both; an optional second argument adds a message. `expect` only works in tests.

@@ -25,6 +25,9 @@ type Module struct {
 	pkg     any
 	pkgName string
 
+	// Set for a support module of the tests, in the project's test folder.
+	test bool
+
 	// The modules it exports, and the export each exported name came
 	// through.
 	exports      []*export
@@ -299,7 +302,7 @@ func CheckProgram(prog *modules.Program) (*Info, error) {
 	c.info.CHeaders = prog.CHeaderPaths()
 	mods := map[*modules.Module]*Module{}
 	for i, pm := range prog.Modules {
-		mods[pm] = &Module{Path: pm.Path, Name: pm.Name, Index: i, pkg: pm.PackageID(), pkgName: pm.PackageName(), tables: newTables()}
+		mods[pm] = &Module{Path: pm.Path, Name: pm.Name, Index: i, pkg: pm.PackageID(), pkgName: pm.PackageName(), test: pm.Test(), tables: newTables()}
 	}
 	for pm, m := range mods {
 		for _, ex := range pm.Exports {
