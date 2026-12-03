@@ -1241,7 +1241,7 @@ fn show(r: Result) -> string => match r {
   }
   ```
 
-- Types declared in test code (`_test.vx` files and modules under `test/`) may implement a sealed interface of their package, as fakes, but matches don't count them: the package's own `match` stays complete without an arm for them, and the same `_` arm would be unreachable in every build. A value of such a type that reaches a match with no arm for it stops the test with `match has no arm for TestBox, a type declared in tests`.
+- Types declared in test code (`_test.vx` files and modules under `test/`) may implement a sealed interface of their package, as fakes, but matches don't count them: the package's own `match` stays complete without an arm for them, and the same `_` arm would be unreachable in every build. A value of such a type that reaches a match with no arm for it stops the test with `match has no arm for TestBox, a type declared in tests`. Types declared in a package's bench programs follow the same rule (see Tests).
 - In other packages, a struct, enum or interface can't list a sealed interface, or one that extends it, after `:`. A match there must still name each type; one that is private to its module needs a `_` arm.
 - A generic sealed interface works the same for types that name an instance, `struct Word: Token<string>`. When a generic struct or enum implements a sealed interface, a match on it needs `_`, since it can't list every instance.
 - `sealed` is only a keyword before `interface`, so it can still name a variable.
@@ -3532,7 +3532,17 @@ ui/
 ```
 
 - Tests, and modules under `test/`, can import their own package as its users do, `import "package:ui"` and `import "package:ui/testing"`, as in Dart; the package's other code imports its modules by path.
-- Code that several tests share goes in a module under `test/`, such as `test/support`. A test file anywhere in the project imports it as `import "test/support"`, a path from the project's folder whatever the test's own place. It belongs to the package, so it sees `internal` names, and it imports the package's modules relative to its own folder (`import "../../lib/src/state"`). Only tests can import it: `vex build`, `vex run` and the package's users never compile it, and importing it from other code is an error.
+- Code that several tests share goes in a module under `test/`, such as `test/support`. A test file anywhere in the project imports it as `import "test/support"`, a path from the project's folder whatever the test's own place. It belongs to the package, so it sees `internal` names, and it imports the package's modules relative to its own folder (`import "../../lib/src/state"`). Only tests and bench programs can import it: `vex build`, `vex run` and the package's users never compile it, and importing it from other code is an error.
+- Benchmark programs go in a `bench/` folder beside `lib/` and `test/`. Each `bench/<name>.vx` file, or `bench/<dir>/` folder of files with a `main`, is a program that belongs to the package as test code does: it sees `internal` names, can implement the package's sealed interfaces (its types, like test types, don't count toward the package's matches, and one that reaches a match with no arm for it stops the program), imports the package's modules by path (`import "../lib/src/state"`) or by name (`import "package:ui"`, `import "package:ui/testing"`), and can `import "test/support"`. `vex run bench/layout.vx` (or `vex run bench/layout` for a folder) builds it as `vex build` does, so `os.isDebug` is false and stack traces are left out; `vex run --debug bench/layout.vx` builds it for debugging, and `vex build bench/layout.vx -o layout` writes it. `vex check ui` checks the bench programs with the package; `vex test`, `vex build` of the package and the package's users never compile them, and only bench programs can import modules under `bench/`.
+
+```
+ui/
+  lib/ui.vx
+  test/support/fakes.vx
+  bench/
+    layout.vx                // vex run bench/layout.vx
+    scroll/main.vx           // vex run bench/scroll
+```
 
 - `expect(cond)` reports a failure and lets the test go on, so one run shows every problem. When `cond` compares two values (`==`, `!=`, `<`, `<=`, `>`, `>=`), the failure shows both; an optional second argument adds a message. `expect` only works in tests.
 - A test with `throws` may use `try`; an error passed up out of it fails the test.

@@ -137,6 +137,10 @@ type Program struct {
 	// Set when the program may be a library, so the checker doesn't ask
 	// for `main`; see [Options.Library].
 	Library bool
+
+	// Set for a program in the `bench` folder of a package, which belongs
+	// to the package as its tests do; [Dir] is the package folder.
+	Bench bool
 }
 
 // The C code of a package the program imports, from the [c] section of
@@ -360,7 +364,7 @@ func LoadWith(target string, opts Options) (*Program, error) {
 		opts.testDir = filepath.ToSlash(strings.TrimPrefix(dir, volume))
 	}
 	prog, err := loadFS(fsys, rel, target, isDir, opts)
-	if prog != nil && isDir {
+	if prog != nil && isDir && !prog.Bench {
 		prog.Dir = abs
 	}
 	return prog, err
@@ -381,9 +385,14 @@ func LoadTestsFS(fsys fs.FS, root, shown string, isDir bool) (*Program, error) {
 func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program, error) {
 	tests := opts.Tests
 	l := &loader{fsys: fsys, shown: shown, modules: map[string]*Module{}, tests: tests, opts: opts}
-	if isDir {
+	bench := benchPackage(fsys, root, isDir)
+	switch {
+	case bench != "":
+		l.base = bench
+		l.shown = filepath.Join(shown, "..", "..")
+	case isDir:
 		l.base = root
-	} else {
+	default:
 		l.base = path.Dir(root)
 		l.shown = filepath.Dir(shown)
 	}
@@ -393,8 +402,8 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 		l.prog.Target = opts.Target
 	}
 	var m *Module
-	if isDir {
-		proj, err := l.project(root)
+	if isDir || bench != "" {
+		proj, err := l.project(l.base)
 		if err != nil {
 			return nil, err
 		}
@@ -404,23 +413,40 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 		l.prog.CSources, l.prog.CLibs, l.prog.CFlags, l.prog.CFrameworks = c.CSources, c.CLibs, c.CFlags, c.CFrameworks
 		l.prog.CHeaders = c.CHeaders
 		for _, src := range l.prog.CSources {
-			if _, err := fs.Stat(l.fsys, path.Join(root, src)); err != nil {
-				return nil, fmt.Errorf("%s: C source '%s' not found", l.display(path.Join(root, ProjectFile)), src)
+			if _, err := fs.Stat(l.fsys, path.Join(l.base, src)); err != nil {
+				return nil, fmt.Errorf("%s: C source '%s' not found", l.display(path.Join(l.base, ProjectFile)), src)
 			}
 		}
 		l.layout(l.main)
 		dir := l.main.root
-		if tests && opts.testDir != "" && opts.testDir != root {
+		if bench != "" {
+			l.prog.Bench = true
+			if l.opts.volume != "" {
+				l.prog.Dir = filepath.FromSlash(l.opts.volume + bench)
+			}
+			dir = root
+		}
+		if tests && bench == "" && opts.testDir != "" && opts.testDir != root {
 			dir = opts.testDir
 			if !inside(dir, l.main.root) || inside(dir, path.Join(root, "test")) {
 				return nil, fmt.Errorf("%s isn't a module folder of the project in %s", l.main.display(dir), shown)
 			}
 		}
-		m = l.folder(dir, nil, l.main)
+		switch {
+		case bench != "" && !isDir:
+			m = &Module{Imports: map[*diag.File]map[string]*Import{}, dir: path.Dir(root), scope: l.main}
+			l.modules[m.dir] = m
+			l.prog.Modules = append(l.prog.Modules, m)
+			if err := l.addFile(m, root, l.main.display(root)); err != nil {
+				return nil, err
+			}
+		default:
+			m = l.folder(dir, nil, l.main)
+		}
 		if m != nil && len(m.Files) == 0 {
 			return nil, fmt.Errorf("no .vx files in %s", l.main.display(dir))
 		}
-		if m != nil && tests {
+		if m != nil && tests && bench == "" {
 			l.mirroredTests(m)
 		}
 	} else {
@@ -756,7 +782,7 @@ func (l *loader) resolve(m *Module, imp *Import) (*Module, string) {
 			return nil, ""
 		}
 		tests := path.Join(m.scope.base, "test")
-		test := strings.HasSuffix(imp.File.Name, "_test.vx") || inside(m.dir, tests)
+		test := strings.HasSuffix(imp.File.Name, "_test.vx") || inside(m.dir, tests) || m.Bench()
 		if test && m.scope == l.main && (d.Path == "test" || strings.HasPrefix(d.Path, "test/")) {
 			// Tests name the support modules in test/ from the project's
 			// folder, wherever they are.
@@ -766,8 +792,10 @@ func (l *loader) resolve(m *Module, imp *Import) (*Module, string) {
 		case inside(dir, tests) && !test:
 			l.errorAt(imp, "move the code into the package, or import it only from tests", "only tests can import '%s'", d.Path)
 			return nil, ""
+		case !l.benchImport(m, imp, m.scope, dir):
+			return nil, ""
 		case inside(dir, tests) && m.scope == l.main:
-		case !inside(dir, m.scope.root) && !(inside(m.dir, tests) && inside(dir, m.scope.base)):
+		case !inside(dir, m.scope.root) && !((inside(m.dir, tests) || m.Bench()) && inside(dir, m.scope.base)):
 			l.errorAt(imp, "", "'%s' is outside the %s", d.Path, m.scope.kind())
 			return nil, ""
 		}

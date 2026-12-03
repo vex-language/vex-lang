@@ -36,9 +36,10 @@ func (c *checker) sealedMembers(t Type) []Type {
 }
 
 // Reports whether struct or enum [t] is declared in test code: a
-// `_test.vx` file or a support module in the test folder. Test types may
-// implement a sealed interface, but matches in the package's own code
-// needn't handle them, since other builds never have them.
+// `_test.vx` file, a support module in the test folder, or a bench
+// program. Test types may implement a sealed interface, but matches in the
+// package's own code needn't handle them, since other builds never have
+// them.
 func (c *checker) testType(t Type) bool {
 	var d ast.Node
 	switch t := t.(type) {
@@ -53,14 +54,14 @@ func (c *checker) testType(t Type) bool {
 		return false
 	}
 	u := c.units[d]
-	return u != nil && (u.mod.test || u.file != nil && strings.HasSuffix(u.file.Name, "_test.vx"))
+	return u != nil && (u.mod.test || u.mod.bench || u.file != nil && strings.HasSuffix(u.file.Name, "_test.vx"))
 }
 
 // Returns the test types that implement the sealed interface [t], which a
 // match on it doesn't handle, or nil.
 func (c *checker) sealedTestTypes(t Type) []Type {
 	i, ok := t.(*Interface)
-	if !ok || !i.Sealed || !c.testing {
+	if !ok || !i.Sealed || !c.testing && !c.bench {
 		return nil
 	}
 	var out []Type

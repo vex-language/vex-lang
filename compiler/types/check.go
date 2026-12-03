@@ -79,6 +79,9 @@ type checker struct {
 	// Set when checking a program built to run its tests.
 	testing bool
 
+	// Set when checking a program in a package's bench folder.
+	bench bool
+
 	// Set for a program checked as a library, which needn't have main.
 	library bool
 

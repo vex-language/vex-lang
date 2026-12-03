@@ -32,12 +32,18 @@ func load(target string, stderr io.Writer) (*modules.Program, *types.Info, int) 
 // Loads and checks the program at [target] like [load], with its tests
 // and for the system [opts] choose.
 func loadWith(opts modules.Options, target string, stderr io.Writer) (*modules.Program, *types.Info, int) {
-	pkgs, err := packages.Resolve(target, stderr)
+	// A program in a package's bench folder builds with the package's
+	// dependencies and bindings.
+	project := target
+	if dir := modules.BenchPackage(target); dir != "" {
+		project = dir
+	}
+	pkgs, err := packages.Resolve(project, stderr)
 	if err != nil {
 		return nil, nil, report(nil, err, stderr)
 	}
 	opts.Packages = pkgs
-	if err := updateBindings(target, stderr); err != nil {
+	if err := updateBindings(project, stderr); err != nil {
 		return nil, nil, report(nil, err, stderr)
 	}
 	bound, err := updatePackageBindings(pkgs, stderr)
@@ -215,7 +221,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	name := prog.Name
-	if name == "" {
+	if name == "" || prog.Bench {
 		name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	}
 	named := *out != ""
@@ -417,7 +423,10 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	}
 	stop := catchStop()
 	defer stop.release()
-	prog, info, code := load(target(program), stderr)
+	// Bench programs run as vex build makes them: os.isDebug is false and
+	// stack traces are left out, unless --debug is given.
+	bench := modules.BenchPackage(target(program)) != ""
+	prog, info, code := loadWith(modules.Options{Release: bench && !*mode.debug}, target(program), stderr)
 	if code != exitOK {
 		return code
 	}
@@ -432,7 +441,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	if !mode.apply(&opts, stderr) {
 		return exitUsage
 	}
-	src := generate(prog, info, genOptions(prog, info, true, opts))
+	src := generate(prog, info, genOptions(prog, info, !bench || *mode.debug, opts))
 	if err := cc.CompileWith(src, exe, opts); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
