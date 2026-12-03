@@ -3,11 +3,12 @@
 package types
 
 import (
-	"github.com/vex-language/vex-lang/compiler/modules"
+	"slices"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
 	"github.com/vex-language/vex-lang/compiler/diag"
+	"github.com/vex-language/vex-lang/compiler/modules"
 )
 
 // A Vex type.
@@ -90,6 +91,10 @@ type Interface struct {
 	// Defaults it gives for members that interfaces it extends require,
 	// as in `interface Leaf: View { fn body() -> View => self }`.
 	Defaults []*Func
+
+	// The built-in constraints it lists among the interfaces it extends,
+	// `Equatable` or `Hashable`, which each implementing type gets.
+	Constraints []string
 
 	generic  *genericIface
 	abstract bool
@@ -199,7 +204,17 @@ func (t *TypeParam) String() string { return t.Name }
 // Reports whether the parameter guarantees [constraint]. Comparable and
 // Hashable types can also be compared with `==`.
 func (t *TypeParam) Has(constraint string) bool {
-	for _, c := range t.Constraints {
+	cs := slices.Clone(t.Constraints)
+	ifaces := t.Ifaces
+	if t.Self != nil {
+		ifaces = append(slices.Clone(ifaces), t.Self)
+	}
+	for _, i := range ifaces {
+		for _, j := range i.All() {
+			cs = append(cs, j.Constraints...)
+		}
+	}
+	for _, c := range cs {
 		if c == constraint || constraint == "Equatable" && (c == "Comparable" || c == "Hashable") {
 			return true
 		}
@@ -568,6 +583,16 @@ type Func struct {
 	// For a method with its own type parameters, as seen by generic code:
 	// the parameters and the instances. [TypeArgs] is then the parameters.
 	gen *genericMethod
+
+	// Set for a method an interface extension adds whose body uses
+	// `Self`. Each implementing type gets its own copy, one of [Copies],
+	// and calls on interface values pick the copy for the value's type.
+	PerType bool
+	Copies  []*Func
+	copies  map[Type]*Func
+
+	// Set for one of the [Copies] of a per-type method.
+	copied bool
 }
 
 // Returns the signature, such as `fn add(a: int, b: int) -> int`.

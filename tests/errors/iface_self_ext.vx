@@ -1,0 +1,36 @@
+// Mistakes with Self in interface extensions and built-in super-interfaces.
+interface View {
+    fn body() -> View
+}
+
+interface Pure: View, Equatable {}
+
+interface Twice: Equatable, Equatable {}
+
+interface Coded: Codable {}
+
+extension View {
+    fn twin() -> Self => self
+    fn pick<T>(x: T) -> bool => x is Self
+    async fn later() -> bool => self is Self
+    fn bad(other: View) -> bool => if let o = other as? Self { o == self } else { false }
+}
+
+struct Handle: Pure {
+    f: fn()
+    fn body() -> View => self
+}
+
+struct Plain: View {
+    fn body() -> View => self
+}
+
+fn main() {}
+
+// error: 8:29: Equatable is listed twice
+// error: 10:18: an interface can extend Equatable and Hashable, but not Codable
+// error: 13:8: a method added to an interface can use Self only in its body
+// error: 14:13: a method added to an interface can't use Self and have its own type parameters
+// error: 15:14: an async method added to an interface can't use Self
+// error: 16:64: values of type Plain can't be compared with ==
+// error: 20:8: field 'f' is fn(), which has no ==, so Handle can't be Equatable

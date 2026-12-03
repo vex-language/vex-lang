@@ -46,6 +46,8 @@ func (c *checker) ifaceExts() {
 		switch {
 		case c.reserved(f.Decl.Name, "a method"):
 		case c.extClash(i, f):
+		case bodyUsesSelf(f.Decl) || usesSelf(f.Decl):
+			c.perTypeMethod(i, f)
 		case c.genericMethod(f, false, true):
 			// Its instances are made at the calls.
 			i.Exts = append(i.Exts, f)
@@ -124,6 +126,9 @@ func (c *checker) extCall(e *ast.CallExpr, recv ast.Expr, at ast.Node, t Type, n
 	if c.methodPrivate(at, f) {
 		c.checkArgs(e)
 		return Invalid, true
+	}
+	if f.PerType {
+		f = c.perTypeCopy(t, f)
 	}
 	if f = c.methodInst(e, f, want); f == nil {
 		return Invalid, true

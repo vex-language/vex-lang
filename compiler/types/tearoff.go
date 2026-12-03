@@ -200,6 +200,9 @@ func (c *checker) extTearOff(e *ast.MemberExpr, t Type, name string, called func
 	if c.methodPrivate(e.Name, f) {
 		return Invalid, true
 	}
+	if f.PerType {
+		f = c.perTypeCopy(t, f)
+	}
 	if f.gen != nil {
 		// The expected function type gives the type arguments, which the
 		// call inside the closure infers.

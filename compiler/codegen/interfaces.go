@@ -203,3 +203,37 @@ func (g *gen) ifaceCall(e *ast.CallExpr, c *types.Call, rank []int) string {
 		return dispatch(cs[0], cs[1:])
 	})
 }
+
+// Writes [f], a method an interface extension adds whose body uses
+// `Self`, as a function that calls the copy for the type of the value it
+// is called on.
+func (g *gen) perTypeDispatch(f *types.Func) {
+	var args []string
+	for n := range f.Params {
+		args = append(args, "v_"+f.Params[n].Name)
+	}
+	if f.Throws != nil {
+		args = append(args, "vx_err")
+	}
+	g.line("")
+	g.line("static %s {", g.signature(f, false))
+	g.line("    const vx_desc *d = *(const vx_desc **)self;")
+	for _, cp := range f.Copies {
+		var desc, recv string
+		switch {
+		case cp.Owner != nil:
+			desc, recv = "desc_"+structIdent(cp.Owner), ctype(cp.Owner)
+		default:
+			desc, recv = "desc_"+enumName(cp.Enum), enumName(cp.Enum)+" *"
+		}
+		call := funcName(cp) + "(" + strings.Join(append([]string{"(" + recv + ")self"}, args...), ", ") + ")"
+		if f.Result != types.Void {
+			call = "return " + call
+		} else {
+			call += "; return"
+		}
+		g.line("    if (d == &%s) { %s; }", desc, call)
+	}
+	g.line("    abort();")
+	g.line("}")
+}

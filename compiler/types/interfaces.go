@@ -140,6 +140,17 @@ func (c *checker) ifaceMembers(i *Interface) {
 	i.resolved = true
 	c.withEnv(ifaceEnv(i), func() {
 		for _, te := range i.Decl.Supers {
+			if isMarker(te) && c.interfaces[te.Name] == nil {
+				switch {
+				case te.Name == "Codable":
+					c.errorAt(te, "list Codable on each struct or enum", "an interface can extend Equatable and Hashable, but not Codable")
+				case slices.Contains(i.Constraints, te.Name):
+					c.errorAt(te, "", "%s is listed twice", te.Name)
+				default:
+					i.Constraints = append(i.Constraints, te.Name)
+				}
+				continue
+			}
 			j := c.ifaceRef(te, false, "an interface")
 			if j == nil {
 				continue
@@ -379,6 +390,13 @@ func (c *checker) conform(t conformer) {
 	}
 	if !t.quiet {
 		c.extClashes(*t.ifaces, *t.methods, t.owns)
+	}
+	for _, j := range *t.ifaces {
+		for _, f := range j.Exts {
+			if f.PerType {
+				c.perTypeCopy(t.typ, f)
+			}
+		}
 	}
 }
 

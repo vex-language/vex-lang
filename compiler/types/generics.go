@@ -61,6 +61,15 @@ func (c *checker) typeParams(tps []*ast.TypeParam) []*TypeParam {
 	saved := c.env
 	c.env = env
 	defer func() { c.env = saved }()
+	defer func() {
+		// Constraints an interface lists, such as Hashable, must be known
+		// when the signature using the parameter is resolved.
+		for _, p := range out {
+			for _, i := range p.Ifaces {
+				c.ifaceMembers(i)
+			}
+		}
+	}()
 	for n, tp := range tps {
 		p := out[n]
 		for _, id := range tp.Constraints {
@@ -506,7 +515,7 @@ func (c *checker) paramDefaults(f *Func) {
 // Reports whether [f] belongs to an instance of a generic, whose body is
 // checked by its own job.
 func instanced(f *Func) bool {
-	return f.TypeArgs != nil || f.Owner != nil && f.Owner.generic != nil || f.Enum != nil && f.Enum.generic != nil || f.Iface != nil && f.Iface.generic != nil
+	return f.copied || f.PerType || f.TypeArgs != nil || f.Owner != nil && f.Owner.generic != nil || f.Enum != nil && f.Enum.generic != nil || f.Iface != nil && f.Iface.generic != nil
 }
 
 // --- Instances ---
