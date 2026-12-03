@@ -323,6 +323,7 @@ typedef struct {
 // storage once.
 typedef struct {
     size_t heap_bytes;         // bytes in objects, live or not
+    size_t allocs;             // objects allocated, for vex:runtime
     size_t gc_next;            // collect once heap_bytes passes this
     vx_kind kinds[2][VX_CLASSES]; // objects with all pointers and with none, by class
     size_t gc_countdown;
@@ -354,6 +355,8 @@ typedef struct {
     size_t committed;          // bytes of pages and large objects held from the system
     size_t committed_peak;
     size_t released_total;     // bytes of pages given back to the system
+    size_t stats_allocs, stats_bytes; // allocations of vex:runtime's own snapshots
+    size_t stats_mark_allocs, stats_mark_bytes; // the counters when the last snapshot was read
 } vx_heap;
 
 
@@ -703,13 +706,11 @@ static bool vx_page_reuse(vx_kind *k, size_t cls, uint64_t mask, uint32_t period
 
 static void vx_collect(void);
 
-#ifdef VX_FREESTANDING
-// Collects all garbage, old objects too, when the arena is full.
+// Collects all garbage, old objects too, as when the arena is full.
 static void vx_collect_full(void) {
     vx_h.major_next = 0;
     vx_collect();
 }
-#endif
 
 static void vx_page_new(vx_kind *k, size_t cls, uint64_t mask, uint32_t period) {
     if (vx_page_reuse(k, cls, mask, period)) return;
@@ -1360,7 +1361,7 @@ static void vx_collect_now(void) {
     if (vx_heap_bytes > vx_gc_peak) vx_gc_peak = vx_heap_bytes;
     if (vx_larges_len > 1) qsort(vx_larges, vx_larges_len, sizeof(vx_large *), vx_large_cmp);
     bool stalled = vx_h.minors >= 16 && vx_h.gc_base < vx_h.major_next / 2 + vx_h.major_next / 8;
-    bool major = vx_gc_stress ? vx_gc_count % 4 == 0 : vx_h.gc_base >= vx_h.major_next || stalled;
+    bool major = vx_gc_stress ? vx_gc_count % 4 == 0 || vx_h.major_next == 0 : vx_h.gc_base >= vx_h.major_next || stalled;
     vx_h.minors = major ? 0 : vx_h.minors + 1;
     vx_h.gc_majors += major;
     if (vx_gc_verify && !major) vx_verify_writes();
@@ -1548,6 +1549,7 @@ static void *vx_alloc_block(size_t n, uint64_t mask, size_t esz) {
         }
     }
     h->heap_bytes += n;
+    h->allocs++;
     return p;
 }
 
@@ -1586,6 +1588,7 @@ static inline void *vx_alloc_t(size_t n, uint64_t mask, size_t esz) {
             }
             if (__builtin_expect(p != NULL, 1)) {
                 h->heap_bytes += size;
+                h->allocs++;
                 uint64_t *q = p;
                 q[0] = 0;
                 if (period != 0) {
@@ -1796,6 +1799,43 @@ static void *vx_realloc(void *p, size_t n, size_t esz) {
     char *q = vx_alloc_t(n, vx_mask_of(p, esz), esz);
     memcpy(q, p, old < n ? old : n);
     return q;
+}
+
+// Runs a major collection for vex:runtime. The stack below is cleared
+// first, so the collector's frames start out free of pointers left by
+// calls that have returned.
+__attribute__((noinline))
+static void vx_rt_collect(void) {
+    vx_clear_stack();
+    vx_collect_full();
+}
+
+// Returns the bytes allocated by the running thread since it started.
+static size_t vx_allocated_bytes(void) { return vx_h.gc_total + vx_heap_bytes - vx_h.gc_base; }
+
+// Returns counter [which] of the running thread's heap for vex:runtime:
+// objects and bytes allocated, collections, major collections, live bytes
+// after the last collection, and bytes held from the system. Reading the
+// first one marks the start of a snapshot.
+static int64_t vx_rt_stat(int64_t which) {
+    switch (which) {
+    case 0:
+        vx_h.stats_mark_allocs = vx_h.allocs;
+        vx_h.stats_mark_bytes = vx_allocated_bytes();
+        return (int64_t)(vx_h.allocs - vx_h.stats_allocs);
+    case 1: return (int64_t)(vx_allocated_bytes() - vx_h.stats_bytes);
+    case 2: return (int64_t)vx_gc_count;
+    case 3: return (int64_t)vx_h.gc_majors;
+    case 4: return (int64_t)vx_h.gc_base;
+    default: return (int64_t)vx_h.committed;
+    }
+}
+
+// Leaves the objects allocated since the snapshot was read, the snapshot
+// itself, out of later snapshots' allocation counts.
+static void vx_rt_stats_end(void) {
+    vx_h.stats_allocs += vx_h.allocs - vx_h.stats_mark_allocs;
+    vx_h.stats_bytes += vx_allocated_bytes() - vx_h.stats_mark_bytes;
 }
 
 static void vx_gc_report(void) {
