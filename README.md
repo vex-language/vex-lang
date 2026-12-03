@@ -753,6 +753,8 @@ let todos: [Todo] = try db.fetchAll("SELECT * FROM todos WHERE done = 0")
 
 **Built-ins.** `print`, `println`, `input`, `int`, `float`, `str`, `panic` and `assert`.
 
+**Fatal error hook.** `os.onFatalError { e in ... }` runs once when a runtime error is about to stop the program, with the message, the `.vx` file and line, and the calls that led there, so the program can log it before it exits with the usual status.
+
 **Error messages.** The compiler explains mistakes and suggests a fix:
 
 ```

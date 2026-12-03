@@ -1,0 +1,10 @@
+// The exit status stays the error's, even when the hook calls os.exit.
+import "vex:os"
+
+fn main() {
+    os.onFatalError { e in
+        println("hook: {e.message}")
+        os.exit(0)
+    }
+    assert(os.args().len > 0, "needs an argument")
+}

@@ -1,0 +1,4 @@
+hook: stack overflow: too many nested function calls, probably a function that calls itself without stopping
+64 frames, innermost deep (fatal/overflow.vx:6)
+error: stack overflow: too many nested function calls, probably a function that calls itself without stopping
+exit status 1

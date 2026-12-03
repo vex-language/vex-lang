@@ -1,0 +1,6 @@
+start
+hook: the cart is empty
+at fatal/panic.vx:10
+error: the cart is empty
+ --> fatal/panic.vx:10
+exit status 1
