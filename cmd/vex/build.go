@@ -612,9 +612,10 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	filter := fs.String("filter", "", "run only the tests whose names contain this text")
 	timeout := fs.Int("timeout", 30, "fail a test that runs longer than this many seconds")
+	update := fs.Bool("update-snapshots", false, "set testing.updateSnapshots, so snapshot tests write what they see")
 	mode := addModeFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: vex test [file or folder] [-filter text] [-timeout seconds] [--debug] [--sanitize=list]")
+		fmt.Fprintln(stderr, "Usage: vex test [file or folder] [-filter text] [-timeout seconds] [--update-snapshots] [--debug] [--sanitize=list]")
 	}
 	var files []string
 	for len(args) > 0 {
@@ -661,5 +662,11 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	if code, ok := stop.stopped(); ok {
 		return code
 	}
-	return execute(exe, []string{*filter, strconv.Itoa(*timeout)}, stdout, stderr)
+	// The test program reads the filter, the timeout and whether to update
+	// snapshots from its arguments, in that order.
+	args = []string{*filter, strconv.Itoa(*timeout), "0"}
+	if *update {
+		args[2] = "1"
+	}
+	return execute(exe, args, stdout, stderr)
 }
