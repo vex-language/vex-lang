@@ -1,0 +1,22 @@
+import "kit"
+import "src/core"
+
+struct Label: kit.Widget {
+    pub text: string
+
+    fn build() -> string => "label({text})"
+}
+
+fn main() {
+    // A name reached through the export is the same type as the original.
+    let p: core.Point = kit.origin()
+    let q: kit.Point = core.Point(x: 0, y: 0)
+    println(p == q)
+    let panel = kit.Panel(children: [Label(text: "hi"), kit.Spacer()])
+    println(kit.render(panel))
+    println(Label(text: "x").describe())
+    println(kit.Pair<int>(first: 1, second: 2).swap().first)
+    println(kit.area(kit.Rect(w: 2, h: 3)), kit.area(kit.Dot()))
+    println("ok".loud())
+    println(kit.version)
+}

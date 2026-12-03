@@ -2,6 +2,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+// The visit callback takes uint8_t ** where C has char **, which
+// -fsanitize=function would report.
+#if defined(__clang__)
+#define ANY_FN __attribute__((no_sanitize("function")))
+#else
+#define ANY_FN
+#endif
+
 // Joins the NULL-terminated [items] with [sep] into a string the caller
 // frees, stored at [out], and returns how many items there were.
 int32_t strs_join(const char **items, const char *sep, char **out) {
@@ -41,7 +49,7 @@ int32_t strs_each(int32_t n, int32_t (*cb)(void *, int32_t, uint8_t), void *ctx)
 }
 
 // Calls [cb] with the strings of [items] and their count.
-void strs_visit(const char **items, void (*cb)(void *, int32_t, char **), void *ctx) {
+ANY_FN void strs_visit(const char **items, void (*cb)(void *, int32_t, char **), void *ctx) {
     int32_t n = 0;
     while (items[n]) n++;
     cb(ctx, n, (char **)items);

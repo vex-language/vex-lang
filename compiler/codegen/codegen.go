@@ -181,6 +181,11 @@ type Options struct {
 	// debugger, and the C keeps the functions that show values, so the
 	// debugger can call them.
 	Debug *DebugInfo
+
+	// Builds a library instead of a program: no C main, but vex_start,
+	// which prepares the runtime on the calling thread, runs main and
+	// returns, leaving the rest to the host's calls of vex_poll.
+	Library bool
 }
 
 // Returns the C source of the program described by [info], with stack
@@ -372,6 +377,10 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	if info.Testing {
 		g.testWrappers()
 	}
+	if opts.Library {
+		g.libraryStart(info, vars != "", consts != "")
+		return g.finish(info)
+	}
 	g.line("int main(int argc, char **argv) {")
 	g.line("    vx_argc = argc;")
 	g.line("    vx_argv = argv;")
@@ -412,6 +421,11 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	}
 	g.line("    return 0;")
 	g.line("}")
+	return g.finish(info)
+}
+
+// Ends the C of the program described by [info] and returns all of it.
+func (g *gen) finish(info *types.Info) string {
 	g.externConsts(info)
 	if g.lines != nil {
 		return pointBack(g.b.String(), g.lines.CFile)
