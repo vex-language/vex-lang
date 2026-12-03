@@ -239,6 +239,7 @@ func (c *checker) reexport(final bool) {
 	if !final {
 		return
 	}
+	c.showExported()
 	for _, m := range c.info.Modules {
 		for _, ex := range m.exports {
 			for _, id := range append(append([]*ast.Ident{}, ex.decl.Show...), ex.decl.Hide...) {
@@ -246,6 +247,30 @@ func (c *checker) reexport(final bool) {
 					c.file = ex.file
 					c.errorAt(id, didYouMean(id.Name, ex.mod.publicNames()), "%s has no public '%s'", ex.mod, id.Name)
 				}
+			}
+		}
+	}
+}
+
+// Records, for each name a package's public module exports from one of
+// its lib/src modules, that code outside the package sees it under the
+// public module.
+func (c *checker) showExported() {
+	for _, r := range c.info.Modules {
+		if !r.pkgRoot {
+			continue
+		}
+		for name, ex := range r.exportedFrom {
+			d := ex.mod
+			for seen := map[*Module]bool{}; d.exportedFrom[name] != nil && !seen[d]; {
+				seen[d] = true
+				d = d.exportedFrom[name].mod
+			}
+			if d.private && d.pkg == r.pkg {
+				if d.shownIn == nil {
+					d.shownIn = map[string]*Module{}
+				}
+				d.shownIn[name] = r
 			}
 		}
 	}

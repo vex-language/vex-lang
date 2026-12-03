@@ -26,6 +26,10 @@ type slot struct {
 	// takes the field's default.
 	hiddenIn *Struct
 
+	// Set for a field slot of `copy`, which messages about a hidden field
+	// name instead of the initializer.
+	copy bool
+
 	// The function whose internal parameter this slot is, when the call is
 	// outside the parameter's package. Such a slot isn't an argument, and
 	// always takes the parameter's default.
@@ -145,6 +149,17 @@ func (c *checker) hiddenArg(at ast.Node, s slot, callee string) {
 		return
 	}
 	c.errorAt(at, fmt.Sprintf("mark it pub in %s to set it from other modules", st.Module), "field '%s' of %s is private to %s", s.name, st, st.Module)
+}
+
+// Checks [v], the value given for a hidden slot of type [t], so nil and
+// closures infer and only errors inside it add to the one at its name.
+func (c *checker) hiddenValue(v ast.Expr, t Type) {
+	if _, ok := v.(*ast.NilLit); ok {
+		if _, opt := t.(*Optional); !opt {
+			t = &Optional{Elem: t}
+		}
+	}
+	c.expr(v, t)
 }
 
 // Reports that struct [st] can't be created here because the field of the
@@ -744,8 +759,14 @@ func (c *checker) bind(e *ast.CallExpr, slots []slot, callee string) []ast.Expr 
 				c.errorAt(a.Name, didYouMean(a.Name.Name, names), "%s has no parameter '%s'", callee, a.Name.Name)
 				misplaced = true
 			} else if slots[i].hidden() {
-				c.hiddenArg(a.Name, slots[i], "the initializer")
+				callee := "the initializer"
+				if slots[i].copy {
+					callee = "copy"
+				}
+				c.hiddenArg(a.Name, slots[i], callee)
+				c.hiddenValue(a.Value, slots[i].typ)
 				i, misplaced = -1, true
+				continue
 			} else if set[i] {
 				c.errorAt(a.Name, "", "argument '%s' is given twice", a.Name.Name)
 				i = -1

@@ -47,7 +47,7 @@ func (c *checker) instEnum(g *genericEnum, args []Type, at ast.Node) *Enum {
 		return nil
 	}
 	defer c.enter(g.decl)()
-	e := &Enum{Name: g.decl.Name.Name + "<" + typeList(args) + ">", Module: c.mod, Base: g.decl.Name.Name, Args: args, Decl: g.decl, generic: g, abstract: abstract}
+	e := &Enum{Name: g.decl.Name.Name + "<" + c.instanceArgs(args) + ">", Module: c.mod, Base: g.decl.Name.Name, Args: args, Decl: g.decl, generic: g, abstract: abstract}
 	if !abstract {
 		e.Decl = ast.Clone(g.decl)
 		c.callerDefaults(e.Decl)

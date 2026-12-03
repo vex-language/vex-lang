@@ -278,17 +278,11 @@ func (c *checker) copyCall(e *ast.CallExpr, m *ast.MemberExpr, s *Struct) Type {
 		}
 		mark := &ast.Ident{Span: e.Span, Name: f.Name}
 		keep[mark] = true
-		slots = append(slots, slot{name: f.Name, typ: f.Type, def: mark})
-	}
-	if s.Module != nil && s.Module != c.mod {
-		for _, a := range e.Args {
-			if a.Name == nil {
-				continue
-			}
-			if f := s.Field(a.Name.Name); f != nil && f.Decl != nil && !c.reach(f.Decl.Pub, f.Decl.Internal, s.Module) {
-				c.hiddenArg(a.Name, slot{name: f.Name, hiddenIn: s}, "copy")
-			}
+		sl := slot{name: f.Name, typ: f.Type, def: mark, copy: true}
+		if s.Module != nil && s.Module != c.mod && f.Decl != nil && !c.reach(f.Decl.Pub, f.Decl.Internal, s.Module) {
+			sl.hiddenIn = s
 		}
+		slots = append(slots, sl)
 	}
 	call := &Call{Kind: CopyCall, Struct: s, Recv: m.X, Args: c.bind(e, slots, s.String()+".copy")}
 	for _, a := range call.Args {
