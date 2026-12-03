@@ -1415,6 +1415,7 @@ warning: 'draw' is deprecated: use render() instead
   - `vex:net`: TCP connections and listeners, UDP sockets, and TLS clients and servers on the event loop, and the `NetError` enum (see [Networking](#networking))
   - `vex:http`: an HTTP/1.1 client with `get`, `post` and a `Client` that keeps connections open, follows redirects and streams large bodies, and the `HttpError` enum (see [HTTP](#http))
   - `vex:mqtt`: an MQTT 3.1.1 client over TCP or TLS, with messages as a stream, and the `MqttError` enum (see [MQTT](#mqtt))
+  - `vex:process`: `start` and `output`, which run other programs from a list of arguments, without a shell, with their streams piped, inherited or discarded, waited for on the event loop, and the `ProcessError` enum (see [Running programs](#running-programs))
   - `vex:storage`: a `Storage` of strings, numbers, bools, `Bytes` and Codable values by key in the app's data folder, and the `StorageError` enum (see [Key-value storage](#key-value-storage))
   - `vex:sqlite`: SQLite built in, with `Database`, prepared `Statement`s, `Row`s with typed columns and Codable decoding, transactions, and the `SqliteError` enum (see [SQLite](#sqlite))
   - `vex:os`: `args()`, `env`, `setEnv`, `exit`, `cwd`, `run` (a shell command, printing to the terminal; returns its exit status) and `output` (returns what it printed; throws on a non-zero status), `stdout` and `stderr`, writers with `write(text)`, `writeln(text)` and `flush()`, and `target` and `arch`, the system the program is built for (see [Platform conditionals](#platform-conditionals))
@@ -2176,6 +2177,55 @@ async fn main() throws {
 - **Limits.** MQTT 5 (properties, reason codes, shared subscriptions), client certificates and WebSockets aren't built in yet. Messages are kept in memory only, so a program that restarts doesn't resend what it published before.
 - CI tests the client against a small broker written in Vex in the test program (credentials, QoS 0, 1 and 2 both ways, retained messages, wills, keep-alive, reconnects, resends and malformed packets), the packet codec against the specification's layouts, TLS against a test broker with a certificate made for the test, and against Mosquitto where it is installed, as on Linux in CI. These run on Linux, macOS and Windows and under GC stress and ThreadSanitizer.
 
+## Running programs
+
+`vex:process` starts other programs from a list of arguments, never through a shell, so nothing needs quoting and nothing in an argument is run as a command. Reading what a program prints, writing to its input and waiting for it to exit are async: other tasks keep running meanwhile. Failures are a `process.ProcessError` enum.
+
+```swift
+import "vex:process"
+import "vex:time"
+
+async fn main() throws {
+    let r = try await process.output(["git", "status", "--short"])
+    print(r.stdout)                                           // the output as text
+    println(r.status, r.success)                              // exit code 0 true
+
+    let sort = try process.start(["sort"], stdin: .pipe, stdout: .pipe)
+    try await sort.stdin.writeString("pear\napple\n")
+    sort.stdin.close()                                        // sort answers once its input ends
+    for await line in sort.stdout.lines() {
+        println(line)                                         // apple, pear
+    }
+    let status = await sort.wait()
+
+    let server = try process.start(["./server", "--port", "8080"], dir: "build", env: ["LOG": "debug"])
+    if await time.timeout(server.wait(), 5000) == nil {
+        server.kill()                                         // SIGTERM; server.kill(.kill) can't be caught
+    }
+}
+```
+
+| Declaration | What it is for |
+|---|---|
+| `process.start(args, dir: nil, env: [:], clearEnv: false, stdin: .inherit, stdout: .inherit, stderr: .inherit)` | A running `Process`. `args[0]` is the program, looked up in the PATH folders unless it holds a `/`; `env` adds variables to this program's environment, or is the whole of it with `clearEnv: true`; `dir` is the folder it runs in |
+| `process.Stdio` | Where a stream goes: `.inherit` (shared with this program), `.pipe` (read or written through the `Process`) or `.discard` (`/dev/null`) |
+| `await process.output(args, dir:, env:, clearEnv:, stdin: nil, timeoutMs: 0)` | Runs a program to its end with stdout and stderr piped and read at once, and gives an `Output`: `stdout` and `stderr` as text, `stdoutBytes` and `stderrBytes`, `status` and `success`. `stdin` is `Bytes` to write to its input; without it the program reads nothing. A program still running after `timeoutMs` is killed and `timeout` thrown |
+| `p.pid`, `p.hasExited` | The process ID; whether it has exited |
+| `await p.wait()` | How it ended, an `ExitStatus`, waiting for it to exit |
+| `p.kill(signal: .term)` | Sends a `process.Signal`: `term`, `kill`, `interrupt`, `hangup`, `quit`, `user1` or `user2`. Does nothing once it has exited |
+| `await p.stdout.read(max: 65536)`, `readLine()`, `readAll()`, `readText()` | What it printed, as for a [socket](#networking): empty bytes and `nil` at the end; everything up to the end |
+| `p.stdout.incoming()`, `p.stdout.lines()` | A `Stream<Bytes>` of the output as it comes, and a `Stream<string>` of its lines; `p.stderr` has the same |
+| `await p.stdin.write(data)`, `writeString(text)`, `close()` | Writes to its input, waiting while the pipe is full; closing gives it the end of its input |
+| `ExitStatus` | `code`, the exit code, or 128 plus the signal's number for a program a signal stopped, as shells show it; `signal`, that number or `nil`; `success`; it prints as `exit code 1` or `killed by signal 9` |
+
+`ProcessError` has the cases `notFound(program:)`, `permissionDenied(program:)`, `notPiped(stream:)` for a stream started without `.pipe`, `closed(stream:)` for a stream this program closed or a program that stopped reading its input, `timeout` and `other(reason:)`. A missing program or folder throws from `start`, not later.
+
+- Every stream is `.inherit` by default for `start`, so a program prints where this one does. A piped output must be read, or the program stops once the pipe is full: `output` reads both at once for that reason, and code that pipes both streams itself reads them in tasks of their own, such as `let out = p.stdout.readAll()` before `await p.wait()`.
+- A timeout around `wait`, or a read, uses [`time.timeout`](#cancellation-and-timeouts) and leaves the program running: kill it if it must stop. Cancelling a task stops its waits, not the program.
+- When `env` sets `PATH`, the program is looked up in that one. A program still running when this one ends keeps running.
+- Each child is waited for by a small thread of its own that reaps only that child, so `os.run`, other children and other isolates aren't disturbed. Children start with the default action for `SIGPIPE`, which `vex:net` and `vex:process` ignore in this program, so a write to a closed pipe throws `closed` here instead of stopping it.
+- **Limits.** On Windows programs that import `vex:process` build, and `start` throws `other` saying that Windows isn't supported yet. Pseudo-terminals, process groups and stdin from a file aren't offered yet.
+
 ## Local storage
 
 Two standard modules keep data on the device: `vex:storage` for settings and small values by key, and `vex:sqlite` for structured data in an SQLite database. Both work in any program today, and apps will use them for their data.
@@ -2561,7 +2611,7 @@ on_tap(button, fn(n: int) { taps = taps + n })
 busy_handler(fn(tries: int) -> int { return if tries < 3 { 1 } else { 0 } })
 ```
 
-The function C calls is declared with Vex's own copy of each extern struct and with `void *` for extern types, so clang's `-fsanitize=function` reports calls to callbacks that take them: build that C code without it, or mark the calling function `__attribute__((no_sanitize("function")))`.
+The function C calls is declared with Vex's own copy of each extern struct, `void *` for extern types, the raw type of extern enums (`int32_t` unless declared otherwise) and `uint8_t` where C has `char`, as in `Pointer<Pointer<uint8>>` for `char **`, so clang's `-fsanitize=function` reports calls to callbacks that take them: build that C code without it, or mark the calling function `__attribute__((no_sanitize("function")))`.
 
 C may keep the context and call it later. The closure stays alive until C passes the context to `vex_release`, which it declares as `void vex_release(void *ctx);`. A `fn(...)` callback must be called on the thread that runs the Vex isolate that passed it; a call from another thread stops the program with a message.
 
@@ -2593,7 +2643,22 @@ export fn vex_frame(t: float) -> int {
 }
 ```
 
-Exported functions can't be generic or throw, and can't return strings yet. C can call them while the Vex program runs: from code that Vex called, or from a callback.
+Exported functions can't be generic or throw, and can't return strings yet. C can call them while the Vex program runs: from code that Vex called, or from a callback. A call from a thread that doesn't run Vex stops the program with a message.
+
+**Libraries for a host app.** `vex build --archive` writes a static library (`libapp.a`) and `vex build --shared` a shared one (`libapp.dylib`, `libapp.so` or `app.dll`), each with a C header (`app.h`) declaring the runtime's entry points and the program's `export fn`s, so an iOS or Android app, or any C program, can embed Vex code. A library has no C `main`; its host calls:
+
+```c
+void vex_start(void);    // once, on the thread that runs Vex code from then on
+int64_t vex_poll(void);  // from the host's run loop, as often as it asks
+```
+
+- `vex_start` prepares the runtime on the calling thread, runs the program's `main` and returns. Tasks, timers and callbacks that `main` left pending run in the host's later calls of `vex_poll`, which returns the milliseconds until the next timer, or -1 when nothing is pending.
+- An `async fn main()` runs as the first task until it first waits, and `vex_poll` runs the rest. An error it throws stops the program, from `vex_start` or from the `vex_poll` that finds it.
+- The collector scans the whole stack of the thread that called `vex_start`, so `export fn`s and callbacks may be entered from any depth of the host's frames, deeper or shallower than the call of `vex_start`.
+- Calling an `export fn` or `vex_poll` before `vex_start`, or from another thread, stops the program with a message that names the function. Other threads reach Vex through `async fn` callbacks, as above.
+- A library leaves the host's signal handlers alone, so running out of stack is reported by the host's crash handling rather than by Vex.
+- Instead of calling `vex_poll` on a timer, a host can sleep on `int vex_wake_fd(void)`, a descriptor that becomes readable whenever `vex_poll` has work that didn't come from the host's thread: a timer coming due, an isolate's result, a channel message, a call of an `async fn` callback from a C thread, or a socket or other descriptor a task waits for. iOS registers it with `CFFileDescriptor`, Android with `ALooper_addFd`, other hosts with `poll`; `vex_poll` drains it. Once a host has asked for it, `vex_poll` returns -1 rather than a short wait while only the descriptor can bring work. It is a kqueue on Apple systems and an epoll descriptor on Linux and Android; on Windows it is -1.
+- A static library holds one object with the runtime and the program's C sources; `vex build` prints the libraries and frameworks the host links with it, such as `-lm`. Shared libraries are built for this system, macOS for either processor, or Windows with LLVM-MinGW; static libraries for any `--target` with an operating system.
 
 A project adds its own C code in `package.toml`:
 
@@ -3285,7 +3350,7 @@ let first = try await any([fetch("x.com"), fetch("y.com")])   // the first to fi
 - `run(future)` waits for a future from code that isn't async, running the other tasks meanwhile: `let page = try run(fetch("a.com"))`. Async functions use `await` instead.
 - Methods, static methods and interface methods can be async; `extern fn` and `export fn` can't be. A struct method that implements an async interface method must be async too.
 - Each task has its own stack, so an `await` deep inside nested calls costs no more than one at the top, and code that doesn't await pays nothing. A task's stack holds 4 MB (1 MB on Windows), less than the main thread's, so very deep recursion fits better in plain `main`.
-- Apps with their own run loop, such as iOS and Android, call the C function `int64_t vex_poll(void)` from it. It runs everything that is ready and returns the milliseconds until the next timer, or -1 when nothing is pending.
+- Apps with their own run loop, such as iOS and Android, call the C function `int64_t vex_poll(void)` from it. It runs everything that is ready and returns the milliseconds until the next timer, or -1 when nothing is pending. Such apps build the program as a library (see Libraries for a host app). It must be called from the run loop, never from C that async code called: that stops the program with `vex_poll called from async code; call it from the platform's run loop`, since a task can't run the loop it is part of.
 - `all`, `any` and `run` are ordinary names: a function of the program with the same name replaces them.
 
 **Async closures and function values.** `async fn(T) -> R` is the type of an async function used as a value. Calling such a value works like calling an async function: `await` gives the result, and a call without `await` gives a future.
@@ -3319,8 +3384,10 @@ let tear = repo.find            // async fn(int) -> User?
 
 ```swift
 let req = fetch(url)
+println(req.isDone)             // false: still running
 req.cancel()                    // fetch stops at its next await
 println(req.isCancelled)        // true
+println(req.isDone)             // true
 
 let page = await time.timeout(fetch(url), 5000) ?? "offline"
 
@@ -3337,6 +3404,7 @@ screen.cancel()                 // cancels a and b too
 - A task waiting for a cancelled future stops too, so cancellation reaches the code that needed the result. In code that isn't async, `run` of a cancelled future stops the program with an error; check `f.isCancelled` first.
 - Cancelling a task also cancels every task it started that is still running, and theirs in turn.
 - `time.timeout(f, ms)` is a future of the value as an optional: the value when `f` finishes in time, otherwise `nil`. Errors from `f` still need `try`. For a `Future<void>` it gives whether `f` finished. A future whose value is already optional can't be timed out, since `nil` would be ambiguous.
+- `f.isDone` is `true` once the future has settled in any way: with its value, with an error or cancelled, as Kotlin's `isCompleted` and Java's `isDone`. Code that isn't async, such as a platform's run loop calling `vex_poll`, uses it to see whether a result is ready without waiting.
 - Cancelling a future that is already done does nothing. A future from `isolate.run` can be cancelled, which drops its result, but the other isolate finishes its work.
 
 **Streams.** A `Stream<T>` gives values over time; it is the async counterpart of a [generator](#iterables-and-generators). An `async fn` that returns a stream gives each value with `yield`, and `for await` reads them.

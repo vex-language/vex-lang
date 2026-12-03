@@ -191,6 +191,7 @@ vex run app.vx one two      # arguments after the program go to it (os.args())
 vex build --debug app.vx    # -O0 -g for lldb or gdb, which show and stop at .vx lines; os.isDebug is true
 vex build --traces app.vx   # runtime errors list the calls that led to them
 vex build --target linux-arm64 --sysroot ~/sysroots/linux-arm64 app.vx  # build for another system
+vex build --archive app.vx  # libapp.a and app.h for an iOS, Android or C host; --shared for libapp.dylib or .so
 vex deploy app.vx pi@raspberrypi.local -- --verbose  # build for a board, copy it there with scp, run it with ssh
 vex flash blink.vx --monitor  # build for a Pico, copy it to the board in BOOTSEL mode, show its console
 vex monitor --port /dev/ttyUSB0  # a serial console at 115200 baud; Ctrl-C or Ctrl-] quits
@@ -517,7 +518,7 @@ fn main() {
 
 A package can keep its code in `lib/`, with internals in `lib/src/` that other packages can't import, and pass them on with `export "src/core"` (or `show` / `hide` lists), as in Dart.
 
-**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, functions such as `printf` take `...`, C pointers get their own types, which can name the C function that releases them once unreachable or closed, `Pointer<int32>` reads and writes C buffers, `Bytes` reach C without a copy, C structs and unions pass by value, C enums, bitfields and `#define` constants have their own declarations, closures can be passed as callbacks, which C may call from its own threads as `async fn`, and C can call `export fn` functions. A project can build its own C and Objective-C files.
+**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, functions such as `printf` take `...`, C pointers get their own types, which can name the C function that releases them once unreachable or closed, `Pointer<int32>` reads and writes C buffers, `Bytes` reach C without a copy, C structs and unions pass by value, C enums, bitfields and `#define` constants have their own declarations, closures can be passed as callbacks, which C may call from its own threads as `async fn`, and C can call `export fn` functions. A project can build its own C and Objective-C files, and `vex build --archive` or `--shared` turns a program into a library with a C header, which a host app starts with `vex_start()` and drives from its run loop with `vex_poll()`, sleeping on `vex_wake_fd()` until there is work.
 
 ```swift
 extern fn getenv(name: string) -> string?
@@ -707,6 +708,13 @@ let secure = try await net.listenTls("", 8443, certificateFile: "cert.pem", keyF
 let s = try await net.connectTls("example.com", 443, timeoutMs: 5000)
 try await s.writeString("HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n")
 println(try await s.readLine() ?? "")
+```
+
+**Running programs.** `vex:process` starts programs from a list of arguments, without a shell, in a folder and environment of your choice, with each standard stream piped, inherited or discarded. Output is read as bytes or lines as it comes, input is written as the program reads it, and `wait`, `kill` and timeouts work on the event loop. `process.output` runs a program to its end and gives its output and exit status. Linux and macOS for now.
+
+```swift
+let r = try await process.output(["git", "status", "--short"])
+println(r.stdout, r.status)
 ```
 
 **HTTP.** `vex:http` is an HTTP/1.1 client written in Vex on `vex:net`: `http.get` and `http.post` for one request, and an `http.Client` that keeps connections open per host, follows redirects, applies a timeout and streams large downloads. Responses carry the status, case-insensitive headers and the body as bytes, text or JSON, and gzip bodies are decoded on the way in. `vex:compress` is the gzip, zlib and deflate codec behind it, for files and data of your own, with an optional limit on the decoded size for untrusted input.

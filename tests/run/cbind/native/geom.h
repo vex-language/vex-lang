@@ -63,7 +63,7 @@ void geom_string_free(char *s);
 int64_t geom_chars(int32_t argc, const char **argv);
 void geom_label(int32_t i, const char **label);
 void geom_steps(int32_t steps, void (*step)(void *ctx, int32_t i, geom_kind kind), void *ctx);
-void geom_data(void (*cb)(void *ctx, const uint8_t *data, size_t len), void *ctx);
+void geom_data(void (*cb)(void *ctx, const uint8_t *data, int64_t len), void *ctx);
 void geom_later(void (*cb)(void *ctx, int32_t n), void *ctx);
 
 void geom_bounds(const geom_shape *s, geom_rect *out);

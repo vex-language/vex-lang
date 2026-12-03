@@ -12,6 +12,7 @@ async fn main() {
     f.cancel(1)
     let g = f.isCancelled()
     let h = f.done
+    let i = f.isDone()
 }
 
 // error: 7:32: time.timeout gives nil when the time runs out, so the future's value can't be optional itself
@@ -21,3 +22,4 @@ async fn main() {
 // error: 12:14: too many arguments: cancel takes 0 arguments
 // error: 13:15: isCancelled is a property, not a method
 // error: 14:15: Future<int> has no member 'done'
+// error: 15:15: isDone is a property, not a method
