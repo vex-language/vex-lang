@@ -40,7 +40,8 @@ type Module struct {
 	Files []*diag.File
 	Trees []*ast.File
 
-	// The modules each file imports, by the name the file uses for them.
+	// The modules each file imports, by the name the file uses for them,
+	// or by path for a [Nameless] import.
 	Imports map[*diag.File]map[string]*Import
 
 	// Set for the module holding `main`.
@@ -816,6 +817,13 @@ func inside(dir, base string) bool {
 
 var validName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// Reports whether [name], the last part of an import's path or the key a
+// file's imports are listed by, can't be written as a name in code, as
+// for `".."` or `"my-lib"`. Such an import gives its names only unprefixed.
+func Nameless(name string) bool {
+	return !validName.MatchString(name) || lexer.IsKeyword(name)
+}
+
 // Finds the modules imported and exported by each file of [m].
 func (l *loader) resolveImports(m *Module) {
 	for i, tree := range m.Trees {
@@ -831,9 +839,10 @@ func (l *loader) resolveImports(m *Module) {
 			imp.Module = target
 			if d.As != nil {
 				name = d.As.Name
-			} else if !validName.MatchString(name) || lexer.IsKeyword(name) {
-				l.errorAt(imp, fmt.Sprintf("give it a name: import %q as name", d.Path), "'%s' can't be used as a name in code", name)
-				continue
+			} else if Nameless(name) {
+				// Its names come in only unprefixed, keyed by a path that
+				// code can't write as a name.
+				name = d.Path
 			}
 			if prev := names[name]; prev != nil {
 				l.errorAt(imp, fmt.Sprintf("rename one: import %q as other", d.Path), "'%s' is already imported on line %d", name, prev.Decl.Pos().Line)

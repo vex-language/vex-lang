@@ -2,12 +2,14 @@ package types
 
 import (
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
 	"github.com/vex-language/vex-lang/compiler/diag"
+	"github.com/vex-language/vex-lang/compiler/modules"
 )
 
 // Reports whether [name] is a built-in or core name, which written alone
@@ -110,12 +112,17 @@ func (c *checker) importedName(at ast.Node, name string, value bool) string {
 		if !seen[h.obj] {
 			seen[h.obj] = true
 			mods = append(mods, h.mod.String())
-			written = append(written, h.key+"."+name)
+			if !modules.Nameless(h.key) {
+				written = append(written, h.key+"."+name)
+			}
 		}
 	}
 	if len(mods) > 1 {
-		c.clash(at, fmt.Sprintf("write %s, or hide %s in one of the imports", orList(written), name),
-			"'%s' is ambiguous: it comes from %s", name, andList(mods))
+		hint := fmt.Sprintf("hide %s in one of the imports", name)
+		if len(written) > 0 {
+			hint = fmt.Sprintf("write %s, or %s", orList(written), hint)
+		}
+		c.clash(at, hint, "'%s' is ambiguous: it comes from %s", name, andList(mods))
 	}
 	if u.used != nil {
 		u.used[hits[0].key] = true
@@ -287,4 +294,27 @@ func (c *checker) checkImportLists() {
 			}
 		}
 	}
+}
+
+// Returns the import of the current file that gives its names only
+// unprefixed and whose path ends in [name] followed by what can't go in
+// a name, as `"my-lib"` for `my` in `my-lib.parse()`, or nil.
+func (c *checker) namelessPrefix(name string) *ast.Import {
+	if c.unit == nil {
+		return nil
+	}
+	for key, d := range c.unit.decls {
+		if d.As != nil || !modules.Nameless(key) {
+			continue
+		}
+		last := path.Base(d.Path)
+		if strings.HasPrefix(last, name) && len(last) > len(name) && !identByte(last[len(name)]) {
+			return d
+		}
+	}
+	return nil
+}
+
+func identByte(b byte) bool {
+	return b == '_' || '0' <= b && b <= '9' || 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
 }
