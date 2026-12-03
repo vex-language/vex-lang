@@ -539,6 +539,7 @@ func (c *checker) instStruct(g *genericStruct, args []Type, at ast.Node) *Struct
 	s := &Struct{Name: g.decl.Name.Name + "<" + typeList(args) + ">", Module: c.mod, Base: g.decl.Name.Name, Args: args, Decl: g.decl, generic: g, abstract: abstract}
 	if !abstract {
 		s.Decl = ast.Clone(g.decl)
+		c.callerDefaults(s.Decl)
 		c.registerClone(s.Decl, g.decl)
 		c.info.Structs = append(c.info.Structs, s)
 	}
@@ -572,6 +573,7 @@ func (c *checker) instFunc(g *genericFunc, args []Type, at ast.Node) *Func {
 	f := &Func{Name: g.decl.Name.Name, Module: c.mod, Decl: g.decl, TypeArgs: args}
 	if !abstract {
 		f.Decl = ast.Clone(g.decl)
+		c.callerDefaults(f.Decl)
 		c.register(f.Decl, c.units[g.decl])
 		c.info.FuncOf[f.Decl] = f
 		c.info.Funcs = append(c.info.Funcs, f)

@@ -279,6 +279,11 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 	if s := c.structs[name]; s != nil {
 		return c.construct(e, s)
 	}
+	if c.fromCore(name) && c.lookupVar(name) == nil {
+		if s := c.imports[coreKey].structs[name]; s != nil {
+			return c.construct(e, s)
+		}
+	}
 	if _, t := c.aliasedNominal(c.mod, name); t != nil && c.lookupVar(name) == nil {
 		if s, ok := t.(*Struct); ok && c.constructPrivate(e, s) {
 			c.checkArgs(e)
@@ -678,7 +683,7 @@ func (c *checker) bind(e *ast.CallExpr, slots []slot, callee string) []ast.Expr 
 		switch {
 		case set[i]:
 		case s.def != nil:
-			out[i] = s.def
+			out[i] = c.defaultArg(e, s.def)
 		case !s.optional:
 			missing = append(missing, s.name)
 		}

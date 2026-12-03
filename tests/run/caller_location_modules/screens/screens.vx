@@ -1,0 +1,6 @@
+import "../logging"
+
+/// Logs that the screen opened.
+pub fn open() {
+    logging.log("from a module")
+}

@@ -2889,6 +2889,12 @@ func (p *parser) primary() ast.Expr {
 	case lexer.Nil:
 		p.next()
 		return &ast.NilLit{Span: sp}
+	case lexer.Directive:
+		p.next()
+		if t.Value != "callerLocation" {
+			p.errorAt(t, "the only directive is #callerLocation", "unknown directive '#%s'", t.Value)
+		}
+		return &ast.CallerLocation{Span: sp}
 	case lexer.String:
 		p.next()
 		return &ast.StringLit{Span: sp, Value: t.Value}

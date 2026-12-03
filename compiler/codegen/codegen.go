@@ -2373,6 +2373,8 @@ func (g *gen) value(e ast.Expr) string {
 		return g.mapLit(e, t.(*types.Map))
 	case *ast.KnownExpr:
 		return g.expr(e.X)
+	case *ast.CallerLocation:
+		return g.expr(g.info.CallerLocations[e])
 	case *ast.MemberExpr:
 		if f := g.info.TearOffs[e]; f != nil {
 			return g.expr(f)

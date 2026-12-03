@@ -1,0 +1,14 @@
+caller_location.vx:56:5: direct
+[app] caller_location.vx line 57 column 5: method
+text from line 58
+start created at caller_location.vx:59:13
+late created at elsewhere.vx:7:3
+caller_location.vx:47:5: not passed on
+caller_location.vx:63:5: passed on
+caller_location.vx:65:9: in a closure
+caller_location.vx:68:5: through an interface
+caller_location.vx:69:5: 42
+caller_location.vx:70:5: over two lines
+true
+static method at caller_location.vx:74:32
+decoded at caller_location.vx:23:30, {"file":"caller_location.vx","line":23,"column":30}

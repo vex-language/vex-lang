@@ -856,6 +856,12 @@ type NilLit struct {
 	Span
 }
 
+// The directive `#callerLocation`, a parameter's or field's default value
+// that becomes the location of each call that leaves the argument out.
+type CallerLocation struct {
+	Span
+}
+
 // A string without interpolation; Value has escapes resolved.
 type StringLit struct {
 	Span
@@ -1229,6 +1235,7 @@ func (*IfExpr) exprNode()             {}
 func (*JumpExpr) exprNode()           {}
 func (*TypeTest) exprNode()           {}
 func (*NilLit) exprNode()             {}
+func (*CallerLocation) exprNode()     {}
 func (*KnownExpr) exprNode()          {}
 func (*FuncLit) exprNode()            {}
 func (*Ident) exprNode()              {}

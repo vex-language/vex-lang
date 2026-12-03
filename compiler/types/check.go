@@ -98,6 +98,13 @@ type checker struct {
 	// The struct or enum declaration each extension adds members to.
 	extTargets map[*ast.ExtensionDecl]ast.Decl
 
+	// The path `#callerLocation` gives for each file.
+	sourcePaths map[*diag.File]string
+
+	// The `#callerLocation` directives written as the whole default value
+	// of a parameter or field, the only place they may be.
+	callerOK map[*ast.CallerLocation]bool
+
 	// The module and file being checked, the modules the file imports,
 	// and the module's top-level names.
 	unit    *unit
@@ -180,42 +187,45 @@ func Check(f *diag.File, file *ast.File) (info *Info, err error) {
 
 func newChecker() *checker {
 	return &checker{
-		units: map[ast.Node]*unit{},
+		units:       map[ast.Node]*unit{},
+		sourcePaths: map[*diag.File]string{},
+		callerOK:    map[*ast.CallerLocation]bool{},
 
 		extTargets: map[*ast.ExtensionDecl]ast.Decl{},
 		info: &Info{
-			Types:          map[ast.Expr]Type{},
-			Uses:           map[*ast.Ident]any{},
-			Defs:           map[*ast.Ident]*Var{},
-			Calls:          map[*ast.CallExpr]*Call{},
-			Members:        map[*ast.MemberExpr]*Member{},
-			Selves:         map[*ast.FuncDecl]*Var{},
-			Captures:       map[*ast.FuncLit][]*Var{},
-			CaseValues:     map[ast.Expr]*Case{},
-			ImplicitConsts: map[*ast.ImplicitMember]*Const{},
-			Wraps:          map[ast.Expr]*Optional{},
-			Converts:       map[ast.Expr]Type{},
-			ThrowingRefs:   map[ast.Expr]bool{},
-			Elements:       map[*ast.ExprStmt]ast.Expr{},
-			IfValues:       map[*ast.ExprStmt]*ast.IfExpr{},
-			Known:          map[ast.Expr]bool{},
-			TypeTests:      map[*ast.TypeTest]Type{},
-			PatternTests:   map[ast.Pattern]Type{},
-			Observers:      map[*ast.AssignStmt]*Func{},
-			Chains:         map[ast.Expr]bool{},
-			TearOffs:       map[*ast.MemberExpr]ast.Expr{},
-			Operators:      map[ast.Node]*Func{},
-			IndexSets:      map[*ast.IndexExpr]*Func{},
-			Matches:        map[*ast.MatchExpr]*Match{},
-			PatternTypes:   map[ast.Pattern]Type{},
-			PatternCases:   map[ast.Pattern]*Case{},
-			PatternStructs: map[*ast.CasePattern]*Struct{},
-			PatternVars:    map[ast.Pattern][]*Var{},
-			FuncOf:         map[*ast.FuncDecl]*Func{},
-			Throwing:       map[ast.Expr]Type{},
-			Spawns:         map[*ast.CallExpr]bool{},
-			Iterables:      map[*ast.ForStmt]*Interface{},
-			Tries:          map[*ast.TryExpr]*Try{},
+			Types:           map[ast.Expr]Type{},
+			Uses:            map[*ast.Ident]any{},
+			Defs:            map[*ast.Ident]*Var{},
+			Calls:           map[*ast.CallExpr]*Call{},
+			Members:         map[*ast.MemberExpr]*Member{},
+			Selves:          map[*ast.FuncDecl]*Var{},
+			Captures:        map[*ast.FuncLit][]*Var{},
+			CaseValues:      map[ast.Expr]*Case{},
+			ImplicitConsts:  map[*ast.ImplicitMember]*Const{},
+			Wraps:           map[ast.Expr]*Optional{},
+			Converts:        map[ast.Expr]Type{},
+			ThrowingRefs:    map[ast.Expr]bool{},
+			Elements:        map[*ast.ExprStmt]ast.Expr{},
+			IfValues:        map[*ast.ExprStmt]*ast.IfExpr{},
+			Known:           map[ast.Expr]bool{},
+			TypeTests:       map[*ast.TypeTest]Type{},
+			PatternTests:    map[ast.Pattern]Type{},
+			Observers:       map[*ast.AssignStmt]*Func{},
+			Chains:          map[ast.Expr]bool{},
+			TearOffs:        map[*ast.MemberExpr]ast.Expr{},
+			Operators:       map[ast.Node]*Func{},
+			IndexSets:       map[*ast.IndexExpr]*Func{},
+			Matches:         map[*ast.MatchExpr]*Match{},
+			PatternTypes:    map[ast.Pattern]Type{},
+			PatternCases:    map[ast.Pattern]*Case{},
+			PatternStructs:  map[*ast.CasePattern]*Struct{},
+			PatternVars:     map[ast.Pattern][]*Var{},
+			FuncOf:          map[*ast.FuncDecl]*Func{},
+			Throwing:        map[ast.Expr]Type{},
+			Spawns:          map[*ast.CallExpr]bool{},
+			Iterables:       map[*ast.ForStmt]*Interface{},
+			Tries:           map[*ast.TryExpr]*Try{},
+			CallerLocations: map[*ast.CallerLocation]*ast.CallExpr{},
 		},
 	}
 }

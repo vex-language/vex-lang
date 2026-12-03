@@ -1,0 +1,24 @@
+// #callerLocation is only the whole default value of a parameter or
+// field.
+
+fn wrap(at: SourceLocation) -> SourceLocation => at
+
+fn nested(at: SourceLocation = wrap(at: #callerLocation)) {}
+
+fn wrongType(line: int = #callerLocation) {}
+
+struct Tagged {
+    tag: string = #callerLocation
+}
+
+fn main() {
+    let here = #callerLocation
+    println(#callerLocation)
+}
+
+// Expected errors:
+// error: 6:41: #callerLocation can only be the default value of a parameter or field
+// error: 8:26: default of 'line': expected int, found SourceLocation
+// error: 11:19: default of 'tag': expected string, found SourceLocation
+// error: 15:16: #callerLocation can only be the default value of a parameter or field
+// error: 16:13: #callerLocation can only be the default value of a parameter or field
