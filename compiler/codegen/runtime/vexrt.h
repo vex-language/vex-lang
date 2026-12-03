@@ -2335,7 +2335,11 @@ static void vx_on_fault(int sig, siginfo_t *info, void *ctx) {
         ssize_t n = write(STDERR_FILENO, msg, (size_t)len);
         (void)n;
     }
+    // Raised again rather than left to the faulting instruction, which a
+    // signal sent by raise or kill doesn't have; it is blocked until this
+    // handler returns, then ends the program.
     signal(sig, SIG_DFL);
+    raise(sig);
 }
 
 // Gives the running thread a stack for the fault handler, since the
