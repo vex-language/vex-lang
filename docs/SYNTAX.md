@@ -1407,6 +1407,7 @@ fn main() {
 An import makes the `pub` names of the module usable in the file without a prefix, as in Dart and Swift: `Cart`, `max`, `Kind.tool`, `Box<int>`, in types, calls, patterns, `is` tests and constraints alike. The same rule holds for every import: a folder of the project, a `package:` and a `vex:` module. The module's name, the last part of the path, also stays usable as a prefix, so `models.Cart` and `math.max` mean the same names:
 
 - `import "util" as u` gives the names only through the prefix, as in Dart: `u.twice(4)`, and `twice` alone is unknown, with the hint `write u.twice` (the language server offers it as a quick fix).
+- An import whose path ends in a part that can't be a name, such as `import ".."`, `import "../.."` or `import "my-lib"`, needs no `as` and gives its names only without a prefix: `lib/testing/check.vx` can write `import ".."` and use the package root's `Point` and `origin()`. Writing the last part as a prefix, as in `my-lib.parse()`, is an error, `'my-lib' can't be used as a name in code`; give it one with `as` to write the names that way.
 - `show` keeps only the names listed and `hide` leaves the listed ones out, as for [exports](#package-layout-and-exports): `import "package:ui" show Text, Column`, `import "vex:math" as m hide pi`. The list narrows both ways of writing the names, so after `hide pi` neither `pi` nor `math.pi` works; each name in it must be a `pub` name of the module.
 - A name means, in order: a local variable or parameter, a member of the enclosing type, a declaration of this module (in any of its files, or exported by it), then a name an import gives. So a declaration of your own hides an imported one of the same name without a word. The built-in names, such as `print`, `str`, `Set`, `Future`, `Channel`, `Stream`, `Bytes`, `run` and `all`, and those of the core module, such as `Iterable`, always mean the built-in: write `ui.Set` for a package's own `Set`.
 - Two imports giving different declarations of one name is an error where the name is used alone, never at the imports, so unused clashes are fine. The same declaration reached through two imports, such as one exported by a package and imported from it as well, isn't a clash.
@@ -1482,7 +1483,7 @@ warning: 'draw' is deprecated: use render() instead
   - `vex:fs`: `read`, `write`, `append`, `exists`, `isDir`, `size`, `remove`, `makeDir`, `list`; files are text, or [`Bytes`](#bytes) with `readBytes`, `writeBytes` and `appendBytes`, and failures throw an `Error` naming the path and the reason
   - `vex:json`: `encode`, `decode`, `parse` and `write`, and the `Json` and `JsonError` enums (see [JSON](#json))
   - `vex:isolate`: `run` and `spawn`, which start work on other cores (see Isolates), and `cores()`
-  - `vex:runtime`: the collector's counters, for tests and benchmarks. `runtime.stats()` gives a `GcStats` with `allocations` and `allocatedBytes` (objects and bytes allocated), `collections` (minor and major) and `majorCollections`, counted from the start of the isolate, `liveBytes`, the objects still live after the last collection, and `heapBytes`, the memory the heap holds from the system. `after.since(before)` gives the counts between two snapshots, and a snapshot doesn't count its own allocation, so `runtime.stats().since(before).allocations` is exactly the objects allocated since `before`. `runtime.collect()` runs a major collection now. Each isolate has its own heap, so both cover the calling isolate (see [Memory management](design/memory.md))
+  - `vex:runtime`: the toolchain's version and the collector's counters, for tests and benchmarks. `runtime.version` is a string constant naming the toolchain that built the program, as `vex version` prints it: a release such as `1.2.0`, or `0.1.0-dev+d7be702` for a build from unreleased sources (`-dirty` when the checkout had changes, plain `0.1.0-dev` when the commit isn't known); being a constant, it works in other constants, as in `const banner = "built with vex {runtime.version}"`. `runtime.stats()` gives a `GcStats` with `allocations` and `allocatedBytes` (objects and bytes allocated), `collections` (minor and major) and `majorCollections`, counted from the start of the isolate, `liveBytes`, the objects still live after the last collection, and `heapBytes`, the memory the heap holds from the system. `after.since(before)` gives the counts between two snapshots, and a snapshot doesn't count its own allocation, so `runtime.stats().since(before).allocations` is exactly the objects allocated since `before`. `runtime.collect()` runs a major collection now. Each isolate has its own heap, so both cover the calling isolate (see [Memory management](design/memory.md))
   - `vex:regex`: `compile(pattern)`, which throws for a pattern that isn't valid, giving a `Regex` with `matches`, `hasMatch`, `find`, `findAll`, `replace`, `replaceFirst` and `split`, and `escape(text)` (see [Regular expressions](#regular-expressions))
   - `vex:random`: `nextInt(range)` (`random.nextInt(1..=6)` rolls a die; stepped and reversed ranges work), `nextFloat()` from 0.0 up to 1.0, `nextBool()`, `pick(items)`, a `T?` that is `nil` for an empty list, and `shuffle(items)` in place and `shuffled(items)`, also written `xs.shuffle()` and `xs.shuffled()`. These use a generator seeded by the system (on a microcontroller, by the board), one per isolate. `random.Random(seed: 42)` has the same methods and gives the same values on every run, for tests. Neither is for passwords or keys; use `vex:crypto`
   - `vex:compress`: gzip, zlib and raw deflate, with `encode` and `decode` for whole buffers and an `Encoder` and `Decoder` for data in pieces, and the `CompressError` enum (see [Compression](#compression))
@@ -1497,7 +1498,7 @@ warning: 'draw' is deprecated: use render() instead
   - `vex:storage`: a `Storage` of strings, numbers, bools, `Bytes` and Codable values by key in the app's data folder, and the `StorageError` enum (see [Key-value storage](#key-value-storage))
   - `vex:sqlite`: SQLite built in, with `Database`, prepared `Statement`s, `Row`s with typed columns and Codable decoding, transactions, and the `SqliteError` enum (see [SQLite](#sqlite))
   - `vex:testing`: `updateSnapshots`, `testFile` and `testName`, what the running test knows about itself, for snapshot tests; only code that `vex test` builds can import it (see [Snapshot tests](#tests))
-  - `vex:os`: `args()`, `env`, `setEnv`, `exit`, `cwd`, `run` (a shell command, printing to the terminal; returns its exit status) and `output` (returns what it printed; throws on a non-zero status), `stdout` and `stderr`, writers with `write(text)`, `writeln(text)` and `flush()`, `onFatalError`, a hook for runtime errors that stop the program (see [Runtime errors](#runtime-errors)), and `target` and `arch`, the system the program is built for (see [Platform conditionals](#platform-conditionals))
+  - `vex:os`: `args()`, `env`, `setEnv`, `exit`, `cwd`, `run` (a shell command, printing to the terminal; returns its exit status) and `output` (returns what it printed; throws on a non-zero status), `stdout` and `stderr`, writers with `write(text)`, `writeln(text)` and `flush()`, `onFatalError`, a hook for runtime errors that stop the program (see [Runtime errors](#runtime-errors)), `onSignal` and `signals`, which catch Ctrl-C and other signals (see [Running programs](#running-programs)), and `target` and `arch`, the system the program is built for (see [Platform conditionals](#platform-conditionals))
 
 On Windows, `os.run` and `os.output` run the command with `cmd` instead of `sh`, and `os.output` gives its lines ending in `\n`. Arguments, environment variables, file names and console output are UTF-8 there too, and files are read and written byte for byte. Setting an environment variable to `""` with `os.setEnv` keeps it, empty, for the program and the commands it runs.
 
@@ -1595,7 +1596,7 @@ ui/
 
 - When the top folder holds no `.vx` files (other than `_test.vx` ones) and has a `lib/` folder, `lib/*.vx` is the root module, `package:ui`, and `lib/<folder>/` is `package:ui/<folder>`. Otherwise the top folder is the root module, as before, and a `lib/` folder beside `.vx` files is an ordinary module.
 - Apps work the same way: `lib/main.vx` with `fn main()` is the root module, as in Flutter, or the files stay in the top folder.
-- Folder imports inside `lib/` stay inside it, relative to the importing file as always: `import "src/core"` from `lib/ui.vx`, `import "../core"` from `lib/src/layout`, and `import ".." as ui` for the root module.
+- Folder imports inside `lib/` stay inside it, relative to the importing file as always: `import "src/core"` from `lib/ui.vx`, `import "../core"` from `lib/src/layout`, and `import ".."` for the root module, whose names then come in without a prefix (`import ".." as ui` to write `ui.Column`).
 - Modules under `lib/src/`, at any depth, are private to their package: any module of the package can import them, and a `pub` name in them is visible to the whole package. Importing one from another package is an error. Names without `pub` stay private to their module, as everywhere.
 
 ```text
@@ -2305,6 +2306,38 @@ async fn main() throws {
 - Each child is waited for by a small thread of its own that reaps only that child, so `os.run`, other children and other isolates aren't disturbed. Children start with the default action for `SIGPIPE`, which `vex:net` and `vex:process` ignore in this program, so a write to a closed pipe throws `closed` here instead of stopping it.
 - **Limits.** On Windows programs that import `vex:process` build, and `start` throws `other` saying that Windows isn't supported yet. Pseudo-terminals, process groups and stdin from a file aren't offered yet.
 
+**Signals.** `vex:os` lets a program catch the signals that ask it to stop, to save its work or close connections first. `os.onSignal(signal, handler)` runs `handler` each time the signal comes, in place of the default, which ends the program; `os.signals(signal)` gives them as a `Stream<os.Signal>` for `for await`:
+
+```swift
+import "vex:os"
+import "vex:time"
+
+async fn main() {
+    os.onSignal(.interrupt) {               // Ctrl-C
+        println("saving")
+        save()
+        os.exit(0)
+    }
+    await time.sleep(60_000)
+}
+
+async fn serve() {
+    for await _ in os.signals(.terminate) { // kill, systemd, Docker
+        server.close()
+        break
+    }
+}
+```
+
+- `os.Signal` is `interrupt` (SIGINT, Ctrl-C), `terminate` (SIGTERM, which `kill`, service managers and container runtimes send) or `hangup` (SIGHUP, the terminal closing).
+- Handlers run as tasks on the main isolate's event loop, never inside the system's signal handler, so they can print, write files and start async work like any other code. They run when the loop does: while the program awaits, or as soon as the code running now gives way, so a program busy in a loop that never awaits sees the signal once it awaits.
+- With several handlers for one signal, every one runs, the newest first, each in its own task.
+- Once a handler is registered for a signal, or `signals` is called for it, the signal no longer ends the program, which keeps running until it ends itself: by `os.exit`, or by `main` and its tasks finishing. A handler doesn't keep the program running; a task reading `signals` does. Signals without a handler keep their default.
+- `signals` catches from the call on, and keeps catching after the loop is left; signals that come while nothing reads wait for the next read.
+- Only the main isolate catches signals: calling either in another isolate stops the program with an error saying so, and so does calling them in a library, whose host app owns the process's signals. Programs for microcontrollers fail to build, as they have no signals.
+- On Windows `interrupt` is Ctrl-C or Ctrl-Break in the console and `terminate` is closing the console window; Windows ends the program a few seconds after a close whatever the handler does, so it should be quick. `hangup` never comes on Windows.
+- Children started with `vex:process` begin with the default for every signal; `p.kill(signal:)` sends one to a child.
+
 ## Local storage
 
 Two standard modules keep data on the device: `vex:storage` for settings and small values by key, and `vex:sqlite` for structured data in an SQLite database. Both work in any program today, and apps will use them for their data.
@@ -2760,7 +2793,7 @@ flags = ["-DSQLITE_OMIT_LOAD_EXTENSION", "-Inative"]
 headers = ["native/sqlite3.h"]                     # for extern const
 ```
 
-`.m` files are Objective-C, compiled with automatic reference counting (`-fobjc-arc`). Together with `frameworks`, this is how Vex code reaches Apple's APIs. Frameworks can only be linked on macOS and iOS.
+`.m` files are Objective-C, compiled with automatic reference counting (`-fobjc-arc`). Together with `frameworks`, this is how Vex code reaches Apple's APIs. Frameworks can only be linked on macOS and iOS. A program or shared library with Objective-C, its own or a package's, also links Foundation and the Objective-C runtime (`-framework Foundation -lobjc`), and a static library lists them among the flags `vex build` prints for the host.
 
 Paths are relative to the project. Flags may start with `-D`, `-U`, `-I`, `-L`, `-O`, `-f`, `-W`, `-m` or `-std=`.
 

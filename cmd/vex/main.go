@@ -16,10 +16,6 @@ import (
 	"github.com/vex-language/vex-lang/compiler/parser"
 )
 
-// The toolchain version, set at build time with
-// `-ldflags "-X main.version=..."`.
-var version = "0.1.0-dev"
-
 // Exit codes returned by the command.
 const (
 	exitOK    = 0
@@ -244,7 +240,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func runVersion(_ []string, stdout, _ io.Writer) int {
-	fmt.Fprintf(stdout, "vex %s\n", version)
+	fmt.Fprintf(stdout, "vex %s\n", modules.Version())
 	return exitOK
 }
 
