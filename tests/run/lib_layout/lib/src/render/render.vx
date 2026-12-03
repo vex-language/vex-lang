@@ -1,0 +1,15 @@
+import "../core"
+
+pub struct Panel: core.Widget {
+    pub children: [core.Widget]
+
+    fn build() -> string => children.map(fn(c) => c.build()).join(" ")
+}
+
+pub struct Spacer: core.Widget {
+    fn build() -> string => "_"
+}
+
+pub fn render(w: core.Widget) -> string => "[{w.build()}]"
+
+pub fn unused() -> int => 0

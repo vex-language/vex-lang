@@ -1,0 +1,37 @@
+pub struct Point: Equatable {
+    pub x: int
+    pub y: int
+}
+
+pub fn origin() -> Point => Point(x: 0, y: 0)
+
+pub interface Widget {
+    fn build() -> string
+
+    fn describe() -> string => "a widget that builds {build()}"
+}
+
+pub struct Pair<T> {
+    pub first: T
+    pub second: T
+
+    pub fn swap() -> Pair<T> => Pair(first: second, second: first)
+}
+
+pub sealed interface Shape {}
+
+pub struct Rect: Shape {
+    pub w: int
+    pub h: int
+}
+
+pub struct Dot: Shape {}
+
+pub fn area(s: Shape) -> int => match s {
+    r: Rect => r.w * r.h,
+    d: Dot => 0,
+}
+
+pub extension string {
+    fn loud() -> string => self.upper() + "!"
+}

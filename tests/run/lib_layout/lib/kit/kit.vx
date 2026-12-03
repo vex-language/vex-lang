@@ -1,0 +1,6 @@
+/// The public face of the app's widgets.
+
+export "../src/core"
+export "../src/render" show Panel, Spacer, render
+
+pub const version = "kit 1"

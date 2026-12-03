@@ -1489,6 +1489,73 @@ ui = { path = "../.." }          # the folder holding ui's package.toml
 - One package can't come both from a folder and from git in one build, such as `ui` by path and a git package that uses `ui` from its repository; that is an error naming both.
 - A package used from git can't have path dependencies, since its folders only exist on its author's machine; using one is an error. Path dependencies are for projects, examples inside a package's repository, and packages being developed together.
 
+### Package layout and exports
+
+A package or app can keep its code in a `lib/` folder, as in Dart and Flutter, leaving the top folder for `package.toml`, docs, examples and tests:
+
+```
+ui/
+  package.toml
+  README.md
+  lib/
+    ui.vx              // package:ui, the root module
+    testing/
+      fake.vx          // package:ui/testing
+    src/
+      core/
+        view.vx        // only modules of ui can import it
+      layout/
+        column.vx
+  examples/
+    counter/           // an app using ui by path
+```
+
+- When the top folder holds no `.vx` files (other than `_test.vx` ones) and has a `lib/` folder, `lib/*.vx` is the root module, `package:ui`, and `lib/<folder>/` is `package:ui/<folder>`. Otherwise the top folder is the root module, as before, and a `lib/` folder beside `.vx` files is an ordinary module.
+- Apps work the same way: `lib/main.vx` with `fn main()` is the root module, as in Flutter, or the files stay in the top folder.
+- Folder imports inside `lib/` stay inside it, relative to the importing file as always: `import "src/core"` from `lib/ui.vx`, `import "../core"` from `lib/src/layout`, and `import ".." as ui` for the root module.
+- Modules under `lib/src/`, at any depth, are private to their package: any module of the package can import them, and a `pub` name in them is visible to the whole package. Importing one from another package is an error. Names without `pub` stay private to their module, as everywhere.
+
+```text
+error: module 'src/core' is private to package 'ui'
+ --> main.vx:2:8
+  |
+2 | import "package:ui/src/core"
+  |        ^^^^^^^^^^^^^^^^^^^^^ import "package:ui" and use what it exports
+```
+
+**Exports.** `export` at the top of a file, among the imports, makes every `pub` name of another module a name of this one, as Dart's `export` does. The package's root module usually exports the modules under `lib/src`:
+
+```swift
+// lib/ui.vx
+export "src/core"                        // View, State, ...
+export "src/layout" show Column, Row     // only these names
+export "src/debug" hide Inspector        // all but this one
+
+pub fn version() -> string => "1.0"
+```
+
+```swift
+// an app
+import "package:ui"
+
+struct Label: ui.View {
+    fn build() -> string => "label"
+}
+
+fn main() {
+    let state = ui.State()
+    println(ui.Column(children: [Label()]).build())
+}
+```
+
+- An exported name is the same declaration, not a copy: `ui.State` and the `State` of `src/core` are one type, so values pass between them and compare equal. Error messages name the type by its declaring module, as in `core.State`.
+- Exports pass through: a module can export a module that exports others. Every module that imports the exporting one sees the names; the exporting module itself can use them without a module name, as if it declared them.
+- `show` keeps only the names listed, `hide` leaves the listed ones out; an export has at most one list, and each name in it must be a `pub` name of that module. Extensions come with their module either way: importing `package:ui` makes the extension methods of every module it exports usable.
+- Two exports giving one name, or an export giving a name the module declares itself, is an error at the `export` line; `hide` one of them.
+- An export can name any module the file could import: a folder, `package:` or `vex:`. It doesn't import the module: to write `core.View` in the same file, import it too. `export` is a keyword only at the top of a file, before a quoted path.
+- Sealed interfaces stay sealed to the module that declares them: an app sees `ui.Shape` and can `match` over it, but only `src/core` can implement it.
+- `vex doc` lists the exported declarations on the exporting module's page and leaves out the modules under `lib/src`.
+
 ## JSON
 
 A struct or enum that lists `Codable` can be written as JSON and read back, as in Swift. The compiler writes the conversion from the fields, with no generated files to keep up to date:
