@@ -2,12 +2,15 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/vex-language/vex-lang/compiler/cc"
+	"github.com/vex-language/vex-lang/compiler/codegen"
+	"github.com/vex-language/vex-lang/compiler/modules"
 )
 
 // Fails unless the file at [path] still holds [src].
@@ -160,5 +163,88 @@ func TestTestEndsOpenLines(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+// A program whose output and C depend on `os.isDebug`, through `if`,
+// `!`, `&&`, `||` and `guard`. Only debug builds can print the markers.
+const isDebugProgram = `import "vex:os"
+
+fn twice(n: int) -> int {
+    guard !os.isDebug else {
+        println("debug marker guard")
+        return n * 2
+    }
+    return n
+}
+
+fn main() {
+    var verbose = false
+    if os.isDebug {
+        println("debug marker if")
+    } else {
+        println("release")
+    }
+    if !os.isDebug && !verbose {
+        println("release and quiet")
+    }
+    if os.isDebug && verbose {
+        println("debug marker and")
+    }
+    if os.isDebug || verbose {
+        println("debug or verbose")
+    }
+    println(twice(21))
+}
+
+test "is debug" {
+    expect(os.isDebug)
+}
+`
+
+func TestIsDebug(t *testing.T) {
+	path := writeFile(t, isDebugProgram)
+	debugOut := "debug marker if\ndebug or verbose\ndebug marker guard\n42\n"
+	releaseOut := "release\nrelease and quiet\n21\n"
+
+	// The release C leaves out the debug branches entirely.
+	for _, release := range []bool{false, true} {
+		var errOut strings.Builder
+		prog, info, code := loadWith(modules.Options{Release: release}, path, &errOut)
+		if code != exitOK {
+			t.Fatalf("release %v: code %d, stderr %q", release, code, errOut.String())
+		}
+		src := generate(prog, info, codegen.Options{})
+		if got := strings.Count(src, "debug marker"); release && got != 0 || !release && got != 3 {
+			t.Errorf("release %v: the C has %d debug markers", release, got)
+		}
+	}
+
+	needCC(t)
+	if code, out, errOut := runCLI("run", path); code != exitOK || out != debugOut {
+		t.Errorf("run: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, errOut := runCLI("test", path); code != exitOK || !strings.Contains(out, "✓ is debug") {
+		t.Errorf("test: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	dir := t.TempDir()
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{nil, releaseOut},
+		{[]string{"--traces"}, releaseOut},
+		{[]string{"--debug"}, debugOut},
+	} {
+		out := filepath.Join(dir, "app")
+		args := append([]string{"build", path, "-o", out}, tt.args...)
+		if code, _, errOut := runCLI(args...); code != exitOK {
+			t.Fatalf("%v: code %d, stderr %q", tt.args, code, errOut)
+		}
+		got, err := exec.Command(cc.Executable(out)).Output()
+		if err != nil || string(got) != tt.want {
+			t.Errorf("%v: output %q, %v", tt.args, got, err)
+		}
+		os.Remove(out + ".c")
 	}
 }

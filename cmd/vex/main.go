@@ -100,7 +100,8 @@ func init() {
 				"                    the sysroot of a Linux target when --sysroot isn't given\n" +
 				"                    (default: the SDK's, in toolchain/sysroots)\n" +
 				"\nWith --debug, a debugger such as lldb or gdb shows the Vex source: set\nbreakpoints by .vx line (breakpoint set --file app.vx --line 12) and step from\nstatement to statement. The generated C is kept next to the program as\n<out>.c, for the code that comes from no statement, such as the runtime.\n" +
-				"\nRuntime errors show their source line. Stack traces, on for vex run and vex\ntest, cost time in programs made of many small calls, so a build leaves them\nout unless --traces or --debug is given.\n" + targetHelp},
+				"\nRuntime errors show their source line. Stack traces, on for vex run and vex\ntest, cost time in programs made of many small calls, so a build leaves them\nout unless --traces or --debug is given.\n" +
+				"\nos.isDebug is true with --debug, as in vex run and vex test, and false\notherwise, so code in if os.isDebug { ... } is left out of the program.\n" + targetHelp},
 		{"deploy", "[file or folder] [user@host[:dir]] [flags] [-- args]", "Run a program on a board over SSH", runDeploy, deployHelp},
 		{"flash", "[file or folder] [flags]", "Copy a program to a microcontroller over USB", runFlash, flashHelp},
 		{"monitor", "[--port path] [--baud n]", "Show a board's serial console", runMonitor, monitorHelp},

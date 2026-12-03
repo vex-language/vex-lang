@@ -202,7 +202,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		}
 		sys = t
 	}
-	prog, info, code := loadWith(modules.Options{Target: sys}, path, stderr)
+	prog, info, code := loadWith(modules.Options{Target: sys, Release: !*mode.debug}, path, stderr)
 	if code != exitOK {
 		return code
 	}

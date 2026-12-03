@@ -541,7 +541,7 @@ func (l *loader) stdModule(name string, imp *Import) *Module {
 		}
 	}
 	if name == "os" {
-		sources = append(sources, source{"target.vx", targetSource(l.prog.Target)})
+		sources = append(sources, source{"target.vx", targetSource(l.prog.Target, !l.opts.Release)})
 	}
 	for _, s := range sources {
 		f := diag.NewFile(key+"/"+s.name, s.text)

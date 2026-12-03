@@ -103,6 +103,13 @@ func (g *gen) whileConds(s *ast.WhileStmt) {
 // Generates `guard`. Its names are declared first, since they stay in
 // scope after it, and set as each condition holds.
 func (g *gen) guardStmt(s *ast.GuardStmt) {
+	if v, ok := g.info.Known[s.Value]; ok && s.Bind == nil && len(s.More) == 0 {
+		// A known condition leaves the else block or nothing.
+		if !v {
+			g.block("", s.Else)
+		}
+		return
+	}
 	conds := headerConds(s.Bind, s.Value, s.More)
 	for _, c := range conds {
 		if c.Bind != nil {

@@ -1013,7 +1013,7 @@ type Info struct {
 	Testing bool
 	Tests   []*ast.FuncDecl
 
-	// Conditions of `if` known when compiling, such as
+	// Conditions of `if` and `guard` known when compiling, such as
 	// `os.target == .macos`, with their value. The branch not taken is
 	// checked but generates no code.
 	Known map[ast.Expr]bool
