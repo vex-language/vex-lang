@@ -1567,13 +1567,18 @@ func (p *parser) operatorDecl() *ast.FuncDecl {
 // block. In a field's default value, a block starting with `didSet`
 // belongs to the field.
 func (p *parser) trailingAllowed() bool {
-	return !p.noTrailing && !(p.inDefault && p.observerAhead())
+	return p.trailingAllowedAt(0)
 }
 
-// Reports whether the `{` at the current token opens a field's observer
+// Reports whether the `{` [k] tokens ahead may start a trailing block.
+func (p *parser) trailingAllowedAt(k int) bool {
+	return !p.noTrailing && !(p.inDefault && p.observerAt(k))
+}
+
+// Reports whether the `{` [k] tokens ahead opens a field's observer
 // block: `{ didSet { ... } }`.
-func (p *parser) observerAhead() bool {
-	i := 1
+func (p *parser) observerAt(k int) bool {
+	i := k + 1
 	for p.peek(i).Kind == lexer.Semi {
 		i++
 	}
@@ -1841,10 +1846,13 @@ func (p *parser) typeArgsAhead() bool {
 		case lexer.Gt:
 			depth--
 			if depth == 0 {
-				// A call, `Result<int>.ok`, or a value such as `first<int>`.
+				// A call, `Result<int>.ok`, a value such as `first<int>`, or
+				// a trailing block, as in `Keyed<int, string> { ... }`.
 				switch next := p.peek(i + 1); next.Kind {
 				case lexer.LParen, lexer.Dot:
 					return next.Pos.Offset == t.End
+				case lexer.LBrace:
+					return p.trailingAllowedAt(i + 1)
 				case lexer.Semi, lexer.Comma, lexer.RParen, lexer.RBracket, lexer.RBrace, lexer.EOF:
 					return true
 				}
@@ -2674,7 +2682,7 @@ func (p *parser) postfix(x ast.Expr) ast.Expr {
 		if _, member := x.(*ast.MemberExpr); (qualifiable(x) || member) && p.at(lexer.Lt) && p.typeArgsAhead() {
 			typeArgs = p.typeArgs()
 		}
-		if typeArgs != nil && !p.at(lexer.LParen) {
+		if typeArgs != nil && !p.at(lexer.LParen) && !(p.at(lexer.LBrace) && p.trailingAllowed()) {
 			x = &ast.TypeArgsExpr{Span: p.span(x.Pos()), X: x, Args: typeArgs}
 			typeArgs = nil
 		}
@@ -2699,7 +2707,7 @@ func (p *parser) postfix(x ast.Expr) ast.Expr {
 			x = &ast.IndexExpr{Span: p.span(x.Pos()), X: x, Index: idx}
 		case lexer.LBrace:
 			// `Column { ... }` is a call with only a trailing block.
-			if !p.trailingAllowed() || !blockTaker(x) {
+			if !p.trailingAllowed() || (!blockTaker(x) && typeArgs == nil) {
 				return x
 			}
 			call := &ast.CallExpr{Fn: x, TypeArgs: typeArgs}

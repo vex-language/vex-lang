@@ -2744,7 +2744,7 @@ let make: fn(int) -> Box<int> = Box.new  // generic types take their type argume
 - A tear-off has the method's parameters and result, and throws what the method throws. Default arguments don't carry over: the function takes every parameter.
 - A method must be torn off a value: `User.greet` is an error. Generic methods, and `map` and `mapValues`, can't be torn off yet; call them in a closure.
 
-**Trailing blocks.** A `{ ... }` block after a call is passed as its last argument, which must be a function or a list (see builder blocks below). A call with only a trailing block can leave out the `()`: `Column { ... }`, `xs.map { ... }`.
+**Trailing blocks.** A `{ ... }` block after a call is passed as its last argument, which must be a function or a list (see builder blocks below). A call with only a trailing block can leave out the `()`: `Column { ... }`, `xs.map { ... }`, and with type arguments `Keyed<int, string> { id in "x" }` or `Keyed<int, string>.of { ... }`.
 
 ```swift
 fn repeat(times: int, action: fn()) {
