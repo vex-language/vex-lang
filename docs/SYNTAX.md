@@ -677,7 +677,7 @@ println(c.count)                 // ok anywhere
 c.count = 5                      // error: count can only be set inside Counter
 ```
 
-Creating the struct or a copy of it can still give the field a value. Extensions of the struct in its own module count as inside it.
+Creating the struct or a copy of it can still give the field a value, wherever the field can be read: `private(set)` and `internal(set)` limit assignment only, not the constructor's parameters. Extensions of the struct in its own module count as inside it.
 
 **`init`.** An `init` block runs each time the struct is created, after its fields are set, as in Kotlin. It can check them, adjust them, and set `let` fields that have no default.
 
@@ -1386,9 +1386,10 @@ fn helper() {}                          // private to models
 ```
 
 - `pub` goes on functions, structs, enums, interfaces, fields and methods. Enum cases and interface methods are public whenever their enum or interface is, and so is a method a struct writes for one of its interfaces.
-- Another module can only create a struct whose private fields all have defaults. Otherwise give it a `pub static fn` that creates it.
+- A private field isn't a parameter of the constructor in other modules: it always takes its default there, and giving it is an error, `field 'y' of lib.Point is private to lib`. So another module can only create a struct whose private fields all have defaults. Otherwise give it a `pub static fn` that creates it.
 - A `pub` declaration can't name a private type of its own module, since other modules could reach it but never write the type: `pub fn make() -> Secret` with a private `struct Secret` is an error, and so are a `pub` field, method, enum case payload, interface method, `pub typedef` or constraint that names one. Mark the type `pub`, or drop `pub` from the declaration.
 - `internal` in place of `pub`, as in Kotlin, makes a declaration, field, method, getter or setter visible to every module of the same package or project and to no other, so a package can share code between its modules without making it part of its API: `internal fn layout()`, `internal tag: int`. `export` never passes internal names on, and `vex doc` leaves them out. `internal` is a keyword only before a declaration or member on the same line, so it can still name a variable.
+- In the same way, an internal field isn't a parameter of the constructor outside its package, as in Swift, where a memberwise initializer is no more visible than its fields. It takes its default there, so `pub struct ForEach { pub items: [int]; internal origin: SourceLocation = #callerLocation }` is created as `ui.ForEach(items: xs)` in an app, and `ui.ForEach(items: xs, origin: here)` is an error, `field 'origin' of ui.ForEach is internal to its package, so it isn't a parameter of the initializer here`. A struct with an internal field that has no default can't be created outside its package: `ui.Key can't be created outside its package because field 'id' is internal and has no default`. Inside the package, internal fields are parameters as usual.
 - `internal(set)` next to `pub` works like `private(set)`: `pub internal(set) count: int` is read wherever the struct is, and set only by code of its own package.
 - An import that the file never uses is a warning; remove the line. Using a module only for the extension methods it adds counts as using it.
 

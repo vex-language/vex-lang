@@ -663,7 +663,7 @@ func (c *checker) genericStructCall(e *ast.CallExpr, g *genericStruct, want Type
 		c.checkArgs(e)
 		return Invalid
 	}
-	c.info.Calls[e] = &Call{Kind: ConstructorCall, Struct: s, Args: c.bind(e, fieldSlots(s), name)}
+	c.info.Calls[e] = &Call{Kind: ConstructorCall, Struct: s, Args: c.bind(e, c.ctorSlots(s), name)}
 	return s
 }
 

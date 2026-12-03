@@ -159,6 +159,49 @@ func TestInternalAcrossPackages(t *testing.T) {
 	}
 }
 
+// Outside its package, a struct's internal fields aren't parameters of its
+// memberwise initializer: they take their defaults, and a struct with an
+// internal field without one can't be created there. Inside the package,
+// they are set as usual.
+func TestInternalFieldsInInitializer(t *testing.T) {
+	needCC(t)
+	useCache(t)
+	base := t.TempDir()
+	writeProject(t, base, map[string]string{
+		"ui/package.toml": "[package]\nname = \"ui\"\nversion = \"0.1.0\"\n",
+		"ui/lib/ui.vx":    "export \"src/core\"\nexport \"src/rows\"\n",
+		"ui/lib/src/core/core.vx": "pub struct ForEach<T> {\n    pub items: [T]\n    internal origin: SourceLocation = #callerLocation\n\n    pub fn line() -> int => origin.line\n}\n\n" +
+			"pub struct Node {\n    pub name: string\n    internal tag: int = 1\n    pub internal(set) count: int = 0\n\n    pub fn tagged() -> int => tag\n}\n\n" +
+			"pub struct Key {\n    pub name: string\n    internal id: int\n}\n",
+		"ui/lib/src/rows/rows.vx": "import \"../core\"\n\npub fn rows() -> core.ForEach<int> => core.ForEach(items: [1], origin: SourceLocation(file: \"x.vx\", line: 9, column: 1))\n\npub fn key() -> core.Key => core.Key(name: \"k\", id: 3)\n\npub fn node() -> core.Node => core.Node(name: \"n\", tag: 5)\n",
+		"app/package.toml":        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nui = { path = \"../ui\" }\n",
+		"app/main.vx": "import \"package:ui\"\n\nfn main() {\n    let f = ui.ForEach(items: [\"a\"])\n    let n = ui.Node(name: \"x\", count: 2)\n" +
+			"    println(f.items, f.line(), n.tagged(), n.count, ui.rows().line(), ui.node().tagged(), ui.key().name)\n}\n",
+	})
+	app := filepath.Join(base, "app")
+	want := "[\"a\"] 4 1 2 9 5 k\n"
+	if code, out, errOut := runCLI("run", app); code != exitOK || out != want {
+		t.Fatalf("run: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	writeProject(t, base, map[string]string{"app/main.vx": "import \"package:ui\"\n\nfn main() {\n    let f = ui.ForEach(items: [1], origin: SourceLocation(file: \"a.vx\", line: 1, column: 1))\n" +
+		"    let g = ui.ForEach<int>(items: [1], origin: f.origin)\n    let n = ui.Node(name: \"x\", tag: 2)\n    let k = ui.Key(name: \"k\")\n    let m = ui.Node(\"x\", 2, 3)\n    let c = n.copy(tag: 3)\n}\n"})
+	code, _, errOut := runCLI("check", app)
+	for _, want := range []string{
+		"field 'origin' of core.ForEach<int> is internal to its package, so it isn't a parameter of the initializer here\n --> " + filepath.Join(app, "main.vx") + ":4:36",
+		"field 'origin' of core.ForEach<int> is internal to its package, so it isn't a parameter of the initializer here\n --> " + filepath.Join(app, "main.vx") + ":5:41",
+		"field 'tag' of core.Node is internal to its package, so it isn't a parameter of the initializer here\n --> " + filepath.Join(app, "main.vx") + ":6:32",
+		"leave it out: only code in its own package can set it",
+		"core.Key can't be created outside its package because field 'id' is internal and has no default\n --> " + filepath.Join(app, "main.vx") + ":7:13",
+		"give 'id' a default, or add a pub static fn to src/core that creates it",
+		"too many arguments: core.Node takes 2 arguments",
+		"field 'tag' of core.Node is internal to its package, so it isn't a parameter of copy here",
+	} {
+		if code == exitOK || !strings.Contains(errOut, want) {
+			t.Errorf("check: code %d, stderr lacks %q:\n%s", code, want, errOut)
+		}
+	}
+}
+
 func TestCheckLibrary(t *testing.T) {
 	needCC(t)
 	base := t.TempDir()
