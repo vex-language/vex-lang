@@ -558,7 +558,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		}
 		if hint := mapMethodHint(recv, name); hint != "" {
 			c.errorAt(m.Name, hint, "%s has no method '%s'", recv, name)
-		} else if name == "len" || name == "keys" || name == "values" || name == "entries" || name == "first" || name == "last" || name == "isEmpty" || name == "graphemeCount" || name == "isCancelled" || name == "stream" || name == "isClosed" {
+		} else if name == "len" || name == "keys" || name == "values" || name == "entries" || name == "first" || name == "last" || name == "isEmpty" || name == "graphemeCount" || name == "isCancelled" || name == "isDone" || name == "stream" || name == "isClosed" {
 			c.errorAt(m.Name, "write it without (): ."+name, "%s is a property, not a method", name)
 		} else {
 			c.errorAt(m.Name, didYouMean(name, builtinMemberNames(recv)), "%s has no method '%s'", recv, name)
@@ -1211,7 +1211,7 @@ func builtinMemberNames(recv Type) []string {
 		return []string{"send", "receive", "receiveSync", "close"}
 	}
 	if _, ok := recv.(*Future); ok {
-		return []string{"cancel", "isCancelled"}
+		return []string{"cancel", "isCancelled", "isDone"}
 	}
 	if s, ok := recv.(*Stream); ok && s.Controller {
 		return []string{"add", "close", "stream", "isClosed"}

@@ -8258,6 +8258,14 @@ static void (*vx_main_uncaught)(void *err);
 // Runs everything that is ready, as vx_poll does, for a host's run loop.
 int64_t vex_poll(void) {
     vx_entry_check("vex_poll");
+    // A call from inside a task, through C that async code called, would
+    // run nothing and spin its caller, so it stops the program instead.
+    if (!vx_outside_tasks()) {
+        vx_test_mark();
+        fflush(stdout);
+        fputs("error: vex_poll called from async code; call it from the platform's run loop\n", stderr);
+        exit(1);
+    }
     vx_wake_drain();
     int64_t ms = vx_poll();
     if (vx_main_future && vx_main_future->state == 2) vx_main_uncaught(vx_main_future->err);

@@ -3347,7 +3347,7 @@ let first = try await any([fetch("x.com"), fetch("y.com")])   // the first to fi
 - `run(future)` waits for a future from code that isn't async, running the other tasks meanwhile: `let page = try run(fetch("a.com"))`. Async functions use `await` instead.
 - Methods, static methods and interface methods can be async; `extern fn` and `export fn` can't be. A struct method that implements an async interface method must be async too.
 - Each task has its own stack, so an `await` deep inside nested calls costs no more than one at the top, and code that doesn't await pays nothing. A task's stack holds 4 MB (1 MB on Windows), less than the main thread's, so very deep recursion fits better in plain `main`.
-- Apps with their own run loop, such as iOS and Android, call the C function `int64_t vex_poll(void)` from it. It runs everything that is ready and returns the milliseconds until the next timer, or -1 when nothing is pending. Such apps build the program as a library (see Libraries for a host app).
+- Apps with their own run loop, such as iOS and Android, call the C function `int64_t vex_poll(void)` from it. It runs everything that is ready and returns the milliseconds until the next timer, or -1 when nothing is pending. Such apps build the program as a library (see Libraries for a host app). It must be called from the run loop, never from C that async code called: that stops the program with `vex_poll called from async code; call it from the platform's run loop`, since a task can't run the loop it is part of.
 - `all`, `any` and `run` are ordinary names: a function of the program with the same name replaces them.
 
 **Async closures and function values.** `async fn(T) -> R` is the type of an async function used as a value. Calling such a value works like calling an async function: `await` gives the result, and a call without `await` gives a future.
@@ -3381,8 +3381,10 @@ let tear = repo.find            // async fn(int) -> User?
 
 ```swift
 let req = fetch(url)
+println(req.isDone)             // false: still running
 req.cancel()                    // fetch stops at its next await
 println(req.isCancelled)        // true
+println(req.isDone)             // true
 
 let page = await time.timeout(fetch(url), 5000) ?? "offline"
 
@@ -3399,6 +3401,7 @@ screen.cancel()                 // cancels a and b too
 - A task waiting for a cancelled future stops too, so cancellation reaches the code that needed the result. In code that isn't async, `run` of a cancelled future stops the program with an error; check `f.isCancelled` first.
 - Cancelling a task also cancels every task it started that is still running, and theirs in turn.
 - `time.timeout(f, ms)` is a future of the value as an optional: the value when `f` finishes in time, otherwise `nil`. Errors from `f` still need `try`. For a `Future<void>` it gives whether `f` finished. A future whose value is already optional can't be timed out, since `nil` would be ambiguous.
+- `f.isDone` is `true` once the future has settled in any way: with its value, with an error or cancelled, as Kotlin's `isCompleted` and Java's `isDone`. Code that isn't async, such as a platform's run loop calling `vex_poll`, uses it to see whether a result is ready without waiting.
 - Cancelling a future that is already done does nothing. A future from `isolate.run` can be cancelled, which drops its result, but the other isolate finishes its work.
 
 **Streams.** A `Stream<T>` gives values over time; it is the async counterpart of a [generator](#iterables-and-generators). An `async fn` that returns a stream gives each value with `yield`, and `for await` reads them.

@@ -319,6 +319,33 @@ func TestErrors(t *testing.T) {
 	}
 }
 
+// Checks that vex_poll called from async code, through C, stops the
+// program with a message naming the cause, rather than running nothing.
+func TestPollFromAsyncCode(t *testing.T) {
+	if _, err := cc.Command(); err != nil {
+		t.Skip(err)
+	}
+	src, opts, err := compileFor("run/future_done.vx", cc.Host())
+	if err != nil {
+		t.Fatalf("compile errors:\n%v", err)
+	}
+	exe := filepath.Join(t.TempDir(), "future_done")
+	if err := cc.CompileWith(src, exe, opts); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd := exec.Command(exe, "--in-task")
+	cmd.Stderr = &stderr
+	err = cmd.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("got %v, want exit status 1", err)
+	}
+	if want := "error: vex_poll called from async code; call it from the platform's run loop\n"; stderr.String() != want {
+		t.Errorf("stderr %q, want %q", stderr.String(), want)
+	}
+}
+
 // Checks that a plain callback C calls from a thread of its own stops the
 // program with a message, rather than running Vex code on that thread.
 func TestCallbackOnWrongThread(t *testing.T) {
