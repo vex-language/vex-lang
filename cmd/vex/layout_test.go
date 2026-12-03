@@ -219,7 +219,7 @@ func TestTestsImportOwnPackage(t *testing.T) {
 
 	// Code that isn't a test still names its own package's modules by path.
 	writeProject(t, base, map[string]string{"ui/lib/src/b/extra.vx": "import \"package:ui\"\n\npub fn extra() -> string => ui.version()\n"})
-	if code, _, errOut := runCLI("check", ui); code == exitOK || !strings.Contains(errOut, "no package 'ui' in package.toml") || !strings.Contains(errOut, "only tests import their own package by name") {
+	if code, _, errOut := runCLI("check", ui); code == exitOK || !strings.Contains(errOut, "no package 'ui' in package.toml") || !strings.Contains(errOut, "only tests and bench programs import their own package by name") {
 		t.Errorf("check: code %d, stderr %q", code, errOut)
 	}
 }

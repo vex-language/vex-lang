@@ -28,6 +28,9 @@ type Module struct {
 	// Set for a support module of the tests, in the project's test folder.
 	test bool
 
+	// Set for a module of a program in the package's bench folder.
+	bench bool
+
 	// The modules it exports, and the export each exported name came
 	// through.
 	exports      []*export
@@ -35,6 +38,10 @@ type Module struct {
 
 	tables
 }
+
+// Reports whether the module belongs to a program in its package's bench
+// folder.
+func (m *Module) Bench() bool { return m.bench }
 
 // Returns the module as written in messages, such as `vex:math`.
 func (m *Module) String() string {
@@ -302,7 +309,7 @@ func CheckProgram(prog *modules.Program) (*Info, error) {
 	c.info.CHeaders = prog.CHeaderPaths()
 	mods := map[*modules.Module]*Module{}
 	for i, pm := range prog.Modules {
-		mods[pm] = &Module{Path: pm.Path, Name: pm.Name, Index: i, pkg: pm.PackageID(), pkgName: pm.PackageName(), test: pm.Test(), tables: newTables()}
+		mods[pm] = &Module{Path: pm.Path, Name: pm.Name, Index: i, pkg: pm.PackageID(), pkgName: pm.PackageName(), test: pm.Test(), bench: pm.Bench(), tables: newTables()}
 	}
 	for pm, m := range mods {
 		for _, ex := range pm.Exports {
@@ -346,6 +353,7 @@ func CheckProgram(prog *modules.Program) (*Info, error) {
 		c.rootUnit = &unit{mod: root, imports: map[string]*Module{}}
 	}
 	c.testing = prog.Testing
+	c.bench = prog.Bench
 	c.library = prog.Library
 	c.info.Testing, c.info.Tests = prog.Testing, prog.Tests
 	c.setUnit(c.rootUnit)

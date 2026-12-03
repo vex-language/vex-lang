@@ -165,7 +165,7 @@ func (g *gen) matchStmt(m *ast.MatchExpr) {
 }
 
 // Returns the C that stops the program when a value of a type declared in
-// tests reaches a match on a sealed interface without an arm for it, or ""
+// tests or bench programs reaches a match on a sealed interface without an arm for it, or ""
 // when no such type exists.
 func (g *gen) testTypeTrap(m *ast.MatchExpr) string {
 	ts := g.info.Matches[m].TestTypes
@@ -173,12 +173,31 @@ func (g *gen) testTypeTrap(m *ast.MatchExpr) string {
 		return ""
 	}
 	names := make([]string, len(ts))
+	benches := 0
 	for i, t := range ts {
 		names[i] = t.String()
+		var mod *types.Module
+		switch t := t.(type) {
+		case *types.Struct:
+			mod = t.Module
+		case *types.Enum:
+			mod = t.Module
+		}
+		if mod != nil && mod.Bench() {
+			benches++
+		}
 	}
-	what := strings.Join(names, " or ") + ", a type declared in tests"
+	where := "tests"
+	switch benches {
+	case 0:
+	case len(ts):
+		where = "bench programs"
+	default:
+		where = "tests and bench programs"
+	}
+	what := strings.Join(names, " or ") + ", a type declared in " + where
 	if len(ts) > 1 {
-		what = strings.Join(names, " or ") + ", types declared in tests"
+		what = strings.Join(names, " or ") + ", types declared in " + where
 	}
 	return fmt.Sprintf("vx_fail(%d, %s)", g.lineOf(m), cQuote("match has no arm for "+what))
 }

@@ -133,9 +133,14 @@ func (l *loader) packageModule(m *Module, imp *Import) (*Module, string) {
 		}
 	}
 	p := m.scope.deps[key]
-	if p == nil && m.scope == l.main && key == l.main.name && (strings.HasSuffix(imp.File.Name, "_test.vx") || inside(m.dir, path.Join(l.main.base, "test"))) {
-		// Tests name their own package as its users do, as in Dart.
-		target := l.folder(path.Join(l.main.root, sub), imp, l.main)
+	if p == nil && m.scope == l.main && key == l.main.name && (strings.HasSuffix(imp.File.Name, "_test.vx") || inside(m.dir, path.Join(l.main.base, "test")) || m.Bench()) {
+		// Tests and bench programs name their own package as its users
+		// do, as in Dart.
+		dir := path.Join(l.main.root, sub)
+		if !l.benchImport(m, imp, l.main, dir) {
+			return nil, ""
+		}
+		target := l.folder(dir, imp, l.main)
 		name := path.Base(spec)
 		if target != nil && target.Path == "" && !target.Root {
 			target.Path = imp.Decl.Path
@@ -147,7 +152,7 @@ func (l *loader) packageModule(m *Module, imp *Import) (*Module, string) {
 		if m.scope.pkg != nil {
 			l.errorAt(imp, "the package's own package.toml must list it", "package '%s' doesn't depend on '%s'", m.scope.pkg.Name, key)
 		} else if key == l.main.name {
-			l.errorAt(imp, "only tests import their own package by name; import its modules by path here", "no package '%s' in %s", key, ProjectFile)
+			l.errorAt(imp, "only tests and bench programs import their own package by name; import its modules by path here", "no package '%s' in %s", key, ProjectFile)
 		} else {
 			l.errorAt(imp, "add it with: vex get <repository URL>", "no package '%s' in %s", key, ProjectFile)
 		}
@@ -167,7 +172,11 @@ func (l *loader) packageModule(m *Module, imp *Import) (*Module, string) {
 		l.errorAt(imp, fmt.Sprintf("import \"package:%s\" and use what it exports", key), "module '%s' is private to package '%s'", sub, p.Name)
 		return nil, ""
 	}
-	target := l.folder(path.Join(s.root, sub), imp, s)
+	dir := path.Join(s.root, sub)
+	if !l.benchImport(m, imp, s, dir) {
+		return nil, ""
+	}
+	target := l.folder(dir, imp, s)
 	name := path.Base(spec)
 	if target != nil && target.Path == "" {
 		target.Path = imp.Decl.Path
