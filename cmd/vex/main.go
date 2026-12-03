@@ -88,8 +88,12 @@ func init() {
 		{"new", "[--lib] <name>", "Create a project", runNew, newHelp},
 		{"run", "[flags] [file or folder] [-- args]", "Compile and run a program", runRun,
 			"Flags, before the program:\n" + modeHelp},
-		{"build", "[file or folder] [-o out] [flags]", "Build a native executable", runBuild,
+		{"build", "[file or folder] [-o out] [flags]", "Build a native executable or library", runBuild,
 			"Flags:\n  -o out            where to write the program (default: its name)\n" +
+				"  --archive         build a static library, lib<name>.a, and its C header\n" +
+				"                    <name>.h, for a host app such as an iOS or Android one\n" +
+				"  --shared          build a shared library, lib<name>.dylib, lib<name>.so or\n" +
+				"                    <name>.dll, and its C header\n" +
 				"  --traces          list the calls that led to a runtime error; on with --debug\n" +
 				"  --target os-arch  the system to build for: linux-x64, linux-arm64,\n" +
 				"                    linux-armv7, macos-arm64, macos-x64, windows-x64, or\n" +
@@ -101,7 +105,8 @@ func init() {
 				"                    (default: the SDK's, in toolchain/sysroots)\n" +
 				"\nWith --debug, a debugger such as lldb or gdb shows the Vex source: set\nbreakpoints by .vx line (breakpoint set --file app.vx --line 12) and step from\nstatement to statement. The generated C is kept next to the program as\n<out>.c, for the code that comes from no statement, such as the runtime.\n" +
 				"\nRuntime errors show their source line. Stack traces, on for vex run and vex\ntest, cost time in programs made of many small calls, so a build leaves them\nout unless --traces or --debug is given.\n" +
-				"\nos.isDebug is true with --debug, as in vex run and vex test, and false\notherwise, so code in if os.isDebug { ... } is left out of the program.\n" + targetHelp},
+				"\nos.isDebug is true with --debug, as in vex run and vex test, and false\notherwise, so code in if os.isDebug { ... } is left out of the program.\n" +
+				"\nA library has no C main. Its host calls vex_start() once, which runs main on\nthe calling thread and returns, then vex_poll() from its run loop, which runs\nthe tasks and timers that are ready. The header declares them and the\nprogram's export fn functions. For a static library, vex build prints the\nlibraries the host links with it, such as -lm.\n" + targetHelp},
 		{"deploy", "[file or folder] [user@host[:dir]] [flags] [-- args]", "Run a program on a board over SSH", runDeploy, deployHelp},
 		{"flash", "[file or folder] [flags]", "Copy a program to a microcontroller over USB", runFlash, flashHelp},
 		{"monitor", "[--port path] [--baud n]", "Show a board's serial console", runMonitor, monitorHelp},
