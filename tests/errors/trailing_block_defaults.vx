@@ -1,0 +1,24 @@
+// Mistakes with trailing blocks and parameters after the function one.
+fn needs(body: fn(), count: int) {}
+fn spaced(text: string, width: int = 0) {}
+fn pair(first: fn() -> int, second: fn() -> int = fn() => 0) {}
+fn row(body: fn(), at: SourceLocation = #callerLocation) {}
+
+struct Card {
+    content: fn()
+    title: string
+}
+
+fn main() {
+    needs(count: 1) {}
+    spaced("a") {}
+    pair { 1 }
+    row(body: fn() {}) {}
+    let c = Card(title: "a") {}
+}
+
+// error: 13:21: a trailing block can't fill 'body' of needs, because 'count' after it has no default
+// error: 14:17: spaced has no function or list parameter, so it can't take a trailing block
+// error: 15:5: missing argument 'first' in call to pair
+// error: 16:24: argument 'body' of row is given twice: in the call and as a trailing block
+// error: 17:30: a trailing block can't fill 'content' of Card, because 'title' after it has no default

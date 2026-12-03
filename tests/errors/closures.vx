@@ -28,6 +28,6 @@ fn main() {
 // error: 12:20: closure result: expected int, found string
 // error: 14:5: expected 1 argument for fn(int) -> int, found 0
 // error: 15:7: function values don't have parameter names
-// error: 16:20: the last argument of onTap is given twice: in the call and as a trailing block
+// error: 16:20: argument 'handler' of onTap is given twice: in the call and as a trailing block
 // error: 18:5: 'n' is an int, not a function
 // error: 20:24: break can only be used inside a loop

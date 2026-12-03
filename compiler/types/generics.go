@@ -810,8 +810,8 @@ func (c *checker) inferFromArgs(e *ast.CallExpr, slots []slot, b *binding) {
 		t := c.expr(a.Value, b.partial(slots[i].typ))
 		b.unify(slots[i].typ, t)
 	}
-	if e.Trailing != nil && len(slots) > 0 && !set[len(slots)-1] {
-		s := slots[len(slots)-1]
+	if i, _ := trailingSlot(slots); e.Trailing != nil && i >= 0 && !set[i] {
+		s := slots[i]
 		b.unify(s.typ, c.expr(trailingLit(e, s.typ), b.partial(s.typ)))
 	}
 }
