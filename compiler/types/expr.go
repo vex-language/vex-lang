@@ -76,6 +76,7 @@ func anyHashable(t Type) bool {
 }
 
 func (c *checker) exprType(e ast.Expr, want Type) Type {
+	c.qualifyHead(e)
 	switch e := e.(type) {
 	case *ast.KnownExpr:
 		return e.Type.(Type)

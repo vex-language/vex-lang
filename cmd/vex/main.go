@@ -76,7 +76,9 @@ normally ios/Vex, rewriting only what changed. A configuration named like
 Debug builds as vex run does: os.isDebug true and stack traces, still -O3.
 Errors print as path:line:col: error: message, for Xcode's Issue navigator.
 Include the file from a committed .xcconfig with
-#include? "Vex/Generated.xcconfig"; when the link flags change, the build
+#include? "Vex/Generated.xcconfig" (or "Generated.xcconfig" beside it in
+Vex/, whose other files stay tracked); vex never sets version settings
+such as MARKETING_VERSION. When the link flags change, the build
 stops and asks to build again. Set ENABLE_USER_SCRIPT_SANDBOXING = NO.
 Outside Xcode, give the settings as flags, as tools do before the first
 build:
