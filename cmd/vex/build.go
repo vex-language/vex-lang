@@ -146,19 +146,28 @@ func runEmitC(args []string, stdout, stderr io.Writer) int {
 type modeFlags struct {
 	debug    *bool
 	sanitize *string
+	opt      *string
 }
 
 func addModeFlags(fs *flag.FlagSet) modeFlags {
 	return modeFlags{
 		debug:    fs.Bool("debug", false, "build without optimizations and with debug information"),
 		sanitize: fs.String("sanitize", "", "sanitizers to build in: address, undefined, thread"),
+		opt:      fs.String("opt", "", "the C optimization level, 0 to 3, in place of --debug's or the default"),
 	}
 }
 
 // Sets the build mode of [opts] from the flags, reporting a bad sanitizer
-// to [stderr]. Returns false when it fails.
+// or optimization level to [stderr]. Returns false when it fails.
 func (m modeFlags) apply(opts *cc.Options, stderr io.Writer) bool {
 	opts.Debug = *m.debug
+	if *m.opt != "" {
+		if err := cc.ParseOpt(*m.opt); err != nil {
+			fmt.Fprintf(stderr, "vex: %v\n", err)
+			return false
+		}
+		opts.Opt = *m.opt
+	}
 	if *m.sanitize != "" {
 		s, err := cc.ParseSanitizers(*m.sanitize)
 		if err != nil {
@@ -195,7 +204,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	jsonOut := fs.Bool("json", false, "print the app info as JSON")
 	mode := addModeFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--archive | --shared | --reloadable] [--target os-arch] [--min-os version] [--sysroot dir] [--heap size] [--traces] [--debug] [--sanitize=list]")
+		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--archive | --shared | --reloadable] [--target os-arch] [--min-os version] [--sysroot dir] [--heap size] [--traces] [--debug] [--opt level] [--sanitize=list]")
 		fmt.Fprintln(stderr, "       vex build --xcode [project folder] [--platform name] [--archs list] [--configuration name] [--min-os version] [--reloadable] [--build-name version] [--build-number n] [--traces]")
 		fmt.Fprintln(stderr, "       vex build --xcode-info-plist [project folder] [--build-name version] [--build-number n]")
 		fmt.Fprintln(stderr, "       vex build --xcode-embed [project folder]")
@@ -237,7 +246,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		return runXcodeEmbed(arg, os.Getenv, stdout, stderr)
 	}
 	if *infoPlist {
-		for _, name := range []string{"o", "archive", "shared", "reloadable", "target", "sysroot", "heap", "debug", "sanitize", "xcode", "platform", "archs", "configuration", "min-os", "traces", "print-app-info", "json"} {
+		for _, name := range []string{"o", "archive", "shared", "reloadable", "target", "sysroot", "heap", "debug", "sanitize", "opt", "xcode", "platform", "archs", "configuration", "min-os", "traces", "print-app-info", "json"} {
 			if set[name] {
 				fmt.Fprintf(stderr, "vex: --xcode-info-plist only sets the version in the built Info.plist, so it takes only a project folder, --build-name and --build-number\n")
 				return exitUsage
@@ -254,7 +263,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "vex: --print-app-info prints JSON; give both --print-app-info and --json")
 			return exitUsage
 		}
-		for _, name := range []string{"o", "archive", "shared", "reloadable", "target", "sysroot", "heap", "debug", "sanitize", "xcode", "platform", "archs", "configuration", "min-os", "traces"} {
+		for _, name := range []string{"o", "archive", "shared", "reloadable", "target", "sysroot", "heap", "debug", "sanitize", "opt", "xcode", "platform", "archs", "configuration", "min-os", "traces"} {
 			if set[name] {
 				fmt.Fprintf(stderr, "vex: --print-app-info builds nothing, so it takes only a project folder, --build-name and --build-number\n")
 				return exitUsage
@@ -263,6 +272,10 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		return printAppInfo(target(files), version, stdout, stderr)
 	}
 	if *xcode {
+		if set["opt"] {
+			fmt.Fprintln(stderr, "vex: --xcode takes the optimization level from Xcode; set the VEX_OPT build setting instead of --opt")
+			return exitUsage
+		}
 		for _, name := range []string{"o", "archive", "shared", "target", "sysroot", "heap", "debug", "sanitize"} {
 			if set[name] {
 				dash := "--"
@@ -549,7 +562,9 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	mode := addModeFlags(fs)
 	targetName := fs.String("target", "", "the system to run on, which must be this one")
-	fs.Usage = func() { fmt.Fprintln(stderr, "Usage: vex run [--debug] [--sanitize=list] [file or folder] [-- args]") }
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: vex run [--debug] [--opt level] [--sanitize=list] [file or folder] [-- args]")
+	}
 	if len(args) > 0 && args[0] != "--" && strings.HasPrefix(args[0], "-") {
 		if err := fs.Parse(args); err != nil {
 			return exitUsage
@@ -824,7 +839,7 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	out := fs.String("o", "", "the static library to write, with --archive")
 	mode := addModeFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: vex test [file or folder] [-filter text] [-timeout seconds] [--update-snapshots] [--release | --debug] [--sanitize=list] [--archive [--target os-arch] [--min-os version] [-o output]]")
+		fmt.Fprintln(stderr, "Usage: vex test [file or folder] [-filter text] [-timeout seconds] [--update-snapshots] [--release | --debug] [--opt level] [--sanitize=list] [--archive [--target os-arch] [--min-os version] [-o output]]")
 	}
 	var files []string
 	for len(args) > 0 {

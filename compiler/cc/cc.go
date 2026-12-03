@@ -21,6 +21,16 @@ var flags = []string{"-std=gnu11", "-fwrapv", "-w", "-pthread"}
 // The sanitizers `--sanitize` accepts.
 var sanitizers = []string{"address", "undefined", "thread"}
 
+// Returns an error unless [level] is a C optimization level `--opt`
+// accepts: 0, 1, 2 or 3.
+func ParseOpt(level string) error {
+	switch level {
+	case "0", "1", "2", "3":
+		return nil
+	}
+	return fmt.Errorf("unknown optimization level %q; use 0, 1, 2 or 3", level)
+}
+
 // Returns the sanitizers named in [list], such as "address,undefined", or
 // an error naming one that isn't known or a pair that can't be combined.
 func ParseSanitizers(list string) ([]string, error) {
@@ -180,6 +190,10 @@ type Options struct {
 	// information. Otherwise the program is optimized with -O3.
 	Debug bool
 
+	// The C optimization level, "0" to "3", in place of the one [Debug]
+	// chooses; empty for that one.
+	Opt string
+
 	// Set when the program's `os.isDebug` is true: the generated C, the
 	// project's C and the C of its packages are compiled with VEX_DEBUG
 	// defined to 1.
@@ -326,6 +340,9 @@ func (o Options) modeFlags() []string {
 	out := []string{"-O3"}
 	if o.Debug {
 		out = []string{"-O0", "-g", "-gno-column-info"}
+	}
+	if o.Opt != "" {
+		out[0] = "-O" + o.Opt
 	}
 	if len(o.Sanitize) > 0 {
 		out = append(out, "-fsanitize="+strings.Join(o.Sanitize, ","), "-fno-sanitize-recover=all", "-fno-omit-frame-pointer")

@@ -2,6 +2,7 @@ package cc
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -57,6 +58,7 @@ func TestMicrocontrollerFailures(t *testing.T) {
 		"ld.lld: error: undefined symbol: pthread_create\n>>> referenced by main.c":         "rp2040 has no operating system, so the program can't use isolates, which need threads",
 		"ld.lld: error: undefined symbol: fopen\nld.lld: error: undefined symbol: getline":  "can't use files or reading standard input; await rp2040.Uart(number: 0).readLine()",
 		"ld.lld: error: undefined symbol: vx_board_temperature":                             "rp2040.temperature() for the temperature sensor",
+		"ld.lld: error: undefined symbol: sigaction\n>>> referenced by main.c":              "rp2040 has no operating system, so the program can't use signals",
 		"ld.lld: error: undefined symbol: sensor_read":                                      "a C function named by an extern isn't defined",
 		"ld.lld: error: section '.bss' will not fit in region 'RAM': overflowed by 4 bytes": "choose a smaller heap with --heap",
 		"ld.lld: error: section '.text' will not fit in region 'FLASH': overflowed by 4":    "doesn't fit in the flash of the RP2040",
@@ -71,6 +73,11 @@ func TestMicrocontrollerFailures(t *testing.T) {
 	}
 	if got := mcuFailure(pico, b, DefaultHeap, "main.c:3: error: expected ';'"); got != "" {
 		t.Errorf("a C error: got %q", got)
+	}
+	if _, err := Find(); err == nil {
+		if err := CompileWith("", filepath.Join(t.TempDir(), "app.elf"), Options{Target: pico, Opt: "0"}); err == nil || !strings.Contains(err.Error(), "needs --opt 1 or more") {
+			t.Errorf("--opt 0: %v", err)
+		}
 	}
 }
 

@@ -14,6 +14,9 @@ extern fn cError() -> string as "vx_os_error"
 extern fn cWrite(fd: int, text: string) as "vx_os_write"
 extern fn cFlush(fd: int) as "vx_os_flush"
 extern fn cOnFatal(hook: fn(string, string, int, string)) as "vx_os_on_fatal"
+extern fn cOnSignal(signal: int, handler: fn()) -> int as "vx_os_on_signal"
+extern fn cWatchSignal(signal: int) -> int as "vx_os_watch_signal"
+extern fn cNextSignal(signal: int) -> Future<void> as "vx_os_next_signal"
 
 /// Returns the arguments the program was started with, without the
 /// program's own name.
@@ -151,6 +154,80 @@ pub fn onFatalError(hook: fn(FatalError)) {
     cOnFatal(fn(message: string, file: string, line: int, frames: string) {
         hook(FatalError(message: message, file: file, line: line, frames: parseFrames(frames)))
     })
+}
+
+/// A signal asking the program to stop, which [onSignal] and [signals]
+/// catch.
+pub enum Signal {
+    /// Ctrl-C in a terminal: SIGINT, or Ctrl-C and Ctrl-Break in a
+    /// Windows console.
+    interrupt
+
+    /// A request to end, as `kill` and service managers send: SIGTERM, or
+    /// closing the console window on Windows.
+    terminate
+
+    /// The terminal closing: SIGHUP. Windows never sends it.
+    hangup
+}
+
+/// Returns the number the runtime knows [signal] by.
+fn signalCode(signal: Signal) -> int {
+    return match signal {
+        interrupt => 0
+        terminate => 1
+        hangup => 2
+    }
+}
+
+/// Stops the program when [what] couldn't catch a signal, as [result]
+/// from the runtime tells.
+fn signalCheck(result: int, what: string) {
+    if result == 1 {
+        panic("{what} can only be used on the main isolate, whose event loop runs signal handlers")
+    }
+    if result == 2 {
+        panic("{what} can't be used in a library: the app that hosts it owns the process's signals")
+    }
+}
+
+/// Runs [handler] whenever the program receives [signal], in place of the
+/// default, which ends the program. The program then keeps running until
+/// it ends itself, with [exit] or by finishing `main` and its tasks; a
+/// handler doesn't keep it running.
+///
+/// Handlers run as tasks on the main isolate's event loop, never inside
+/// the system's signal handler, so they can do anything other code can.
+/// They run when the loop does: while the program awaits, or once the
+/// code running now gives way. With several handlers for one signal, the
+/// newest runs first.
+///
+/// Only the main isolate can register handlers; elsewhere, and in a
+/// library, this stops the program.
+pub fn onSignal(signal: Signal, handler: fn()) {
+    signalCheck(cOnSignal(signalCode(signal), handler), "os.onSignal")
+}
+
+/// Returns a stream of each [signal] the program receives from now on,
+/// for `for await`, in place of the default, which ends the program. A
+/// task reading it keeps the program running. The signal stays caught
+/// after the stream is left, and those that come while nothing reads
+/// wait for the next read.
+///
+/// Only the main isolate can read signals; elsewhere, and in a library,
+/// this stops the program.
+pub fn signals(signal: Signal) -> Stream<Signal> {
+    signalCheck(cWatchSignal(signalCode(signal)), "os.signals")
+    return nextSignals(signal)
+}
+
+/// Yields [signal] each time it arrives.
+async fn nextSignals(signal: Signal) -> Stream<Signal> {
+    let code = signalCode(signal)
+    while true {
+        await cNextSignal(code)
+        yield signal
+    }
 }
 
 /// A stream of text the program writes to: [stdout] or [stderr].

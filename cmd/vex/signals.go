@@ -49,6 +49,9 @@ func runForwarding(cmd *exec.Cmd) error {
 		for {
 			select {
 			case sig := <-s:
+				if sig == os.Interrupt && interruptShared() {
+					continue
+				}
 				// Windows can only stop a process outright.
 				if cmd.Process.Signal(sig) != nil && sig != os.Interrupt {
 					cmd.Process.Kill()

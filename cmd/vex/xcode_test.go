@@ -47,10 +47,10 @@ func TestXcodeTargets(t *testing.T) {
 func TestXcodeSettings(t *testing.T) {
 	env := map[string]string{
 		"PLATFORM_NAME": "macosx", "ARCHS": "arm64", "CONFIGURATION": "Release", "SRCROOT": "/p/macos",
-		"IPHONEOS_DEPLOYMENT_TARGET": "17.0", "MACOSX_DEPLOYMENT_TARGET": "14.0",
+		"IPHONEOS_DEPLOYMENT_TARGET": "17.0", "MACOSX_DEPLOYMENT_TARGET": "14.0", "VEX_OPT": "2",
 	}
 	s := xcodeEnv(func(k string) string { return env[k] })
-	if want := (xcodeSettings{"macosx", "arm64", "Release", "14.0", "/p/macos", true, false, "static", ""}); s != want {
+	if want := (xcodeSettings{"macosx", "arm64", "Release", "14.0", "/p/macos", "2", true, false, "static", ""}); s != want {
 		t.Errorf("macosx: %+v", s)
 	}
 	env["PLATFORM_NAME"] = "iphoneos"
@@ -114,6 +114,7 @@ func TestXcodeBuildErrors(t *testing.T) {
 		{[]string{"--xcode", "-o", "x", dir}, exitUsage, "so -o can't be given"},
 		{[]string{"--platform", "iphoneos", dir}, exitUsage, "--platform is for an Xcode build; add --xcode"},
 		{[]string{"--xcode", "--platform", "iphoneos", "--archs", "arm64", "--min-os", "x", dir}, exitError, "error: --min-os takes a version"},
+		{[]string{"--xcode", "--opt", "1", dir}, exitUsage, "set the VEX_OPT build setting instead of --opt"},
 	}
 	for _, tt := range tests {
 		code, _, errOut := runCLI(append([]string{"build"}, tt.args...)...)
@@ -125,6 +126,11 @@ func TestXcodeBuildErrors(t *testing.T) {
 	t.Setenv("ENABLE_USER_SCRIPT_SANDBOXING", "YES")
 	if code, _, errOut := runCLI("build", "--xcode", dir); code != exitError || !strings.Contains(errOut, "ENABLE_USER_SCRIPT_SANDBOXING = NO") {
 		t.Errorf("sandboxed: code %d, stderr %q", code, errOut)
+	}
+	t.Setenv("ENABLE_USER_SCRIPT_SANDBOXING", "NO")
+	t.Setenv("VEX_OPT", "5")
+	if code, _, errOut := runCLI("build", "--xcode", "--archs", "arm64", dir); code != exitError || !strings.Contains(errOut, "error: VEX_OPT: unknown optimization level \"5\"; use 0, 1, 2 or 3") {
+		t.Errorf("VEX_OPT=5: code %d, stderr %q", code, errOut)
 	}
 }
 
@@ -164,7 +170,7 @@ func TestXcodeBuildFromEnvironment(t *testing.T) {
 	for k, v := range map[string]string{
 		"PLATFORM_NAME": "iphonesimulator", "ARCHS": "arm64 x86_64", "CONFIGURATION": "Debug",
 		"SRCROOT": ios, "IPHONEOS_DEPLOYMENT_TARGET": "17.0", "OTHER_LDFLAGS": "",
-		"ENABLE_USER_SCRIPT_SANDBOXING": "NO", "IS_MACCATALYST": "NO",
+		"ENABLE_USER_SCRIPT_SANDBOXING": "NO", "IS_MACCATALYST": "NO", "VEX_OPT": "",
 	} {
 		t.Setenv(k, v)
 	}
@@ -231,6 +237,12 @@ func TestXcodeBuildFromEnvironment(t *testing.T) {
 	if code, stdout, errOut = runCLI("build", "--xcode", dir); code != exitOK || !strings.Contains(stdout, "Built ") || !strings.Contains(stdout, "(release)") {
 		t.Fatalf("release build: code %d, stdout %q, stderr %q", code, stdout, errOut)
 	}
+	// VEX_OPT sets the optimization level apart from the configuration.
+	t.Setenv("VEX_OPT", "0")
+	if code, stdout, errOut = runCLI("build", "--xcode", dir); code != exitOK || !strings.Contains(stdout, "Built ") || !strings.Contains(stdout, "(release, -O0)") {
+		t.Fatalf("VEX_OPT=0: code %d, stdout %q, stderr %q", code, stdout, errOut)
+	}
+	t.Setenv("VEX_OPT", "")
 
 	// Without Xcode's deployment target the app's own is used. A new
 	// version doesn't stop the build, since --xcode-info-plist sets it in

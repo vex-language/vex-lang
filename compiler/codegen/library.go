@@ -25,12 +25,17 @@ func (g *gen) libraryStart(info *types.Info, vars, consts bool) {
 	}
 	g.line("void vex_start(void) {")
 	g.line("    vx_lib_init();")
+	g.line("    vx_lib_depth++;")
 	g.line("    vx_files = vx_srcs;")
+	// After vex_stop, the globals still name the last run's heap.
 	if vars {
+		g.line("    memset(&vx_v, 0, sizeof vx_v);")
+		g.line("    memset(vx_vs, 0, sizeof vx_vs);")
 		g.line("    vx_vars_parts = vx_v_parts;")
 		g.line("    vx_vars_len = vx_v_len;")
 	}
 	if consts {
+		g.line("    memset(&vx_k, 0, sizeof vx_k);")
 		g.line("    vx_consts_init();")
 	}
 	switch {
@@ -49,6 +54,7 @@ func (g *gen) libraryStart(info *types.Info, vars, consts bool) {
 	default:
 		g.line("    fn_main();")
 	}
+	g.line("    vx_lib_depth--;")
 	g.line("}")
 }
 
@@ -139,6 +145,14 @@ void vex_release(void *ctx);
 // that didn't come from this thread, such as a timer coming due, or -1
 // where there is none. vex_poll drains it.
 int vex_wake_fd(void);
+
+// Ends the program: stops its isolates at their next wait and joins their
+// threads, drops pending timers and tasks, closes vex_wake_fd's descriptor
+// and frees the heap, so the library can be unloaded with nothing left
+// running, or started again with vex_start. Call it on the thread that
+// called vex_start, outside any call into Vex, after stopping the host's
+// own calls of callbacks.
+void vex_stop(void);
 `
 
 // Returns the extern structs that [fns] take or return, each after those

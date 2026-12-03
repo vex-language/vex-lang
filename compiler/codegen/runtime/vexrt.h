@@ -39,6 +39,7 @@
 #include <process.h>
 #include <shellapi.h>
 #else
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <sys/mman.h>
@@ -2143,7 +2144,12 @@ static void vx_gc_init(void *base) {
     const char *verify = getenv("VEX_GC_VERIFY");
     vx_gc_verify = verify && *verify && strcmp(verify, "0") != 0;
     const char *stats = getenv("VEX_GC_STATS");
-    if (stats && *stats && strcmp(stats, "0") != 0) atexit(vx_gc_report);
+    // Once, though a library's vex_start may run again after vex_stop.
+    static bool reporting;
+    if (!reporting && stats && *stats && strcmp(stats, "0") != 0) {
+        atexit(vx_gc_report);
+        reporting = true;
+    }
 }
 
 // --- Printing ---
@@ -7262,7 +7268,10 @@ typedef struct {
 static VX_TLS vx_fd_waiter *vx_fd_waiters;
 static VX_TLS size_t vx_fd_waiters_len, vx_fd_waiters_cap;
 
+static void vx_sig_mark(void);
+
 static void vx_async_mark(void) {
+    vx_sig_mark();
     for (size_t i = 0; i < vx_timers_len; i++) vx_mark_range((const char *)&vx_timers[i].future, (const char *)(&vx_timers[i].future + 1));
     if (vx_remote) vx_mark_range((const char *)vx_remote, (const char *)(vx_remote + vx_remote_len));
     for (size_t i = 0; i < vx_fd_waiters_len; i++) vx_mark_range((const char *)&vx_fd_waiters[i].future, (const char *)(&vx_fd_waiters[i].future + 1));
@@ -7312,6 +7321,121 @@ static void vx_fd_closed(int64_t fd) {
     vx_fd_waiters_len = kept;
 }
 
+// --- Signals ---
+//
+// os.onSignal and os.signals catch SIGINT, SIGTERM and SIGHUP, which
+// Windows stands in for with console events. The system's handler only
+// notes the signal and wakes the main isolate's loop, which runs the
+// handlers as tasks: through a pipe the loop polls elsewhere, and by
+// signalling the inbox from the console's own thread on Windows.
+
+// The signals Vex code can catch, by os.Signal: interrupt, terminate and
+// hangup.
+#define VX_SIGNALS 3
+
+// A handler registered with os.onSignal: the function C calls and its
+// closure's context.
+typedef struct {
+    void (*cb)(void *);
+    void *ctx;
+} vx_sig_handler;
+
+// The handlers of each signal, oldest first.
+static vx_sig_handler *vx_sig_handlers[VX_SIGNALS];
+static size_t vx_sig_handlers_len[VX_SIGNALS], vx_sig_handlers_cap[VX_SIGNALS];
+
+// The futures os.signals streams wait on for each signal, whether a
+// stream was made for it, and how many of the signals came while none
+// waited, for streams to take next.
+static vx_future **vx_sig_waiters[VX_SIGNALS];
+static size_t vx_sig_waiters_len[VX_SIGNALS], vx_sig_waiters_cap[VX_SIGNALS];
+static bool vx_sig_streamed[VX_SIGNALS];
+static int64_t vx_sig_queued[VX_SIGNALS];
+
+// Set for each signal caught, and for any, by the system's handler, which
+// may run on any thread.
+static volatile sig_atomic_t vx_sig_got[VX_SIGNALS], vx_sig_any;
+
+// Set once a signal is caught: the system's handler is installed, and on
+// the main thread, whose loop runs the handlers.
+static bool vx_sig_caught[VX_SIGNALS];
+static VX_TLS bool vx_sig_here;
+
+// Set by a library's vex_start: the host owns the process's signals.
+static bool vx_is_library;
+
+#if !defined(_WIN32) && !defined(VX_FREESTANDING)
+// The pipe the system's handler writes a byte to, waking the loop's poll.
+static int vx_sig_pipe[2] = {-1, -1};
+#endif
+
+// Marks the futures of the streams waiting for signals.
+static void vx_sig_mark(void) {
+    if (!vx_sig_here) return;
+    for (int i = 0; i < VX_SIGNALS; i++) {
+        if (vx_sig_waiters_len[i] > 0) vx_mark_range((const char *)vx_sig_waiters[i], (const char *)(vx_sig_waiters[i] + vx_sig_waiters_len[i]));
+    }
+}
+
+// Reports whether this thread's loop must wake for signals: it is the
+// main thread and catches one.
+static inline bool vx_sig_watching(void) { return vx_sig_here; }
+
+// Runs the handler [arg], a malloc'd copy, as a task.
+static void vx_sig_run(void *arg) {
+    vx_sig_handler h = *(vx_sig_handler *)arg;
+    free(arg);
+    h.cb(h.ctx);
+}
+
+// Runs the handlers of the signals caught since the last call, each in
+// its own task, the newest first, and completes the futures of the
+// streams waiting for them.
+static void vx_sig_dispatch(void) {
+    if (!vx_sig_here || !vx_sig_any) return;
+    vx_sig_any = 0;
+#if !defined(_WIN32) && !defined(VX_FREESTANDING)
+    char buf[64];
+    while (read(vx_sig_pipe[0], buf, sizeof buf) > 0) {}
+#endif
+    for (int i = 0; i < VX_SIGNALS; i++) {
+        if (!vx_sig_got[i]) continue;
+        vx_sig_got[i] = 0;
+        size_t woken = 0;
+        for (size_t j = 0; j < vx_sig_waiters_len[i]; j++) {
+            vx_future *f = vx_sig_waiters[i][j];
+            if (f->state == 0 && f->waiters) {
+                vx_future_settle(f, 1);
+                woken++;
+            }
+        }
+        vx_sig_waiters_len[i] = 0;
+        if (woken == 0 && vx_sig_streamed[i]) vx_sig_queued[i]++;
+        for (size_t j = vx_sig_handlers_len[i]; j > 0; j--) {
+            vx_sig_handler *h = malloc(sizeof *h);
+            if (!h) vx_out_of_memory();
+            *h = vx_sig_handlers[i][j - 1];
+            vx_go(vx_sig_run, h);
+        }
+    }
+}
+
+// Reports whether a task waits for a signal, which keeps the loop running
+// as a timer does.
+static bool vx_sig_waiting(void) {
+    if (!vx_sig_here) return false;
+    for (int i = 0; i < VX_SIGNALS; i++) {
+        size_t n = 0;
+        for (size_t j = 0; j < vx_sig_waiters_len[i]; j++) {
+            vx_future *f = vx_sig_waiters[i][j];
+            if (f->state == 0 && f->waiters) vx_sig_waiters[i][n++] = f;
+        }
+        vx_sig_waiters_len[i] = n;
+        if (n > 0) return true;
+    }
+    return false;
+}
+
 // Waits up to [ms] milliseconds, or without end for -1, until one of the
 // descriptors being waited for is ready, and completes the futures of
 // those that are. An error or hang-up counts as ready, so the reader sees
@@ -7323,7 +7447,13 @@ static void vx_fd_poll(int ms) {
         if (f->state == 0 && f->waiters) vx_fd_waiters[n++] = vx_fd_waiters[i];
     }
     vx_fd_waiters_len = n;
-    if (n == 0) return;
+#if !defined(_WIN32) && !defined(VX_FREESTANDING)
+    // The signal pipe goes last, so a signal ends the wait.
+    size_t sig = vx_sig_watching() ? 1 : 0;
+#else
+    size_t sig = 0;
+#endif
+    if (n + sig == 0) return;
 #ifdef _WIN32
     // WSAPoll comes from ws2_32.dll, which only programs that use sockets
     // load. Without it nothing can be waited for, so every wait completes.
@@ -7341,10 +7471,13 @@ static void vx_fd_poll(int ms) {
         ready = 1;
     }
 #else
-    struct pollfd *fds = malloc(n * sizeof(struct pollfd));
+    struct pollfd *fds = malloc((n + sig) * sizeof(struct pollfd));
     if (!fds) vx_out_of_memory();
     for (size_t i = 0; i < n; i++) fds[i] = (struct pollfd){(int)vx_fd_waiters[i].fd, vx_fd_waiters[i].events, 0};
-    int ready = poll(fds, (nfds_t)n, ms);
+#ifndef VX_FREESTANDING
+    if (sig) fds[n] = (struct pollfd){vx_sig_pipe[0], POLLIN, 0};
+#endif
+    int ready = poll(fds, (nfds_t)(n + sig), ms);
 #endif
     if (ready > 0) {
         size_t kept = 0;
@@ -7395,6 +7528,35 @@ static bool vx_outside_tasks(void) {
 }
 
 static int64_t vx_poll(void);
+
+// --- Stopping a library ---
+//
+// vex_stop ends the program a library runs: it sets [vx_stopping], each
+// isolate's thread leaves its event loop at its next wait, and the thread
+// that called vex_start frees everything once they have ended.
+
+// The inbox of the thread that called vex_start, or NULL in a program.
+struct vx_inbox;
+static struct vx_inbox *vx_lib_inbox;
+// The calls into Vex that the host made on this thread and that haven't
+// returned: vex_start's main, vex_poll and exported functions.
+static VX_TLS int vx_lib_depth;
+// Set by vex_stop until the program has ended.
+static bool vx_stopping;
+// Where an isolate's thread goes to end its isolate, when vex_stop asks.
+static VX_TLS jmp_buf *vx_iso_exit;
+
+// Ends the running isolate once vex_stop asks, when it runs on its own
+// thread's stack; elsewhere it ends at a later check.
+static inline void vx_stop_check(void) {
+    if (__builtin_expect(__atomic_load_n(&vx_stopping, __ATOMIC_ACQUIRE), 0) && vx_iso_exit && vx_cur == &vx_main_task) longjmp(*vx_iso_exit, 1);
+}
+
+// Counts a call the host makes into Vex on this thread, until the
+// variable [vx_lib_leave] cleans up goes out of scope.
+static inline int vx_lib_enter(void) { return ++vx_lib_depth; }
+static inline void vx_lib_leave(int *depth) { (void)depth; vx_lib_depth--; }
+#define VX_LIB_CALL(name) vx_entry_check(name); __attribute__((cleanup(vx_lib_leave), unused)) int vx_lib_call_ = vx_lib_enter()
 
 // Starts a test clock at [unix] seconds after 1970-01-01 UTC, for
 // time.testClock. Timers already set keep the time left until they are
@@ -7447,6 +7609,8 @@ static int64_t vx_clock_advance(int64_t ms) {
 static int64_t vx_poll(void) {
     if (!vx_outside_tasks()) return 0;
     for (;;) {
+        vx_stop_check();
+        if (vx_sig_any) vx_sig_dispatch();
         vx_drain();
         int64_t now = vx_time_ns();
         while (vx_timers_len > 0 && vx_timers[0].at <= now) vx_future_settle(vx_timer_pop().future, 1);
@@ -7459,7 +7623,7 @@ static int64_t vx_poll(void) {
     }
     // While only other isolates, files or C threads can wake it, ask to be
     // polled again soon.
-    if (vx_timers_len == 0) return vx_remote_len > 0 || vx_fd_waiters_len > 0 || vx_listeners > 0 ? 10 : -1;
+    if (vx_timers_len == 0) return vx_remote_len > 0 || vx_fd_waiters_len > 0 || vx_listeners > 0 || vx_sig_waiting() ? 10 : -1;
     int64_t wait = vx_timers[0].at - vx_time_ns();
     return wait <= 0 ? 0 : wait / 1000000 + (wait % 1000000 != 0);
 }
@@ -7696,6 +7860,7 @@ static vx_future *vx_any(vx_list *futures, int64_t esz, uint64_t mask, int line)
 #ifdef _WIN32
 typedef SRWLOCK vx_mutex;
 typedef CONDITION_VARIABLE vx_cond;
+#define VX_MUTEX_INIT SRWLOCK_INIT
 #define vx_mutex_init(m) InitializeSRWLock(m)
 #define vx_mutex_destroy(m) ((void)(m))
 #define vx_mutex_lock(m) AcquireSRWLockExclusive(m)
@@ -7715,6 +7880,7 @@ static void vx_cond_wait_ns(vx_cond *c, vx_mutex *m, int64_t ns) {
 // sleeping until an interrupt.
 typedef int vx_mutex;
 typedef int vx_cond;
+#define VX_MUTEX_INIT 0
 #define vx_mutex_init(m) ((void)(m))
 #define vx_mutex_destroy(m) ((void)(m))
 #define vx_mutex_lock(m) ((void)(m))
@@ -7733,6 +7899,7 @@ static void vx_cond_wait_ns(vx_cond *c, vx_mutex *m, int64_t ns) {
 #else
 typedef pthread_mutex_t vx_mutex;
 typedef pthread_cond_t vx_cond;
+#define VX_MUTEX_INIT PTHREAD_MUTEX_INITIALIZER
 #define vx_mutex_init(m) pthread_mutex_init(m, NULL)
 #define vx_mutex_destroy(m) pthread_mutex_destroy(m)
 #define vx_mutex_lock(m) pthread_mutex_lock(m)
@@ -7886,7 +8053,7 @@ typedef struct vx_msg {
     void *ctx;
 } vx_msg;
 
-typedef struct {
+typedef struct vx_inbox {
     vx_mutex mu;
     vx_cond cv;
     vx_msg *head, *tail;
@@ -7909,7 +8076,10 @@ static vx_inbox *vx_inbox_new(void) {
     return in;
 }
 
-static void vx_inbox_init(void) { vx_self = vx_inbox_new(); }
+// The inbox of the main isolate, whose loop runs signal handlers.
+static vx_inbox *vx_main_box;
+
+static void vx_inbox_init(void) { vx_main_box = vx_self = vx_inbox_new(); }
 
 static void vx_post(vx_inbox *to, vx_future *f, char *buf, void (*fill)(const char *, void *), bool failed) {
     vx_msg *m = malloc(sizeof(vx_msg));
@@ -8034,6 +8204,110 @@ static void vx_os_on_fatal(vx_fatal_fn cb, void *ctx) {
     vx_fatal_hooks[vx_fatal_hooks_len++] = (vx_fatal_hook){cb, ctx};
 }
 
+#if defined(_WIN32)
+// Notes a console event as the signal it stands for: Ctrl-C and
+// Ctrl-Break as interrupt, closing the console as terminate. It runs on a
+// thread of its own, so it can wake the main isolate's loop directly.
+static BOOL WINAPI vx_sig_console(DWORD type) {
+    int i = type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT ? 0 : type == CTRL_CLOSE_EVENT ? 1 : -1;
+    if (i < 0 || !vx_sig_caught[i]) return FALSE;
+    vx_sig_got[i] = 1;
+    vx_sig_any = 1;
+    vx_mutex_lock(&vx_main_box->mu);
+    vx_cond_signal(&vx_main_box->cv);
+    vx_mutex_unlock(&vx_main_box->mu);
+    // Windows ends the program once this returns from a close event, or
+    // after a few seconds, so it waits for the handlers to exit instead.
+    if (type == CTRL_CLOSE_EVENT) Sleep(INFINITE);
+    return TRUE;
+}
+#elif !defined(VX_FREESTANDING)
+static const int vx_sig_numbers[VX_SIGNALS] = {SIGINT, SIGTERM, SIGHUP};
+
+// The system's handler: notes the signal and wakes the loop.
+static void vx_sig_note(int sig) {
+    int saved = errno;
+    for (int i = 0; i < VX_SIGNALS; i++) {
+        if (vx_sig_numbers[i] == sig) vx_sig_got[i] = 1;
+    }
+    vx_sig_any = 1;
+    char b = 0;
+    ssize_t n = write(vx_sig_pipe[1], &b, 1);
+    (void)n;
+    errno = saved;
+}
+#endif
+
+// Starts catching signal [i] of os.Signal on the main isolate, in place
+// of the default, which ends the program. Returns 0, 1 on another isolate
+// and 2 in a library.
+static int64_t vx_sig_catch(int64_t i) {
+    if (vx_is_library) return 2;
+    if (vx_self != vx_main_box) return 1;
+    vx_sig_here = true;
+    if (i < 0 || i >= VX_SIGNALS || vx_sig_caught[i]) return 0;
+#if defined(VX_FREESTANDING)
+    // A board has no signals. Naming sigaction, which nothing defines
+    // there, makes the build fail with a message saying so.
+    sigaction(0, NULL, NULL);
+#elif defined(_WIN32)
+    static bool installed;
+    if (!installed) installed = SetConsoleCtrlHandler(vx_sig_console, TRUE);
+#else
+    if (vx_sig_pipe[0] < 0) {
+        if (pipe(vx_sig_pipe) != 0) vx_fail(0, "can't catch signals: %s", strerror(errno));
+        for (int k = 0; k < 2; k++) {
+            fcntl(vx_sig_pipe[k], F_SETFL, fcntl(vx_sig_pipe[k], F_GETFL) | O_NONBLOCK);
+            fcntl(vx_sig_pipe[k], F_SETFD, FD_CLOEXEC);
+        }
+    }
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = vx_sig_note;
+    sa.sa_flags = SA_RESTART;
+    sigemptyset(&sa.sa_mask);
+    sigaction(vx_sig_numbers[i], &sa, NULL);
+#endif
+    vx_sig_caught[i] = true;
+    return 0;
+}
+
+// Adds the closure behind [cb] and [ctx] to the handlers of signal [sig],
+// for os.onSignal. Returns as [vx_sig_catch] does.
+__attribute__((unused))
+static int64_t vx_os_on_signal(int64_t sig, void (*cb)(void *), void *ctx) {
+    int64_t r = vx_sig_catch(sig);
+    if (r != 0 || sig < 0 || sig >= VX_SIGNALS) return r;
+    if (vx_sig_handlers_len[sig] == vx_sig_handlers_cap[sig]) vx_sig_handlers[sig] = vx_grow(vx_sig_handlers[sig], &vx_sig_handlers_cap[sig], sizeof(vx_sig_handler));
+    vx_sig_handlers[sig][vx_sig_handlers_len[sig]++] = (vx_sig_handler){cb, ctx};
+    return 0;
+}
+
+// Starts catching signal [sig] for os.signals. Returns as [vx_sig_catch]
+// does.
+__attribute__((unused))
+static int64_t vx_os_watch_signal(int64_t sig) {
+    int64_t r = vx_sig_catch(sig);
+    if (r == 0 && sig >= 0 && sig < VX_SIGNALS) vx_sig_streamed[sig] = true;
+    return r;
+}
+
+// Returns a future that completes at the next signal [sig], or at once
+// for one that came while no stream waited.
+__attribute__((unused))
+static vx_future *vx_os_next_signal(int64_t sig) {
+    vx_future *f = vx_future_new(0, 0);
+    if (sig < 0 || sig >= VX_SIGNALS) return f;
+    if (vx_sig_queued[sig] > 0) {
+        vx_sig_queued[sig]--;
+        vx_future_settle(f, 1);
+        return f;
+    }
+    if (vx_sig_waiters_len[sig] == vx_sig_waiters_cap[sig]) vx_sig_waiters[sig] = vx_grow(vx_sig_waiters[sig], &vx_sig_waiters_cap[sig], sizeof(vx_future *));
+    vx_sig_waiters[sig][vx_sig_waiters_len[sig]++] = f;
+    return f;
+}
+
 // Completes the futures of the messages that have arrived. Returns
 // whether there were any.
 static bool vx_drain(void) {
@@ -8084,6 +8358,7 @@ static bool vx_drain(void) {
 // Waits until the next timer is due or a message arrives, after vx_poll
 // found nothing to run.
 static void vx_idle(void) {
+    vx_stop_check();
 #ifdef VX_TEST_CLOCK
     // With nothing outside the isolate left to wake it, a test clock jumps
     // to the next timer instead of waiting.
@@ -8092,39 +8367,116 @@ static void vx_idle(void) {
         return;
     }
 #endif
-    if (vx_fd_waiters_len > 0) {
+#if !defined(_WIN32) && !defined(VX_FREESTANDING)
+    // A signal wakes poll through its pipe, and nothing else wakes the
+    // condition variable's wait, so a loop catching signals polls.
+    bool sig_poll = vx_sig_watching();
+#else
+    bool sig_poll = false;
+#endif
+    if (vx_fd_waiters_len > 0 || sig_poll) {
         // poll can't see messages from other isolates or C threads, so it
-        // wakes every 10 ms while one may come.
+        // wakes every 10 ms while one may come. Nor can WSAPoll see a
+        // console event.
         int64_t ms = -1;
         if (vx_timers_len > 0) {
             int64_t wait = vx_timers[0].at - vx_time_ns();
             ms = wait <= 0 ? 0 : wait / 1000000 + (wait % 1000000 != 0);
             if (ms > 86400000) ms = 86400000;
         }
-        if ((vx_remote_len > 0 || vx_listeners > 0) && (ms < 0 || ms > 10)) ms = 10;
+#ifdef _WIN32
+        bool console = vx_sig_watching();
+#else
+        bool console = false;
+#endif
+        if ((vx_remote_len > 0 || vx_listeners > 0 || console) && (ms < 0 || ms > 10)) ms = 10;
+        // An isolate of a library looks for vex_stop at least every 100 ms.
+        if (vx_lib_inbox && vx_iso_exit && (ms < 0 || ms > 100)) ms = 100;
         vx_mutex_lock(&vx_self->mu);
-        bool pending = vx_self->head != NULL;
+        bool pending = vx_self->head != NULL || vx_sig_any;
         vx_mutex_unlock(&vx_self->mu);
         vx_fd_poll(pending ? 0 : (int)ms);
         return;
     }
     vx_mutex_lock(&vx_self->mu);
-    if (!vx_self->head) {
+    // vex_stop sets the flag before it takes the lock to wake the isolate.
+    if (!vx_self->head && !vx_sig_any && !(vx_iso_exit && __atomic_load_n(&vx_stopping, __ATOMIC_ACQUIRE))) {
         if (vx_timers_len > 0) {
             int64_t wait = vx_timers[0].at - vx_time_ns();
             // Very long waits wake once a day, which keeps the deadline
             // arithmetic in range.
             if (wait > 86400 * (int64_t)1000000000) wait = 86400 * (int64_t)1000000000;
             if (wait > 0) vx_cond_wait_ns(&vx_self->cv, &vx_self->mu, wait);
-        } else if (vx_remote_len > 0 || vx_listeners > 0) {
+        } else if (vx_remote_len > 0 || vx_listeners > 0 || vx_sig_waiting()) {
             vx_cond_wait(&vx_self->cv, &vx_self->mu);
         }
     }
     vx_mutex_unlock(&vx_self->mu);
+    vx_stop_check();
 }
 
-// Frees the heap of the running thread when its isolate ends.
+// Frees the heap of the running thread, and what its isolate holds
+// outside it, when the isolate ends or vex_stop ends the program. C
+// pointers that values still own are released first.
 static void vx_heap_free(void) {
+    for (size_t i = 0; i < vx_res_cap; i++) {
+        vx_res *r = vx_res_tab[i];
+        if (r && r->ptr) {
+            void *ptr = r->ptr;
+            r->ptr = NULL;
+            r->release(ptr);
+        }
+    }
+    vx_res_run();
+    free(vx_res_tab);
+    free(vx_res_queue);
+    vx_res_tab = NULL;
+    vx_res_queue = NULL;
+    vx_res_cap = vx_res_len = vx_res_queue_len = vx_res_queue_cap = 0;
+    // Tasks that never finished, such as those of an isolate vex_stop
+    // ended, and generators left part way.
+    for (size_t i = 0; i < vx_tasks_len + vx_gens_len; i++) {
+        vx_task *t = i < vx_tasks_len ? vx_tasks[i] : vx_gens[i - vx_tasks_len]->task;
+        if (!t) continue;
+#ifdef VX_ASAN
+        __asan_unpoison_memory_region(t->asan_bottom, t->asan_size);
+#endif
+        vx_stack_free(t->stack, t->size);
+        free(t);
+    }
+    free(vx_gens);
+    vx_gens = NULL;
+    vx_gens_len = vx_gens_cap = 0;
+    for (int i = 0; i < VX_RE_CACHE; i++) {
+        free(vx_re_cache[i].pattern);
+        vx_re_prog_free(vx_re_cache[i].prog);
+        vx_re_cache[i] = (vx_re_entry){0};
+    }
+    free(vx_re_bits);
+    free(vx_re_gens);
+    free(vx_re_stack);
+    free(vx_re_caps);
+    vx_re_bits = NULL;
+    vx_re_gens = NULL;
+    vx_re_stack = NULL;
+    vx_re_caps = NULL;
+    vx_re_bits_cap = vx_re_gens_cap = vx_re_row_bytes = vx_re_stack_cap = vx_re_caps_cap = 0;
+    free(vx_json_events);
+    vx_json_events = NULL;
+    vx_json_len = vx_json_cap = 0;
+    free(vx_fatal_hooks);
+    vx_fatal_hooks = NULL;
+    vx_fatal_hooks_len = vx_fatal_hooks_cap = 0;
+    for (size_t p = 0; p < vx_verify_pages_len; p++) free(vx_verify_pages[p]);
+    for (size_t i = 0; i < vx_verify_larges_len; i++) free(vx_verify_large_copies[i]);
+    free(vx_verify_pages);
+    free(vx_verify_larges);
+    free(vx_verify_large_copies);
+    vx_verify_pages = NULL;
+    vx_verify_larges = NULL;
+    vx_verify_large_copies = NULL;
+    vx_verify_pages_len = vx_verify_larges_len = 0;
+    free(vx_h.rem);
     for (size_t i = 0; i < vx_pages_len; i++) free(vx_pages[i]);
     for (size_t i = 0; i < vx_h.chunks_len; i++) vx_os_free(vx_h.chunks[i], VX_CHUNK);
     free(vx_h.chunks);
@@ -8142,6 +8494,60 @@ static void vx_heap_free(void) {
     free(vx_repr_set);
     if (vx_h.mixed_len > 0) free(vx_h.mixed);
     for (int i = 0; i < vx_spare_len; i++) vx_stack_free(vx_spare_stacks[i], VX_TASK_STACK);
+    vx_h = (vx_heap){.gc_next = VX_GC_MIN, .lo = UINTPTR_MAX, .mixed = (vx_mixed *)vx_no_mixed};
+    vx_kept = NULL;
+    vx_tasks = NULL;
+    vx_timers = NULL;
+    vx_remote = NULL;
+    vx_fd_waiters = NULL;
+    vx_orphans = NULL;
+    vx_repr_set = NULL;
+    vx_kept_len = vx_kept_cap = vx_tasks_len = vx_tasks_cap = vx_timers_len = vx_timers_cap = 0;
+    vx_remote_len = vx_remote_cap = vx_fd_waiters_len = vx_fd_waiters_cap = 0;
+    vx_orphans_len = vx_orphans_cap = vx_repr_cap = vx_repr_count = 0;
+    vx_spare_len = 0;
+}
+
+// Frees inbox [in] and the messages still in it, once no thread can post
+// to it.
+static void vx_inbox_free(vx_inbox *in) {
+    for (vx_msg *m = in->head, *next; m; m = next) {
+        next = m->next;
+        free(m->buf);
+        free(m);
+    }
+    vx_mutex_destroy(&in->mu);
+    vx_cond_destroy(&in->cv);
+    free(in);
+}
+
+// An isolate's thread, which vex_stop waits for, or which the next
+// isolate started joins once it has ended.
+typedef struct vx_iso {
+    struct vx_iso *next;
+#ifdef _WIN32
+    HANDLE thread;
+#else
+    pthread_t thread;
+#endif
+    // Its inbox, while it runs, and after it ended while vex_stop runs.
+    vx_inbox *inbox;
+    bool done;
+} vx_iso;
+
+// The isolates' threads and every channel, guarded by [vx_isos_mu].
+static vx_iso *vx_isos;
+static vx_mutex vx_isos_mu = VX_MUTEX_INIT;
+
+// Waits for the thread of [iso] to end and frees its record.
+static void vx_iso_join(vx_iso *iso) {
+#ifdef _WIN32
+    WaitForSingleObject(iso->thread, INFINITE);
+    CloseHandle(iso->thread);
+#elif !defined(VX_FREESTANDING)
+    pthread_join(iso->thread, NULL);
+#endif
+    free(iso);
 }
 
 #define VX_ISOLATE_STACK ((size_t)8 << 20)
@@ -8155,6 +8561,7 @@ typedef struct {
     char *buf;
     vx_inbox *parent;
     vx_future *f;
+    vx_iso *iso;
 } vx_start;
 
 __attribute__((noinline))
@@ -8166,8 +8573,9 @@ static void vx_isolate_body(vx_start *s) {
     // inbox and heap, which stay until they arrive.
     while (vx_orphans_len > 0) {
         vx_mutex_lock(&vx_self->mu);
-        while (!vx_self->head) vx_cond_wait(&vx_self->cv, &vx_self->mu);
+        while (!vx_self->head && !__atomic_load_n(&vx_stopping, __ATOMIC_ACQUIRE)) vx_cond_wait(&vx_self->cv, &vx_self->mu);
         vx_mutex_unlock(&vx_self->mu);
+        vx_stop_check();
         vx_drain();
     }
 }
@@ -8185,12 +8593,30 @@ static void *vx_isolate_main(void *p) {
     void *alt = vx_signal_stack(&old_alt);
 #endif
     vx_self = vx_inbox_new();
-    vx_isolate_body(&s);
+    if (s.iso) {
+        vx_mutex_lock(&vx_isos_mu);
+        s.iso->inbox = vx_self;
+        vx_mutex_unlock(&vx_isos_mu);
+    }
+    jmp_buf exit_to;
+    if (!setjmp(exit_to)) {
+        vx_iso_exit = &exit_to;
+        vx_isolate_body(&s);
+    }
+    vx_iso_exit = NULL;
+    vx_cur = &vx_main_task;
     free(s.buf);
     vx_heap_free();
-    vx_mutex_destroy(&vx_self->mu);
-    vx_cond_destroy(&vx_self->cv);
-    free(vx_self);
+    // While vex_stop runs, other isolates may still post to the inbox, so
+    // vex_stop frees it once they have all ended.
+    if (s.iso) vx_mutex_lock(&vx_isos_mu);
+    bool keep = s.iso && __atomic_load_n(&vx_stopping, __ATOMIC_ACQUIRE);
+    if (!keep) vx_inbox_free(vx_self);
+    if (s.iso) {
+        s.iso->done = true;
+        if (!keep) s.iso->inbox = NULL;
+        vx_mutex_unlock(&vx_isos_mu);
+    }
 #ifndef _WIN32
     if (alt) {
         // Sanitizers free the stack they installed when the thread ends,
@@ -8212,20 +8638,57 @@ static unsigned __stdcall vx_isolate_thread(void *p) {
 static void vx_isolate_start(vx_isolate_entry entry, vx_enc *e, vx_future *f) {
     vx_start *s = malloc(sizeof(vx_start));
     if (!s) vx_out_of_memory();
-    *s = (vx_start){entry, vx_enc_done(e), vx_self, f};
+    // A library keeps its isolates' threads for vex_stop to join, so it
+    // can be unloaded; a program's threads detach, as the process ends
+    // with them.
+    vx_iso *iso = NULL;
+    if (vx_lib_inbox) {
+        iso = calloc(1, sizeof(vx_iso));
+        if (!iso) vx_out_of_memory();
+    }
+    *s = (vx_start){entry, vx_enc_done(e), vx_self, f, iso};
+    vx_mutex_lock(&vx_isos_mu);
+    if (__atomic_load_n(&vx_stopping, __ATOMIC_ACQUIRE)) {
+        // The program is ending; this isolate ends at its next wait.
+        vx_mutex_unlock(&vx_isos_mu);
+        free(s->buf);
+        free(s);
+        free(iso);
+        return;
+    }
+    // Threads of isolates that have ended are joined here, so they don't
+    // pile up.
+    for (vx_iso **p = &vx_isos; *p;) {
+        vx_iso *old = *p;
+        if (old->done) {
+            *p = old->next;
+            vx_iso_join(old);
+        } else {
+            p = &old->next;
+        }
+    }
 #ifdef _WIN32
     HANDLE t = (HANDLE)_beginthreadex(NULL, (unsigned)VX_ISOLATE_STACK, vx_isolate_thread, s, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     bool started = t != NULL;
-    if (t) CloseHandle(t);
+    if (iso) iso->thread = t;
+    else if (t) CloseHandle(t);
 #else
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, VX_ISOLATE_STACK);
-    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    if (!iso) pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
     pthread_t t;
     bool started = pthread_create(&t, &attr, vx_isolate_main, s) == 0;
     pthread_attr_destroy(&attr);
+    if (iso) iso->thread = t;
 #endif
+    if (started && iso) {
+        iso->next = vx_isos;
+        vx_isos = iso;
+    } else {
+        free(iso);
+    }
+    vx_mutex_unlock(&vx_isos_mu);
     if (!started) {
         fflush(stdout);
         fputs("error: can't start another isolate: the system has no threads left\n", stderr);
@@ -8258,19 +8721,27 @@ typedef struct vx_waiter {
     void (*fill)(const char *, void *);
 } vx_waiter;
 
-typedef struct {
+typedef struct vx_chan {
     vx_mutex mu;
     vx_cond cv;
     vx_queued *head, *tail;
     vx_waiter *waiters, *waiters_tail;
     bool closed;
+    struct vx_chan *all;      // the channel made before it
 } vx_chan;
+
+// Every channel made, newest first, which vex_stop frees.
+static vx_chan *vx_chans;
 
 static vx_chan *vx_chan_new(void) {
     vx_chan *c = calloc(1, sizeof(vx_chan));
     if (!c) vx_out_of_memory();
     vx_mutex_init(&c->mu);
     vx_cond_init(&c->cv);
+    vx_mutex_lock(&vx_isos_mu);
+    c->all = vx_chans;
+    vx_chans = c;
+    vx_mutex_unlock(&vx_isos_mu);
     return c;
 }
 
@@ -8391,10 +8862,10 @@ static vx_future *vx_chan_receive(vx_chan *c, void (*fill)(const char *, void *)
 }
 
 // Blocks the thread until a message arrives, and returns it, or NULL once
-// the channel is closed and empty.
+// the channel is closed and empty, or once vex_stop ends the program.
 static char *vx_chan_receive_sync(vx_chan *c) {
     vx_mutex_lock(&c->mu);
-    while (!c->head && !c->closed) vx_cond_wait(&c->cv, &c->mu);
+    while (!c->head && !c->closed && !__atomic_load_n(&vx_stopping, __ATOMIC_ACQUIRE)) vx_cond_wait(&c->cv, &c->mu);
     char *buf = c->head ? vx_chan_take(c) : NULL;
     vx_mutex_unlock(&c->mu);
     return buf;
@@ -8451,15 +8922,20 @@ static void *vx_thread_stack_top(void *fallback) {
 __attribute__((noinline, unused))
 static void vx_lib_init(void) {
     if (vx_started) {
-        fputs("error: vex_start was called twice\n", stderr);
+        fputs("error: vex_start was called twice; call vex_stop before starting again\n", stderr);
         _Exit(1);
     }
 #ifdef _WIN32
-    vx_windows_init();
+    // Once per load of the library, since vex_stop leaves it be.
+    static bool windows_ready;
+    if (!windows_ready) vx_windows_init();
+    windows_ready = true;
 #endif
     char here;
     vx_gc_init(vx_thread_stack_top(&here));
     vx_inbox_init();
+    vx_lib_inbox = vx_self;
+    vx_is_library = true;
     vx_started = true;
 }
 
@@ -8715,9 +9191,112 @@ int64_t vex_poll(void) {
         exit(1);
     }
     vx_wake_drain();
+    vx_lib_depth++;
     int64_t ms = vx_poll();
     if (vx_main_future && vx_main_future->state == 2) vx_main_uncaught(vx_main_future->err);
+    vx_lib_depth--;
     return vx_wake_arm(ms);
+}
+
+// Ends the program a library runs, so the host may unload the library or
+// call vex_start again: stops every isolate at its next wait and joins its
+// thread, drops the timers and tasks still pending, closes vex_wake_fd's
+// descriptor and frees the heaps, channels and the runtime's own memory.
+// The host calls it on the thread that called vex_start, outside any call
+// into Vex.
+void vex_stop(void) {
+    vx_entry_check("vex_stop");
+    if (vx_self != vx_lib_inbox || vx_lib_depth > 0) {
+        vx_fatal("vex_stop was called from Vex code; call it from the host once its calls into Vex have returned", 0, false, NULL, false);
+    }
+    vx_mutex_lock(&vx_isos_mu);
+    __atomic_store_n(&vx_stopping, true, __ATOMIC_RELEASE);
+    // Each wait checks the flag under the lock it waits with, so taking
+    // that lock here wakes a thread that is waiting, or about to.
+    for (vx_iso *iso = vx_isos; iso; iso = iso->next) {
+        if (iso->done || !iso->inbox) continue;
+        vx_mutex_lock(&iso->inbox->mu);
+        vx_cond_broadcast(&iso->inbox->cv);
+        vx_mutex_unlock(&iso->inbox->mu);
+    }
+    for (vx_chan *c = vx_chans; c; c = c->all) {
+        vx_mutex_lock(&c->mu);
+        vx_cond_broadcast(&c->cv);
+        vx_mutex_unlock(&c->mu);
+    }
+    vx_iso *isos = vx_isos;
+    vx_isos = NULL;
+    vx_mutex_unlock(&vx_isos_mu);
+    // No new isolate starts now; join every thread, then free the inboxes
+    // that ending isolates could still post to.
+    for (vx_iso *iso = isos; iso; iso = iso->next) {
+#ifdef _WIN32
+        WaitForSingleObject(iso->thread, INFINITE);
+        CloseHandle(iso->thread);
+#elif !defined(VX_FREESTANDING)
+        pthread_join(iso->thread, NULL);
+#endif
+    }
+    for (vx_iso *iso = isos, *next; iso; iso = next) {
+        next = iso->next;
+        if (iso->inbox) vx_inbox_free(iso->inbox);
+        free(iso);
+    }
+    for (vx_chan *c = vx_chans, *next; c; c = next) {
+        next = c->all;
+        while (c->head) free(vx_chan_take(c));
+        for (vx_waiter *w = c->waiters, *wn; w; w = wn) {
+            wn = w->next;
+            free(w);
+        }
+        vx_mutex_destroy(&c->mu);
+        vx_cond_destroy(&c->cv);
+        free(c);
+    }
+    vx_chans = NULL;
+#ifdef VX_WAKE
+    if (vx_self->waking) {
+        close(vx_wake_main);
+#ifndef __APPLE__
+        close(vx_self->wake);
+        close(vx_wake_timer);
+#endif
+    }
+    free(vx_wake_fds);
+    vx_wake_fds = NULL;
+    vx_wake_fds_len = vx_wake_fds_cap = 0;
+    vx_wake_main = vx_wake_timer = 0;
+    vx_wake_timed = vx_wake_blind = false;
+#endif
+    vx_heap_free();
+    vx_inbox_free(vx_self);
+    vx_self = vx_lib_inbox = NULL;
+    vx_is_library = false;
+    vx_main_task = (vx_task){0};
+    vx_cur = NULL;
+    vx_top = NULL;
+    vx_ready_head = vx_ready_tail = NULL;
+    vx_task_ids = vx_timer_seq = 0;
+    vx_gens_next = 64;
+    vx_listeners = 0;
+    vx_main_future = NULL;
+    vx_main_uncaught = NULL;
+    vx_thrown = NULL;
+    vx_fs_entries = NULL;
+    vx_fs_entry_count = 0;
+    vx_json_src = NULL;
+    vx_roots_lo = NULL;
+    vx_roots_parts = NULL;
+    vx_roots_len = 0;
+    vx_vars_lo = NULL;
+    vx_vars_parts = NULL;
+    vx_vars_len = 0;
+    vx_stack_base = NULL;
+#ifdef VX_TEST_CLOCK
+    vx_clock_on = false;
+#endif
+    __atomic_store_n(&vx_stopping, false, __ATOMIC_RELEASE);
+    vx_started = false;
 }
 
 static int64_t vx_cores(void) {

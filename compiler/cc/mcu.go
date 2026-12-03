@@ -98,6 +98,9 @@ func compileMCU(command []string, src, out string, opts Options) error {
 	if len(opts.Sanitize) > 0 {
 		return fmt.Errorf("sanitizers can't be built into programs for %s", target)
 	}
+	if opts.Opt == "0" {
+		return fmt.Errorf("a program for %s needs --opt 1 or more, since unoptimized code still calls the operating system's functions in branches that can't run", target)
+	}
 	if len(opts.Frameworks) > 0 {
 		return fmt.Errorf("frameworks in package.toml (%s) can only be linked on macOS", strings.Join(opts.Frameworks, ", "))
 	}
@@ -143,13 +146,17 @@ func compileMCU(command []string, src, out string, opts Options) error {
 		"-ffreestanding", "-ffunction-sections", "-fdata-sections", "-finstrument-functions-after-inlining",
 		"-DVX_FREESTANDING=1", "-DVX_HEAP_SIZE="+strconv.Itoa(heap),
 		"-include", filepath.Join(dir, "vexmcu.h"), "-I", dir)
+	level := "-Os"
 	if opts.Debug {
 		// At -O0 the calls in branches that can't run would still need
 		// the operating system's functions.
-		args = append(args, "-Og", "-g", "-gno-column-info")
-	} else {
-		args = append(args, "-Os")
+		level = "-Og"
+		args = append(args, "-g", "-gno-column-info")
 	}
+	if opts.Opt != "" {
+		level = "-O" + opts.Opt
+	}
+	args = append(args, level)
 	args = append(args, opts.defines()...)
 	args = append(args, strings.Fields(os.Getenv("VEX_CFLAGS"))...)
 	// Package sources are compiled into the temporary folder, since the
@@ -237,6 +244,7 @@ var mcuMissing = []struct {
 	{[]string{"setenv"}, "setting environment variables"},
 	{[]string{"localtime_r", "tzset"}, "local time zones"},
 	{[]string{"setjmp", "longjmp"}, "setjmp"},
+	{[]string{"sigaction"}, "signals"},
 }
 
 var undefinedSymbol = regexp.MustCompile(`undefined symbol: (\S+)`)

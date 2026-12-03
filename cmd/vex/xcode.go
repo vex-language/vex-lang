@@ -39,6 +39,10 @@ type xcodeSettings struct {
 	// The folder of the Xcode project, normally the app's ios folder.
 	SrcRoot string
 
+	// The C optimization level, "0" to "3", from the VEX_OPT build
+	// setting; empty for 3.
+	Opt string
+
 	// Whether vex runs inside an Xcode build, which sets PLATFORM_NAME.
 	InXcode bool
 
@@ -66,6 +70,7 @@ func xcodeEnv(getenv func(string) string) xcodeSettings {
 		Archs:         getenv("ARCHS"),
 		Configuration: getenv("CONFIGURATION"),
 		SrcRoot:       getenv("SRCROOT"),
+		Opt:           getenv("VEX_OPT"),
 		Reloadable:    getenv("VEX_RELOADABLE") == "YES",
 		Link:          getenv("VEX_LINK"),
 		BundleID:      getenv("PRODUCT_BUNDLE_IDENTIFIER"),
@@ -235,6 +240,11 @@ func runXcode(arg string, s xcodeSettings, version versionFlags, traces bool, st
 			return fail("%v", err)
 		}
 	}
+	if s.Opt != "" {
+		if err := cc.ParseOpt(s.Opt); err != nil {
+			return fail("VEX_OPT: %v", err)
+		}
+	}
 	project, err := xcodeProject(arg, s.SrcRoot)
 	if err != nil {
 		return fail("%v", err)
@@ -274,6 +284,7 @@ func runXcode(arg string, s xcodeSettings, version versionFlags, traces bool, st
 		opts := prog.CCOptions()
 		opts.Output = cc.Archive
 		opts.MinOS = s.MinOS
+		opts.Opt = s.Opt
 		gen := genOptions(prog, info, traces || debug, opts)
 		gen.Library = true
 		lib := filepath.Join(tmp, t.String(), "lib"+name+".a")
@@ -390,6 +401,9 @@ func runXcode(arg string, s xcodeSettings, version versionFlags, traces bool, st
 	mode := "release"
 	if debug {
 		mode = "debug"
+	}
+	if s.Opt != "" && s.Opt != "3" {
+		mode += ", -O" + s.Opt
 	}
 	if slices.Contains(changed, libPath) {
 		fmt.Fprintf(stdout, "Built %s for %s (%s)\n", libPath, strings.Join(names, ", "), mode)

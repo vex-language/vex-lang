@@ -192,6 +192,7 @@ vex doc vex:json Json       # print one declaration's signature and docs
 vex run                     # run the project in this folder (with a package.toml)
 vex run app.vx one two      # arguments after the program go to it (os.args())
 vex build --debug app.vx    # -O0 -g for lldb or gdb, which show and stop at .vx lines; os.isDebug is true
+vex build --opt 0 app.vx    # C optimization level 0 to 3, apart from --debug (default -O3, -O0 with --debug)
 vex build --traces app.vx   # runtime errors list the calls that led to them
 vex build --target linux-arm64 --sysroot ~/sysroots/linux-arm64 app.vx  # build for another system
 vex build --archive app.vx  # libapp.a and app.h for an iOS, Android or C host; --shared for libapp.dylib or .so
@@ -759,6 +760,8 @@ let todos: [Todo] = try db.fetchAll("SELECT * FROM todos WHERE done = 0")
 **Built-ins.** `print`, `println`, `input`, `int`, `float`, `str`, `panic` and `assert`.
 
 **Fatal error hook.** `os.onFatalError { e in ... }` adds a hook that runs once when a runtime error is about to stop the program, with the message, the `.vx` file and line, and the calls that led there, so the program can log it before it exits with the usual status. Every hook registered runs, newest first, so a library's and an app's both do.
+
+**Signals.** `os.onSignal(.interrupt) { ... }` runs a handler on Ctrl-C (and `.terminate`, `.hangup` for SIGTERM and SIGHUP) as a task on the event loop instead of ending the program, so it can save its work first; `for await _ in os.signals(.terminate)` reads them as a stream.
 
 **Error messages.** The compiler explains mistakes and suggests a fix:
 
