@@ -275,11 +275,11 @@ func (d *doctor) stub(path string) bool {
 }
 
 func (d *doctor) vex() *section {
-	s := &section{title: "Vex", summary: version, required: true}
+	s := &section{title: "Vex", summary: modules.Version(), required: true}
 	if exe, err := d.sys.executable(); err == nil {
-		s.ok("Vex %s at %s", version, exe)
+		s.ok("Vex %s at %s", modules.Version(), exe)
 	} else {
-		s.ok("Vex %s", version)
+		s.ok("Vex %s", modules.Version())
 	}
 	if len(d.std) == 0 {
 		s.fail("The standard library is missing from this vex", "Build vex again with ./build.sh")

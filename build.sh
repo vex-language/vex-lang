@@ -12,5 +12,5 @@ fi
 
 exe=bin/vex$(go env GOEXE)
 mkdir -p bin
-go build -trimpath -ldflags "-s -w -X main.version=$base+$rev" -o "$exe" ./cmd/vex
+go build -trimpath -ldflags "-s -w -X github.com/vex-language/vex-lang/compiler/modules.release=$base+$rev" -o "$exe" ./cmd/vex
 echo "Built $exe ($("$exe" version))"

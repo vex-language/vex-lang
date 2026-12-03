@@ -964,7 +964,7 @@ func (c *checker) typeOf(te ast.TypeExpr) Type {
 			c.errorAt(te, "", "Self can only be used in the requirements of an interface and in the methods of a struct or enum")
 			return Invalid
 		}
-		c.errorAt(te, didYouMean(te.Name, names), "unknown type '%s'", te.Name)
+		c.errorAt(te, c.orRenamed(te.Name, didYouMean(te.Name, names)), "unknown type '%s'", te.Name)
 	}
 	return Invalid
 }
@@ -1149,7 +1149,7 @@ func (c *checker) genericType(te *ast.NamedType) Type {
 		_, param := c.env[te.Name]
 		if c.structs[te.Name] == nil && c.enums[te.Name] == nil && c.interfaces[te.Name] == nil && builtinTypes[te.Name] == nil &&
 			c.handles[te.Name] == nil && cNumbers[te.Name] == "" && !param {
-			c.errorAt(te, "", "unknown type '%s'", te.Name)
+			c.errorAt(te, c.orRenamed(te.Name, ""), "unknown type '%s'", te.Name)
 		} else {
 			c.errorAt(te, "", "'%s' is not generic, so it takes no type arguments", te.Name)
 		}
