@@ -249,3 +249,17 @@ func TestSealedTestTypes(t *testing.T) {
 		t.Errorf("test: code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
+
+func TestDocCoreInterface(t *testing.T) {
+	base := t.TempDir()
+	writeProject(t, base, map[string]string{
+		"ui/package.toml":                 "[package]\nname = \"ui\"\n",
+		"ui/lib/ui.vx":                    "export \"src/view\"\nexport \"src/reactive\"\n",
+		"ui/lib/src/reactive/reactive.vx": "pub interface AnyState {}\n",
+		"ui/lib/src/view/view.vx":         "import \"../reactive\"\n\npub interface View: Fields<reactive.AnyState> {}\n",
+	})
+	code, out, errOut := runCLI("doc", "--text", filepath.Join(base, "ui"))
+	if code != exitOK || !strings.Contains(out, "    interface View: Fields<AnyState>\n") {
+		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}

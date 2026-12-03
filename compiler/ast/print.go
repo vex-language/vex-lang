@@ -65,8 +65,10 @@ func TypeString(t TypeExpr) string {
 	case *KnownType:
 		return fmt.Sprint(t.Type)
 	case *NamedType:
-		if t.Module != "" {
-			return t.Module + "." + (&NamedType{Name: t.Name, Args: t.Args}).typeString()
+		// A module name starting with NUL is one the checker gives, such
+		// as the core module's, which code reaches without a name.
+		if t.Module != "" && t.Module[0] != 0 {
+			return t.Module + "." + t.typeString()
 		}
 		return t.typeString()
 	case *ListType:
