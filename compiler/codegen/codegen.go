@@ -923,10 +923,13 @@ func (g *gen) constructor(s *types.Struct) {
 // Returns a pointer to a `SourceLocation` made once for the call [call]
 // that creates it from literals: a read-only static object, outside the
 // heap, so the collector never scans or frees it and each evaluation
-// allocates nothing.
+// allocates nothing. A struct passed by value needs no object.
 func (g *gen) staticLocation(call *ast.CallExpr) string {
 	c := g.info.Calls[call]
 	s := c.Struct
+	if s.ByValue() {
+		return g.expr(call)
+	}
 	var fields []string
 	if len(s.Interfaces) > 0 {
 		fields = append(fields, ".vx_t = &desc_"+structIdent(s))
