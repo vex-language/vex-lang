@@ -89,22 +89,18 @@ The runtime was written for 64-bit pointers in a few places, and armv7 changes t
 What still differs is cost, not behaviour: 64-bit arithmetic is slower, about 3 GB of addresses limit the heap and the number of task stacks (256 KB each), and the conservative stack scan keeps dead objects alive more often, since more numbers look like heap addresses.
 
 
-## Embedding the SDK
+## Frameworks and extension commands
 
-A framework built on Vex, such as the native UI framework, ships its own archive with this SDK inside it, the way Flutter's archive carries the Dart SDK:
+Every command is a `vex` command (decided 2026-12-03). A framework built on Vex, such as the native UI framework, adds its commands to `vex` instead of shipping a tool of its own: `vex run` on a simulator, `vex devices`, store builds and app checks in `vex doctor` come from the framework, and the user only ever types `vex`. V-515 builds the hand-off; the framework's command names are designed with it (vex-ui U-109).
 
-```
-ui-sdk/
-  bin/ui                  the framework's own tool
-  bin/cache/vex-sdk/      this SDK, unpacked as released
-```
+The planned shape:
 
-The contract:
-
-- The framework embeds one released SDK archive, unchanged, at a version it pins, and checks its SHA-256 from the release's `SHA256SUMS`.
-- It runs `<vex-sdk>/bin/vex` by path. It doesn't add the SDK to `PATH`, set `$CC`, or copy files out of it; `vex` finds its toolchain on its own.
-- It reads `<vex-sdk>/version` to show and compare versions, and to decide when to replace the folder on update. A folder is replaced whole, never patched.
-- Anything the framework needs beyond the SDK, such as Xcode or Android Studio, stays the user's to install; the framework checks for it as `vex doctor` does.
+- A framework is installed into the SDK as an extension folder, `<vex-sdk>/extensions/<name>/`, holding an `extension.toml` and its files. The framework's download is this SDK with the extension already inside, so one archive gives both, pinned together.
+- `extension.toml` lists the commands the extension adds, the templates it offers to `vex new` (such as an app template, chosen with `vex new --template app`), and the checks it adds to `vex doctor`.
+- `vex <cmd>` runs a built-in command when there is one; built-in commands can't be replaced. Otherwise it looks for `<cmd>` in the installed extensions' manifests, then for an executable named `vex-<cmd>` on `PATH`, as git and cargo do, and runs it with the remaining arguments. The child gets `VEX` (the path of this `vex`) and `VEX_SDK` (the SDK folder) in its environment, so it calls the same toolchain.
+- `vex help` lists extension commands under their extension's name, and `vex help <cmd>` asks the extension for its help text.
+- Two extensions that add the same command are an error naming both.
+- Anything a framework needs beyond the SDK, such as Xcode or Android Studio, stays the user's to install; its `vex doctor` checks say what is missing.
 
 ## Releases
 
