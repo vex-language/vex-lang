@@ -735,6 +735,14 @@ func same(a, b string) bool {
 // own tests.
 func testOptions(target string) (modules.Options, string) {
 	opts := modules.Options{Tests: true}
+	if dir := modules.IntegrationProject(target); dir != "" {
+		// A file of integration tests runs alone in its folder's module.
+		opts.TestDir = target
+		if st, err := os.Stat(target); err == nil && !st.IsDir() {
+			opts.TestDir, opts.TestFile = filepath.Dir(target), target
+		}
+		return opts, dir
+	}
 	if dir, ok := moduleTarget(target); ok {
 		opts.TestDir = target
 		return opts, dir
@@ -742,7 +750,7 @@ func testOptions(target string) (modules.Options, string) {
 	if st, err := os.Stat(target); err == nil && !st.IsDir() {
 		dir := filepath.Dir(target)
 		if _, err := os.Stat(filepath.Join(dir, modules.ProjectFile)); err == nil {
-			opts.TestFile = filepath.Base(target)
+			opts.TestFile = target
 			return opts, dir
 		}
 	}

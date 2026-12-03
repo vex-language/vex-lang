@@ -3646,6 +3646,19 @@ ui/
     scroll/main.vx           // vex run bench/scroll
 ```
 
+- Integration tests, which drive the whole app as a user would, go in an `integration_test/` folder beside `package.toml`, as in Flutter. Each folder in it is a test module of its own rather than a mirror: its files, `_test.vx` or not, hold `test` blocks, and like modules under `test/` they can import the project's own package (`import "package:app"`), `vex:testing`, `test/support`, and folders of `integration_test/` (`import "helpers"`). Only other modules of `integration_test/` can import them, so they are never part of the app: `vex build`, `vex run` and the package's users never compile them.
+- A plain `vex test` and `vex test ./...` leave `integration_test/` out, since integration tests are meant to run on devices. For now, `vex test integration_test` runs that folder's tests on this computer, `vex test integration_test/flows` a folder inside it, `vex test integration_test/app_test.vx` one file's tests, and `vex test integration_test/...` every folder with tests. `vex check` checks them with the project.
+
+```
+app/
+  main.vx
+  test/main_test.vx
+  integration_test/
+    app_test.vx              // vex test integration_test
+    flows/checkout_test.vx   // vex test integration_test/flows
+    helpers/helpers.vx       // import "helpers"
+```
+
 - `expect(cond)` reports a failure and lets the test go on, so one run shows every problem. When `cond` compares two values (`==`, `!=`, `<`, `<=`, `>`, `>=`), the failure shows both; an optional second argument adds a message. `expect` only works in tests.
 - A test with `throws` may use `try`; an error passed up out of it fails the test.
 - Each test runs in its own process, so a runtime error or crash fails that test and the others still run (a test library run by a host app is the exception; see below). `vex test -filter parse` runs only the tests whose names contain `parse`. A test that runs longer than 30 seconds fails, and the others still run; `vex test -timeout 120` sets another limit.
