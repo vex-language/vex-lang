@@ -41,6 +41,9 @@ type command struct {
 // The flags and variables that choose how a program is compiled.
 const modeHelp = `  --debug           compile without optimizations and with debug information
                     (-O0 -g) instead of -O3
+  --opt level       the C optimization level, 0 to 3, in place of -O3 or
+                    --debug's -O0; --debug still decides os.isDebug, stack
+                    traces and debug information, e.g. --debug --opt 2
   --sanitize=list   build in sanitizers that stop the program at memory and
                     other errors: address, undefined and thread, e.g.
                     --sanitize=address,undefined
@@ -75,6 +78,8 @@ OTHER_LDFLAGS, LIBRARY_SEARCH_PATHS, HEADER_SEARCH_PATHS, MARKETING_VERSION,
 CURRENT_PROJECT_VERSION and VEX_IOS_DEPLOYMENT_TARGET) into $SRCROOT/Vex,
 normally ios/Vex, rewriting only what changed. A configuration named like
 Debug builds as vex run does: os.isDebug true and stack traces, still -O3.
+The VEX_OPT build setting, 0 to 3 (default 3), sets the optimization level of
+any configuration, such as VEX_OPT = 0 for faster Debug builds.
 Errors print as path:line:col: error: message, for Xcode's Issue navigator.
 Include the file from a committed .xcconfig with
 #include? "Vex/Generated.xcconfig" (or "Generated.xcconfig" beside it in

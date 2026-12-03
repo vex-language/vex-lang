@@ -2,6 +2,7 @@ package cc
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -71,6 +72,11 @@ func TestMicrocontrollerFailures(t *testing.T) {
 	}
 	if got := mcuFailure(pico, b, DefaultHeap, "main.c:3: error: expected ';'"); got != "" {
 		t.Errorf("a C error: got %q", got)
+	}
+	if _, err := Find(); err == nil {
+		if err := CompileWith("", filepath.Join(t.TempDir(), "app.elf"), Options{Target: pico, Opt: "0"}); err == nil || !strings.Contains(err.Error(), "needs --opt 1 or more") {
+			t.Errorf("--opt 0: %v", err)
+		}
 	}
 }
 
