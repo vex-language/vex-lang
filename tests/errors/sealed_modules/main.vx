@@ -14,7 +14,6 @@ fn show(r: lib.Result) -> string => match r {
 
 fn main() {}
 
-// error: 3:14: lib.Result is sealed, so only types in lib can implement it
-// error: 5:17: lib.Result is sealed, so only types in lib can implement it
-// error: 9:16: lib.Wider extends lib.Result, which is sealed, so only types in lib can implement it
-// error: 11:37: match doesn't handle 'lib.Hidden'
+// Sealing covers the whole package, so main's types implement lib.Result
+// and the match must handle them too.
+// error: 11:37: match doesn't handle 'Mine', 'Sneaky' and 'lib.Hidden'

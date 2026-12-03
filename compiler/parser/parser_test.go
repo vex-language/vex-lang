@@ -986,6 +986,8 @@ func TestErrors(t *testing.T) {
 		{"export as", "export \"m\" as n", "1:12", "an export can't be renamed", "an export adds the names to this module, so it has no name of its own"},
 		{"export show and hide", "export \"m\" show A hide B", "1:19", "an export takes one list of names", "use either show or hide"},
 		{"export show nothing", "export \"m\" show", "1:16", "expected a name to show, found end of line", ""},
+		{"internal(set) let", "struct S {\n    internal(set) let x: int\n}", "2:19", "a let field can't be internal(set)", "remove internal(set): a let field can't be set at all after creation"},
+		{"internal(get)", "struct S {\n    internal(get) x: int\n}", "2:14", "expected 'set' after 'internal(', found 'get'", "write internal(set) before a field that only its package changes"},
 		{"pub twice", "pub pub fn f() {}", "1:5", "unexpected 'pub'", "one pub is enough"},
 		{"pub member twice", "struct S {\n    pub pub x: int\n}", "2:9", "unexpected 'pub'", "one pub is enough"},
 		{"pub case", "enum E {\n    pub a\n}", "2:9", "cases can't be marked pub", "remove pub: cases are public whenever their enum is"},

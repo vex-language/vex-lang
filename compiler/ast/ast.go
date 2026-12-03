@@ -85,9 +85,13 @@ type Ident struct {
 // name it is shown with.
 type ExternTypeDecl struct {
 	Span
-	Pub   bool
-	Name  *Ident
-	CName string
+	Pub bool
+
+	// Set for `internal`, which also sets [Pub]: visible to every
+	// module of the same package and to no other.
+	Internal bool
+	Name     *Ident
+	CName    string
 
 	// The C function named by `release "c_name"`, which frees a value
 	// once it is unreachable, or empty.
@@ -104,6 +108,10 @@ type ExternTypeDecl struct {
 type FuncDecl struct {
 	Span
 	Pub bool
+
+	// Set for `internal`, which also sets [Pub]: visible to every
+	// module of the same package and to no other.
+	Internal bool
 
 	// Set for `extern fn`, a function written in C, whose C name is
 	// [CName] when it differs from the Vex name.
@@ -198,7 +206,11 @@ type Param struct {
 // A struct with fields and methods.
 type StructDecl struct {
 	Span
-	Pub        bool
+	Pub bool
+
+	// Set for `internal`, which also sets [Pub]: visible to every
+	// module of the same package and to no other.
+	Internal   bool
 	Name       *Ident
 	TypeParams []*TypeParam
 
@@ -261,8 +273,12 @@ type Import struct {
 // A struct field: `age: int = 18`.
 type Field struct {
 	Span
-	Pub  bool
-	Name *Ident
+	Pub bool
+
+	// Set for `internal`, which also sets [Pub]: visible to every
+	// module of the same package and to no other.
+	Internal bool
+	Name     *Ident
 
 	// The declared type, or nil when it comes from [Default].
 	Type    TypeExpr
@@ -275,6 +291,10 @@ type Field struct {
 	// Set for `private(set) name: T`, which only the struct's own methods
 	// can change.
 	PrivateSet bool
+
+	// Set for `internal(set) name: T`, which only modules of the same
+	// package can change.
+	InternalSet bool
 
 	// The width of a C bitfield, `flags: uint32 : 3`; 0 for other fields.
 	Bits int
@@ -290,7 +310,11 @@ type Field struct {
 // values.
 type EnumDecl struct {
 	Span
-	Pub        bool
+	Pub bool
+
+	// Set for `internal`, which also sets [Pub]: visible to every
+	// module of the same package and to no other.
+	Internal   bool
 	Name       *Ident
 	TypeParams []*TypeParam
 
@@ -317,7 +341,11 @@ type EnumDecl struct {
 // extension of a built-in generic type, as in `extension<T> [T]`.
 type ExtensionDecl struct {
 	Span
-	Pub        bool
+	Pub bool
+
+	// Set for `internal`, which also sets [Pub]: visible to every
+	// module of the same package and to no other.
+	Internal   bool
 	TypeParams []*TypeParam
 	Type       TypeExpr
 	Methods    []*FuncDecl
@@ -331,7 +359,11 @@ type ExtensionDecl struct {
 // `typedef Pair<T> = (T, T)`. It is another name for [Type].
 type TypeAliasDecl struct {
 	Span
-	Pub        bool
+	Pub bool
+
+	// Set for `internal`, which also sets [Pub]: visible to every
+	// module of the same package and to no other.
+	Internal   bool
 	Name       *Ident
 	TypeParams []*TypeParam
 	Type       TypeExpr
@@ -351,12 +383,16 @@ type TypeAliasDecl struct {
 // set, and [Mutable] for `var`.
 type ConstDecl struct {
 	Span
-	Pub     bool
-	Lazy    bool
-	Mutable bool
-	Name    *Ident
-	Type    TypeExpr
-	Value   Expr
+	Pub bool
+
+	// Set for `internal`, which also sets [Pub]: visible to every
+	// module of the same package and to no other.
+	Internal bool
+	Lazy     bool
+	Mutable  bool
+	Name     *Ident
+	Type     TypeExpr
+	Value    Expr
 
 	// Set for `extern const`, whose value C gives when the program is
 	// built, under [CName] when it differs from the Vex name. [Value] is
@@ -376,6 +412,10 @@ type ConstDecl struct {
 type InterfaceDecl struct {
 	Span
 	Pub bool
+
+	// Set for `internal`, which also sets [Pub]: visible to every
+	// module of the same package and to no other.
+	Internal bool
 
 	// Whether only types of the same module may implement it:
 	// `sealed interface Result {}`.

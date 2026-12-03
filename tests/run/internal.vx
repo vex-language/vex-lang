@@ -1,0 +1,13 @@
+struct S {
+    internal x: int = 1
+    pub internal(set) y: int = 2
+}
+
+internal fn f(internal: int) -> int => internal + 1
+
+fn main() {
+    let internal = f(internal: 2)
+    var s = S()
+    s.y = internal
+    println(internal, s.x, s.y)
+}

@@ -135,7 +135,7 @@ func (c *checker) genStructRef(x ast.Expr) *genericStruct {
 		}
 		g := m.genStructs[id.Name]
 		if g != nil {
-			c.private(id, m, g.decl.Pub, kindName(g.decl)+" '"+id.Name+"'")
+			c.private(id, m, c.reach(g.decl.Pub, g.decl.Internal, m), kindName(g.decl)+" '"+id.Name+"'")
 		}
 		return g
 	}

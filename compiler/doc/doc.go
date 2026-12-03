@@ -416,12 +416,12 @@ func (b *builder) new(kind Kind, name string, n ast.Node, doc string) *Decl {
 func (b *builder) decl(d ast.Decl) *Decl {
 	switch d := d.(type) {
 	case *ast.FuncDecl:
-		if !b.all && !d.Pub || d.Test != "" {
+		if !b.all && (!d.Pub || d.Internal) || d.Test != "" {
 			return nil
 		}
 		return b.fn(d, nil)
 	case *ast.StructDecl:
-		if !b.all && !d.Pub {
+		if !b.all && (!d.Pub || d.Internal) {
 			return nil
 		}
 		x := b.new(Struct, d.Name.Name, d, d.Doc)
@@ -441,7 +441,7 @@ func (b *builder) decl(d ast.Decl) *Decl {
 			return x
 		}
 		for _, f := range d.Fields {
-			if b.all || f.Pub {
+			if b.all || f.Pub && !f.Internal {
 				m := b.new(Field, f.Name.Name, f, f.Doc)
 				m.Signature = fieldString(f)
 				b.add(x, m)
@@ -450,7 +450,7 @@ func (b *builder) decl(d ast.Decl) *Decl {
 		b.members(x, d.Methods, d.Consts)
 		return x
 	case *ast.EnumDecl:
-		if !b.all && !d.Pub {
+		if !b.all && (!d.Pub || d.Internal) {
 			return nil
 		}
 		x := b.new(Enum, d.Name.Name, d, d.Doc)
@@ -474,7 +474,7 @@ func (b *builder) decl(d ast.Decl) *Decl {
 		b.members(x, d.Methods, d.Consts)
 		return x
 	case *ast.InterfaceDecl:
-		if !b.all && !d.Pub {
+		if !b.all && (!d.Pub || d.Internal) {
 			return nil
 		}
 		x := b.new(Interface, d.Name.Name, d, d.Doc)
@@ -497,12 +497,12 @@ func (b *builder) decl(d ast.Decl) *Decl {
 		}
 		return x
 	case *ast.ConstDecl:
-		if !b.all && !d.Pub {
+		if !b.all && (!d.Pub || d.Internal) {
 			return nil
 		}
 		return b.constant(d, false)
 	case *ast.TypeAliasDecl:
-		if !b.all && !d.Pub {
+		if !b.all && (!d.Pub || d.Internal) {
 			return nil
 		}
 		x := b.new(TypeAlias, d.Name.Name, d, d.Doc)
@@ -510,7 +510,7 @@ func (b *builder) decl(d ast.Decl) *Decl {
 		x.Params = typeParamNames(d.TypeParams)
 		return x
 	case *ast.ExternTypeDecl:
-		if !b.all && !d.Pub {
+		if !b.all && (!d.Pub || d.Internal) {
 			return nil
 		}
 		x := b.new(ExternType, d.Name.Name, d, d.Doc)
@@ -532,12 +532,12 @@ func (b *builder) add(parent, m *Decl) {
 // Adds the visible methods and constants of a type or extension to [x].
 func (b *builder) members(x *Decl, fns []*ast.FuncDecl, consts []*ast.ConstDecl) {
 	for _, k := range consts {
-		if b.all || k.Pub {
+		if b.all || k.Pub && !k.Internal {
 			b.add(x, b.constant(k, true))
 		}
 	}
 	for _, f := range fns {
-		if f.Accessor == ast.Observer || !b.all && !f.Pub {
+		if f.Accessor == ast.Observer || !b.all && (!f.Pub || f.Internal) {
 			continue
 		}
 		b.add(x, b.fn(f, x))

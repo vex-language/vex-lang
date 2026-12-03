@@ -79,6 +79,9 @@ type checker struct {
 	// Set when checking a program built to run its tests.
 	testing bool
 
+	// Set for a program checked as a library, which needn't have main.
+	library bool
+
 	// The declarations of every module, and where each one lives.
 	decls    []ast.Decl
 	units    map[ast.Node]*unit
@@ -152,6 +155,10 @@ type checker struct {
 
 	// The struct whose field defaults are being checked, or nil.
 	defaultsOwner *Struct
+
+	// Set by [checker.reach] when it refused an internal declaration of
+	// another package, for the message [checker.private] gives.
+	internalOnly bool
 }
 
 // A place in the source, such as where an extension member is used.
@@ -1010,7 +1017,9 @@ func (c *checker) checkMain() {
 		return
 	}
 	if main == nil {
-		c.errorAtPos(diag.Pos{Line: 1, Col: 1}, 1, "add fn main() { ... } where the program starts", "no main function")
+		if !c.library {
+			c.errorAtPos(diag.Pos{Line: 1, Col: 1}, 1, "add fn main() { ... } where the program starts", "no main function")
+		}
 		return
 	}
 	defer c.enter(main.Decl)()

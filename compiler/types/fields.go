@@ -235,8 +235,8 @@ func (c *checker) inInit() bool {
 }
 
 // Checks an assignment to field [f], named at [n]: a let field changes
-// only in init, and only on self, and a private(set) one only in its
-// struct's methods. [onSelf] tells whether the field belongs to self.
+// only in init, and only on self, a private(set) one only in its struct's
+// methods, and an internal(set) one only in its package. [onSelf] tells whether the field belongs to self.
 func (c *checker) fieldWrite(n ast.Node, f *Field, onSelf bool) {
 	switch {
 	case f.Let:
@@ -251,6 +251,9 @@ func (c *checker) fieldWrite(n ast.Node, f *Field, onSelf bool) {
 		}
 		c.errorAt(n, fmt.Sprintf("call a method of %s that changes it", f.Owner),
 			"can't set '%s' outside %s: it's private(set)", f.Name, f.Owner)
+	case f.Decl != nil && f.Decl.InternalSet && f.Owner.Module != nil && !samePackage(f.Owner.Module, c.mod):
+		c.errorAt(n, fmt.Sprintf("call a function of %s's package that changes it", f.Owner),
+			"can't set '%s' outside the package of %s: it's internal(set)", f.Name, f.Owner)
 	}
 }
 
@@ -282,7 +285,7 @@ func (c *checker) copyCall(e *ast.CallExpr, m *ast.MemberExpr, s *Struct) Type {
 			if a.Name == nil {
 				continue
 			}
-			if f := s.Field(a.Name.Name); f != nil && f.Decl != nil && !f.Decl.Pub {
+			if f := s.Field(a.Name.Name); f != nil && f.Decl != nil && !c.reach(f.Decl.Pub, f.Decl.Internal, s.Module) {
 				c.errorAt(a.Name, fmt.Sprintf("mark it pub in %s to set it from other modules", s.Module), "field '%s' of %s is private to %s", f.Name, s, s.Module)
 			}
 		}
