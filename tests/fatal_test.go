@@ -64,7 +64,8 @@ func TestFatalHook(t *testing.T) {
 				if !errors.As(err, &exit) {
 					t.Fatalf("traces %v: got %v, want a failing exit status\n%s", traces, err, out.String())
 				}
-				fmt.Fprintf(&out, "%s\n", exit.ProcessState)
+				// Linux adds "(core dumped)" when the system keeps core files.
+				fmt.Fprintf(&out, "%s\n", strings.TrimSuffix(exit.ProcessState.String(), " (core dumped)"))
 				got := strings.ReplaceAll(out.String(), `\`, "/")
 				file := base + ".out"
 				if traces {
