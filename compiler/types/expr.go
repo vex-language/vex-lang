@@ -34,6 +34,14 @@ func (c *checker) expr(e ast.Expr, want Type) Type {
 	t := c.exprType(e, hint)
 	t = c.throwingRef(e, t, hint)
 	c.info.Types[e] = t
+	return c.fit(e, t, want, hint)
+}
+
+// Converts [e], checked as [t], to [hint] or [want] where that happens
+// implicitly, such as an int used as an AnyHashable or wrapped in an
+// optional, and returns the type it ends up with.
+func (c *checker) fit(e ast.Expr, t, want, hint Type) Type {
+	o, opt := want.(*Optional)
 	_, gotOpt := t.(*Optional)
 	switch {
 	case hint == nil || t == Invalid:
@@ -57,6 +65,14 @@ func (c *checker) expr(e ast.Expr, want Type) Type {
 		}
 	}
 	return t
+}
+
+// Reports whether [t] is AnyHashable or its optional.
+func anyHashable(t Type) bool {
+	if o, ok := t.(*Optional); ok {
+		t = o.Elem
+	}
+	return t == AnyHashable
 }
 
 func (c *checker) exprType(e ast.Expr, want Type) Type {
@@ -621,6 +637,14 @@ func (c *checker) binary(e *ast.BinaryExpr, want Type) Type {
 		operandWant = AnyHashable
 	}
 	y := c.expr(e.Y, operandWant)
+	if equality && anyHashable(y) && !anyHashable(x) && x != Invalid {
+		// `7 == k` converts the left side, as `k == 7` does the right.
+		hint := y
+		if o, ok := y.(*Optional); ok {
+			hint = o.Elem
+		}
+		x = c.fit(e.X, x, y, hint)
+	}
 	if x == Int && y == Float && isIntConst(e.X) {
 		c.toFloat(e.X)
 		x = Float
