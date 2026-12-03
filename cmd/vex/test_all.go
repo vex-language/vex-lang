@@ -49,6 +49,9 @@ func runTests(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "no tests in %s\n", root)
 		return exitOK
 	}
+	if out, ok := testArchiveOutput(rest); ok {
+		return buildTestArchives(root, dirs, rest, out, stdout, stderr)
+	}
 	skipped := map[string]bool{}
 	for _, dir := range untested {
 		skipped[shownFolder(root, dir)] = true
@@ -116,6 +119,55 @@ func runTests(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
+// Returns the -o flag of the `vex test` arguments [args] and true when
+// they include --archive.
+func testArchiveOutput(args []string) (string, bool) {
+	archive, out := false, ""
+	for i := 0; i < len(args); i++ {
+		name, value, eq := strings.Cut(strings.TrimLeft(args[i], "-"), "=")
+		if args[i] == "--" || !strings.HasPrefix(args[i], "-") {
+			continue
+		}
+		switch {
+		case name == "archive":
+			archive = !eq || value == "true" || value == "1"
+		case name == "o" && eq:
+			out = value
+		case name == "o" && i+1 < len(args):
+			out = args[i+1]
+		}
+		if !eq && testValueFlags[name] {
+			i++
+		}
+	}
+	return out, archive
+}
+
+// Builds a test library for each of the folders [dirs] under [root],
+// into the folder [out] (the current one when empty), through [runTest]
+// with the flags [args].
+func buildTestArchives(root string, dirs, args []string, out string, stdout, stderr io.Writer) int {
+	if info, err := os.Stat(out); out != "" && (err != nil || !info.IsDir()) {
+		fmt.Fprintf(stderr, "vex: %s has several folders of tests, which build a library each; -o must name a folder\n", root)
+		return exitUsage
+	}
+	failed := 0
+	for _, dir := range dirs {
+		fmt.Fprintf(stdout, "=== %s\n", shownFolder(root, dir))
+		code := runTest(append(append([]string{}, args...), dir), stdout, stderr)
+		if code == exitUsage || code >= 128 {
+			return code
+		}
+		if code != exitOK {
+			failed++
+		}
+	}
+	if failed > 0 {
+		return exitError
+	}
+	return exitOK
+}
+
 // A writer that passes everything on to [w] and keeps the first bytes.
 type startWriter struct {
 	w     io.Writer
@@ -150,7 +202,7 @@ func positional(args []string) (int, bool) {
 
 // The flags of `vex test` that take a value in the next argument when it
 // isn't written with `=`.
-var testValueFlags = map[string]bool{"filter": true, "timeout": true, "sanitize": true}
+var testValueFlags = map[string]bool{"filter": true, "timeout": true, "sanitize": true, "target": true, "min-os": true, "o": true}
 
 // Finds the target ending in `...` in the arguments of `vex test`, and
 // returns its index and the folder before the dots.
