@@ -44,11 +44,15 @@ pub enum CompressError {
     corrupt(reason: string)
     /// The data stops before the end of the stream.
     truncated
+    /// The decoded data is longer than the [limit] in bytes that the
+    /// decoder was given.
+    tooLarge(limit: int)
 
     /// Returns a message that describes the failure.
     fn toString() -> string => match self {
         corrupt(r) => "corrupt compressed data: {r}"
         truncated => "the compressed data ends early"
+        tooLarge(n) => "the decompressed data is larger than {n} bytes"
     }
 }
 
@@ -61,9 +65,11 @@ pub fn encode(data: Bytes, format: Format = .gzip, level: int = 6) -> Bytes {
     return out
 }
 
-/// Returns the data that [data], compressed in [format], holds.
-pub fn decode(data: Bytes, format: Format = .gzip) throws(CompressError) -> Bytes {
-    let d = Decoder(format: format)
+/// Returns the data that [data], compressed in [format], holds. With
+/// [maxBytes], throws [CompressError.tooLarge] once the decoded data
+/// would be longer.
+pub fn decode(data: Bytes, format: Format = .gzip, maxBytes: int? = nil) throws(CompressError) -> Bytes {
+    let d = Decoder(format: format, maxBytes: maxBytes)
     let out = try d.add(data)
     try d.finish()
     return out
@@ -136,9 +142,14 @@ pub struct Encoder {
 pub struct Decoder {
     /// The format of the input.
     pub let format: Format = .gzip
+    /// The most bytes of output the whole stream may decode to, or nil
+    /// for no limit. Past it, [add] throws [CompressError.tooLarge].
+    pub let maxBytes: int? = nil
 
     handle: Handle? = nil
     failure: CompressError? = nil
+    // The bytes of output decoded so far.
+    produced = 0
     finished = false
     // The stream's state when [finish] closed the handle.
     ended = false
@@ -176,6 +187,14 @@ pub struct Decoder {
                 throw e
             }
             at = cUsed(h)
+            produced += n
+            if let limit = maxBytes {
+                if produced > limit {
+                    let e = CompressError.tooLarge(limit: limit)
+                    failure = e
+                    throw e
+                }
+            }
             if n < buf.len {
                 out.append(buf[0..n])
                 return out
@@ -207,6 +226,11 @@ pub struct Decoder {
     fn stream() -> Handle {
         if let h = handle {
             return h
+        }
+        if let limit = maxBytes {
+            if limit < 0 {
+                panic("compress.Decoder needs maxBytes of 0 or more, found {limit}")
+            }
         }
         guard let h = cNew(false, code(format), 0) else {
             panic("compress.Decoder: out of memory")

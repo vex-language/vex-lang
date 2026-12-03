@@ -73,6 +73,20 @@ async fn main() throws {
     println(plain.decompressed, plain.headers["content-encoding"], plain.body[0..2].toHex())
     raw.close()
 
+    // A limit on the decoded size stops a body that inflates too far.
+    let capped = http.Client(maxDecompressedBytes: 1 << 20)
+    println("under the limit:", (try await capped.get("{base}/gzip")).body.len)
+    try await capped.get("{base}/gzip-bomb") catch e {
+        println("gzip-bomb: {e}")
+    }
+    let bomb = try await capped.stream(http.Request(url: "{base}/gzip-bomb"))
+    var bombBytes = 0
+    for await piece in bomb.body {
+        bombBytes += piece.len
+    }
+    println("gzip-bomb streamed: {bombBytes <= 1 << 20} {bomb.error}")
+    capped.close()
+
     // JSON into a Codable struct.
     let info: Info = try (try await client.get("{base}/json")).decode()
     println(info.name, info.count, info.tags)

@@ -13,6 +13,9 @@ gzip-truncated streamed: the body can't be decompressed: the compressed data end
 false gzip 1f8b
 true
 false gzip 1f8b
+under the limit: 1100
+gzip-bomb: the body can't be decompressed: the decompressed data is larger than 1048576 bytes
+gzip-bomb streamed: true the body can't be decompressed: the decompressed data is larger than 1048576 bytes
 go 3 ["x", "y"]
 streamed 4194304 4194304 772158 nil
 connections opened after the first, for 6 requests: 0
