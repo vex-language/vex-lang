@@ -1,0 +1,12 @@
+/// Moves values from one build of a program to the next during hot
+/// reload, as bytes, for frameworks that keep state across a reload.
+///
+/// `reload.snapshot(value)` writes the values reachable from `value` into
+/// `Bytes`, keeping shared and cyclic references, and gives nil when they
+/// hold functions, futures, channels, C handles or other values that
+/// can't leave their runtime. `reload.restore<T>(bytes)` rebuilds them in
+/// the running build, and gives nil when the bytes are damaged or any type
+/// in them changed shape since they were written. `reload.shapeOf<T>()`
+/// gives the fingerprint of a type's shape that the two compare.
+///
+/// Only debug builds can import this module.

@@ -737,7 +737,7 @@ func (l *loader) stdModule(name string, imp *Import) *Module {
 	}
 	dir := "std/" + name
 	entries, err := fs.ReadDir(stdFS, dir)
-	if err != nil || !validName.MatchString(name) {
+	if err != nil || !validStdName(name) {
 		var names []string
 		all, _ := fs.ReadDir(stdFS, "std")
 		for _, e := range all {
@@ -748,7 +748,7 @@ func (l *loader) stdModule(name string, imp *Import) *Module {
 		l.errorAt(imp, "the standard library has "+strings.Join(names, ", "), "unknown module '%s'", imp.Decl.Path)
 		return nil
 	}
-	m := &Module{Path: key, Name: name, Imports: map[*diag.File]map[string]*Import{}, std: true}
+	m := &Module{Path: key, Name: path.Base(name), Imports: map[*diag.File]map[string]*Import{}, std: true}
 	l.modules[key] = m
 	l.prog.Modules = append(l.prog.Modules, m)
 	type source struct{ name, text string }
@@ -785,6 +785,10 @@ const CoreName = "core"
 // The name of the standard module that only programs built by `vex test`
 // can import.
 const TestingName = "testing"
+
+// The name of the standard module that moves values between two builds
+// of a program during hot reload, which only debug builds can import.
+const ReloadName = "runtime/reload"
 
 // Returns a fresh copy of the core module, for programs built without a
 // loader.
@@ -895,9 +899,11 @@ func (l *loader) resolve(m *Module, imp *Import) (*Module, string) {
 	case d.Path == "vex:"+TestingName && !l.tests && !l.prog.Bench:
 		m.testOnly = true
 		return l.stdModule(TestingName, imp), TestingName
+	case d.Path == "vex:"+ReloadName && l.opts.Release:
+		l.errorAt(imp, "build with --debug", "%s is only for debug builds", d.Path)
 	case strings.HasPrefix(d.Path, "vex:"):
 		name := strings.TrimPrefix(d.Path, "vex:")
-		return l.stdModule(name, imp), name
+		return l.stdModule(name, imp), path.Base(name)
 	case strings.HasPrefix(d.Path, "package:"):
 		if m.std {
 			l.errorAt(imp, "", "the standard library can only import vex: modules")
@@ -993,14 +999,42 @@ func StdModules() []string {
 	for _, e := range all {
 		if e.IsDir() {
 			names = append(names, e.Name())
+			subs, _ := fs.ReadDir(stdFS, "std/"+e.Name())
+			for _, sub := range subs {
+				if sub.IsDir() && hasVx("std/"+e.Name()+"/"+sub.Name()) {
+					names = append(names, e.Name()+"/"+sub.Name())
+				}
+			}
 		}
 	}
 	return names
 }
 
+// Reports whether the standard library folder [dir] holds Vex sources,
+// making it a module rather than C its parent module builds on.
+func hasVx(dir string) bool {
+	entries, _ := fs.ReadDir(stdFS, dir)
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".vx") {
+			return true
+		}
+	}
+	return false
+}
+
+// Reports whether [name] can name a standard module: a name, or a module
+// nested in another as in `runtime/reload`.
+func validStdName(name string) bool {
+	parent, sub, nested := strings.Cut(name, "/")
+	if nested {
+		return validName.MatchString(parent) && validName.MatchString(sub) && hasVx("std/"+name)
+	}
+	return validName.MatchString(name)
+}
+
 // Reports whether the standard library has a module called [name].
 func IsStd(name string) bool {
-	if !validName.MatchString(name) {
+	if !validStdName(name) {
 		return false
 	}
 	_, err := fs.Stat(stdFS, "std/"+name)
