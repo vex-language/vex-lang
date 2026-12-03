@@ -288,6 +288,7 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	for _, e := range info.Enums {
 		g.line("typedef struct %s %s;", enumName(e), enumName(e))
 	}
+	g.tyinfoType()
 	g.valueTypedefs()
 	g.descType()
 	g.writeTypeInfos()
