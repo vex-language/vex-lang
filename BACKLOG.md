@@ -219,7 +219,7 @@ Tasks marked "moved to vex-ui" live in that repo's backlog now (decided 2026-12-
 
 Goal: a Vex app running on the iOS Simulator with real UIKit widgets.
 
-- [ ] **V-300** Cross-compile the C output for `arm64-apple-ios` and the simulator (M)
+- [ ] **V-300** Cross-compile the C output for `arm64-apple-ios` and the simulator (targets `ios-arm64`, `ios-sim-arm64`, `ios-sim-x64`), with `--min-os <version>` setting the deployment target (`-mios-version-min`) so the C matches the host app's minimum; a default minimum when it's left out (M)
 - **V-301** Objective-C platform layer: map patch operations to `UILabel`, `UIButton`, `UIStackView`, … (XL) (moved to vex-ui as U-302)
 - **V-302** Event path: UIKit tap → C runtime → handler → re-render (M) (moved to vex-ui as U-305)
 - **V-303** `vex build --ios`: produce a `.app`, install on the simulator, launch (L) (moved to vex-ui as U-307)
@@ -233,7 +233,7 @@ Goal: a Vex app running on the iOS Simulator with real UIKit widgets.
 
 Goal: the same Vex app running on Android with real Android views.
 
-- [ ] **V-400** Cross-compile with the Android NDK into `libapp.so` (M)
+- [ ] **V-400** Cross-compile with the Android NDK into `libapp.so` (targets `android-arm64`, `android-armv7`, `android-x64`), with `--min-os <api level>` choosing the NDK API level of the target triple so the C matches the app's `minSdk`; a default level when it's left out (M)
 - **V-401** Kotlin + JNI platform layer: patch operations to `TextView`, `Button`, `LinearLayout`, … (XL) (moved to vex-ui as U-402)
 - **V-402** Event path: Android → JNI → C runtime (M) (moved to vex-ui as U-404)
 - **V-403** `vex build --android`: build an APK with no Gradle setup for the user (L) (moved to vex-ui as U-406)
@@ -295,6 +295,8 @@ Goal: editor support and a debugger on par with Flutter's. Tools that inspect ru
 - [ ] **V-620** Callbacks C doesn't keep: a way to declare a `fn(...)` parameter as used only during the call (as Swift's non-escaping closures), whose context is released when the extern call returns, so C that calls back synchronously and never calls `vex_release` doesn't leave a kept context per call; `vex bind` marks them where the header shows it; and a count of kept callback contexts that tests can read, to check that C released what it should (M)
 - [x] **V-621** Build mode constant: `os.isDebug`, a compile-time `bool` that is `true` in `vex run`, `vex test` and `vex build --debug` and `false` in other builds, so `if os.isDebug { ... }` code is left out of release builds entirely, as Dart's `kDebugMode` (S)
 - [ ] **V-622** Tests that expect a fatal error: `@fatal("message") test "name" { ... }` passes only when the test stops with a runtime error whose message contains the text, as Rust's `should_panic`; each test already runs in its own process; needs the test loader, so it waits for the editor work on test loading to merge (S)
+- [ ] **V-623** Package layout with `lib/`: when a package has a `lib/` folder, `lib/*.vx` is its root module and `lib/<dir>/` is `package:<name>/<dir>`, keeping the package root for `package.toml`, docs and other folders; modules under `lib/src/` can be imported only by modules of the same package, so a package splits into modules without making its internals `pub`, as Dart's `lib/src` (M)
+- [ ] **V-624** Tests in `test/`: `vex test` also runs `test/**/*_test.vx`, mirroring `lib/`, with each test file seeing the internals of the module it mirrors; tests beside sources keep working; needs the test loader, so it waits for the editor work on test loading to merge, with V-613 (M)
 
 ---
 
