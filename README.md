@@ -800,8 +800,8 @@ To compare speed with Go, `bench/run.sh` builds the programs in [bench](bench) i
 | 3 | v0.3 | UI core in the `vex-ui` repo: components, state, view diffing | Planned |
 | 4 | v0.4 | iOS cross-compilation and bindings (the UIKit layer is in `vex-ui`) | Planned |
 | 5 | v0.5 | Android cross-compilation and bindings (the Android views layer is in `vex-ui`) | Planned |
-| 6 | v0.6 | Hot reload, language server, VS Code and JetBrains plugins, debugger, formatter | In progress: 9 of 12 tasks (language server, formatter, `vex new`, line info, REPL, debug adapter, VS Code extension, snippets, JetBrains plugin) |
-| 7 | v0.7+ | Sockets and TLS, HTTP, storage, packages, images and theming | In progress: 7 of 10 tasks (sockets and TLS, TLS servers, HTTP client, SQLite and storage, package cache and checksums, compression, build cache cleanup) |
+| 6 | v0.6 | Hot reload, language server, VS Code and JetBrains plugins, debugger, formatter | In progress: 10 of 16 tasks (language server, formatter, `vex new`, line info, REPL, debug adapter, VS Code extension, snippets, JetBrains plugin, test clock) |
+| 7 | v0.7+ | Sockets and TLS, HTTP, storage, packages, images and theming | In progress: 11 of 21 tasks (sockets and TLS, TLS servers, HTTP client, SQLite and storage, package cache and checksums, compression, build cache cleanup, path dependencies, `vex test ./...`, C code in packages, `os.isDebug`) |
 | 8 | v0.8 | Custom drawing, shaders and 3D (animation is in `vex-ui`) | Planned |
 | 9 | v0.9 | Devices and IoT: Raspberry Pi-class boards, GPIO, I²C, SPI, MQTT, microcontrollers | Done |
 
