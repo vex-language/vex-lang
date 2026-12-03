@@ -1,0 +1,21 @@
+/// A piece of user interface.
+pub interface View {
+    fn describe() -> string
+}
+
+/// A view that shows text.
+pub struct Text: View {
+    pub text: string
+    pub fn describe() -> string => "Text({text})"
+}
+
+pub extension View {
+    /// Calls [action] with [of] and returns this view.
+    pub fn onChange<T: Equatable>(of: T, action: fn(T)) -> View {
+        action(of)
+        return self
+    }
+
+    /// Returns [value] paired with this view's description.
+    pub fn keyed<K: Hashable>(value: K) -> [K: string] => [value: describe()]
+}
