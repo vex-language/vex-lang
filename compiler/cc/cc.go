@@ -162,6 +162,11 @@ type Options struct {
 	// information. Otherwise the program is optimized with -O3.
 	Debug bool
 
+	// Set when the program's `os.isDebug` is true: the generated C, the
+	// project's C and the C of its packages are compiled with VEX_DEBUG
+	// defined to 1.
+	VexDebug bool
+
 	// The sanitizers to build in, such as address and undefined.
 	Sanitize []string
 
@@ -239,7 +244,8 @@ type File struct {
 	Text []byte
 }
 
-// Returns the flags that set how the program is optimized and checked.
+// Returns the flags that set how the program is optimized and checked,
+// and the macros it is compiled with.
 // Debug information leaves out columns, which count in the generated C
 // while its lines point at the Vex source.
 func (o Options) modeFlags() []string {
@@ -253,7 +259,15 @@ func (o Options) modeFlags() []string {
 			out = append(out, "-g", "-gno-column-info")
 		}
 	}
-	return out
+	return append(out, o.defines()...)
+}
+
+// Returns the macros every C file of the program is compiled with.
+func (o Options) defines() []string {
+	if o.VexDebug {
+		return []string{"-DVEX_DEBUG=1"}
+	}
+	return nil
 }
 
 // Compiles the C source [src] into the executable [out]. Flags in

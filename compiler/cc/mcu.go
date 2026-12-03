@@ -150,6 +150,7 @@ func compileMCU(command []string, src, out string, opts Options) error {
 	} else {
 		args = append(args, "-Os")
 	}
+	args = append(args, opts.defines()...)
 	args = append(args, strings.Fields(os.Getenv("VEX_CFLAGS"))...)
 	// Package sources are compiled into the temporary folder, since the
 	// flags name files there.

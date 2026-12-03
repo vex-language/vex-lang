@@ -146,6 +146,10 @@ type Program struct {
 	// The system the program is built for.
 	Target Target
 
+	// Set when `os.isDebug` is true, as in `vex run` and `vex test`; see
+	// [Options.Release].
+	Debug bool
+
 	// Set for a program built to run its tests: the root module's
 	// `_test.vx` files are loaded, and its test blocks become [Tests],
 	// functions named `test#1`, `test#2` and so on. Otherwise test blocks
@@ -224,7 +228,7 @@ func absFlag(dir, f string) string {
 // -I, -D, -U and -L flags also reach the program's own C, which includes
 // the package's headers, and its libraries and frameworks are linked.
 func (p *Program) CCOptions() cc.Options {
-	opts := cc.Options{Libs: p.CLibs, Frameworks: p.CFrameworks, Target: p.Target}
+	opts := cc.Options{Libs: p.CLibs, Frameworks: p.CFrameworks, Target: p.Target, VexDebug: p.Debug}
 	for _, s := range p.CSources {
 		opts.Sources = append(opts.Sources, filepath.Join(p.Dir, filepath.FromSlash(s)))
 	}
@@ -420,7 +424,7 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 		l.shown = filepath.Dir(shown)
 	}
 	l.main = &scope{base: l.base, shown: l.shown, deps: opts.Packages, root: l.base}
-	l.prog = &Program{Target: Host(), Testing: tests, Library: opts.Library}
+	l.prog = &Program{Target: Host(), Testing: tests, Library: opts.Library, Debug: !opts.Release}
 	if opts.Target != (Target{}) {
 		l.prog.Target = opts.Target
 	}

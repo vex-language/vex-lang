@@ -2705,7 +2705,9 @@ headers = ["native/sqlite3.h"]                     # for extern const
 
 Paths are relative to the project. Flags may start with `-D`, `-U`, `-I`, `-L`, `-O`, `-f`, `-W`, `-m` or `-std=`.
 
-A package's `[c]` section works the same way in every program that imports it, whether it comes from git or from a path, with paths relative to the package. Its sources are compiled with its own flags only, once for each build mode and target, and kept in the build cache until the source, a header in the package's folder or the flags change. Its `-I`, `-D`, `-U` and `-L` flags also apply to the program's own C, which includes the package's headers, and its libraries and frameworks are linked into the program.
+When `os.isDebug` is true (`vex run`, `vex test` without `--release`, and any build with `--debug`), the project's C and Objective-C sources, those of its packages and the generated C are compiled with `VEX_DEBUG` defined to `1`; a plain `vex build` and `vex test --release` leave it undefined. C code tests it with `#ifdef VEX_DEBUG`, as Vex code tests `os.isDebug`, rather than with `__OPTIMIZE__`, which follows the optimization level instead (tests are optimized in both modes).
+
+A package's `[c]` section works the same way in every program that imports it, whether it comes from git or from a path, with paths relative to the package. Its sources are compiled with its own flags only, once for each build mode (`VEX_DEBUG` included) and target, and kept in the build cache until the source, a header in the package's folder or the flags change. Its `-I`, `-D`, `-U` and `-L` flags also apply to the program's own C, which includes the package's headers, and its libraries and frameworks are linked into the program.
 
 C code for one system goes in `[c.macos]`, `[c.linux]`, `[c.windows]` or `[c.ios]`, and code for one target in a section named after it, such as `[c.ios-sim-arm64]` or `[c.linux-arm64]`, with the same keys. When building for a target, the lists of `[c]` come first, then those of its system's section, then those of its own:
 
