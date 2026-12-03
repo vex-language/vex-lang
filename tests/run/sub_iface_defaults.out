@@ -1,0 +1,7 @@
+Text(a) leaf 0 -> Text(a)
+Own own 0 -> Text(inside)
+Heading bold Heading 0 -> Heading
+Icon leaf 0 -> Icon
+bold Heading Heading
+leaf bold Heading
+leaf 0
