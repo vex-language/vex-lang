@@ -1349,7 +1349,7 @@ func (g *gen) stmt(s ast.Stmt) {
 			r.vals[v] = next
 		}
 	case *ast.WhileStmt:
-		if s.Bind != nil || len(s.More) > 0 {
+		if s.Bind != nil || s.Case != nil || len(s.More) > 0 {
 			r.forget(s)
 			g.emitStmt(s)
 			r.forget(s)
@@ -1417,7 +1417,7 @@ func (g *gen) emitStmt(s ast.Stmt) {
 	case *ast.WhileStmt:
 		g.loopOf(s.Body)
 		switch {
-		case len(s.More) > 0:
+		case len(s.More) > 0 || s.Case != nil:
 			g.whileConds(s)
 		case s.Bind != nil:
 			g.whileLet(s)

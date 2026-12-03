@@ -3040,7 +3040,7 @@ if user == nil { ... }
 if id == 3 { ... }                        // true only when id isn't nil and is 3
 ```
 
-**Several conditions.** `if`, `while` and `guard` take conditions and bindings separated by commas, as in Swift. They are checked left to right, each name is visible to the conditions after it, and the block runs only when all hold.
+**Several conditions.** `if`, `while` and `guard` take conditions and bindings separated by commas, as in Swift. A condition is a `bool`, a `let` binding, or `value case pattern` (see [Patterns](#patterns)). They are checked left to right, each name is visible to the conditions after it, and the block runs only when all hold.
 
 ```swift
 if let user, let email = user.email, email.contains("@") {
@@ -3054,6 +3054,13 @@ guard ready else { return }               // guard works with a plain condition 
 
 while let job = queue.next(), !stopped {
     run(job)
+}
+
+if let shape = find(id), shape case circle(radius: r), r > 1 {
+    println("radius {r}")                 // r is bound by the case condition
+}
+guard event case tap(x, y) when x >= 0, inside(x, y) else {
+    return                                // x and y are ints from here on
 }
 ```
 
@@ -3071,7 +3078,9 @@ for line in lines {
 
 - `x ?? fallback` only runs `fallback` when `x` is nil. Chains like `a ?? b ?? 0` try each in turn.
 - A comma condition can follow a line break: `if let a = x,` with the next condition on the next line.
-- `if value case pattern` can't take more conditions after a comma; add them with `when`.
+- A `case` condition can come first, last or in between, in `if`, `else if`, `while`, `guard`, an `if` used as a value and an `if` in a builder block. Its names are visible to the conditions after it and to the block (for `guard`, to the rest of the enclosing block), not to its `else`.
+- `when` after a `case` condition is the same as a comma condition after it: `x case circle(r) when r > 1, ok` and `x case circle(r), r > 1, ok` mean the same thing. `when` keeps the guard beside its pattern; it may use only the names bound so far.
+- A `case` condition doesn't have to cover every value, and leaves a later `match` on the same value checking every case as before.
 - The names a `guard` binds can't be used in its `else` block, which must leave.
 - `user.name` on a `User?` is an error. Use `user?.name`, `if let` or `guard let`.
 - `xs?[i]` is nil when `xs` is nil, and otherwise `xs[i]`: an index out of range still stops the program. On a map, `m?[k]` is nil when the map is nil or the key is missing. Assigning through `?[ ]` is an error, as through `?.`.
@@ -3228,6 +3237,9 @@ match shape {
 
 if shape case circle(r) when r > 1 {       // test one pattern
     println("radius {r}")
+}
+if let s = shape, s case rect(w, h), w == h {  // or as one of several conditions
+    println("square {w}")
 }
 
 let ((a, b), Point(:x, :y)) = (pair, point)

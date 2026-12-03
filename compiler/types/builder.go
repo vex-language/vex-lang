@@ -89,33 +89,11 @@ func (c *checker) buildStmt(s ast.Stmt, b *build) {
 	case *ast.Block:
 		c.buildBlock(s, b)
 	case *ast.IfStmt:
-		if s.Bind != nil {
-			elem := c.unwrapped(c.expr(s.Cond, nil), s.Cond, "if let")
-			c.push()
-			c.declare(s.Bind, elem, false, LocalVar)
-			_, pushed := c.conds(s.More, "if")
-			c.buildBlock(s.Then, b)
-			c.popN(pushed)
-			c.pop()
-		} else if s.Case != nil {
-			t := c.expr(s.Cond, nil)
-			c.push()
-			pb := newBinder(PatternVar, false)
-			c.pattern(s.Case, t, pb, false, false)
-			c.info.PatternVars[s.Case] = pb.order
-			if s.Guard != nil {
-				c.cond(s.Guard, "when")
-			}
-			c.buildBlock(s.Then, b)
-			c.pop()
-		} else {
-			c.cond(s.Cond, "if")
-			c.pushNarrowed(s.Cond)
-			_, pushed := c.conds(s.More, "if")
-			c.buildBlock(s.Then, b)
-			c.popN(pushed)
-			c.pop()
-		}
+		c.push()
+		_, pushed := c.conds(s.Conds(), "if")
+		c.buildBlock(s.Then, b)
+		c.popN(pushed)
+		c.pop()
 		if s.Else != nil {
 			c.buildStmt(s.Else, b)
 		}

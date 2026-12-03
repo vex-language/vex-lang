@@ -2057,7 +2057,7 @@ func (p *parser) stmt() ast.Stmt {
 		if p.at(lexer.Let) || p.at(lexer.Var) {
 			w.Bind, w.Cond = p.binding("while")
 		} else {
-			w.Cond = p.header("while")
+			w.Cond, w.Case, w.Guard = p.caseHeader("while")
 		}
 		w.More = p.conds("while")
 		p.bodyStart("while")
@@ -2229,10 +2229,7 @@ func (p *parser) ifStmt() *ast.IfStmt {
 	if p.at(lexer.Let) || p.at(lexer.Var) {
 		s.Bind, s.Cond = p.binding("if")
 	} else {
-		s.Cond, s.Case, s.Guard = p.caseHeader()
-	}
-	if p.at(lexer.Comma) && s.Case != nil {
-		p.fail(p.tok(), "nest another if inside, or add the condition after when", "if case can't be combined with other conditions")
+		s.Cond, s.Case, s.Guard = p.caseHeader("if")
 	}
 	s.More = p.conds("if")
 	p.bodyStart("if")
@@ -2433,6 +2430,7 @@ func (p *parser) guardStmt() *ast.GuardStmt {
 		g.Bind, g.Value = p.binding("guard")
 	} else {
 		g.Value = p.condExpr()
+		g.Case, g.Guard = p.caseRest()
 	}
 	g.More = p.conds("guard")
 	if !p.at(lexer.Else) {
@@ -2447,26 +2445,33 @@ func (p *parser) guardStmt() *ast.GuardStmt {
 	return g
 }
 
-func (p *parser) header(keyword string) ast.Expr {
+// Parses the first condition of the header of [keyword], an if or a
+// while: a boolean, or `value case pattern` with an optional `when` guard.
+func (p *parser) caseHeader(keyword string) (ast.Expr, ast.Pattern, ast.Expr) {
 	saved := p.noTrailing
 	p.noTrailing = true
 	defer func() { p.noTrailing = saved }()
 	first := p.p
 	cond := p.expr()
-	return p.headerRest(keyword, first, cond)
+	pat, guard := p.caseRest()
+	if pat == nil {
+		return p.headerRest(keyword, first, cond), nil, nil
+	}
+	if !p.at(lexer.Comma) {
+		p.bodyStart(keyword)
+	}
+	return cond, pat, guard
 }
 
-// Parses the header of an if: a condition, or `value case pattern` with
-// an optional `when` guard.
-func (p *parser) caseHeader() (ast.Expr, ast.Pattern, ast.Expr) {
+// Parses ` case pattern when guard` after the value of a condition, if
+// it follows; the pattern is nil otherwise.
+func (p *parser) caseRest() (ast.Pattern, ast.Expr) {
+	if !p.at(lexer.Ident) || p.tok().Text != "case" {
+		return nil, nil
+	}
 	saved := p.noTrailing
 	p.noTrailing = true
 	defer func() { p.noTrailing = saved }()
-	first := p.p
-	cond := p.expr()
-	if !p.at(lexer.Ident) || p.tok().Text != "case" {
-		return p.headerRest("if", first, cond), nil, nil
-	}
 	p.next()
 	pat := p.pattern()
 	var guard ast.Expr
@@ -2474,10 +2479,7 @@ func (p *parser) caseHeader() (ast.Expr, ast.Pattern, ast.Expr) {
 		p.next()
 		guard = p.expr()
 	}
-	if !p.at(lexer.Comma) {
-		p.bodyStart("if")
-	}
-	return cond, pat, guard
+	return pat, guard
 }
 
 // Parses `let name = value`, or `let name`, short for `let name = name`,
@@ -2516,6 +2518,7 @@ func (p *parser) conds(keyword string) []*ast.Cond {
 			c.Bind, c.Value = p.binding(keyword)
 		} else {
 			c.Value = p.condExpr()
+			c.Case, c.Guard = p.caseRest()
 		}
 		c.Span = p.span(start)
 		out = append(out, c)

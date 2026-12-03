@@ -1247,7 +1247,7 @@ func terminates(s ast.Stmt) bool {
 	case *ast.IfStmt:
 		return s.Else != nil && terminates(s.Then) && terminates(s.Else)
 	case *ast.WhileStmt:
-		if s.Bind != nil || len(s.More) > 0 {
+		if s.Bind != nil || s.Case != nil || len(s.More) > 0 {
 			return false
 		}
 		lit, ok := s.Cond.(*ast.BoolLit)
@@ -1353,48 +1353,19 @@ func (c *checker) stmt(s ast.Stmt) {
 			c.errorAt(s.X, "store it with let, or remove it", "this value isn't used")
 		}
 	case *ast.IfStmt:
-		if s.Bind != nil {
-			elem := c.unwrapped(c.expr(s.Cond, nil), s.Cond, "if let")
-			c.push()
-			c.declare(s.Bind, elem, false, LocalVar)
-			_, pushed := c.conds(s.More, "if")
-			c.stmt(s.Then)
-			c.popN(pushed)
-			c.pop()
-		} else if s.Case != nil {
-			t := c.expr(s.Cond, nil)
-			c.push()
-			b := newBinder(PatternVar, false)
-			c.pattern(s.Case, t, b, false, false)
-			c.info.PatternVars[s.Case] = b.order
-			if s.Guard != nil {
-				c.cond(s.Guard, "when")
-			}
-			c.stmt(s.Then)
-			c.pop()
-		} else {
-			c.cond(s.Cond, "if")
-			c.pushNarrowed(s.Cond)
-			_, pushed := c.conds(s.More, "if")
-			c.stmt(s.Then)
-			c.popN(pushed)
-			c.pop()
-		}
+		c.push()
+		_, pushed := c.conds(s.Conds(), "if")
+		c.stmt(s.Then)
+		c.popN(pushed)
+		c.pop()
 		if s.Else != nil {
 			c.stmt(s.Else)
 		}
 	case *ast.GuardStmt:
 		c.guardStmt(s)
 	case *ast.WhileStmt:
-		if s.Bind != nil {
-			elem := c.unwrapped(c.expr(s.Cond, nil), s.Cond, "while let")
-			c.push()
-			c.declare(s.Bind, elem, false, LocalVar)
-		} else {
-			c.cond(s.Cond, "while")
-			c.pushNarrowed(s.Cond)
-		}
-		_, pushed := c.conds(s.More, "while")
+		c.push()
+		_, pushed := c.conds(s.Conds(), "while")
 		c.loops++
 		c.stmt(s.Body)
 		c.loops--

@@ -12,26 +12,9 @@ func (c *checker) ifValue(e *ast.IfExpr, want Type) Type {
 	given := result != nil
 	for s := e.If; ; {
 		c.push()
-		switch {
-		case s.Bind != nil:
-			elem := c.unwrapped(c.expr(s.Cond, nil), s.Cond, "if let")
-			c.declare(s.Bind, elem, false, LocalVar)
-		case s.Case != nil:
-			t := c.expr(s.Cond, nil)
-			b := newBinder(PatternVar, false)
-			c.pattern(s.Case, t, b, false, false)
-			c.info.PatternVars[s.Case] = b.order
-			if s.Guard != nil {
-				c.cond(s.Guard, "when")
-			}
-		default:
-			c.cond(s.Cond, "if")
-		}
-		c.pushNarrowed(s.Cond)
-		_, pushed := c.conds(s.More, "if")
+		_, pushed := c.conds(s.Conds(), "if")
 		result = c.branchValue(e, s.Then, result, given)
 		c.popN(pushed)
-		c.pop()
 		c.pop()
 		switch els := s.Else.(type) {
 		case *ast.IfStmt:
