@@ -1012,6 +1012,8 @@ v.body()                                     // Leaf's default
 - The default's signature must match the requirement. Static, generic and `Self` requirements can't get one, as in their own interface.
 - The most specific default wins: one from `Leaf` replaces one from `View`. A type that gets defaults from two interfaces where neither extends the other must write its own.
 
+An interface can also list `Equatable` or `Hashable` among those it extends. Each type that implements it gets `==`, and hashing for `Hashable`, as if it listed them itself, and a type parameter it constrains can be compared or used as a map key: `fn tally<K: Key>(keys: [K]) -> [K: int]` with `interface Key: Hashable { ... }`. Values of the interface itself still can't be compared with `==`; compare them through `Self` in an extension, as below.
+
 **Properties.** `get name -> T` requires a getter and `set name(value: T)` a setter. A struct can provide either with a getter or setter, or with a stored field of that type.
 
 ```swift
@@ -1114,6 +1116,19 @@ fn bigOnes<T: Shape>(xs: [T]) -> [T] => xs.filter { it.isBig() }
 
 - Unlike a default, an added method can't be replaced: a type that implements the interface can't have a method of the same name.
 - An extension can add methods, not getters, setters or static members.
+- An added method's body can use `Self` for the type of the value it is called on, as in Swift. Each implementing type gets its own copy, where `Self` is that type, and a call on an interface value runs the copy for the value's type. `Self` can't appear in the method's signature, so it stays callable on interface values, and such a method can't be generic or `async`:
+
+```swift
+interface Pure: View, Equatable {}
+
+extension Pure {
+    fn same(other: View) -> bool => if let o = other as? Self { o == self } else { false }
+}
+
+let old: View = Text("a")
+if let p = new as? Pure { p.same(old) }      // true when new is an equal Text
+```
+
 - An added method can have its own type parameters and constraints, like a generic function, worked out at each call on an interface value, a type that implements the interface, or a type parameter. Each set of type arguments gets its own copy. Used as a value, the expected function type gives the type arguments:
 
 ```swift
