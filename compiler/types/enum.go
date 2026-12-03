@@ -408,7 +408,7 @@ func (c *checker) implicitStatic(im *ast.ImplicitMember, owner, want Type) Type 
 	name := im.Name.Name
 	consts, method := staticMembers(owner)
 	if k := constNamed(consts, name); k != nil {
-		if c.private(im.Name, k.Module, k.Decl.Pub, "constant '"+k.String()+"'") {
+		if c.private(im.Name, k.Module, c.reach(k.Decl.Pub, k.Decl.Internal, k.Module), "constant '"+k.String()+"'") {
 			return Invalid
 		}
 		c.checkConst(k)
@@ -684,7 +684,7 @@ func (c *checker) checkExhaustive(m *ast.MatchExpr, subject Type, rows []patRow)
 				return
 			default:
 				hint := "add _ => ... as the last arm"
-				if i, ok := subject.(*Interface); ok && i.Sealed && genericMember(i) {
+				if i, ok := subject.(*Interface); ok && i.Sealed && c.genericMember(i) {
 					hint += ", since a generic type implements " + i.String()
 				}
 				c.errorAtPos(m.Pos(), 5, hint, "match doesn't handle every %s value", subject)

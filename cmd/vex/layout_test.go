@@ -93,3 +93,66 @@ func TestLibLayoutTests(t *testing.T) {
 		t.Errorf("test lib/src/a: code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
+
+// The files of a package `ui` whose modules share internal names, extend
+// each other's types and implement a sealed interface of another of its
+// modules, and of an app that uses it by path.
+var internalPackage = map[string]string{
+	"ui/package.toml":               "[package]\nname = \"ui\"\nversion = \"0.1.0\"\n",
+	"ui/lib/ui.vx":                  "export \"src/core\"\nexport \"src/widgets\"\n",
+	"ui/lib/src/core/core.vx":       "pub interface View {\n    fn body() -> string\n}\n\npub interface Binding<T> {\n    fn get() -> T\n}\n\npub struct Box<T>: Binding<T> {\n    pub value: T\n\n    fn get() -> T => value\n}\n\npub struct ForEach<T, K> {\n    pub items: [T]\n    pub key: K\n}\n\npub sealed interface Primitive {}\n\npub var counter = 0\n\ninternal fn helper() -> int => 7\n\npub struct Node {\n    pub name: string\n    internal tag: int = 1\n    pub internal(set) count: int = 0\n\n    internal fn bump() { count += 1 }\n}\n\npub extern type Handle\n\npub extern enum Mode: int32 {\n    fast = 1\n    slow = 2\n}\n\npub extension View {\n    fn id() -> string => \"id:\" + body()\n}\n\npub extension Binding {\n    fn twice() -> [T] => [get(), get()]\n}\n\npub extension Node {\n    fn shout() -> string => name.upper()\n}\n",
+	"ui/lib/src/widgets/widgets.vx": "import \"../core\"\n\npub struct Text: core.Primitive, core.View {\n    pub s: string\n\n    fn body() -> string => s\n}\n\npub struct Spacer: core.Primitive {}\n\npub fn describe(p: core.Primitive) -> string => match p {\n    t: Text => \"text \" + t.s,\n    s: Spacer => \"spacer\",\n}\n\npub fn poke(n: core.Node) -> int {\n    var m = n\n    m.bump()\n    m.count += 1\n    return core.helper() + m.tag + m.count\n}\n",
+	"app/package.toml":              "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nui = { path = \"../ui\" }\n",
+	"app/main.vx":                   "import \"package:ui\"\n\nfn none(h: ui.Handle?) -> bool => h == nil\n\nfn main() {\n    let t = ui.Text(s: \"hi\")\n    println(t.id(), ui.describe(t), ui.describe(ui.Spacer()))\n    let b: ui.Binding<int> = ui.Box<int>(value: 4)\n    println(b.twice())\n    let f = ui.ForEach<string, int>(items: [\"a\"], key: 1)\n    println(f.items, f.key)\n    ui.counter += 2\n    println(ui.counter)\n    let n = ui.Node(name: \"x\")\n    println(ui.poke(n), n.shout(), n.count)\n    let m: ui.Mode = .slow\n    println(m == ui.Mode.slow, none(nil))\n}\n",
+}
+
+func TestInternalAcrossPackages(t *testing.T) {
+	needCC(t)
+	useCache(t)
+	base := t.TempDir()
+	writeProject(t, base, internalPackage)
+	app := filepath.Join(base, "app")
+	want := "id:hi text hi spacer\n[4, 4]\n[\"a\"] 1\n2\n10 X 2\ntrue true\n"
+	if code, out, errOut := runCLI("run", app); code != exitOK || out != want {
+		t.Fatalf("run: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	writeProject(t, base, map[string]string{"app/main.vx": "import \"package:ui\"\n\nstruct Mine: ui.Primitive {}\n\nfn main() {\n    println(ui.helper())\n    var n = ui.Node(name: \"x\")\n    println(n.tag)\n    n.count = 3\n    n.bump()\n}\n"})
+	code, _, errOut := runCLI("check", app)
+	for _, want := range []string{
+		"core.Primitive is sealed, so only types in package ui can implement it",
+		"package:ui has no 'helper'",
+		"field 'tag' of core.Node is internal to its package",
+		"can't set 'count' outside the package of core.Node: it's internal(set)",
+		"method 'bump' of core.Node is internal to its package",
+	} {
+		if code == exitOK || !strings.Contains(errOut, want) {
+			t.Errorf("check: code %d, stderr lacks %q:\n%s", code, want, errOut)
+		}
+	}
+}
+
+func TestCheckLibrary(t *testing.T) {
+	needCC(t)
+	base := t.TempDir()
+	writeProject(t, base, uiPackage)
+	ui := filepath.Join(base, "ui")
+	if code, out, errOut := runCLI("check", ui); code != exitOK || !strings.Contains(out, "no errors") {
+		t.Errorf("check: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, _, errOut := runCLI("run", ui); code == exitOK || !strings.Contains(errOut, "no main function") {
+		t.Errorf("run: code %d, stderr %q", code, errOut)
+	}
+}
+
+func TestExportClashHint(t *testing.T) {
+	base := t.TempDir()
+	writeProject(t, base, map[string]string{
+		"ui/package.toml":          "[package]\nname = \"ui\"\n",
+		"ui/lib/ui.vx":             "export \"src/render\"\n\nstruct NativeEnvironment {}\n",
+		"ui/lib/src/render/env.vx": "pub struct NativeEnvironment {}\n",
+	})
+	code, _, errOut := runCLI("check", filepath.Join(base, "ui"))
+	if code == exitOK || !strings.Contains(errOut, "'NativeEnvironment' from src/render clashes with the 'NativeEnvironment' declared in this module") || !strings.Contains(errOut, "add hide NativeEnvironment to the export, or rename one") {
+		t.Errorf("code %d, stderr %q", code, errOut)
+	}
+}

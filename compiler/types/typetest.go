@@ -93,8 +93,8 @@ func (c *checker) anyInstance(te ast.TypeExpr) *AnyInstance {
 			return nil
 		}
 		gs, ge, name = m.genStructs[nt.Name], m.genEnums[nt.Name], nt.Module+"."+nt.Name
-		if gs != nil && c.private(te, m, gs.decl.Pub, kindName(gs.decl)+" '"+nt.Name+"'") ||
-			ge != nil && c.private(te, m, ge.decl.Pub, "enum '"+nt.Name+"'") {
+		if gs != nil && c.private(te, m, c.reach(gs.decl.Pub, gs.decl.Internal, m), kindName(gs.decl)+" '"+nt.Name+"'") ||
+			ge != nil && c.private(te, m, c.reach(ge.decl.Pub, ge.decl.Internal, m), "enum '"+nt.Name+"'") {
 			return nil
 		}
 	} else if c.structs[nt.Name] != nil || c.enums[nt.Name] != nil || c.interfaces[nt.Name] != nil || c.aliases[nt.Name] != nil {

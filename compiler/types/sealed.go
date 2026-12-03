@@ -18,42 +18,47 @@ func (c *checker) sealedMembers(t Type) []Type {
 	if !ok || !i.Sealed {
 		return nil
 	}
-	if genericMember(i) {
+	if c.genericMember(i) {
 		return nil
 	}
 	var out []Type
 	for _, s := range c.info.Structs {
-		if s.generic == nil && s.Module == i.Module && implements(s, i) {
+		if s.generic == nil && samePackage(s.Module, i.Module) && implements(s, i) {
 			out = append(out, s)
 		}
 	}
 	for _, e := range c.info.Enums {
-		if e.generic == nil && e.Module == i.Module && implements(e, i) {
+		if e.generic == nil && samePackage(e.Module, i.Module) && implements(e, i) {
 			out = append(out, e)
 		}
 	}
 	return out
 }
 
-// Reports whether a generic struct or enum may implement [i].
-func genericMember(i *Interface) bool {
-	mod := i.Module
-	for _, g := range mod.genStructs {
-		var listed []*Interface
-		if g.tmpl != nil {
-			listed = g.tmpl.Interfaces
+// Reports whether a generic struct or enum of the package of [i] may
+// implement it.
+func (c *checker) genericMember(i *Interface) bool {
+	for _, mod := range c.info.Modules {
+		if !samePackage(mod, i.Module) {
+			continue
 		}
-		if mayImplement(g.decl.Interfaces, listed, i) {
-			return true
+		for _, g := range mod.genStructs {
+			var listed []*Interface
+			if g.tmpl != nil {
+				listed = g.tmpl.Interfaces
+			}
+			if mayImplement(g.decl.Interfaces, listed, i) {
+				return true
+			}
 		}
-	}
-	for _, g := range mod.genEnums {
-		var listed []*Interface
-		if g.tmpl != nil {
-			listed = g.tmpl.Interfaces
-		}
-		if mayImplement(g.decl.Interfaces, listed, i) {
-			return true
+		for _, g := range mod.genEnums {
+			var listed []*Interface
+			if g.tmpl != nil {
+				listed = g.tmpl.Interfaces
+			}
+			if mayImplement(g.decl.Interfaces, listed, i) {
+				return true
+			}
 		}
 	}
 	return false
@@ -143,9 +148,9 @@ func memberArm(t Type) string {
 func (c *checker) visibleType(t Type) bool {
 	switch t := t.(type) {
 	case *Struct:
-		return t.Module == c.mod || t.Decl.Pub
+		return t.Module == c.mod || c.reach(t.Decl.Pub, t.Decl.Internal, t.Module)
 	case *Enum:
-		return t.Module == c.mod || t.Decl.Pub
+		return t.Module == c.mod || c.reach(t.Decl.Pub, t.Decl.Internal, t.Module)
 	}
 	return true
 }

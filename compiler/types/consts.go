@@ -674,7 +674,7 @@ func (c *checker) staticConst(e *ast.MemberExpr, s *Struct, en *Enum) *Const {
 	if k == nil {
 		return nil
 	}
-	if c.private(e.Name, k.Module, k.Decl.Pub, "constant '"+k.String()+"'") {
+	if c.private(e.Name, k.Module, c.reach(k.Decl.Pub, k.Decl.Internal, k.Module), "constant '"+k.String()+"'") {
 		return k
 	}
 	c.checkConst(k)

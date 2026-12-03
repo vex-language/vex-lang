@@ -56,6 +56,24 @@ type Module struct {
 	scope   *scope
 }
 
+// Returns a value that is the same for the modules of one package or
+// project and differs between packages, or nil for the standard library.
+func (m *Module) PackageID() any {
+	if m.std || m.scope == nil {
+		return nil
+	}
+	return m.scope
+}
+
+// Returns the name of the package or project [m] belongs to, or "" for
+// the standard library and a program of one file.
+func (m *Module) PackageName() string {
+	if m.std || m.scope == nil {
+		return ""
+	}
+	return m.scope.name
+}
+
 // Reports whether [m] is under the `lib/src` folder of its package, so
 // only modules of the same package can import it.
 func (m *Module) Private() bool { return m.private }
@@ -109,6 +127,10 @@ type Program struct {
 	// are left out.
 	Testing bool
 	Tests   []*ast.FuncDecl
+
+	// Set when the program may be a library, so the checker doesn't ask
+	// for `main`; see [Options.Library].
+	Library bool
 }
 
 // The C code of a package the program imports, from the [c] section of
@@ -360,7 +382,7 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 		l.shown = filepath.Dir(shown)
 	}
 	l.main = &scope{base: l.base, shown: l.shown, deps: opts.Packages, root: l.base}
-	l.prog = &Program{Target: Host(), Testing: tests}
+	l.prog = &Program{Target: Host(), Testing: tests, Library: opts.Library}
 	if opts.Target != (Target{}) {
 		l.prog.Target = opts.Target
 	}
@@ -371,6 +393,7 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 			return nil, err
 		}
 		l.prog.Name = proj.Name
+		l.main.name = proj.Name
 		c := proj.CFor(l.prog.Target.OS)
 		l.prog.CSources, l.prog.CLibs, l.prog.CFlags, l.prog.CFrameworks = c.CSources, c.CLibs, c.CFlags, c.CFrameworks
 		l.prog.CHeaders = c.CHeaders

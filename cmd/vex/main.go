@@ -11,6 +11,7 @@ import (
 	"github.com/vex-language/vex-lang/compiler/ast"
 	"github.com/vex-language/vex-lang/compiler/diag"
 	"github.com/vex-language/vex-lang/compiler/lexer"
+	"github.com/vex-language/vex-lang/compiler/modules"
 	"github.com/vex-language/vex-lang/compiler/parser"
 )
 
@@ -195,7 +196,8 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Usage: vex check [file or folder]")
 		return exitUsage
 	}
-	if _, _, code := load(target(args), stderr); code != exitOK {
+	// A package checks without main; vex run and vex build still need it.
+	if _, _, code := loadWith(modules.Options{Library: true}, target(args), stderr); code != exitOK {
 		return code
 	}
 	fmt.Fprintf(stdout, "%s: no errors\n", target(args))

@@ -18,6 +18,10 @@ type Options struct {
 	// The system to build for; the zero value means the host.
 	Target Target
 
+	// Checks the program as a library, as `vex check` does, so a root
+	// module without `main` is no error.
+	Library bool
+
 	// Builds for release, as a plain `vex build` does, so `os.isDebug` is
 	// false. Otherwise it is true, as in `vex run` and `vex test`.
 	Release bool
@@ -72,6 +76,9 @@ type scope struct {
 	root string
 	lib  bool
 
+	// The name of the package or project, for messages.
+	name string
+
 	// The package, or nil for the project.
 	pkg *Package
 }
@@ -110,14 +117,6 @@ func (l *loader) layout(s *scope) {
 	}
 }
 
-// Returns the name of the package or project of [s], for messages.
-func (l *loader) scopeName(s *scope) string {
-	if s.pkg != nil {
-		return s.pkg.Name
-	}
-	return l.prog.Name
-}
-
 // Loads the module of the `package:` import [imp] in module [m], and
 // returns it with the name code uses for it by default.
 func (l *loader) packageModule(m *Module, imp *Import) (*Module, string) {
@@ -144,7 +143,7 @@ func (l *loader) packageModule(m *Module, imp *Import) (*Module, string) {
 	}
 	s := l.packages[p]
 	if s == nil {
-		s = &scope{base: strings.TrimPrefix(filepath.ToSlash(p.Dir), l.opts.volume), shown: p.Dir, deps: p.Deps, pkg: p}
+		s = &scope{base: strings.TrimPrefix(filepath.ToSlash(p.Dir), l.opts.volume), shown: p.Dir, deps: p.Deps, pkg: p, name: p.Name}
 		if l.packages == nil {
 			l.packages = map[*Package]*scope{}
 		}

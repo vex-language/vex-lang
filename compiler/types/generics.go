@@ -1073,7 +1073,7 @@ func (c *checker) genFuncOf(id *ast.Ident) *genericFunc {
 		}
 		g := m.genFuncs[id.Name]
 		if g != nil {
-			c.private(id, m, g.decl.Pub, "function '"+id.Name+"'")
+			c.private(id, m, c.reach(g.decl.Pub, g.decl.Internal, m), "function '"+id.Name+"'")
 		}
 		return g
 	}
