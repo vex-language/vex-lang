@@ -24,11 +24,72 @@
       "fn ${1:name}(${2}) -> ${3:int} => ${0}"
     ]
   },
+  "fn generic": {
+    "prefix": "fng",
+    "description": "Generic function",
+    "body": [
+      "fn ${1:name}<${2:T}>(${3}) -> ${4:T} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "pub fn": {
+    "prefix": "pfn",
+    "description": "Function usable from other modules",
+    "body": [
+      "pub fn ${1:name}(${2}) {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "static fn": {
+    "prefix": "sfn",
+    "description": "Static function",
+    "body": [
+      "static fn ${1:name}(${2}) -> ${3:int} {",
+      "\t$0",
+      "}"
+    ]
+  },
   "async fn": {
     "prefix": "afn",
     "description": "Async function",
     "body": [
       "async fn ${1:name}(${2}) throws -> ${3:string} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "generator": {
+    "prefix": "gen",
+    "description": "Generator that yields values",
+    "body": [
+      "fn ${1:name}(${2}) -> Iterable<${3:int}> {",
+      "\tyield ${0}",
+      "}"
+    ]
+  },
+  "stream": {
+    "prefix": "stream",
+    "description": "Async function that yields a stream",
+    "body": [
+      "async fn ${1:name}(${2}) -> Stream<${3:int}> {",
+      "\tyield ${0}",
+      "}"
+    ]
+  },
+  "closure": {
+    "prefix": "closure",
+    "description": "Closure",
+    "body": [
+      "fn(${1:x}) => ${0}"
+    ]
+  },
+  "closure block": {
+    "prefix": "closureb",
+    "description": "Closure with a body",
+    "body": [
+      "fn(${1:x}) {",
       "\t$0",
       "}"
     ]
@@ -51,6 +112,27 @@
       "}"
     ]
   },
+  "let": {
+    "prefix": "let",
+    "description": "Variable that isn't assigned again",
+    "body": [
+      "let ${1:name} = ${0}"
+    ]
+  },
+  "var": {
+    "prefix": "var",
+    "description": "Variable",
+    "body": [
+      "var ${1:name} = ${0}"
+    ]
+  },
+  "const": {
+    "prefix": "const",
+    "description": "Constant",
+    "body": [
+      "const ${1:name} = ${0}"
+    ]
+  },
   "struct": {
     "prefix": "struct",
     "description": "Struct",
@@ -59,6 +141,53 @@
       "\t${2:field}: ${3:int}",
       "\t$0",
       "}"
+    ]
+  },
+  "struct implements": {
+    "prefix": "structi",
+    "description": "Struct that implements an interface",
+    "body": [
+      "struct ${1:Name}: ${2:Interface} {",
+      "\t${3:field}: ${4:int}",
+      "\t$0",
+      "}"
+    ]
+  },
+  "struct generic": {
+    "prefix": "structg",
+    "description": "Generic struct",
+    "body": [
+      "struct ${1:Name}<${2:T}> {",
+      "\t${3:value}: ${4:T}",
+      "\t$0",
+      "}"
+    ]
+  },
+  "init": {
+    "prefix": "init",
+    "description": "Init block",
+    "body": [
+      "init {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "didset": {
+    "prefix": "didset",
+    "description": "Field with a didSet block",
+    "body": [
+      "${1:name}: ${2:int} = ${3:0} {",
+      "\tdidSet {",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ]
+  },
+  "tostring": {
+    "prefix": "tostring",
+    "description": "Custom printing with toString",
+    "body": [
+      "fn toString() -> string => \"${0}\""
     ]
   },
   "enum": {
@@ -71,6 +200,26 @@
       "}"
     ]
   },
+  "enum values": {
+    "prefix": "enumv",
+    "description": "Enum whose cases carry values",
+    "body": [
+      "enum ${1:Name} {",
+      "\t${2:first}(${3:value}: ${4:int})",
+      "\t${5:second}$0",
+      "}"
+    ]
+  },
+  "enum raw": {
+    "prefix": "enumr",
+    "description": "Enum with raw values",
+    "body": [
+      "enum ${1:Name}: ${2:string} {",
+      "\t${3:first} = ${4:\"first\"}",
+      "\t${5:second}$0",
+      "}"
+    ]
+  },
   "interface": {
     "prefix": "interface",
     "description": "Interface",
@@ -80,11 +229,29 @@
       "}"
     ]
   },
+  "sealed interface": {
+    "prefix": "sealed",
+    "description": "Sealed interface",
+    "body": [
+      "sealed interface ${1:Name} {",
+      "\t$0",
+      "}"
+    ]
+  },
   "extension": {
     "prefix": "extension",
     "description": "Extension of an existing type",
     "body": [
       "extension ${1:Type} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "extension type": {
+    "prefix": "exttype",
+    "description": "Extension type that wraps one value",
+    "body": [
+      "extension type ${1:Name}(value: ${2:int}) {",
       "\t$0",
       "}"
     ]
@@ -129,6 +296,16 @@
       "}"
     ]
   },
+  "match value": {
+    "prefix": "matchv",
+    "description": "Match expression stored in a variable",
+    "body": [
+      "let ${1:name} = match ${2:value} {",
+      "\t${3:pattern} => ${4}",
+      "\t_ => ${0}",
+      "}"
+    ]
+  },
   "if": {
     "prefix": "if",
     "description": "If statement",
@@ -149,11 +326,36 @@
       "}"
     ]
   },
+  "else if": {
+    "prefix": "elif",
+    "description": "Else-if branch",
+    "body": [
+      "else if ${1:condition} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "if value": {
+    "prefix": "ifv",
+    "description": "If as a value",
+    "body": [
+      "if ${1:condition} { ${2} } else { ${0} }"
+    ]
+  },
   "if let": {
     "prefix": "iflet",
     "description": "Unwraps an optional with if let",
     "body": [
       "if let ${1:name} = ${2:optional} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "if case": {
+    "prefix": "ifcase",
+    "description": "Tests a value against a pattern",
+    "body": [
+      "if ${1:value} case ${2:pattern} {",
       "\t$0",
       "}"
     ]
@@ -203,6 +405,15 @@
       "}"
     ]
   },
+  "for await": {
+    "prefix": "forawait",
+    "description": "Loop over a stream",
+    "body": [
+      "for await ${1:item} in ${2:stream} {",
+      "\t$0",
+      "}"
+    ]
+  },
   "while": {
     "prefix": "while",
     "description": "While loop",
@@ -246,6 +457,75 @@
       "}"
     ]
   },
+  "try statement": {
+    "prefix": "tryc",
+    "description": "Try statement with a catch block",
+    "body": [
+      "try ${1:call()} catch ${2:e} {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "try optional": {
+    "prefix": "tryq",
+    "description": "Gives a default when a call fails",
+    "body": [
+      "let ${1:value} = try? ${2:call()} ?? ${0:fallback}"
+    ]
+  },
+  "try await": {
+    "prefix": "tryawait",
+    "description": "Awaits a call that may fail",
+    "body": [
+      "let ${1:value} = try await ${0}"
+    ]
+  },
+  "throw": {
+    "prefix": "throw",
+    "description": "Throws an error",
+    "body": [
+      "throw Error(\"${0}\")"
+    ]
+  },
+  "isolate run": {
+    "prefix": "isorun",
+    "description": "Runs work on another core",
+    "body": [
+      "let ${1:result} = await isolate.run(fn() -> ${2:int} {",
+      "\t$0",
+      "})"
+    ]
+  },
+  "isolate spawn": {
+    "prefix": "isospawn",
+    "description": "Starts an isolate",
+    "body": [
+      "isolate.spawn(fn() {",
+      "\t$0",
+      "})"
+    ]
+  },
+  "channel": {
+    "prefix": "channel",
+    "description": "Channel between isolates",
+    "body": [
+      "let ${1:channel} = Channel<${0:int}>()"
+    ]
+  },
+  "println": {
+    "prefix": "pln",
+    "description": "Prints a line",
+    "body": [
+      "println(${0})"
+    ]
+  },
+  "assert": {
+    "prefix": "assert",
+    "description": "Assertion with a message",
+    "body": [
+      "assert(${1:condition}, \"${0:message}\")"
+    ]
+  },
   "test": {
     "prefix": "test",
     "description": "Test block",
@@ -262,6 +542,20 @@
       "test \"${1:name}\" throws {",
       "\t$0",
       "}"
+    ]
+  },
+  "expect": {
+    "prefix": "expect",
+    "description": "Expectation in a test",
+    "body": [
+      "expect(${1:actual} == ${0:expected})"
+    ]
+  },
+  "doc comment": {
+    "prefix": "doc",
+    "description": "Doc comment",
+    "body": [
+      "/// ${0}"
     ]
   },
   "import": {

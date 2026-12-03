@@ -1,12 +1,17 @@
 {
   "name": "vex",
   "displayName": "Vex",
-  "description": "Vex language support: highlighting, the language server, formatting, running, debugging and tests.",
-  "version": "0.1.0",
+  "description": "Vex language support: highlighting, code completion, errors as you type, formatting, running, debugging, tests, tasks and project tools.",
+  "version": "0.2.0",
   "publisher": "vex-language",
   "author": "vex-language",
   "license": "MIT OR Apache-2.0",
   "homepage": "https://vexlang.org",
+  "icon": "images/icon.png",
+  "galleryBanner": {
+    "color": "#0F172A",
+    "theme": "dark"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/vex-language/vex-lang.git",
@@ -20,6 +25,7 @@
   },
   "categories": [
     "Programming Languages",
+    "Linters",
     "Formatters",
     "Debuggers",
     "Snippets",
@@ -27,7 +33,13 @@
   ],
   "keywords": [
     "vex",
-    "vx"
+    "vx",
+    "vexlang",
+    "language server",
+    "debugger",
+    "formatter",
+    "native",
+    "compiler"
   ],
   "main": "./out/extension.js",
   "activationEvents": [
@@ -60,6 +72,16 @@
         "embeddedLanguages": {
           "meta.embedded.interpolation.vex": "vex"
         }
+      },
+      {
+        "scopeName": "markdown.vex.codeblock",
+        "path": "./syntaxes/vex.markdown.json",
+        "injectTo": [
+          "text.html.markdown"
+        ],
+        "embeddedLanguages": {
+          "meta.embedded.block.vex": "vex"
+        }
       }
     ],
     "snippets": [
@@ -75,17 +97,102 @@
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "markdownDescription": "The `vex` executable. When empty, `vex` is looked up on the `PATH`."
+          "order": 0,
+          "markdownDescription": "The `vex` executable, or the folder of the Vex SDK. When empty, `vex` is looked up on the `PATH` and in the folders installers use."
+        },
+        "vex.env": {
+          "type": "object",
+          "default": {},
+          "scope": "machine-overridable",
+          "order": 1,
+          "additionalProperties": {
+            "type": "string"
+          },
+          "markdownDescription": "Environment variables for `vex`, such as `CC`, `VEX_CFLAGS` or `VEX_SYSROOT_LINUX_ARM64`."
         },
         "vex.server.enabled": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Starts the language server, `vex lsp`, for errors as you type, hover, completion and formatting."
+          "order": 10,
+          "markdownDescription": "Starts the language server, `vex lsp`, for errors as you type, hover, completion, rename and formatting."
+        },
+        "vex.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "scope": "window",
+          "order": 11,
+          "markdownDescription": "Logs the messages between the editor and the language server in the **Vex Language Server** output."
+        },
+        "vex.codeLens.enabled": {
+          "type": "boolean",
+          "default": true,
+          "order": 20,
+          "markdownDescription": "Shows **Run** and **Debug** above `fn main`, and **Run Test** above each `test` block."
+        },
+        "vex.build.mode": {
+          "type": "string",
+          "enum": [
+            "release",
+            "debug"
+          ],
+          "enumDescriptions": [
+            "Optimized (-O3), without debug information.",
+            "Without optimizations and with debug information (--debug), for debuggers and stack traces."
+          ],
+          "default": "release",
+          "order": 30,
+          "markdownDescription": "How **Build**, **Run** and the tests compile programs."
+        },
+        "vex.build.target": {
+          "type": "string",
+          "enum": [
+            "",
+            "linux-x64",
+            "linux-arm64",
+            "linux-armv7",
+            "macos-arm64",
+            "macos-x64",
+            "windows-x64"
+          ],
+          "enumItemLabels": [
+            "This system"
+          ],
+          "default": "",
+          "order": 31,
+          "markdownDescription": "The system **Build** builds for, as `vex build --target`. Empty builds for this system."
+        },
+        "vex.build.sanitizers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "address",
+              "undefined",
+              "thread"
+            ]
+          },
+          "uniqueItems": true,
+          "default": [],
+          "order": 32,
+          "markdownDescription": "Sanitizers built into programs by **Build**, **Run** and the tests, as `--sanitize`."
         },
         "vex.test.enabled": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Lists the `test \"name\" { }` blocks of the workspace in the Testing view."
+          "order": 40,
+          "markdownDescription": "Lists the `test \"name\" { }` blocks of the workspace in the Testing view. Takes effect after a window reload."
+        },
+        "vex.test.timeout": {
+          "type": "number",
+          "default": 30,
+          "minimum": 1,
+          "order": 41,
+          "markdownDescription": "The seconds after which a running test fails, as `vex test -timeout`."
         }
       }
     },
@@ -94,19 +201,25 @@
         "editor.formatOnSave": true,
         "editor.defaultFormatter": "vex-language.vex",
         "editor.insertSpaces": true,
-        "editor.tabSize": 4
+        "editor.tabSize": 4,
+        "editor.semanticHighlighting.enabled": true
       }
     },
     "commands": [
       {
         "command": "vex.run",
-        "title": "Run Vex Program",
+        "title": "Run Program",
         "category": "Vex",
         "icon": "$(play)"
       },
       {
+        "command": "vex.runWithArgs",
+        "title": "Run Program with Arguments...",
+        "category": "Vex"
+      },
+      {
         "command": "vex.debug",
-        "title": "Debug Vex Program",
+        "title": "Debug Program",
         "category": "Vex",
         "icon": "$(debug-alt)"
       },
@@ -117,8 +230,129 @@
         "icon": "$(beaker)"
       },
       {
+        "command": "vex.testProject",
+        "title": "Run Tests in Project",
+        "category": "Vex",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "vex.runTest",
+        "title": "Run Test",
+        "category": "Vex"
+      },
+      {
+        "command": "vex.debugTest",
+        "title": "Debug Test",
+        "category": "Vex"
+      },
+      {
+        "command": "vex.build",
+        "title": "Build",
+        "category": "Vex",
+        "icon": "$(tools)"
+      },
+      {
+        "command": "vex.buildDebug",
+        "title": "Build (Debug)",
+        "category": "Vex"
+      },
+      {
+        "command": "vex.buildRelease",
+        "title": "Build (Release)",
+        "category": "Vex"
+      },
+      {
+        "command": "vex.buildFor",
+        "title": "Build for Another System...",
+        "category": "Vex"
+      },
+      {
+        "command": "vex.check",
+        "title": "Check for Errors",
+        "category": "Vex",
+        "icon": "$(check)"
+      },
+      {
+        "command": "vex.formatProject",
+        "title": "Format Project",
+        "category": "Vex"
+      },
+      {
+        "command": "vex.generateDocs",
+        "title": "Generate Documentation",
+        "category": "Vex",
+        "icon": "$(book)"
+      },
+      {
+        "command": "vex.newProject",
+        "title": "New Project...",
+        "category": "Vex",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "vex.addDependency",
+        "title": "Add Dependency...",
+        "category": "Vex"
+      },
+      {
+        "command": "vex.getDependencies",
+        "title": "Get Dependencies",
+        "category": "Vex"
+      },
+      {
+        "command": "vex.doctor",
+        "title": "Run Doctor",
+        "category": "Vex"
+      },
+      {
+        "command": "vex.repl",
+        "title": "Open REPL",
+        "category": "Vex",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "vex.selectTarget",
+        "title": "Select Run Target...",
+        "category": "Vex"
+      },
+      {
+        "command": "vex.deploy",
+        "title": "Deploy to a Board...",
+        "category": "Vex"
+      },
+      {
+        "command": "vex.showGeneratedC",
+        "title": "Show Generated C",
+        "category": "Vex"
+      },
+      {
+        "command": "vex.bindHeader",
+        "title": "Bind C Header...",
+        "category": "Vex"
+      },
+      {
+        "command": "vex.showVersion",
+        "title": "Show Version",
+        "category": "Vex"
+      },
+      {
+        "command": "vex.showCommands",
+        "title": "Show Commands",
+        "category": "Vex"
+      },
+      {
+        "command": "vex.openDocs",
+        "title": "Open Documentation",
+        "category": "Vex"
+      },
+      {
         "command": "vex.restartServer",
         "title": "Restart Language Server",
+        "category": "Vex"
+      },
+      {
+        "command": "vex.showOutput",
+        "title": "Show Language Server Output",
         "category": "Vex"
       }
     ],
@@ -133,11 +367,111 @@
           "command": "vex.debug",
           "when": "resourceLangId == vex",
           "group": "navigation@1"
+        },
+        {
+          "command": "vex.runWithArgs",
+          "when": "resourceLangId == vex",
+          "group": "vex@0"
+        },
+        {
+          "command": "vex.test",
+          "when": "resourceLangId == vex",
+          "group": "vex@1"
+        }
+      ],
+      "editor/context": [
+        {
+          "submenu": "vex.menu",
+          "when": "editorLangId == vex",
+          "group": "1_run@0"
+        }
+      ],
+      "vex.menu": [
+        {
+          "command": "vex.run",
+          "group": "1_run@0"
+        },
+        {
+          "command": "vex.runWithArgs",
+          "group": "1_run@1"
+        },
+        {
+          "command": "vex.debug",
+          "group": "1_run@2"
+        },
+        {
+          "command": "vex.test",
+          "group": "2_test@0"
+        },
+        {
+          "command": "vex.testProject",
+          "group": "2_test@1"
+        },
+        {
+          "command": "vex.build",
+          "group": "3_build@0"
+        },
+        {
+          "command": "vex.buildFor",
+          "group": "3_build@1"
+        },
+        {
+          "command": "vex.check",
+          "group": "3_build@2"
+        },
+        {
+          "command": "vex.showGeneratedC",
+          "group": "4_tools@0"
+        },
+        {
+          "command": "vex.generateDocs",
+          "group": "4_tools@1"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "vex.build",
+          "when": "resourceExtname == .vx || resourceFilename == package.toml",
+          "group": "vex@0"
+        },
+        {
+          "command": "vex.testProject",
+          "when": "resourceExtname == .vx || resourceFilename == package.toml",
+          "group": "vex@1"
+        },
+        {
+          "command": "vex.getDependencies",
+          "when": "resourceFilename == package.toml",
+          "group": "vex@2"
+        },
+        {
+          "command": "vex.addDependency",
+          "when": "resourceFilename == package.toml",
+          "group": "vex@3"
+        },
+        {
+          "command": "vex.bindHeader",
+          "when": "resourceExtname == .h",
+          "group": "vex@4"
+        }
+      ],
+      "file/newFile": [
+        {
+          "command": "vex.newProject",
+          "group": "navigation"
         }
       ],
       "commandPalette": [
         {
+          "command": "vex.selectTarget",
+          "when": "!vex.appRunsElsewhere"
+        },
+        {
           "command": "vex.run",
+          "when": "editorLangId == vex"
+        },
+        {
+          "command": "vex.runWithArgs",
           "when": "editorLangId == vex"
         },
         {
@@ -147,6 +481,18 @@
         {
           "command": "vex.test",
           "when": "editorLangId == vex"
+        },
+        {
+          "command": "vex.showGeneratedC",
+          "when": "editorLangId == vex"
+        },
+        {
+          "command": "vex.runTest",
+          "when": "false"
+        },
+        {
+          "command": "vex.debugTest",
+          "when": "false"
         }
       ]
     },
@@ -162,7 +508,13 @@
             "enum": [
               "build",
               "run",
-              "test"
+              "test",
+              "check",
+              "fmt",
+              "doc",
+              "get",
+              "doctor",
+              "deploy"
             ],
             "description": "The vex command to run."
           },
@@ -175,7 +527,26 @@
             "items": {
               "type": "string"
             },
-            "description": "More arguments for the command, such as --debug."
+            "description": "More flags for the command, such as --traces."
+          },
+          "programArgs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Arguments passed to the program that vex run starts."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "debug",
+              "release"
+            ],
+            "description": "Builds with or without debug information, whatever the vex.build.mode setting says."
+          },
+          "host": {
+            "type": "string",
+            "description": "The board vex deploy copies the program to, as user@host with an optional :folder."
           }
         }
       }
@@ -250,6 +621,10 @@
                 "type": "boolean",
                 "description": "Stops at the start of main.",
                 "default": false
+              },
+              "test": {
+                "type": "string",
+                "description": "Debugs the tests whose names contain this text instead of main, or every test when it is empty."
               }
             }
           }
@@ -277,6 +652,111 @@
           }
         ]
       }
+    ],
+    "submenus": [
+      {
+        "id": "vex.menu",
+        "label": "Vex"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "vex.run",
+        "key": "ctrl+alt+r",
+        "mac": "cmd+alt+r",
+        "when": "editorTextFocus && editorLangId == vex"
+      },
+      {
+        "command": "vex.test",
+        "key": "ctrl+alt+t",
+        "mac": "cmd+alt+t",
+        "when": "editorTextFocus && editorLangId == vex"
+      },
+      {
+        "command": "vex.build",
+        "key": "ctrl+alt+b",
+        "mac": "cmd+alt+b",
+        "when": "editorTextFocus && editorLangId == vex"
+      }
+    ],
+    "viewsWelcome": [
+      {
+        "view": "explorer",
+        "contents": "Create a Vex program or package.\n[New Vex Project](command:vex.newProject)",
+        "when": "workspaceFolderCount == 0"
+      },
+      {
+        "view": "debug",
+        "contents": "[Debug Vex Program](command:vex.debug)",
+        "when": "editorLangId == vex"
+      }
+    ],
+    "walkthroughs": [
+      {
+        "id": "vex.start",
+        "title": "Get Started with Vex",
+        "description": "Install Vex, create a project, then run, debug and test it.",
+        "steps": [
+          {
+            "id": "install",
+            "title": "Install Vex",
+            "description": "The extension uses the vex command for everything it does.\n[Open the Install Guide](https://vexlang.org/docs/install)\n[Check the Installation](command:vex.doctor)",
+            "media": {
+              "markdown": "walkthrough/install.md"
+            },
+            "completionEvents": [
+              "onCommand:vex.doctor",
+              "onCommand:vex.showVersion"
+            ]
+          },
+          {
+            "id": "create",
+            "title": "Create a project",
+            "description": "A project has a package.toml, a main.vx and a first test.\n[New Vex Project](command:vex.newProject)",
+            "media": {
+              "markdown": "walkthrough/create.md"
+            },
+            "completionEvents": [
+              "onCommand:vex.newProject"
+            ]
+          },
+          {
+            "id": "run",
+            "title": "Run and debug",
+            "description": "Run with the play button or the Run link above fn main, and press F5 to debug.\n[Run](command:vex.run)\n[Debug](command:vex.debug)",
+            "media": {
+              "markdown": "walkthrough/run.md"
+            },
+            "completionEvents": [
+              "onCommand:vex.run",
+              "onCommand:vex.debug"
+            ]
+          },
+          {
+            "id": "test",
+            "title": "Write and run tests",
+            "description": "Tests appear in the Testing view and beside each test block.\n[Run Tests in Project](command:vex.testProject)\n[Open the Testing View](command:workbench.view.testing.focus)",
+            "media": {
+              "markdown": "walkthrough/test.md"
+            },
+            "completionEvents": [
+              "onCommand:vex.testProject",
+              "onCommand:vex.test"
+            ]
+          },
+          {
+            "id": "learn",
+            "title": "Learn the language",
+            "description": "The tour covers the language in one page.\n[Open the Documentation](command:vex.openDocs)",
+            "media": {
+              "markdown": "walkthrough/learn.md"
+            },
+            "completionEvents": [
+              "onCommand:vex.openDocs"
+            ]
+          }
+        ]
+      }
     ]
   },
   "scripts": {
@@ -289,9 +769,11 @@
     "test:snippets": "node scripts/snippets.mjs --check",
     "test:grammar": "vscode-tmgrammar-snap -g syntaxes/vex.tmLanguage.json \"test/grammar/*.vx\"",
     "test:grammar:update": "vscode-tmgrammar-snap -u -g syntaxes/vex.tmLanguage.json \"test/grammar/*.vx\"",
-    "package": "vsce package --skip-license",
+    "package": "npm run licenses && vsce package",
     "vscode:prepublish": "npm run build",
-    "test:unit": "node --test test/unit/*.test.mjs"
+    "test:unit": "node --test test/unit/*.test.mjs",
+    "test:integration": "node test/integration/run.mjs",
+    "licenses": "node scripts/licenses.mjs"
   },
   "dependencies": {
     "vscode-languageclient": "11.0.0"
@@ -300,10 +782,26 @@
     "@eslint/js": "9.39.5",
     "@types/node": "20.19.0",
     "@types/vscode": "1.91.0",
+    "@vscode/test-electron": "3.1.0",
     "@vscode/vsce": "3.6.0",
     "eslint": "9.39.5",
     "typescript": "5.9.3",
     "typescript-eslint": "8.46.0",
     "vscode-tmgrammar-test": "0.1.3"
+  },
+  "qna": "https://github.com/vex-language/vex-lang/discussions",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In an untrusted folder the extension highlights code and offers snippets, and doesn't run vex.",
+      "restrictedConfigurations": [
+        "vex.path",
+        "vex.env"
+      ]
+    },
+    "virtualWorkspaces": {
+      "supported": "limited",
+      "description": "In a virtual workspace only highlighting, snippets and the outline work, since vex reads files from disk."
+    }
   }
 }

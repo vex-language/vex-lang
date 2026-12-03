@@ -29,6 +29,9 @@ Launch arguments:
   cwd               the folder it runs in
   env               more environment variables, e.g. {"DEBUG": "1"}
   stopOnEntry       stop at the start of main
+  test              debug the tests whose names contain this text instead of
+                    main, or every test when it is ""; they run one after
+                    another in the debugged process, without a time limit
 
 It needs lldb with Python, such as that of Xcode's command line tools on
 macOS or the lldb package on Linux; VEX_LLDB names another one. Pausing a
@@ -62,10 +65,15 @@ func runDAP(args []string, stdout, stderr io.Writer) int {
 }
 
 // Builds the program at [path] with debug information into the folder
-// [dir], as `vex build --debug` does, and returns the executable and what
-// a debugger needs to show its values.
-func buildForDebugger(path, dir string, log io.Writer) (string, *codegen.DebugInfo, error) {
-	prog, info, code := load(path, log)
+// [dir], as `vex build --debug` does, or as `vex test --debug` does with
+// [tests], and returns the executable and what a debugger needs to show
+// its values.
+func buildForDebugger(path, dir string, tests bool, log io.Writer) (string, *codegen.DebugInfo, error) {
+	loader := load
+	if tests {
+		loader = loadTests
+	}
+	prog, info, code := loader(path, log)
 	if code != exitOK {
 		return "", nil, errors.New("the program has errors")
 	}
