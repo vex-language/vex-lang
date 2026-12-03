@@ -1326,6 +1326,19 @@ fn main() {
 - Inside a package, `package:` imports name the packages in its own `package.toml`, and folder imports stay within the package. A package's tests and its own `package.lock` aren't used.
 - `git` can be a URL, an address such as `git@github.com:ann/charts`, or a local repository (a `file://` URL or a path relative to the project). `vex get` runs the system `git`.
 
+**Path dependencies.** A package being worked on next to the project is used straight from its folder, with `path` and no `git`:
+
+```toml
+[dependencies]
+ui = { path = "../.." }          # the folder holding ui's package.toml
+```
+
+- The path is relative to the `package.toml` that lists it; absolute paths work too. `import "package:ui"` and `import "package:ui/state"` name that folder and the folders inside it, as for any package.
+- There is no git, tag, version or hash: `vex run`, `vex build`, `vex test` and `vex check` read the folder on every build, so edits to it show up at once, and nothing is copied to the cache. A path package can list path dependencies of its own, relative to its own `package.toml`, and git dependencies, which the project's `package.lock` holds.
+- A project whose only dependencies are path dependencies needs no `package.lock`. `vex get` still records each with a `path` line, relative to the project, in place of a version and hash.
+- One package can't come both from a folder and from git in one build, such as `ui` by path and a git package that uses `ui` from its repository; that is an error naming both.
+- A package used from git can't have path dependencies, since its folders only exist on its author's machine; using one is an error. Path dependencies are for projects, examples inside a package's repository, and packages being developed together.
+
 ## JSON
 
 A struct or enum that lists `Codable` can be written as JSON and read back, as in Swift. The compiler writes the conversion from the fields, with no generated files to keep up to date:
