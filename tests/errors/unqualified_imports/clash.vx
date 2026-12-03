@@ -1,0 +1,14 @@
+import "a"
+import "b"
+
+fn clash() -> int => shared()
+
+fn fine() -> int => only() + b.shared()
+
+fn label() -> string => Text(text: "t").text
+
+fn take(t: Text) {}
+
+// error: 4:22: 'shared' is ambiguous: it comes from a and b
+// error: 8:25: 'Text' is ambiguous: it comes from a and b
+// error: 10:12: 'Text' is ambiguous: it comes from a and b

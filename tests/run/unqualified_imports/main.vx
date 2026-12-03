@@ -1,0 +1,53 @@
+import "vex:math"
+import "shapes"
+import "geo"
+import "util" as u
+import "colors" show Color, mix
+
+struct Square: Shape {
+    side: int
+
+    fn area() -> int => side * side
+}
+
+fn total<T: Shape>(items: [T]) -> int {
+    var sum = 0
+    for item in items {
+        sum += item.area()
+    }
+    return sum
+}
+
+fn name(shape: Shape) -> string {
+    return match shape {
+        Circle(:radius) => "circle {radius}"
+        _ => "other"
+    }
+}
+
+fn paint(color: Color) -> string {
+    return match color {
+        red => "red"
+        blue => "blue"
+    }
+}
+
+fn main() {
+    let c = Circle(radius: 1)
+    let all: [Shape] = [c, Square(side: 2)]
+    println(c.area(), all[1].area(), total([Square(side: 1), Square(side: 3)]))
+    println(name(c), name(Square(side: 1)), c.doubled())
+    let p = Pair(first: 1, second: 2)
+    let q = Pair<string>(first: "a", second: "b")
+    println(p.first + p.second, q.second)
+    let size: Size = 4
+    println(size + unit, describe(.round), describe(Kind.square))
+    println(origin(), geo.scale(1), shapes.scale(1), u.twice(4))
+    println(sqrt(16.0), math.max(2, 7))
+    println(paint(.blue), paint(Color.red), mix())
+    if all[1] is Square {
+        println("square")
+    }
+    let scale = 3
+    println(scale)
+}

@@ -1,0 +1,14 @@
+import "a"
+import "b" as bee
+import "b" show Mode, Nope
+
+fn main() {
+    println(only(), shared(), Text(text: "x").text, clash(), fine())
+    println(bee.Text(label: "y").label, Mode.on == .on)
+    println(secret())
+    println(b.shared())
+}
+
+// error: 3:23: b has no public 'Nope'
+// error: 8:13: unknown function 'secret'
+// error: 9:13: the import of b leaves out 'shared'

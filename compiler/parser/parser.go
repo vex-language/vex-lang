@@ -385,7 +385,8 @@ func (p *parser) testDecl() *ast.TestDecl {
 	return d
 }
 
-// Parses `import "path"` or `import "path" as name`.
+// Parses `import "path"` or `import "path" as name`, optionally
+// followed by `show` or `hide` and a list of names.
 func (p *parser) importDecl() *ast.Import {
 	start := p.next().Pos
 	t := p.tok()
@@ -401,6 +402,7 @@ func (p *parser) importDecl() *ast.Import {
 		p.next()
 		im.As = p.ident("a name for the module after 'as'")
 	}
+	p.nameList(im, "an import")
 	im.Span = p.span(start)
 	p.endStmt()
 	return im
@@ -424,28 +426,36 @@ func (p *parser) reexportDecl() *ast.Import {
 	if p.at(lexer.As) {
 		p.fail(p.tok(), "an export adds the names to this module, so it has no name of its own", "an export can't be renamed")
 	}
-	if kw := p.tok(); kw.Kind == lexer.Ident && (kw.Text == "show" || kw.Text == "hide") {
-		p.next()
-		var names []*ast.Ident
-		for {
-			names = append(names, p.ident("a name to "+kw.Text))
-			if !p.at(lexer.Comma) {
-				break
-			}
-			p.next()
-		}
-		if kw.Text == "show" {
-			ex.Show = names
-		} else {
-			ex.Hide = names
-		}
-		if next := p.tok(); next.Kind == lexer.Ident && (next.Text == "show" || next.Text == "hide") {
-			p.fail(next, "use either show or hide", "an export takes one list of names")
-		}
-	}
+	p.nameList(ex, "an export")
 	ex.Span = p.span(start)
 	p.endStmt()
 	return ex
+}
+
+// Parses an optional `show` or `hide` list of names after the path of
+// an import or export, [what].
+func (p *parser) nameList(im *ast.Import, what string) {
+	kw := p.tok()
+	if kw.Kind != lexer.Ident || kw.Text != "show" && kw.Text != "hide" {
+		return
+	}
+	p.next()
+	var names []*ast.Ident
+	for {
+		names = append(names, p.ident("a name to "+kw.Text))
+		if !p.at(lexer.Comma) {
+			break
+		}
+		p.next()
+	}
+	if kw.Text == "show" {
+		im.Show = names
+	} else {
+		im.Hide = names
+	}
+	if next := p.tok(); next.Kind == lexer.Ident && (next.Text == "show" || next.Text == "hide") {
+		p.fail(next, "use either show or hide", "%s takes one list of names", what)
+	}
 }
 
 func (p *parser) decl() ast.Decl {
