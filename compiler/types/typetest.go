@@ -14,7 +14,7 @@ func (c *checker) typeTest(e *ast.TypeTest) Type {
 	if e.Cast {
 		op = "as?"
 	}
-	target := c.testTarget(e.Type, xt, op, e.X)
+	target := c.testTarget(e.Type, testedValue(xt), op, e.X)
 	if target != nil {
 		c.info.TypeTests[e] = target
 	}
@@ -25,6 +25,18 @@ func (c *checker) typeTest(e *ast.TypeTest) Type {
 		return &Optional{Elem: target}
 	}
 	return Bool
+}
+
+// Returns the type a type test checks the value of [t] against: an
+// optional interface value or AnyHashable is unwrapped, and nil never
+// holds the tested type.
+func testedValue(t Type) Type {
+	if o, ok := t.(*Optional); ok {
+		if _, iface := o.Elem.(*Interface); iface || o.Elem == AnyHashable {
+			return o.Elem
+		}
+	}
+	return t
 }
 
 // Resolves [te], the type a value of type [subject] is tested for, and
@@ -51,13 +63,7 @@ func (c *checker) testTarget(te ast.TypeExpr, subject Type, what string, at ast.
 	}
 	iface, ok := subject.(*Interface)
 	if !ok {
-		hint := "it is always " + article(subject)
-		if o, opt := subject.(*Optional); opt {
-			if _, ok := o.Elem.(*Interface); ok {
-				hint = "unwrap it first, e.g. with if let"
-			}
-		}
-		c.errorAt(at, hint, "'%s' tests an interface value, but this is %s", what, subject)
+		c.errorAt(at, "it is always "+article(subject), "'%s' tests an interface value, but this is %s", what, subject)
 		return nil
 	}
 	switch target.(type) {
