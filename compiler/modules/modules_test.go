@@ -529,6 +529,26 @@ func TestCryptoCOptions(t *testing.T) {
 	}
 }
 
+// A program that imports vex:process gets its C file, which needs no
+// libraries, on every system.
+func TestProcessCOptions(t *testing.T) {
+	prog, err := LoadFS(fstest.MapFS{"app.vx": {Data: []byte("import \"vex:process\"\nfn main() {}\n")}}, "app.vx", "app.vx", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, os := range []string{"macos", "linux", "windows"} {
+		prog.Target.OS = os
+		opts := prog.CCOptions()
+		var names []string
+		for _, f := range opts.Files {
+			names = append(names, f.Name)
+		}
+		if got := strings.Join(names, " "); got != "process.c" || len(opts.LinkArgs) > 0 {
+			t.Errorf("%s: files %q, links %v", os, got, opts.LinkArgs)
+		}
+	}
+}
+
 func TestProjectForAnotherTarget(t *testing.T) {
 	fsys := fstest.MapFS{
 		"app/package.toml": {Data: []byte("[package]\nname = \"app\"\n\n[c.linux]\nsources = [\"linux.c\"]\n\n[c.macos]\nsources = [\"missing.c\"]\n")},
