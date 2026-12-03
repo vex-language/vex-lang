@@ -1,0 +1,12 @@
+structs: 1000
+calls: 0
+lines: 34000
+caller_location_static.vx:27:16
+caller_location_static.vx:17:18
+same site: true
+equal: true
+hash: true
+other site: false
+set: 2
+{"id":2,"origin":{"file":"caller_location_static.vx","line":17,"column":18}}
+decoded: true
