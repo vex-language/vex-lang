@@ -83,11 +83,14 @@ func sides(e ast.Expr) (*ast.BinaryExpr, bool) {
 	return b, !xNil && !yNil
 }
 
-// Returns the type of the C value of [e], an optional when it is wrapped
-// into one.
+// Returns the type of the C value of [e], after the conversion or the
+// optional it is wrapped into, if any.
 func (g *gen) sideType(e ast.Expr) types.Type {
 	if o := g.info.Wraps[e]; o != nil {
 		return o
+	}
+	if t := g.info.Converts[e]; t != nil {
+		return t
 	}
 	return g.info.Types[e]
 }

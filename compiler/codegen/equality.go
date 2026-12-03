@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/vex-language/vex-lang/compiler/ast"
 	"github.com/vex-language/vex-lang/compiler/types"
 )
 
@@ -250,4 +251,37 @@ func (g *gen) hashCall(ts []types.Type, cs []string) string {
 	}
 	b.WriteString("(int64_t)h; })")
 	return b.String()
+}
+
+// Returns C code for `===` (when [cmp] is "==") or `!==` of [x] and [y],
+// the C values of the sides of [e]. Two nil optionals are identical.
+func (g *gen) identity(e *ast.BinaryExpr, cmp, x, y string) string {
+	xt, yt := g.sideType(e.X), g.sideType(e.Y)
+	xo, xOpt := xt.(*types.Optional)
+	yo, yOpt := yt.(*types.Optional)
+	elem := xt
+	if xOpt {
+		elem = xo.Elem
+	}
+	same := func(a, b string) string {
+		if _, ok := elem.(*types.FuncType); ok {
+			return fmt.Sprintf("vx_fn_same(%s, %s)", a, b)
+		}
+		return fmt.Sprintf("((void *)(%s) == (void *)(%s))", a, b)
+	}
+	not := map[string]string{"!=": "!"}[cmp]
+	if !xOpt && !yOpt {
+		return "(" + not + same(x, y) + ")"
+	}
+	a, b := g.temp(), g.temp()
+	has := func(o *types.Optional, opt bool, v string) (string, string) {
+		if !opt {
+			return "true", v
+		}
+		return present(o, v), unwrap(o, v)
+	}
+	ha, va := has(xo, xOpt, a)
+	hb, vb := has(yo, yOpt, b)
+	return fmt.Sprintf("({ %s = %s; %s = %s; %s(%s == %s && (!%s || %s)); })",
+		decl(xt, a), x, decl(yt, b), y, not, ha, hb, ha, same(va, vb))
 }

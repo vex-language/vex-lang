@@ -143,6 +143,15 @@ func TestRunFileWithoutExtension(t *testing.T) {
 	}
 }
 
+func TestExpectComparesConvertedSides(t *testing.T) {
+	needCC(t)
+	path := writeFile(t, "fn main() {}\ntest \"converts\" {\n    let k: AnyHashable = 7\n    let o: AnyHashable? = 7\n    expect(k == 7)\n    expect(o == 7)\n    assert(k == 7)\n    expect(k == 8)\n}\n")
+	_, out, errOut := runCLI("test", path)
+	if !strings.Contains(out, "left:  7\n    right: 8\n") {
+		t.Errorf("stdout %q, stderr %q", out, errOut)
+	}
+}
+
 func TestTestEndsOpenLines(t *testing.T) {
 	needCC(t)
 	path := writeFile(t, "fn main() {}\ntest \"prints\" {\n    print(\"no newline\")\n}\ntest \"fails\" {\n    print(\"partial\")\n    expect(false)\n}\n")

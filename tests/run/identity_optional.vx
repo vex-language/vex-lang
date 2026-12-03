@@ -1,0 +1,49 @@
+/// `===` and `!==` on optionals of references: two nils are identical.
+interface V {}
+struct Element: V {
+    name: string
+}
+enum Node {
+    leaf(value: int)
+    pair(a: int, b: int)
+}
+fn add(a: int) -> int => a + 1
+fn main() {
+    let a = Element(name: "a")
+    let b = Element(name: "a")
+    var x: Element? = a
+    var none: Element? = nil
+    var none2: Element? = nil
+    println(x === a, a === x, x === b, x !== b, x === none, none === none2, none !== none2)
+    println(none === nil, nil === none, x === nil, x !== nil)
+    let y: Element? = a
+    println(x === y)
+    x = nil
+    println(x === y, x === none)
+
+    let v: V = a
+    let ov: V? = a
+    let ow: V? = nil
+    println(ov === v, v === ov, ov === a, ov === y, ow === nil, ow === ov)
+
+    let l = [1]
+    let ol: [int]? = l
+    let ol2: [int]? = [1]
+    println(ol === l, ol === ol2, ol2 !== nil)
+
+    let n = Node.leaf(value: 1)
+    let on: Node? = n
+    println(on === n, on === Node.leaf(value: 1))
+
+    let f: fn(int) -> int = add
+    let of: (fn(int) -> int)? = f
+    let og: (fn(int) -> int)? = nil
+    let h: (fn(int) -> int)? = fn(i) => i
+    println(of === f, f === of, og === nil, of === og, of === h)
+    var calls = 0
+    let next = fn() -> Element? {
+        calls += 1
+        return a
+    }
+    println(next() === next(), calls)
+}

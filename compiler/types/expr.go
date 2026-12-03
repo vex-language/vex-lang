@@ -34,8 +34,15 @@ func (c *checker) expr(e ast.Expr, want Type) Type {
 	t := c.exprType(e, hint)
 	t = c.throwingRef(e, t, hint)
 	c.info.Types[e] = t
+	_, gotOpt := t.(*Optional)
 	switch {
 	case hint == nil || t == Invalid:
+	case opt && gotOpt:
+		// A T? converts to a U? as a whole, so nil stays nil.
+		if convertible(want, t) {
+			c.info.Converts[e] = want
+			return want
+		}
 	case convertible(hint, t):
 		c.info.Converts[e] = hint
 		t = hint
