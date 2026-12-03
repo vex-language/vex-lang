@@ -269,6 +269,21 @@ func build(n Node) *tree {
 			}
 			t.kids = append(t.kids, leaf(label))
 		}
+		for _, ex := range n.Exports {
+			label := "export " + strconv.Quote(ex.Path)
+			for kw, names := range map[string][]*Ident{"show": ex.Show, "hide": ex.Hide} {
+				if len(names) > 0 {
+					label += " " + kw
+					for i, id := range names {
+						if i > 0 {
+							label += ","
+						}
+						label += " " + id.Name
+					}
+				}
+			}
+			t.kids = append(t.kids, leaf(label))
+		}
 		for _, d := range n.Decls {
 			t.kids = append(t.kids, build(d))
 		}

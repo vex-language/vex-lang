@@ -324,12 +324,15 @@ func (p *parser) parseFile() (file *ast.File) {
 		}
 		file.End = p.lastEnd
 	}()
-	for p.at(lexer.Semi) || p.at(lexer.Import) {
-		if p.at(lexer.Semi) {
+	for p.at(lexer.Semi) || p.at(lexer.Import) || p.atExport() {
+		switch {
+		case p.at(lexer.Semi):
 			p.next()
-			continue
+		case p.at(lexer.Import):
+			p.guard(func() { file.Imports = append(file.Imports, p.importDecl()) }, p.syncDecl)
+		default:
+			p.guard(func() { file.Exports = append(file.Exports, p.reexportDecl()) }, p.syncDecl)
 		}
-		p.guard(func() { file.Imports = append(file.Imports, p.importDecl()) }, p.syncDecl)
 	}
 	for !p.at(lexer.EOF) {
 		if p.at(lexer.Semi) {
@@ -386,6 +389,48 @@ func (p *parser) importDecl() *ast.Import {
 	return im
 }
 
+// Reports whether the next tokens start `export "path"`; `export` is a
+// keyword only there.
+func (p *parser) atExport() bool {
+	return p.at(lexer.Ident) && p.tok().Text == "export" && p.peek(1).Kind == lexer.String
+}
+
+// Parses `export "path"`, optionally followed by `show` or `hide` and a
+// list of names.
+func (p *parser) reexportDecl() *ast.Import {
+	start := p.next().Pos
+	t := p.next()
+	ex := &ast.Import{Path: t.Value, PathSpan: ast.Span{Start: t.Pos, End: t.End}}
+	if ex.Path == "" {
+		p.fail(t, `e.g. export "src/core"`, "empty export path")
+	}
+	if p.at(lexer.As) {
+		p.fail(p.tok(), "an export adds the names to this module, so it has no name of its own", "an export can't be renamed")
+	}
+	if kw := p.tok(); kw.Kind == lexer.Ident && (kw.Text == "show" || kw.Text == "hide") {
+		p.next()
+		var names []*ast.Ident
+		for {
+			names = append(names, p.ident("a name to "+kw.Text))
+			if !p.at(lexer.Comma) {
+				break
+			}
+			p.next()
+		}
+		if kw.Text == "show" {
+			ex.Show = names
+		} else {
+			ex.Hide = names
+		}
+		if next := p.tok(); next.Kind == lexer.Ident && (next.Text == "show" || next.Text == "hide") {
+			p.fail(next, "use either show or hide", "an export takes one list of names")
+		}
+	}
+	ex.Span = p.span(start)
+	p.endStmt()
+	return ex
+}
+
 func (p *parser) decl() ast.Decl {
 	if p.at(lexer.At) {
 		dep := p.attributes()
@@ -440,6 +485,9 @@ func (p *parser) decl() ast.Decl {
 			return d
 		}
 		return nil
+	}
+	if p.atExport() {
+		p.fail(t, "move it above the first declaration", "exports go at the top of the file")
 	}
 	switch t.Kind {
 	case lexer.Import:
