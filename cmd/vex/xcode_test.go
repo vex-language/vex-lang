@@ -199,6 +199,10 @@ func TestXcodeBuildFromEnvironment(t *testing.T) {
 	if h, err := os.ReadFile(filepath.Join(out, "hello.h")); err != nil || !strings.Contains(string(h), "hello_answer") {
 		t.Errorf("hello.h: %v\n%s", err, h)
 	}
+	// Only what vex writes is ignored, so committed files beside it stay tracked.
+	if ig, err := os.ReadFile(filepath.Join(out, ".gitignore")); err != nil || string(ig) != "# Written by vex build --xcode.\n/Generated.xcconfig\n/libhello.a\n/hello.h\n/.vex-*\n" {
+		t.Errorf(".gitignore: %v\n%s", err, ig)
+	}
 	stat := func() []int64 {
 		var times []int64
 		for _, f := range []string{lib, config, filepath.Join(out, "hello.h"), filepath.Join(out, ".gitignore")} {
