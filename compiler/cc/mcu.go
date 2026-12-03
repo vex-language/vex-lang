@@ -212,7 +212,7 @@ func mcuUnsupported(opts Options) []string {
 	}
 	for _, f := range opts.Files {
 		switch name := strings.TrimSuffix(f.Name, filepath.Ext(f.Name)); name {
-		case "gpio", "i2c", "serial", "spi", "net", "storage":
+		case "gpio", "i2c", "serial", "spi", "net", "process", "storage":
 			add("vex:" + name)
 		default:
 			add("vex:crypto")
