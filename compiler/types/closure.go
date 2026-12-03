@@ -255,6 +255,9 @@ func (c *checker) blockBody(b *ast.Block, ctx *litCtx) {
 	n := len(b.Stmts)
 	last, ok := ast.Stmt(nil), false
 	if n > 0 {
+		if s, isIf := b.Stmts[n-1].(*ast.IfStmt); isIf && ctx.result != Void && tailIf(s, ctx.result != nil) {
+			b.Stmts[n-1] = &ast.ExprStmt{Span: s.Span, X: ifExpr(s)}
+		}
 		_, ok = b.Stmts[n-1].(*ast.ExprStmt)
 		last = b.Stmts[n-1]
 	}
@@ -279,4 +282,68 @@ func (c *checker) blockBody(b *ast.Block, ctx *litCtx) {
 			b.Stmts[n-1] = &ast.ReturnStmt{Span: x.Span, Value: x.X}
 		}
 	}
+}
+
+// Reports whether [s], the last statement of a block that may give a
+// value, is that value: an `if` with an `else` chain that doesn't end by
+// returning. When the value's type is not [known],
+// every branch must also hold a single expression.
+func tailIf(s *ast.IfStmt, known bool) bool {
+	if terminates(s) {
+		return false
+	}
+	for link := s; ; {
+		if !known && !singleValue(link.Then) {
+			return false
+		}
+		switch e := link.Else.(type) {
+		case *ast.IfStmt:
+			link = e
+		case *ast.Block:
+			return known || singleValue(e)
+		default:
+			// A missing else is reported as such when the branch is a value.
+			return known && singleValue(link.Then)
+		}
+	}
+}
+
+// Reports whether [b] holds a single expression, or a single `if` whose
+// branches each do.
+func singleValue(b *ast.Block) bool {
+	if len(b.Stmts) != 1 {
+		return false
+	}
+	switch s := b.Stmts[0].(type) {
+	case *ast.ExprStmt:
+		return true
+	case *ast.IfStmt:
+		return tailIf(s, false)
+	}
+	return false
+}
+
+// Returns [s] as an `if` used as a value, in which a branch holding only
+// another `if` is a value too.
+func ifExpr(s *ast.IfStmt) *ast.IfExpr {
+	nested := func(b *ast.Block) {
+		if len(b.Stmts) == 1 {
+			if in, ok := b.Stmts[0].(*ast.IfStmt); ok && in.Else != nil {
+				b.Stmts[0] = &ast.ExprStmt{Span: in.Span, X: ifExpr(in)}
+			}
+		}
+	}
+	for link := s; link != nil; {
+		nested(link.Then)
+		switch e := link.Else.(type) {
+		case *ast.Block:
+			nested(e)
+			link = nil
+		case *ast.IfStmt:
+			link = e
+		default:
+			link = nil
+		}
+	}
+	return &ast.IfExpr{Span: s.Span, If: s}
 }
