@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -642,6 +643,51 @@ func TestProjectForAnotherTarget(t *testing.T) {
 	}
 	if !found {
 		t.Error("vex:os has no target.vx")
+	}
+}
+
+// The [app] tables belong to the app framework: any keys are kept as
+// written, and only their syntax is checked.
+func TestProjectApp(t *testing.T) {
+	src := "[package]\nname = \"app\"\n\n[app]\ntitle = \"Notes\" # shown on the home screen\nbuild = 12\nportrait = true\n\n" +
+		"[app.ios]\nbundle-id = \"com.example.notes\"\ncapabilities = [\n  \"push\",\n  \"icloud\",\n]\nicon = { light = \"icon.png\", dark = \"dark.png\" }\n\n" +
+		"[app.android]\n\"min sdk\" = 24\nsizes = [[1, 2], []]\n"
+	p, errs := ParseProject(diag.NewFile("package.toml", src))
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	want := map[string]map[string]string{
+		"app":         {"title": `"Notes"`, "build": "12", "portrait": "true"},
+		"app.ios":     {"bundle-id": `"com.example.notes"`, "capabilities": `[ "push", "icloud", ]`, "icon": `{ light = "icon.png", dark = "dark.png" }`},
+		"app.android": {`"min sdk"`: "24", "sizes": "[[1, 2], []]"},
+	}
+	if !reflect.DeepEqual(p.App, want) {
+		t.Errorf("got %q\nwant %q", p.App, want)
+	}
+	tests := []struct{ src, want string }{
+		{"[app.ios]\n", ""},
+		{"[app.]\n", "1:1: invalid section name [app.]"},
+		{"[app.i os]\n", "1:1: invalid section name [app.i os]"},
+		{"[apps]\n", "1:1: unknown section [apps]"},
+		{"[app]\nname = Notes\n", "2:8: invalid value for 'name'"},
+		{"[app]\nname = \"Notes\n", "2:8: invalid value for 'name'"},
+		{"[app]\nsizes = [1, 2\n", "2:9: invalid value for 'sizes'"},
+		{"[app]\nicon = { light }\n", "2:8: invalid value for 'icon'"},
+		{"[app]\nlist = [,]\n", "2:8: invalid value for 'list'"},
+		{"[app]\nmy key = 1\n", "2:1: invalid key 'my key'"},
+		{"[app]\nbuild = 1\nbuild = 2\n", "3:1: 'build' is already set on line 4"},
+		{"[app.ios]\nbuild = 1\n[app.android]\nbuild = 2\n", ""},
+	}
+	for _, tt := range tests {
+		_, errs := ParseProject(diag.NewFile("package.toml", "[package]\nname = \"app\"\n"+tt.src))
+		var got []string
+		for _, d := range errs {
+			d.Pos.Line -= 2
+			got = append(got, d.Error())
+		}
+		if strings.Join(got, "\n") != tt.want {
+			t.Errorf("%q:\n got %q\nwant %q", tt.src, strings.Join(got, "\n"), tt.want)
+		}
 	}
 }
 

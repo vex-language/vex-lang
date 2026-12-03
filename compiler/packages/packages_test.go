@@ -426,7 +426,7 @@ func TestVersions(t *testing.T) {
 			t.Errorf("%s isn't parsed", s)
 		}
 	}
-	for _, s := range []string{"", "1.2.3.4", "01.2", "1.-2", "1.x", "v", "1..2", "+1"} {
+	for _, s := range []string{"", "1.2.3.4", "01.2", "1.-2", "1.x", "v", "1..2", "+1", "1.2.0+"} {
 		if _, ok := parseVersion(s); ok {
 			t.Errorf("%q is parsed", s)
 		}
@@ -438,6 +438,14 @@ func TestVersions(t *testing.T) {
 	}
 	if w, _ := parseVersion("1.0.0"); w.satisfies(min) {
 		t.Errorf("1.0.0 shouldn't meet 0.3")
+	}
+	// A build number is ignored when comparing and resolving.
+	built, ok := parseVersion("0.3.2+7")
+	if !ok || built != v || built.String() != "0.3.2" || !built.satisfies(min) {
+		t.Errorf("0.3.2+7: %v %v", built, ok)
+	}
+	if req, ok := parseVersion("0.3+12"); !ok || !v.matches(req) || v.less(req) {
+		t.Errorf("0.3+12: %v %v", req, ok)
 	}
 }
 
