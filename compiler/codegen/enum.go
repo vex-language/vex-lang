@@ -71,10 +71,23 @@ func (g *gen) enumStruct(e *types.Enum) {
 	g.line("#define VXPM_%s %s", enumName(e), structLayout(enumName(e), all))
 }
 
+// Writes the function creating values of [cs]. A case without values is
+// one read-only static object, outside the heap, so the collector never
+// scans or frees it and creating it allocates nothing.
 func (g *gen) caseConstructor(cs *types.Case) {
 	e := enumName(cs.Enum)
 	g.line("")
 	g.line("static %s {", caseSig(cs))
+	if len(cs.Fields) == 0 {
+		init := fmt.Sprintf(".tag = %d", cs.Index)
+		if len(cs.Enum.Interfaces) > 0 {
+			init = fmt.Sprintf(".vx_t = &desc_%s, %s", e, init)
+		}
+		g.line("    static const %s o = {%s};", e, init)
+		g.line("    return (%s *)&o;", e)
+		g.line("}")
+		return
+	}
 	g.line("    %s *o = vx_alloc_obj(sizeof(%s), VXPM_%s_%s);", e, e, e, cid(cs.Name))
 	if len(cs.Enum.Interfaces) > 0 {
 		g.line("    o->vx_t = &desc_%s;", e)

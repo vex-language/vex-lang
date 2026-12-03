@@ -11,12 +11,13 @@ func (s *Struct) ByValue() bool { return s.byValue }
 
 // Decides which structs are passed by value: plain, non-generic structs
 // whose fields are all `let` and hold an int, float, bool or string,
-// another struct passed by value, or an optional one, that implement no interfaces
-// and derive nothing but `Equatable`, and that no `===` or `!==`
-// compares. Nothing can then change one or tell two copies apart, so a
-// copy behaves as the shared object would. The text of a string field is
-// shared by every copy, and the layouts of whatever holds the struct mark
-// its pointer words for the collector.
+// another struct passed by value, or an optional one, that implement no
+// interfaces and derive nothing but `Equatable` and `Hashable`, and that
+// no `===` or `!==` compares. An [AnyHashable] holding one boxes a copy.
+// Nothing can then change one or tell two copies apart, so a copy behaves
+// as the shared object would. The text of a string field is shared by
+// every copy, and the layouts of whatever holds the struct mark its
+// pointer words for the collector.
 func (c *checker) markValueStructs() {
 	words := map[*Struct]int{}
 	for _, s := range c.info.Structs {
@@ -47,7 +48,7 @@ func (c *checker) valueCandidate(s *Struct) bool {
 		return false
 	}
 	for _, te := range d.Interfaces {
-		if te.Module != "" || len(te.Args) > 0 || te.Name != "Equatable" {
+		if te.Module != "" || len(te.Args) > 0 || te.Name != "Equatable" && te.Name != "Hashable" {
 			return false
 		}
 	}

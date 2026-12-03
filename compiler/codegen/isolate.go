@@ -92,11 +92,18 @@ func (g *gen) codec(t types.Type) string {
 	case *types.Enum:
 		name := enumName(t)
 		snd.WriteString("if (vx_enc_ref(e, v)) return; vx_enc_put(e, &v->tag, 4); switch (v->tag) {")
-		fmt.Fprintf(&rcv, "%s *o = vx_dec_ref(d); if (o) return o; o = vx_alloc_obj(sizeof(%s), VXPM_%s); ", name, name, name)
+		// A case without values decodes to its static object.
+		fmt.Fprintf(&rcv, "%s *o = vx_dec_ref(d); if (o) return o; int32_t tag; vx_dec_get(d, &tag, 4); switch (tag) {", name)
+		for _, cs := range t.Cases {
+			if len(cs.Fields) == 0 {
+				fmt.Fprintf(&rcv, " case %d: o = %s(); vx_dec_obj(d, o); return o;", cs.Index, caseFunc(cs))
+			}
+		}
+		fmt.Fprintf(&rcv, " } o = vx_alloc_obj(sizeof(%s), VXPM_%s); ", name, name)
 		if len(t.Interfaces) > 0 {
 			fmt.Fprintf(&rcv, "o->vx_t = &desc_%s; ", name)
 		}
-		rcv.WriteString("vx_dec_obj(d, o); vx_dec_get(d, &o->tag, 4); switch (o->tag) {")
+		rcv.WriteString("vx_dec_obj(d, o); o->tag = tag; switch (o->tag) {")
 		for _, cs := range t.Cases {
 			if len(cs.Fields) == 0 {
 				continue

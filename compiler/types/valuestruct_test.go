@@ -51,6 +51,9 @@ struct HoldsCompared {
 struct Keyed: Hashable {
     let id: int
 }
+struct Coded: Hashable, Codable {
+    let id: int
+}
 struct Box<T> {
     let value: T
 }
@@ -84,7 +87,7 @@ println(c === c, o !== nil, Box(value: 1).value)
 	want := map[string]bool{
 		"Size": true, "Optionals": true, "Frame": true,
 		"Changing": false, "Named": true, "Label": true, "Texts": false, "Tags": false, "Compared": false, "ComparedOptional": false, "HoldsCompared": false,
-		"Keyed": false, "Box<int>": false, "Chain": false, "Big": false, "Initialized": false, "Square": false,
+		"Keyed": true, "Coded": false, "Box<int>": false, "Chain": false, "Big": false, "Initialized": false, "Square": false,
 	}
 	for _, s := range info.Structs {
 		if w, ok := want[s.Name]; ok {

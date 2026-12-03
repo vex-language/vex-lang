@@ -1895,6 +1895,24 @@ func TestCallerLocationIsStatic(t *testing.T) {
 	}
 }
 
+// A case without values is one read-only static object, so making it
+// allocates nothing; cases with values still allocate.
+func TestCasesWithoutValuesAreStatic(t *testing.T) {
+	src := "interface Named {\n    fn name() -> string\n}\n\nenum Size: Named {\n    fixed(value: float)\n    fill\n\n    fn name() -> string => \"size\"\n}\n\nfn main() {\n    let a: Size = .fill\n    let b: Size = .fixed(value: 1)\n    println(a.name(), b.name())\n}\n"
+	c := generate(t, src)
+	for _, want := range []string{
+		"static const E_Size o = {.vx_t = &desc_E_Size, .tag = 1};",
+		"vx_alloc_obj(sizeof(E_Size), VXPM_E_Size_fixed)",
+	} {
+		if !strings.Contains(c, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Contains(c, "VXPM_E_Size_fill)") {
+		t.Errorf("a case without values is allocated")
+	}
+}
+
 // A struct passed by value that holds strings marks their words in its
 // layout, and so in the layouts of whatever holds it.
 func TestValueStructStringLayout(t *testing.T) {
