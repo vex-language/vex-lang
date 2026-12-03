@@ -325,6 +325,8 @@ typedef struct {
     vx_kind kinds[2][VX_CLASSES]; // objects with all pointers and with none, by class
     size_t gc_countdown;
     size_t gc_total, gc_peak, gc_count;
+    size_t gc_majors;          // major collections, for VEX_GC_STATS
+    size_t gc_scanned;         // bytes of objects scanned by marking, for VEX_GC_STATS
     size_t gc_base;            // heap_bytes when the last collection ended
     uintptr_t lo, hi;          // bounds of all objects
     vx_page **pages;           // every page
@@ -760,13 +762,20 @@ static vx_large *vx_large_of(uintptr_t p) {
     return p < (uintptr_t)(l + 1) + l->size ? l : NULL;
 }
 
+static int vx_uintptr_cmp(const void *a, const void *b) {
+    uintptr_t x = *(const uintptr_t *)a, y = *(const uintptr_t *)b;
+    return (x > y) - (x < y);
+}
+
 // A mark byte holds the mark in its low bit. Bit 1 flags an object already
 // in the remembered set, from when the set is compacted until the next
 // collection, which clears it before marking.
 #define VX_REMEMBERED 2
 
 // Compacts the full remembered set to one entry per object, and grows it
-// unless that freed half of it.
+// unless that freed half of it. An address outside the pages, as in a
+// large object, which can't be looked up until a collection sorts the
+// large objects, is kept once per address.
 __attribute__((noinline, cold))
 static void vx_rem_compact(void) {
     vx_heap *h = &vx_h;
@@ -785,7 +794,14 @@ static void vx_rem_compact(void) {
         }
         h->rem[k++] = (const void *)p;
     }
-    h->rem_len = h->rem_done = k;
+    // Page objects are distinct by now, so sorting leaves only repeated
+    // addresses of other objects next to each other.
+    qsort(h->rem, k, sizeof(void *), vx_uintptr_cmp);
+    size_t n = 0;
+    for (size_t i = 0; i < k; i++) {
+        if (n == 0 || h->rem[n - 1] != h->rem[i]) h->rem[n++] = h->rem[i];
+    }
+    h->rem_len = h->rem_done = n;
     if (h->rem_len * 2 > h->rem_cap) h->rem = vx_grow(h->rem, &h->rem_cap, sizeof(void *));
 }
 
@@ -981,10 +997,13 @@ __attribute__((no_sanitize_address))
 static void vx_mark_gray(void) {
     vx_heap *h = &vx_h;
     vx_marker m = vx_marker_of(h);
+    size_t scanned = 0;
     while (h->gray_len > 0) {
         vx_span s = h->gray[--h->gray_len];
+        scanned += s.info & (VX_SPAN_ALL | VX_SPAN_LARGE) ? s.info >> 2 : ((const vx_page *)s.info)->size;
         vx_scan_object(&m, s.ptr, s.info);
     }
+    h->gc_scanned += scanned;
 }
 
 static bool vx_gc_verify;           // VEX_GC_VERIFY=1: check every minor collection
@@ -1054,17 +1073,47 @@ static bool vx_object_at(uintptr_t p, char **start, size_t *size, bool *marked, 
 }
 
 // Empties the remembered set, clearing its flags. Unless [major], the
-// marked objects in it are scanned again, so what they now point to is
-// marked too.
+// marked objects in it are scanned again, once each however often they
+// were written, so what they now point to is marked too.
 static void vx_mark_remembered(bool major) {
     for (size_t i = 0; i < vx_h.rem_len; i++) {
         char *start;
         size_t size;
         bool marked, atomic;
-        if (!vx_object_at((uintptr_t)vx_h.rem[i], &start, &size, &marked, &atomic)) continue;
+        if (!vx_object_at((uintptr_t)vx_h.rem[i], &start, &size, &marked, &atomic)) {
+            vx_h.rem[i] = NULL;
+            continue;
+        }
+        vx_h.rem[i] = start;
         vx_page *pg = vx_page_of((uintptr_t)start);
         if (pg) pg->marks[(size_t)(start - pg->start) / pg->size] &= 1;
-        if (!major && marked && !atomic) vx_gray_push(start, pg ? vx_page_info(pg) : vx_large_info((vx_large *)start - 1));
+    }
+    if (!major) {
+        // An object pushed is flagged, so its other entries are skipped;
+        // the flags come off before marking reads the marks.
+        size_t first = vx_gray_len;
+        for (size_t i = 0; i < vx_h.rem_len; i++) {
+            char *start = (char *)vx_h.rem[i];
+            if (!start) continue;
+            vx_page *pg = vx_page_of((uintptr_t)start);
+            if (pg) {
+                uint8_t *mark = &pg->marks[(size_t)(start - pg->start) / pg->size];
+                if (*mark != 1 || pg->atomic) continue;
+                *mark |= VX_REMEMBERED;
+                vx_gray_push(start, vx_page_info(pg));
+            } else {
+                vx_large *l = (vx_large *)start - 1;
+                if (l->mark != 1 || l->atomic) continue;
+                l->mark |= VX_REMEMBERED;
+                vx_gray_push(start, vx_large_info(l));
+            }
+        }
+        for (size_t i = first; i < vx_gray_len; i++) {
+            char *start = vx_gray[i].ptr;
+            vx_page *pg = vx_page_of((uintptr_t)start);
+            if (pg) pg->marks[(size_t)(start - pg->start) / pg->size] = 1;
+            else ((vx_large *)start - 1)->mark = 1;
+        }
     }
     vx_h.rem_len = vx_h.rem_done = 0;
 }
@@ -1101,11 +1150,6 @@ static VX_TLS size_t vx_verify_pages_len;
 static VX_TLS vx_large **vx_verify_larges; // the old large objects that hold pointers, and their copies
 static VX_TLS char **vx_verify_large_copies;
 static VX_TLS size_t vx_verify_larges_len;
-
-static int vx_uintptr_cmp(const void *a, const void *b) {
-    uintptr_t x = *(const uintptr_t *)a, y = *(const uintptr_t *)b;
-    return (x > y) - (x < y);
-}
 
 // Checks the old object at [obj] against its copy [was].
 static void vx_verify_object(char *obj, const char *was, size_t size, const uintptr_t *rem, size_t rem_len) {
@@ -1316,6 +1360,7 @@ static void vx_collect_now(void) {
     bool stalled = vx_h.minors >= 16 && vx_h.gc_base < vx_h.major_next / 2 + vx_h.major_next / 8;
     bool major = vx_gc_stress ? vx_gc_count % 4 == 0 : vx_h.gc_base >= vx_h.major_next || stalled;
     vx_h.minors = major ? 0 : vx_h.minors + 1;
+    vx_h.gc_majors += major;
     if (vx_gc_verify && !major) vx_verify_writes();
     vx_mark_remembered(major);
     if (major) {
@@ -1755,9 +1800,10 @@ static void vx_gc_report(void) {
     vx_gc_total += vx_heap_bytes - vx_h.gc_base;
     vx_h.gc_base = vx_heap_bytes;
     if (vx_heap_bytes > vx_gc_peak) vx_gc_peak = vx_heap_bytes;
-    fprintf(stderr, "gc: %zu collections, %zu KB allocated, %zu KB peak heap, %zu KB live, %zu KB from the system, %zu KB at most, %zu KB given back\n",
+    fprintf(stderr, "gc: %zu collections, %zu KB allocated, %zu KB peak heap, %zu KB live, %zu KB from the system, %zu KB at most, %zu KB given back, %zu major, %zu KB scanned\n",
         vx_gc_count, vx_gc_total / 1024, vx_gc_peak / 1024, vx_heap_bytes / 1024,
-        vx_h.committed / 1024, vx_h.committed_peak / 1024, vx_h.released_total / 1024);
+        vx_h.committed / 1024, vx_h.committed_peak / 1024, vx_h.released_total / 1024,
+        vx_h.gc_majors, vx_h.gc_scanned / 1024);
 }
 
 // Starts the collector of the running thread; [base] is the top of the
