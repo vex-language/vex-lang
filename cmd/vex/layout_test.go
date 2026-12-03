@@ -78,6 +78,20 @@ func TestLibLayoutTests(t *testing.T) {
 	if code != exitOK || !strings.Contains(out, "ok    ui") {
 		t.Errorf("test ./...: code %d, stdout %q, stderr %q", code, out, errOut)
 	}
+
+	// Tests in test/ mirror lib/ and see the private names of their module.
+	writeProject(t, base, map[string]string{
+		"ui/test/src/a/a_test.vx": "test \"private\" {\n    var s = State()\n    s.bump()\n    expect(secret() + s.hidden + s.count == 4)\n}\n",
+		"ui/test/ui_test.vx":      "test \"version\" {\n    expect(version() == \"1\")\n}\n",
+	})
+	code, out, errOut = runCLI("test", filepath.Join(base, "ui"))
+	if code != exitOK || !strings.Contains(out, "=== .\n✓ exports\n✓ version\n") || !strings.Contains(out, "=== lib/src/a\n✓ private\n") || !strings.Contains(out, "2 folders: 2 passed, 0 failed") {
+		t.Errorf("test with test/: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	code, out, errOut = runCLI("test", filepath.Join(base, "ui", "lib", "src", "a"))
+	if code != exitOK || out != "✓ private\n\n1 test: 1 passed, 0 failed\n" {
+		t.Errorf("test lib/src/a: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
 }
 
 // The files of a package `ui` whose modules share internal names, extend
