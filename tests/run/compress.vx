@@ -111,6 +111,7 @@ fn main() throws {
         try compress.decode(good[0..n]) catch err {
             match err {
                 truncated => cut += 1
+                tooLarge(_) => println("cut at {n}: too large")
                 corrupt(r) => println("cut at {n}: {r}")
             }
         }
@@ -135,4 +136,27 @@ fn main() throws {
     let partial = compress.Decoder()
     let head = try partial.add(packed[0..packed.len / 2])
     println("half decoded:", head.len > 0, head.len < big.len, partial.isDone)
+
+    // A size limit: the exact size passes, one byte less throws, and a
+    // decoder stops early on a stream that inflates far past it.
+    let exact = try compress.decode(packed, maxBytes: big.len)
+    println("at the limit:", exact == big)
+    try compress.decode(packed, maxBytes: big.len - 1) catch err {
+        println("over the limit: {err}")
+    }
+    let zeros = compress.encode(Bytes(count: 8 << 20), level: 9)
+    let capped = compress.Decoder(maxBytes: 100000)
+    var got = 0
+    for i in 0..zeros.len / 1000 + 1 {
+        let end = if (i + 1) * 1000 < zeros.len { (i + 1) * 1000 } else { zeros.len }
+        let piece = try capped.add(zeros[i * 1000..end]) catch err {
+            println("stopped at {i * 1000} of {zeros.len} bytes after {got}: {err}")
+            break
+        }
+        got += piece.len
+    }
+    try capped.finish() catch err {
+        println("finish: {err}")
+    }
+    println("no limit:", (try compress.decode(zeros)).len)
 }

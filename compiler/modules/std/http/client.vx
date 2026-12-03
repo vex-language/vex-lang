@@ -44,6 +44,10 @@ pub struct Client {
     /// the bodies that come compressed. A request that sets its own
     /// `Accept-Encoding` or `Range` gets the body as the server sent it.
     pub let decompress: bool = true
+    /// The most bytes a gzip body may decode to, or nil, the default as
+    /// in Go and Dart, for no limit. Past it, reading the body throws
+    /// [HttpError.decompression] with [compress.CompressError.tooLarge].
+    pub let maxDecompressedBytes: int? = nil
 
     idle: [string: [Conn]] = [:]
 
@@ -357,7 +361,7 @@ pub struct Client {
             // As Go does, the fields then describe the decoded body.
             var decoder: compress.Decoder? = nil
             if gzip && mode != .none && !(mode == .length && length == 0) && (headers["content-encoding"] ?? "").trim().lower() == "gzip" {
-                decoder = compress.Decoder(format: .gzip)
+                decoder = compress.Decoder(format: .gzip, maxBytes: maxDecompressedBytes)
                 headers.remove("content-encoding")
                 headers.remove("content-length")
             }

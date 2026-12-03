@@ -31,3 +31,8 @@ Format.zlib: corrupt compressed data: data follows the end of the stream
 again: corrupt compressed data: not gzip data
 again: corrupt compressed data: not gzip data
 half decoded: true true false
+at the limit: true
+over the limit: the decompressed data is larger than 299999 bytes
+stopped at 0 of 8175 bytes after 0: the decompressed data is larger than 100000 bytes
+finish: the decompressed data is larger than 100000 bytes
+no limit: 8388608

@@ -81,6 +81,13 @@ func httpHandler(conns *atomic.Int64, other *string) http.Handler {
 		z.Write(data)
 		z.Close()
 	})
+	// 64 MiB of zeros in about 64 KiB, for the decompression limit.
+	mux.HandleFunc("/gzip-bomb", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		z, _ := gzip.NewWriterLevel(w, gzip.BestCompression)
+		z.Write(make([]byte, 64<<20))
+		z.Close()
+	})
 	mux.HandleFunc("/gzip-corrupt", func(w http.ResponseWriter, r *http.Request) {
 		var b bytes.Buffer
 		z := gzip.NewWriter(&b)
