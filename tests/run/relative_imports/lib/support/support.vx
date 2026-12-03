@@ -1,0 +1,4 @@
+import ".."
+import "../my-utils"
+
+pub fn describe(p: Point) -> string => "({p.x}, {twice(p.y)})"

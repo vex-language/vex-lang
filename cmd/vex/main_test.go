@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/vex-language/vex-lang/compiler/cc"
+	"github.com/vex-language/vex-lang/compiler/modules"
 )
 
 func runCLI(args ...string) (code int, stdout, stderr string) {
@@ -27,8 +28,37 @@ func runCLI(args ...string) (code int, stdout, stderr string) {
 func TestVersion(t *testing.T) {
 	for _, arg := range []string{"version", "--version", "-v"} {
 		code, out, _ := runCLI(arg)
-		if code != exitOK || out != "vex "+version+"\n" {
+		if code != exitOK || out != "vex "+modules.Version()+"\n" {
 			t.Errorf("%s: code %d, output %q", arg, code, out)
+		}
+	}
+}
+
+// A program sees the version that `vex version` prints as `runtime.version`,
+// in constants too.
+func TestRuntimeVersion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "main.vx")
+	src := "import \"vex:runtime\"\n\nconst banner = \"vex {runtime.version}\"\n\nfn main() {\n    println(banner)\n}\n"
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, want, _ := runCLI("version")
+	if code, out, errOut := runCLI("run", path); code != exitOK || out != want {
+		t.Errorf("run: code %d, output %q, want %q, stderr %q", code, out, want, errOut)
+	}
+	if testing.Short() {
+		return
+	}
+	// A release build, with the version set as the release scripts set it.
+	exe := filepath.Join(t.TempDir(), "vex")
+	build := exec.Command("go", "build", "-ldflags", "-X github.com/vex-language/vex-lang/compiler/modules.release=9.8.7", "-o", exe, ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	for _, args := range [][]string{{"version"}, {"run", path}} {
+		out, err := exec.Command(exe, args...).Output()
+		if err != nil || string(out) != "vex 9.8.7\n" {
+			t.Errorf("vex %s: %v, output %q", strings.Join(args, " "), err, out)
 		}
 	}
 }
