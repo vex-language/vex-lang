@@ -960,6 +960,20 @@ struct Square: Shape { ... }                 // needs draw() and area()
 let d: Drawable = Square(side: 2)            // a Shape is a Drawable
 ```
 
+An interface can give a default for a member an interface it extends requires, as Swift protocol extensions and Kotlin interfaces do. A type that implements it gets that default unless it writes its own, and calls through either interface reach the same method:
+
+```swift
+interface View { fn body() -> View }
+interface Leaf: View { fn body() -> View => self }
+
+struct Text: Leaf { content: string }        // body() comes from Leaf
+let v: View = Text(content: "hi")
+v.body()                                     // Leaf's default
+```
+
+- The default's signature must match the requirement. Static, generic and `Self` requirements can't get one, as in their own interface.
+- The most specific default wins: one from `Leaf` replaces one from `View`. A type that gets defaults from two interfaces where neither extends the other must write its own.
+
 **Properties.** `get name -> T` requires a getter and `set name(value: T)` a setter. A struct can provide either with a getter or setter, or with a stored field of that type.
 
 ```swift
@@ -1062,6 +1076,20 @@ fn bigOnes<T: Shape>(xs: [T]) -> [T] => xs.filter { it.isBig() }
 
 - Unlike a default, an added method can't be replaced: a type that implements the interface can't have a method of the same name.
 - An extension can add methods, not getters, setters or static members.
+- An added method can have its own type parameters and constraints, like a generic function, worked out at each call on an interface value, a type that implements the interface, or a type parameter. Each set of type arguments gets its own copy. Used as a value, the expected function type gives the type arguments:
+
+```swift
+extension View {
+    fn onChange<T: Equatable>(of: T, action: fn(T)) -> View {
+        action(of)
+        return self
+    }
+}
+
+Text("x").padding(8).onChange(of: count) { println("now {it}") }
+let f: fn(int, fn(int)) -> View = text.onChange
+```
+
 - A generic interface is extended without type arguments, `extension Iterable { ... }`, and its methods use the interface's own parameters. They may also have their own, as `map<U>` does. A type's own method of the same name is used before the added one.
 - In other modules, an added method needs `pub` (or `pub extension`), and the file needs to import the extension's module.
 
