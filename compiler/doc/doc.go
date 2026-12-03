@@ -246,11 +246,20 @@ func FromProgramWith(prog *modules.Program, info *types.Info) []*Module {
 		if m.Root {
 			dm.Name = rootName(prog)
 		}
+		var added []*Decl
 		for _, d := range exported(m, info, map[*modules.Module]bool{m: true}) {
 			if !hasDecl(dm, d) {
 				setModule(d, dm)
 				dm.Decls = append(dm.Decls, d)
+				added = append(added, d)
 			}
+		}
+		names := map[string]bool{}
+		for _, d := range dm.Decls {
+			names[d.Name] = true
+		}
+		for _, d := range added {
+			unqualify(d, names)
 		}
 		out = append(out, dm)
 	}
@@ -289,6 +298,24 @@ func passes(ex *ast.Import, name string) bool {
 // Reports whether [m] already documents a declaration like [d].
 func hasDecl(m *Module, d *Decl) bool {
 	return slices.ContainsFunc(m.Decls, func(x *Decl) bool { return x.Kind == d.Kind && x.Name == d.Name && x.Signature == d.Signature })
+}
+
+// A name written through a module, such as `core.View`.
+var moduleQualified = regexp.MustCompile(`\b[a-z_][A-Za-z0-9_]*\.([A-Z][A-Za-z0-9_]*)`)
+
+// Writes the names in the signatures of [d] and its members that [names]
+// holds without their module, as the exporting module shows them:
+// `Fields<AnyState>` for `core.Fields<reactive.AnyState>`.
+func unqualify(d *Decl, names map[string]bool) {
+	d.Signature = moduleQualified.ReplaceAllStringFunc(d.Signature, func(q string) string {
+		if n := q[strings.IndexByte(q, '.')+1:]; names[n] {
+			return n
+		}
+		return q
+	})
+	for _, x := range d.Members {
+		unqualify(x, names)
+	}
 }
 
 // Moves [d] and its members to module [m].
@@ -362,12 +389,13 @@ func FromModule(m *modules.Module, all bool) *Module { return FromModuleWith(m, 
 // [info], which may be nil.
 func FromModuleWith(m *modules.Module, all bool, info *types.Info) *Module {
 	dm := &Module{Name: m.Name, Path: m.Path}
-	b := &builder{mod: dm, all: all, info: info}
+	b := &builder{mod: dm, all: all, info: info, src: m}
 	for i, tree := range m.Trees {
 		if dm.Doc == "" {
 			dm.Doc = tree.Doc
 		}
 		b.file = m.Files[i].Name
+		b.imports = m.Imports[m.Files[i]]
 		for _, d := range tree.Decls {
 			if x := b.decl(d); x != nil {
 				dm.Decls = append(dm.Decls, x)
@@ -383,6 +411,51 @@ type builder struct {
 	file string
 	all  bool
 	info *types.Info
+
+	// The module being documented, and the imports of the file being
+	// read, to tell which interfaces a type lists are public.
+	src     *modules.Module
+	imports map[string]*modules.Import
+}
+
+// Returns the interfaces of [list] that readers of the documentation can
+// see: all of them when documenting everything, and otherwise those not
+// declared private or internal.
+func (b *builder) shown(list []*ast.NamedType) []*ast.NamedType {
+	if b.all {
+		return list
+	}
+	var out []*ast.NamedType
+	for _, t := range list {
+		m := b.src
+		if t.Module != "" {
+			if imp := b.imports[t.Module]; imp != nil {
+				m = imp.Module
+			} else {
+				m = nil
+			}
+		}
+		if d := interfaceDecl(m, t.Name); d != nil && (!d.Pub || d.Internal) {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// Returns the declaration of the interface called [name] in [m], or nil.
+func interfaceDecl(m *modules.Module, name string) *ast.InterfaceDecl {
+	if m == nil {
+		return nil
+	}
+	for _, tree := range m.Trees {
+		for _, d := range tree.Decls {
+			if i, ok := d.(*ast.InterfaceDecl); ok && i.Name.Name == name {
+				return i
+			}
+		}
+	}
+	return nil
 }
 
 // Returns the type the checker found for [e], or "" when it is unknown.
@@ -425,7 +498,7 @@ func (b *builder) decl(d ast.Decl) *Decl {
 			return nil
 		}
 		x := b.new(Struct, d.Name.Name, d, d.Doc)
-		x.Signature = "struct " + d.Name.Name + typeParamsString(d.TypeParams) + interfacesString(d.Interfaces)
+		x.Signature = "struct " + d.Name.Name + typeParamsString(d.TypeParams) + interfacesString(b.shown(d.Interfaces))
 		if d.Union {
 			x.Signature = "union" + strings.TrimPrefix(x.Signature, "struct")
 		}
@@ -436,7 +509,7 @@ func (b *builder) decl(d ast.Decl) *Decl {
 		if d.Extension && len(d.Fields) == 1 {
 			f := d.Fields[0]
 			x.Signature = "extension type " + d.Name.Name + typeParamsString(d.TypeParams) +
-				"(" + f.Name.Name + ": " + ast.TypeString(f.Type) + ")" + interfacesString(d.Interfaces)
+				"(" + f.Name.Name + ": " + ast.TypeString(f.Type) + ")" + interfacesString(b.shown(d.Interfaces))
 			b.members(x, d.Methods, d.Consts)
 			return x
 		}
@@ -458,7 +531,7 @@ func (b *builder) decl(d ast.Decl) *Decl {
 		if d.RawType != nil {
 			header = append([]*ast.NamedType{d.RawType}, header...)
 		}
-		x.Signature = "enum " + d.Name.Name + typeParamsString(d.TypeParams) + interfacesString(header)
+		x.Signature = "enum " + d.Name.Name + typeParamsString(d.TypeParams) + interfacesString(b.shown(header))
 		if d.Extern {
 			x.Signature = "extern " + x.Signature
 		}
@@ -478,7 +551,7 @@ func (b *builder) decl(d ast.Decl) *Decl {
 			return nil
 		}
 		x := b.new(Interface, d.Name.Name, d, d.Doc)
-		x.Signature = "interface " + d.Name.Name + typeParamsString(d.TypeParams) + interfacesString(d.Supers)
+		x.Signature = "interface " + d.Name.Name + typeParamsString(d.TypeParams) + interfacesString(b.shown(d.Supers))
 		if d.Sealed {
 			x.Signature = "sealed " + x.Signature
 		}
