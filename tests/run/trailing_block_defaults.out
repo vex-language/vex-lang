@@ -1,0 +1,17 @@
+step 0
+step 1
+repeated at line 55
+[X]
+<yy>
+a b
+c + d
+12
+tapped
+OK made at line 70
+["row 1#10", "row 2#20"] 80
+["A#1"]
+mapped: [2, 4]
+upper: ["A"]
+File/Open: opened
+File/Save (S): saved
+Edit: Cut, Copy

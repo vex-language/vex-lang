@@ -668,8 +668,10 @@ func (c *checker) bind(e *ast.CallExpr, slots []slot, callee string) []ast.Expr 
 		c.assignable(slots[i].typ, t, a.Value, slots[i].describe())
 		out[i], set[i] = a.Value, true
 	}
+	block := -1
 	if call := c.info.Calls[e]; e.Trailing != nil && (call == nil || call.Kind != BuiltinCall) {
 		if i := c.trailing(e, slots, set, callee); i >= 0 {
+			block = i
 			lit := trailingLit(e, slots[i].typ)
 			t := c.expr(lit, slots[i].typ)
 			c.assignable(slots[i].typ, t, lit, slots[i].describe())
@@ -679,6 +681,7 @@ func (c *checker) bind(e *ast.CallExpr, slots []slot, callee string) []ast.Expr 
 		}
 	}
 	var missing []string
+	blockMissing := false
 	for i, s := range slots {
 		switch {
 		case set[i]:
@@ -686,10 +689,14 @@ func (c *checker) bind(e *ast.CallExpr, slots []slot, callee string) []ast.Expr 
 			out[i] = c.defaultArg(e, s.def)
 		case !s.optional:
 			missing = append(missing, s.name)
+			blockMissing = blockMissing || len(missing) == 1 && i < block && blockable(s.typ)
 		}
 	}
 	if len(missing) > 0 && !misplaced {
 		hint := fmt.Sprintf("e.g. %s(%s: ...)", callee, missing[0])
+		if blockMissing {
+			hint = fmt.Sprintf("the trailing block fills '%s', the last function parameter; pass '%s' inside ( )", slots[block].name, missing[0])
+		}
 		if len(missing) == 1 {
 			c.errorAt(e.Fn, hint, "missing argument '%s' in call to %s", missing[0], callee)
 		} else {
@@ -707,29 +714,66 @@ func (s slot) describe() string {
 	return "argument '" + s.name + "'"
 }
 
-// Returns the slot a trailing block fills: the last one, which must take a
-// function without parameters. Reports an error and returns -1 otherwise.
+// Returns the slot a trailing block fills: the last one that takes a
+// function or a list and is followed only by slots with defaults, as with
+// Swift's forward scan, or -1 when there is none. Then [blocker] is the
+// last slot without a default that doesn't take one, or -1.
+func trailingSlot(slots []slot) (i, blocker int) {
+	for j := len(slots) - 1; j >= 0; j-- {
+		if blockable(slots[j].typ) {
+			return j, -1
+		}
+		if slots[j].def == nil && !slots[j].optional {
+			return -1, j
+		}
+	}
+	return -1, -1
+}
+
+// Reports whether a trailing block can give a value of type [t]: a
+// function or a list.
+func blockable(t Type) bool {
+	switch t.(type) {
+	case *FuncType, *List:
+		return true
+	}
+	return t == Invalid
+}
+
+// Returns the slot a trailing block fills, as [trailingSlot] finds it.
+// Reports an error and returns -1 when there is none or it is taken.
 func (c *checker) trailing(e *ast.CallExpr, slots []slot, set []bool, callee string) int {
-	i := len(slots) - 1
-	if i < 0 {
+	if len(slots) == 0 {
 		c.errorAt(e.Trailing, "", "%s takes no arguments, so it can't take a trailing block", callee)
 		return -1
 	}
-	_, isList := slots[i].typ.(*List)
-	if _, isFunc := slots[i].typ.(*FuncType); !isList && !isFunc && slots[i].typ != Invalid {
-		c.errorAt(e.Trailing, "", "a trailing block needs the last parameter of %s to be a function or a list, but '%s' is %s", callee, slots[i].name, slots[i].typ)
+	i, blocker := trailingSlot(slots)
+	if i < 0 {
+		before := -1
+		for j := blocker - 1; j >= 0; j-- {
+			if blockable(slots[j].typ) {
+				before = j
+				break
+			}
+		}
+		switch {
+		case before >= 0:
+			b, f := slots[blocker], slots[before]
+			c.errorAt(e.Trailing, fmt.Sprintf("give '%s' a default, or pass '%s' inside ( )", b.name, f.name), "a trailing block can't fill '%s' of %s, because '%s' after it has no default", f.name, callee, b.name)
+		case blocker == len(slots)-1:
+			c.errorAt(e.Trailing, "", "a trailing block needs the last parameter of %s to be a function or a list, but '%s' is %s", callee, slots[blocker].name, slots[blocker].typ)
+		default:
+			c.errorAt(e.Trailing, "", "%s has no function or list parameter, so it can't take a trailing block", callee)
+		}
 		return -1
 	}
 	if set[i] {
-		c.errorAt(e.Trailing, "", "the last argument of %s is given twice: in the call and as a trailing block", callee)
+		c.errorAt(e.Trailing, "", "argument '%s' of %s is given twice: in the call and as a trailing block", slots[i].name, callee)
 		return -1
 	}
-	if isList {
-		if len(e.BlockParams) > 0 {
-			c.errorAt(e.BlockParams[0], "remove the parameters and write one element per line", "a builder block for '%s' takes no parameters", slots[i].name)
-			return -1
-		}
-		return i
+	if _, isList := slots[i].typ.(*List); isList && len(e.BlockParams) > 0 {
+		c.errorAt(e.BlockParams[0], "remove the parameters and write one element per line", "a builder block for '%s' takes no parameters", slots[i].name)
+		return -1
 	}
 	return i
 }
