@@ -259,6 +259,8 @@ Goal: editor support and a debugger on par with Flutter's. Tools that inspect ru
 - [ ] **V-513** Device picker in both plugins: choose the Mac, a simulator, an emulator or a phone, then run and hot reload from the editor (M)
 - [ ] **V-514** Publish the plugins to the VS Code Marketplace, Open VSX and the JetBrains Marketplace (S)
 - [ ] **V-515** Extension commands: frameworks installed in `<vex-sdk>/extensions/` add `vex` subcommands, `vex new` templates and `vex doctor` checks through an `extension.toml`, with `vex-<cmd>` on `PATH` as a fallback ([design](docs/design/sdk.md#frameworks-and-extension-commands)); the UI framework's app commands use it (M)
+- [ ] **V-517** Fatal error hook: `os.onFatalError { e in ... }` registers a function the runtime calls once, on the failing thread, with a `FatalError` (message, the failing `.vx` file and line, and the stack as frames) after any runtime error, before the program exits; the program exits with the same status whatever the hook does, and a hook that fails or errors again is cut short (M)
+- [ ] **V-518** Release stack traces without the cost of `--traces`: `vex build --symbols <file>` keeps a map from code addresses to `.vx` functions and lines, a plain build records return addresses at a fatal error, the hook's frames carry addresses when lines aren't known, and `vex symbolize <symbols> <trace>` turns them back into `.vx` lines, as with dSYM files or split debug info (L)
 
 ---
 
