@@ -696,6 +696,10 @@ static void vx_fatal_trace(int line) {
 // [print_trace] says whether the message shows them.
 __attribute__((noreturn))
 static void vx_fatal(const char *msg, int line, bool has_line, const vx_trace_buf *trace, bool print_trace) {
+    // Makes the text at [msg] be written before this point. GCC otherwise
+    // takes a copy made just before this call, read only once the program
+    // is ending, for a dead store and drops it.
+    VX_KEEP(msg);
     vx_fatal_claim();
     vx_fatal_info.msg = msg;
     vx_fatal_info.line = line;
@@ -717,6 +721,7 @@ static inline bool vx_fatal_hooked(void) { return vx_fatal_cb != NULL || vx_fata
 // program when the hook fails again; otherwise returns, for the handler
 // to end it as it always does.
 static void vx_fatal_signal(const char *msg, int overflow, int sig, unsigned long code) {
+    VX_KEEP(msg);
     vx_fatal_claim();
     static char text[256];
     if (overflow) {
