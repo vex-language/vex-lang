@@ -15,8 +15,8 @@ var testBlock = regexp.MustCompile(`(?m)^\s*test\s+"`)
 // root module first, as [dir] itself: folders of `.vx` files whose own
 // files hold a `test` block, or whose mirror under the project's `test`
 // folder has a `_test.vx` file that does. Folders whose names start with
-// `.` or `_`, `testdata` folders, the `bench` folder and folders with a
-// project file of their own are skipped.
+// `.` or `_`, `testdata` folders, the `bench` and `integration_test`
+// folders and folders with a project file of their own are skipped.
 func TestFolders(dir string) ([]string, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -33,7 +33,7 @@ func TestFolders(dir string) ([]string, error) {
 		}
 		name := d.Name()
 		if p != s.root {
-			if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "testdata" || p == "test" || p == BenchFolder {
+			if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "testdata" || p == "test" || p == BenchFolder || p == IntegrationTestFolder {
 				return fs.SkipDir
 			}
 			if _, err := fs.Stat(fsys, path.Join(p, ProjectFile)); err == nil {

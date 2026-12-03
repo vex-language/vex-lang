@@ -19,7 +19,9 @@ func runTests(args []string, stdout, stderr io.Writer) int {
 	i, root, ok := recursiveTarget(args)
 	var dirs, untested []string
 	var err error
-	if ok {
+	if ok && modules.IntegrationProject(root) != "" {
+		dirs = integrationFolders(root)
+	} else if ok {
 		dirs, untested, err = projectFolders(root)
 	} else {
 		// A project with tests in several modules runs each of them.
@@ -270,6 +272,22 @@ func projectFolders(root string) (dirs, untested []string, err error) {
 		return nil
 	})
 	return dirs, untested, err
+}
+
+// Returns the module folders of integration tests at or under [root], a
+// folder inside a project's `integration_test` folder.
+func integrationFolders(root string) []string {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, dir := range modules.IntegrationTestFolders(modules.IntegrationProject(root), true) {
+		if rel, err := filepath.Rel(abs, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			out = append(out, dir)
+		}
+	}
+	return out
 }
 
 // Returns folder [dir] relative to [root] for the summary, with `/`

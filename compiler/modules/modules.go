@@ -94,9 +94,9 @@ func (m *Module) PackageName() string {
 }
 
 // Reports whether [m] is a support module of the project's tests, in its
-// `test` folder.
+// `test` folder, or a module of its `integration_test` folder.
 func (m *Module) Test() bool {
-	return m.scope != nil && inside(m.dir, path.Join(m.scope.base, "test"))
+	return m.scope != nil && inside(m.dir, path.Join(m.scope.base, "test")) || m.IntegrationTest()
 }
 
 // Reports whether [m] is under the `lib/src` folder of its package, so
@@ -396,6 +396,13 @@ func LoadWith(target string, opts Options) (*Program, error) {
 		}
 		opts.testDir = filepath.ToSlash(strings.TrimPrefix(dir, volume))
 	}
+	if opts.TestFile != "" {
+		file, err := filepath.Abs(opts.TestFile)
+		if err != nil {
+			return nil, err
+		}
+		opts.testFile = filepath.ToSlash(strings.TrimPrefix(file, volume))
+	}
 	prog, err := loadFS(fsys, rel, target, isDir, opts)
 	if prog != nil && isDir && !prog.Bench {
 		prog.Dir = abs
@@ -461,7 +468,8 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 		}
 		if tests && bench == "" && opts.testDir != "" && opts.testDir != root {
 			dir = opts.testDir
-			if !inside(dir, l.main.root) || inside(dir, path.Join(root, "test")) {
+			integration := inside(dir, path.Join(root, IntegrationTestFolder))
+			if !integration && (!inside(dir, l.main.root) || inside(dir, path.Join(root, "test"))) {
 				return nil, fmt.Errorf("%s isn't a module folder of the project in %s", l.main.display(dir), shown)
 			}
 		}
@@ -479,7 +487,7 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 		if m != nil && len(m.Files) == 0 {
 			return nil, fmt.Errorf("no .vx files in %s", l.main.display(dir))
 		}
-		if m != nil && tests && bench == "" {
+		if m != nil && tests && bench == "" && !m.IntegrationTest() {
 			l.mirroredTests(m)
 		}
 	} else {
@@ -579,7 +587,7 @@ func (l *loader) takeTests() {
 				switch {
 				case !ok:
 					decls = append(decls, d)
-				case l.tests && m.Root:
+				case l.tests && m.Root && (l.opts.testFile == "" || l.paths[m.Files[i]] == l.opts.testFile):
 					t.Fn.Name.Name = fmt.Sprintf("test#%d", len(l.prog.Tests)+1)
 					l.prog.Tests = append(l.prog.Tests, t.Fn)
 					file := ""
@@ -876,7 +884,8 @@ func (l *loader) resolve(m *Module, imp *Import) (*Module, string) {
 			return nil, ""
 		}
 		tests := path.Join(m.scope.base, "test")
-		test := strings.HasSuffix(imp.File.Name, "_test.vx") || inside(m.dir, tests) || m.Bench()
+		integration := path.Join(m.scope.base, IntegrationTestFolder)
+		test := strings.HasSuffix(imp.File.Name, "_test.vx") || inside(m.dir, tests) || m.IntegrationTest() || m.Bench()
 		if test && m.scope == l.main && (d.Path == "test" || strings.HasPrefix(d.Path, "test/")) {
 			// Tests name the support modules in test/ from the project's
 			// folder, wherever they are.
@@ -886,10 +895,13 @@ func (l *loader) resolve(m *Module, imp *Import) (*Module, string) {
 		case inside(dir, tests) && !test:
 			l.errorAt(imp, "move the code into the package, or import it only from tests", "only tests can import '%s'", d.Path)
 			return nil, ""
+		case inside(dir, integration) && !m.IntegrationTest():
+			l.errorAt(imp, "move the code into the package, or import it only from integration tests", "only modules in %s/ can import '%s'", IntegrationTestFolder, d.Path)
+			return nil, ""
 		case !l.benchImport(m, imp, m.scope, dir):
 			return nil, ""
-		case inside(dir, tests) && m.scope == l.main:
-		case !inside(dir, m.scope.root) && !((inside(m.dir, tests) || m.Bench()) && inside(dir, m.scope.base)):
+		case (inside(dir, tests) || inside(dir, integration)) && m.scope == l.main:
+		case !inside(dir, m.scope.root) && !((inside(m.dir, tests) || m.IntegrationTest() || m.Bench()) && inside(dir, m.scope.base)):
 			l.errorAt(imp, "", "'%s' is outside the %s", d.Path, m.scope.kind())
 			return nil, ""
 		}

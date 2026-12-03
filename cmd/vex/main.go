@@ -159,9 +159,10 @@ func init() {
 		{"monitor", "[--port path] [--baud n]", "Show a board's serial console", runMonitor, monitorHelp},
 		{"emit-c", "[file or folder]", "Print the generated C code", runEmitC, ""},
 		{"check", "[file or folder]", "Check a program for errors", runCheck,
-			"A package checks without main. Checking a package folder also checks the\nprograms in its bench/ folder.\n"},
+			"A package checks without main. Checking a package folder also checks the\nprograms in its bench/ folder and the tests in its integration_test/ folder.\n"},
 		{"test", "[file or folder | dir/...] [flags]", "Run the program's tests", runTests,
 			"Each module folder with tests runs on its own, seeing that module's private\nnames: a project's root module, its module folders, and tests in test/ that\nmirror them (test/src/state/x_test.vx tests lib/src/state). vex test <module\nfolder> runs one module's tests; vex test <project> runs them all. A package's bench/\nfolder holds no tests and is skipped.\n\n" +
+				"Integration tests go in integration_test/ beside package.toml. Like test/, its\nmodules may import the project's own package and vex:testing, and nothing else\nimports them. vex test <project> and vex test ./... leave them out; vex test\nintegration_test runs that folder's tests on this computer, vex test\nintegration_test/app_test.vx one file's, and vex test integration_test/...\nevery folder's.\n\n" +
 				"A target ending in /... runs the tests of every project folder under it, as\nGo does for packages: vex test ./... tests each folder with a package.toml,\none at a time, as vex test <folder> would, then prints ok or FAIL for each\nmodule, or - for a project without tests. Folders starting with . or _ and\ntestdata folders are skipped. The exit status is 1 when any folder fails.\n\n" +
 				"Flags:\n  -filter text      run only the tests whose names contain text\n" +
 				"  -timeout seconds  fail a test that runs longer (default 30)\n" +
@@ -261,10 +262,16 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	if _, _, code := loadWith(modules.Options{Library: true}, target(args), stderr); code != exitOK {
 		return code
 	}
-	// So do the programs in its bench folder, which nothing else builds.
+	// So do the programs in its bench folder and its integration tests,
+	// which nothing else builds.
 	if info, err := os.Stat(filepath.Join(target(args), modules.ProjectFile)); err == nil && !info.IsDir() {
 		for _, p := range modules.BenchPrograms(target(args)) {
 			if _, _, code := loadWith(modules.Options{Library: true}, p, stderr); code != exitOK {
+				return code
+			}
+		}
+		for _, dir := range modules.IntegrationTestFolders(target(args), false) {
+			if _, _, code := loadWith(modules.Options{Library: true, Tests: true, TestDir: dir}, target(args), stderr); code != exitOK {
 				return code
 			}
 		}

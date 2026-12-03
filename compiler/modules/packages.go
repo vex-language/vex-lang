@@ -38,12 +38,16 @@ type Options struct {
 	// load in place of the root module's when [Tests] is set.
 	TestDir string
 
+	// A file of [TestDir], by absolute path, whose tests alone to load.
+	TestFile string
+
 	// The start of absolute paths, which [Package.Dir] is made relative
 	// to when loading from disk.
 	volume string
 
-	// [TestDir] as a path within the file system loaded from.
-	testDir string
+	// [TestDir] and [TestFile] as paths within the file system loaded
+	// from.
+	testDir, testFile string
 }
 
 // A package a project depends on, downloaded and checked by `vex get`.
@@ -145,7 +149,7 @@ func (l *loader) packageModule(m *Module, imp *Import) (*Module, string) {
 		}
 	}
 	p := m.scope.deps[key]
-	if p == nil && m.scope == l.main && key == l.main.name && (strings.HasSuffix(imp.File.Name, "_test.vx") || inside(m.dir, path.Join(l.main.base, "test")) || m.Bench()) {
+	if p == nil && m.scope == l.main && key == l.main.name && (strings.HasSuffix(imp.File.Name, "_test.vx") || m.Test() || m.Bench()) {
 		// Tests and bench programs name their own package as its users
 		// do, as in Dart.
 		dir := path.Join(l.main.root, sub)

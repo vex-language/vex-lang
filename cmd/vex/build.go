@@ -747,7 +747,14 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	defer stop.release()
 	opts := modules.Options{Tests: true, Release: *release, Target: sys}
 	project := target(files)
-	if dir, ok := moduleTarget(project); ok {
+	if dir := modules.IntegrationProject(project); dir != "" {
+		// A file of integration tests runs alone in its folder's module.
+		opts.TestDir = project
+		if info, err := os.Stat(project); err == nil && !info.IsDir() {
+			opts.TestDir, opts.TestFile = filepath.Dir(project), project
+		}
+		project = dir
+	} else if dir, ok := moduleTarget(project); ok {
 		opts.TestDir, project = project, dir
 	}
 	prog, info, code := loadWith(opts, project, stderr)
