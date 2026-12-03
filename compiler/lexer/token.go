@@ -36,6 +36,9 @@ const (
 	// value is the text after the colon.
 	FormatSpec
 
+	// A name after `#`, as in `#callerLocation`; the value is the name.
+	Directive
+
 	keywordsStart
 	Fn
 	Let
@@ -254,6 +257,7 @@ var kindNames = map[Kind]string{
 	StringMid:  "string",
 	StringTail: "string",
 	FormatSpec: "format spec",
+	Directive:  "directive",
 	Shr:        "'>>'",
 	ShrAssign:  "'>>='",
 }

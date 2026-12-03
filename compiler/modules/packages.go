@@ -83,6 +83,18 @@ type scope struct {
 	pkg *Package
 }
 
+// Returns the path of the file at [p] as [Module.SourcePath] gives it.
+func (s *scope) sourcePath(p string) string {
+	rel := path.Base(p)
+	if inside(p, s.base) {
+		rel = strings.TrimPrefix(strings.TrimPrefix(p, s.base), "/")
+	}
+	if s.pkg != nil {
+		return "package:" + s.name + "/" + rel
+	}
+	return rel
+}
+
 // Returns the name of a file at [p], as shown in messages.
 func (s *scope) display(p string) string {
 	rel := strings.TrimPrefix(strings.TrimPrefix(p, s.base), "/")

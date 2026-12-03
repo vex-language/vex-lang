@@ -164,8 +164,9 @@ func TestImplicitSelf(t *testing.T) {
 	if fields < 4 || methods < 3 {
 		t.Errorf("implicit self uses: %d fields, %d methods", fields, methods)
 	}
-	if len(info.Selves) != 5 {
-		t.Errorf("got %d methods with self, want 5", len(info.Selves))
+	// The core module's SourceLocation.toString is the sixth.
+	if len(info.Selves) != 6 {
+		t.Errorf("got %d methods with self, want 6", len(info.Selves))
 	}
 }
 

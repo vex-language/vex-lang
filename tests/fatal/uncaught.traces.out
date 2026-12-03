@@ -1,0 +1,6 @@
+hook: can't load config at 'fatal/uncaught.vx':6, 2 frames
+error: can't load config
+ --> fatal/uncaught.vx:6
+  at load (fatal/uncaught.vx:6)
+  at main (fatal/uncaught.vx:13)
+exit status 1

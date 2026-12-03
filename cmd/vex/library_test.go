@@ -247,6 +247,45 @@ int main(void) {
 	}
 }
 
+// A runtime error in a library calls the fatal error hook main
+// registered, from the exported function the host called, before the
+// usual message and exit status.
+func TestLibraryFatalHook(t *testing.T) {
+	needCC(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("the C hosts use POSIX calls")
+	}
+	dir := t.TempDir()
+	lib := buildLibrary(t, dir, `import "vex:os"
+
+export fn app_get(i: int) -> int {
+    let xs = [1, 2, 3]
+    return xs[i]
+}
+
+fn main() {
+    os.onFatalError { e in
+        println("hook: {e.message} at line {e.line}")
+    }
+}
+`, "--archive")
+	exe := buildHost(t, dir, "host", `#include <stdio.h>
+#include "app.h"
+
+int main(void) {
+    vex_start();
+    printf("got %lld\n", (long long)app_get(1));
+    fflush(stdout);
+    printf("got %lld\n", (long long)app_get(7));
+    return 0;
+}
+`, lib, "-lm")
+	out, errOut, code := runHost(t, exe)
+	if code != 1 || out != "got 2\nhook: index 7 is out of range for a list of length 3 at line 5\n" || !strings.HasPrefix(errOut, "error: index 7 is out of range for a list of length 3\n") {
+		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
 func TestLibraryFileNames(t *testing.T) {
 	mac, linux, win := cc.Target{OS: "macos", Arch: "arm64"}, cc.Target{OS: "linux", Arch: "x64"}, cc.Target{OS: "windows", Arch: "x64"}
 	for _, c := range []struct {

@@ -593,6 +593,8 @@ func buildExpr(e Expr) *tree {
 		return leaf(strconv.FormatBool(e.Value))
 	case *NilLit:
 		return leaf("nil")
+	case *CallerLocation:
+		return leaf("#callerLocation")
 	case *StringLit:
 		return leaf(strconv.Quote(e.Value))
 	case *InterpolatedString:
