@@ -286,7 +286,9 @@ Goal: editor support and a debugger on par with Flutter's. Tools that inspect ru
 - [ ] **V-613** `vex test <module folder>` and `vex test ./...` run the tests of module subfolders inside a package (such as `ui/state/`), not only folders with a `package.toml`; needs the test loader, so it waits for the editor work on test loading to merge (S)
 - [ ] **V-614** Build a dependency's `[c]` section into the program: its `sources` (`.c`, `.m`, `.o`, `.a`), headers, flags, `libs` and `bind` entries, per target, cached like the standard library's C; needed by `package:ui`'s C runtime and platform layers (L)
 - [ ] **V-615** `vex:process`: start programs with an argument list (no shell), environment and working folder; stream stdin, stdout and stderr asynchronously; wait for the exit status; kill; with a timeout (M)
-- [ ] **V-616** Library outputs: `vex build --archive` (a static `.a`) and `--shared` (`.dylib`, `.so`, `.dll`) with exported entry points, for embedding Vex code in an iOS or Android host app (M)
+- [ ] **V-616** Library outputs: `vex build --archive` (a static `.a`) and `--shared` (`.dylib`, `.so`, `.dll`) with exported entry points, for embedding Vex code in an iOS or Android host app; a library has no C `main`: `vex_start()` initialises the runtime and runs `main`'s setup, then returns, the host's thread drives the loop through `vex_poll` from then on, and the collector's stack base is right for threads the host owns (UIKit's `UIApplicationMain`, a JNI call on Android) (M)
+- [ ] **V-617** Waking a host run loop: `vex_wake_fd()` gives a descriptor that becomes readable when the event loop has work (isolate results, channels, C threads, descriptors, timers due), so a host sleeps on it (a CFRunLoop source, `ALooper_addFd`) instead of calling `vex_poll` every 10 ms (S)
+- [ ] **V-618** `vex_poll` called from inside a task is a runtime error that names the cause, instead of returning 0 and running nothing; `Future.isDone` (S)
 
 ---
 
