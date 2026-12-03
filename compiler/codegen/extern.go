@@ -146,14 +146,31 @@ func bytesArgs(t types.Type, x string) []string {
 // type [ft] through: its context first, then its parameters.
 func callbackPtr(ft *types.FuncType) string {
 	params := []string{"void *"}
-	for _, p := range ft.Params {
+	for n, p := range ft.Params {
 		if types.BytesParam(p) {
 			params = append(params, "const uint8_t *", "int64_t")
 			continue
 		}
-		params = append(params, callbackType(p))
+		params = append(params, callbackParamType(ft, n))
 	}
-	return callbackType(resultOf(ft)) + " (*)(" + strings.Join(params, ", ") + ")"
+	return callbackResultType(ft) + " (*)(" + strings.Join(params, ", ") + ")"
+}
+
+// Returns the C type of parameter [n] of callback type [ft]: the sized
+// number its signature names, such as `int32_t`, or [callbackType].
+func callbackParamType(ft *types.FuncType, n int) string {
+	if n < len(ft.CParams) && ft.CParams[n] != "" {
+		return ft.CParams[n]
+	}
+	return callbackType(ft.Params[n])
+}
+
+// Returns the C type of the result of callback type [ft].
+func callbackResultType(ft *types.FuncType) string {
+	if ft.CResult != "" {
+		return ft.CResult
+	}
+	return callbackType(resultOf(ft))
 }
 
 // Returns the C type a callback takes or gives for [t]: a pointer keeps
@@ -189,7 +206,7 @@ func callbackParams(ft *types.FuncType) (params, args []string) {
 			args = append(args, bytesFromC(p, a, a+"n"))
 			continue
 		}
-		params = append(params, callbackType(p)+" "+a)
+		params = append(params, callbackParamType(ft, n)+" "+a)
 		args = append(args, fromC(p, a))
 	}
 	return params, args
@@ -221,9 +238,12 @@ func (g *gen) trampoline(f *types.Func, i int, ft *types.FuncType) string {
 	call := fmt.Sprintf("((%s)cb.fn)(%s)", fnPtrType(ft), strings.Join(args, ", "))
 	if r != types.Void {
 		call = "return " + toC(r, call)
+		if ft.CResult != "" {
+			call = "return (" + ft.CResult + ")" + toC(r, call[len("return "):])
+		}
 	}
 	g.line("")
-	g.line("static %s %s(%s) { vx_fn cb = vx_cb_fn(ctx); %s; }", callbackType(r), name, strings.Join(params, ", "), call)
+	g.line("static %s %s(%s) { vx_fn cb = vx_cb_fn(ctx); %s; }", callbackResultType(ft), name, strings.Join(params, ", "), call)
 	return name
 }
 
@@ -247,7 +267,7 @@ func (g *gen) queuedCallback(name string, ft *types.FuncType, params []string) {
 			vals = append(vals, decl(p, v)+" = "+fromC(p, "(const char *)m->"+a)+";")
 			frees = append(frees, "free(m->"+a+");")
 		default:
-			fields = append(fields, callbackType(p)+" "+a+";")
+			fields = append(fields, callbackParamType(ft, n)+" "+a+";")
 			copies = append(copies, fmt.Sprintf("m->%s = %s;", a, a))
 			vals = append(vals, decl(p, v)+" = "+fromC(p, "m->"+a)+";")
 		}
@@ -296,7 +316,7 @@ func (g *gen) externFunction(f *types.Func) {
 	if cname == "" {
 		cname = f.Name
 	}
-	var params, cparams, args, keep []string
+	var params, cparams, args, keep, pre []string
 	floats := f.Result == types.Float && f.CResult == ""
 	native := runtimeSigs[cname]
 	for i, p := range f.Params {
@@ -310,6 +330,17 @@ func (g *gen) externFunction(f *types.Func) {
 		if ft, ok := p.Type.(*types.FuncType); ok {
 			cparams = append(cparams, callbackPtr(ft), "void *")
 			args = append(args, g.trampoline(f, i, ft), keepFn(ft, name))
+			floats = false
+			continue
+		}
+		if types.StringsParam(p.Type) {
+			// The array lives in collected memory, kept alive with the
+			// strings it points at until C returns.
+			arr := fmt.Sprintf("s%d", i)
+			pre = append(pre, fmt.Sprintf("const char **%s = vx_cstr_array(%s);", arr, name))
+			keep = append(keep, arr)
+			cparams = append(cparams, "const char **")
+			args = append(args, arr)
 			floats = false
 			continue
 		}
@@ -357,6 +388,9 @@ func (g *gen) externFunction(f *types.Func) {
 	}
 	g.line("")
 	g.line("static inline %s {", decl(f.Result, funcName(f)+"("+strings.Join(params, ", ")+")"))
+	for _, p := range pre {
+		g.line("    %s", p)
+	}
 	switch {
 	case len(keep) > 0:
 		// The values that own C pointers stay reachable until C returns,

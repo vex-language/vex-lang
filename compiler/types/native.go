@@ -38,6 +38,9 @@ func (c *checker) nativeType(te ast.TypeExpr, native bool) (Type, string) {
 			return Invalid, ""
 		}
 	}
+	if fte, ok := te.(*ast.FuncType); ok && native {
+		return c.callbackSig(fte), ""
+	}
 	if nt, ok := te.(*ast.NamedType); ok && native && nt.Module == "" && len(nt.Args) == 0 && cNumbers[nt.Name] != "" && c.handles[nt.Name] == nil {
 		ct := cNumbers[nt.Name]
 		if ct == "float" || ct == "double" {
@@ -48,10 +51,38 @@ func (c *checker) nativeType(te ast.TypeExpr, native bool) (Type, string) {
 	return c.resolveType(te), ""
 }
 
+// Returns the function type written as [te] in the signature of an extern
+// function, whose parameters and result may be sized numbers such as
+// `int32`, since C calls it with them.
+func (c *checker) callbackSig(te *ast.FuncType) *FuncType {
+	ft := &FuncType{Result: Void, Async: te.Async}
+	sized := false
+	for _, p := range te.Params {
+		t, ct := c.nativeType(p, true)
+		if _, ok := t.(*FuncType); ok {
+			// C can't pass a closure to a callback; reported later.
+			ct = ""
+		}
+		ft.Params = append(ft.Params, t)
+		ft.CParams = append(ft.CParams, ct)
+		sized = sized || ct != ""
+	}
+	if te.Result != nil {
+		ft.Result, ft.CResult = c.nativeType(te.Result, true)
+	}
+	if !sized {
+		ft.CParams = nil
+	}
+	if te.Throws != nil {
+		ft.Throws = c.throwsType(te.Throws)
+	}
+	return ft
+}
+
 // Reports types in the signature of extern or export function [f] that
 // can't cross into C.
 func (c *checker) nativeTypes(f *Func) {
-	what, hint := "passed to C", "C functions take int, float, bool, string, string?, sized numbers such as int32, extern types, extern structs and enums, pointers, Bytes and fn(...) callbacks"
+	what, hint := "passed to C", "C functions take int, float, bool, string, string?, sized numbers such as int32, extern types, extern structs and enums, pointers, Bytes, [string] and fn(...) callbacks"
 	if f.Decl.Export {
 		switch name := f.Decl.Name.Name; {
 		case name == "vex_poll" || name == "vex_release":
@@ -73,7 +104,7 @@ func (c *checker) nativeTypes(f *Func) {
 		if f.Decl.Export && c.releasedError(at, p.Type, what) {
 			continue
 		}
-		if p.Type != Invalid && !cValue(p.Type) && !IsExternStruct(p.Type) && !IsExternEnum(p.Type) && !runtimeValue(f, p.Type) && !(f.Decl.Extern && bytesParam(p.Type)) {
+		if p.Type != Invalid && !cValue(p.Type) && !IsExternStruct(p.Type) && !IsExternEnum(p.Type) && !runtimeValue(f, p.Type) && !(f.Decl.Extern && (bytesParam(p.Type) || StringsParam(p.Type))) {
 			c.errorAt(at, hint, "%s can't be %s", p.Type, what)
 		}
 	}
@@ -129,6 +160,13 @@ func bytesParam(t Type) bool {
 	return t == Bytes
 }
 
+// Reports whether [t] is `[string]`, which an extern function takes as a
+// C array of strings followed by NULL, C's `const char **`.
+func StringsParam(t Type) bool {
+	l, ok := t.(*List)
+	return ok && l.Elem == String
+}
+
 // Reports whether values of [t] can be passed to and from C.
 func cValue(t Type) bool {
 	switch t := t.(type) {
@@ -150,7 +188,7 @@ func cValue(t Type) bool {
 
 // Reports what callback type [ft], at [at], uses that C can't call with.
 func (c *checker) callbackType(ft *FuncType, at ast.Node) {
-	const hint = "callbacks take int, float, bool, string, string?, extern types, extern structs and enums, pointers and Bytes, and return int, float, bool, an extern type, struct or enum, or a pointer"
+	const hint = "callbacks take int, float, bool, string, string?, sized numbers such as int32, extern types, extern structs and enums, pointers and Bytes, and return int, float, bool, an extern type, struct or enum, or a pointer"
 	if ft.Throws != nil {
 		c.errorAt(at, "catch errors inside the callback", "callbacks passed to C can't throw")
 	}
