@@ -1022,6 +1022,10 @@ type Info struct {
 	Testing bool
 	Tests   []*ast.FuncDecl
 
+	// The absolute path of the file declaring each of [Tests], when the
+	// program was loaded from disk.
+	TestFiles []string
+
 	// Conditions of `if` and `guard` known when compiling, such as
 	// `os.target == .macos`, with their value. The branch not taken is
 	// checked but generates no code.

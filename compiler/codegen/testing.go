@@ -26,18 +26,34 @@ func (g *gen) testWrappers() {
 // Writes the end of main for a program built to run its tests.
 func (g *gen) testMain() {
 	if len(g.info.Tests) == 0 {
-		g.line("    return vx_test_run(0, NULL, NULL);")
+		g.line("    return vx_test_run(0, NULL, NULL, NULL);")
 		return
 	}
 	names := make([]string, len(g.info.Tests))
+	files := make([]string, len(g.info.Tests))
 	fns := make([]string, len(g.info.Tests))
 	for i, d := range g.info.Tests {
 		names[i] = cQuote(d.Test)
+		files[i] = cQuote(g.testFile(i, d))
 		fns[i] = fmt.Sprintf("tw_%d", i+1)
 	}
 	g.line("    static const char *const names[] = {%s};", strings.Join(names, ", "))
+	g.line("    static const char *const files[] = {%s};", strings.Join(files, ", "))
 	g.line("    static void (*const fns[])(void) = {%s};", strings.Join(fns, ", "))
-	g.line("    return vx_test_run(%d, names, fns);", len(g.info.Tests))
+	g.line("    return vx_test_run(%d, names, files, fns);", len(g.info.Tests))
+}
+
+// Returns the path of the file declaring test [i], [d], for
+// `testing.testFile`: its absolute path when the loader knows it, or the
+// name shown in messages.
+func (g *gen) testFile(i int, d *ast.FuncDecl) string {
+	if i < len(g.info.TestFiles) && g.info.TestFiles[i] != "" {
+		return g.info.TestFiles[i]
+	}
+	if f, ok := g.info.FileOf[d]; ok && f < len(g.info.Files) {
+		return g.info.Files[f].Name
+	}
+	return ""
 }
 
 // Returns `expect(cond)`. When the condition compares two values that can
