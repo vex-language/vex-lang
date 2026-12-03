@@ -144,6 +144,11 @@ type Program struct {
 	// file; paths are relative to [Dir] or the C compiler's include path.
 	CHeaders []string
 
+	// Sources that stay in the host app across reloads, relative to
+	// [Dir], and symbols a library keeps exported, from the project file.
+	CHost    []string
+	CExports []string
+
 	// The C code of the packages the program imports, from the [c]
 	// sections of their own project files, in the order they are first
 	// imported.
@@ -190,6 +195,8 @@ type CPackage struct {
 	Flags      []string
 	Frameworks []string
 	Headers    []string
+	Host       []string
+	Exports    []string
 }
 
 // Returns the C headers of the project file and of the packages as the
@@ -238,6 +245,10 @@ func (p *Program) CCOptions() cc.Options {
 	for _, s := range p.CSources {
 		opts.Sources = append(opts.Sources, filepath.Join(p.Dir, filepath.FromSlash(s)))
 	}
+	for _, s := range p.CHost {
+		opts.HostSources = append(opts.HostSources, filepath.Join(p.Dir, filepath.FromSlash(s)))
+	}
+	opts.Exports = slices.Clip(p.CExports)
 	for _, f := range p.CFlags {
 		// Include and library folders are relative to the project.
 		opts.Flags = append(opts.Flags, absFlag(p.Dir, f))
@@ -246,6 +257,14 @@ func (p *Program) CCOptions() cc.Options {
 		pkg := cc.Package{Name: c.Name, Dir: c.Dir}
 		for _, s := range c.Sources {
 			pkg.Sources = append(pkg.Sources, filepath.Join(c.Dir, filepath.FromSlash(s)))
+		}
+		for _, s := range c.Host {
+			pkg.Host = append(pkg.Host, filepath.Join(c.Dir, filepath.FromSlash(s)))
+		}
+		for _, e := range c.Exports {
+			if !slices.Contains(opts.Exports, e) {
+				opts.Exports = append(slices.Clip(opts.Exports), e)
+			}
 		}
 		for _, f := range c.Flags {
 			f = absFlag(c.Dir, f)
@@ -451,8 +470,8 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 		l.main.name = proj.Name
 		c := proj.CFor(l.prog.Target)
 		l.prog.CSources, l.prog.CLibs, l.prog.CFlags, l.prog.CFrameworks = c.CSources, c.CLibs, c.CFlags, c.CFrameworks
-		l.prog.CHeaders = c.CHeaders
-		for _, src := range l.prog.CSources {
+		l.prog.CHeaders, l.prog.CHost, l.prog.CExports = c.CHeaders, c.CHost, c.CExports
+		for _, src := range slices.Concat(l.prog.CSources, l.prog.CHost) {
 			if _, err := fs.Stat(l.fsys, path.Join(l.base, src)); err != nil {
 				return nil, fmt.Errorf("%s: C source '%s' not found", l.display(path.Join(l.base, ProjectFile)), src)
 			}

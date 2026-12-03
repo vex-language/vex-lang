@@ -141,6 +141,24 @@ type Options struct {
 	Flags      []string
 	Frameworks []string
 
+	// The project's sources that stay in the host app across reloads: in
+	// a [Reloadable] build they go into [HostArchive] instead of the
+	// library, and other builds compile them as [Sources].
+	HostSources []string
+
+	// The symbols a shared or reloadable library exports, such as
+	// vex_start and the program's `export fn`s. Others are hidden on
+	// macOS, iOS and Linux; empty exports every global symbol.
+	Exports []string
+
+	// The static library a [Reloadable] build writes the host sources of
+	// the project and its packages into.
+	HostArchive string
+
+	// The install name of a shared or reloadable library for macOS or
+	// iOS, after @rpath/; empty for the output's file name.
+	InstallName string
+
 	// C files the standard library brings along, written next to the
 	// generated C: `.c` files are compiled with it, `.swift` files are
 	// compiled by swiftc and linked with the Swift runtime, and headers can
@@ -209,6 +227,9 @@ const (
 	Archive
 	// A shared library, such as libapp.dylib, libapp.so or app.dll.
 	Shared
+	// A shared library for macOS or iOS that a running host app can
+	// replace, with the host sources in a static library of their own.
+	Reloadable
 )
 
 // Returns the linker arguments a host needs when it links the static
@@ -253,15 +274,34 @@ func (o Options) objcLinkArgs() []string {
 // source.
 func (o Options) hasObjC() bool {
 	isObjC := func(s string) bool { return filepath.Ext(s) == ".m" }
-	if slices.ContainsFunc(o.Sources, isObjC) {
+	if slices.ContainsFunc(o.Sources, isObjC) || slices.ContainsFunc(o.HostSources, isObjC) {
 		return true
 	}
 	for _, p := range o.Packages {
-		if slices.ContainsFunc(p.Sources, isObjC) {
+		if slices.ContainsFunc(p.Sources, isObjC) || slices.ContainsFunc(p.Host, isObjC) {
 			return true
 		}
 	}
 	return false
+}
+
+// Returns [o] with the host sources of the project and its packages
+// among their other sources, as builds other than [Reloadable] compile
+// them.
+func (o Options) withHostSources() Options {
+	if len(o.HostSources) > 0 {
+		o.Sources = slices.Concat(o.Sources, o.HostSources)
+		o.HostSources = nil
+	}
+	pkgs := slices.Clone(o.Packages)
+	for i, p := range pkgs {
+		if len(p.Host) > 0 {
+			pkgs[i].Sources = slices.Concat(p.Sources, p.Host)
+			pkgs[i].Host = nil
+		}
+	}
+	o.Packages = pkgs
+	return o
 }
 
 // Returns the system [o] builds for.
@@ -316,6 +356,11 @@ func CompileWith(src, out string, opts Options) error {
 	}
 	command := compiler.Command
 	target := opts.target()
+	if opts.Output != Reloadable {
+		opts = opts.withHostSources()
+	} else if !target.Apple() {
+		return fmt.Errorf("a reloadable library is for macOS and iOS, not %s", target)
+	}
 	if target.Freestanding() {
 		if opts.Output != Program {
 			return fmt.Errorf("%s has no operating system to load a library; build a program instead", target)
@@ -343,7 +388,7 @@ func CompileWith(src, out string, opts Options) error {
 		// The C is linked into one relocatable object, which the host's
 		// linker finishes, so the libraries are left to it.
 		cross = crossArgs{front: append(compileOnly(cross.front), linkerChoice(cross.front)...), sysroot: cross.sysroot}
-	case Shared:
+	case Shared, Reloadable:
 		if slices.Contains(cross.front, "-static") {
 			return fmt.Errorf("a shared library for %s has to be built on that system; build a static one with --archive", target)
 		}
@@ -382,16 +427,25 @@ func CompileWith(src, out string, opts Options) error {
 	case Archive:
 		out = filepath.Join(dir, strings.TrimSuffix(filepath.Base(final), filepath.Ext(final))+".o")
 		args = append(args, "-r")
-	case Shared:
+	case Shared, Reloadable:
 		args = append(args, "-shared")
 		switch target.OS {
 		case "macos", "ios":
-			args = append(args, "-Wl,-install_name,@rpath/"+filepath.Base(out))
+			name := opts.InstallName
+			if name == "" {
+				name = filepath.Base(out)
+			}
+			args = append(args, "-Wl,-install_name,@rpath/"+name)
 		case "linux":
 			args = append(args, "-Wl,-soname,"+filepath.Base(out))
 		case "windows":
 			args = append(args, "-Wl,--out-implib,"+out+".a")
 		}
+		exports, err := exportArgs(target, opts.Exports, dir)
+		if err != nil {
+			return err
+		}
+		args = append(args, exports...)
 	}
 	args = append(args, "-o", out, cfile)
 	if len(opts.Files) > 0 {
@@ -442,6 +496,25 @@ func CompileWith(src, out string, opts Options) error {
 			return err
 		}
 		args = append(args, objs...)
+		if opts.Output == Reloadable {
+			// The host sources stay in the app, which the library finds
+			// them in when it is loaded.
+			hostObjs, hostArchives, err := packageObjects(command, compiler.Origin, target, base, hostPackages(opts.Packages), cache)
+			if err != nil {
+				return err
+			}
+			undefined, err := buildHostArchive(command, target, cross, opts, slices.Concat(hostObjs, hostArchives), dir)
+			if err != nil {
+				return err
+			}
+			args = append(args, undefined...)
+		}
+	} else if opts.Output == Reloadable {
+		undefined, err := buildHostArchive(command, target, cross, opts, nil, dir)
+		if err != nil {
+			return err
+		}
+		args = append(args, undefined...)
 	}
 	for _, s := range opts.Sources {
 		if filepath.Ext(s) == ".m" {

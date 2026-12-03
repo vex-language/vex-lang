@@ -156,7 +156,12 @@ func init() {
 				"  --archive         build a static library, lib<name>.a, and its C header\n" +
 				"                    <name>.h, for a host app such as an iOS or Android one\n" +
 				"  --shared          build a shared library, lib<name>.dylib, lib<name>.so or\n" +
-				"                    <name>.dll, and its C header\n" +
+				"                    <name>.dll, and its C header; it exports the runtime's\n" +
+				"                    entry points, export fns and [c] exports\n" +
+				"  --reloadable      for macOS and iOS: a shared library, lib<name>.dylib, that\n" +
+				"                    a running app replaces to reload the code, a static\n" +
+				"                    library of the [c] host sources, lib<name>-host.a, that\n" +
+				"                    the app links with -force_load, and the C header\n" +
 				"  --traces          list the calls that led to a runtime error; on with --debug\n" +
 				"  --target os-arch  the system to build for: linux-x64, linux-arm64,\n" +
 				"                    linux-armv7, macos-arm64, macos-x64, windows-x64,\n" +
@@ -167,7 +172,15 @@ func init() {
 				"  --sysroot dir     the C library of a Linux target (see below)\n" +
 				"  --heap size       the heap of a board, such as 128k (default 64k)\n" +
 				"  --xcode           build an Xcode app's library, header and Generated.xcconfig\n" +
-				"                    into ios/Vex, in a Run Script build phase (see below)\n" + modeHelp +
+				"                    into ios/Vex, in a Run Script build phase (see below);\n" +
+				"                    VEX_RELOADABLE=YES or --reloadable builds a reloadable\n" +
+				"                    library and its host library instead. VEX_LINK picks how\n" +
+				"                    the app links the code: static (-l<name>, the default),\n" +
+				"                    phase (the project's Frameworks phase links lib<name>.a,\n" +
+				"                    so Xcode relinks when it changes) or framework (an iOS\n" +
+				"                    App.framework, which a later phase running\n" +
+				"                    vex build --xcode-embed copies into the app and signs,\n" +
+				"                    so a .vx change relinks nothing)\n" + modeHelp +
 				"  VEX_SYSROOT_LINUX_ARM64, VEX_SYSROOT_LINUX_ARMV7, VEX_SYSROOT_LINUX_X64\n" +
 				"                    the sysroot of a Linux target when --sysroot isn't given\n" +
 				"                    (default: the SDK's, in toolchain/sysroots)\n" +

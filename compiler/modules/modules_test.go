@@ -287,6 +287,10 @@ flags = ["-DNAME=\"x, y\"", "-Inative", "-O3", "-Wall", "-Wno-unused", "-fvisibi
 		{"[c]\nflags = [\"-I../../..\"]\n", "2:9: flag '-I../../..' isn't allowed"},
 		{"[c]\nflags = [\"-L/usr/lib\"]\n", "2:9: flag '-L/usr/lib' isn't allowed"},
 		{"[c]\nflags = [\"-fprofile-generate\"]\n", "2:9: flag '-fprofile-generate' isn't allowed"},
+		{"[c]\nhost = [\"../x.m\"]\n", "2:8: '../x.m' is outside the project"},
+		{"[c]\nhost = [\"x.o\"]\n", "2:8: 'x.o' isn't a C source file"},
+		{"[c]\nexports = [\"_x\", \"a-b\"]\n", "2:11: 'a-b' isn't a C symbol name"},
+		{"[c.ios]\nhost = [\"native/glue.m\"]\nexports = [\"app_init\"]\n", ""},
 		{"[c]\ncolour = []\n", "2:1: unknown key 'colour' in [c]"},
 		{"[c.linux]\ncolour = []\n", "2:1: unknown key 'colour' in [c.linux]"},
 		{"[c.bsd]\nlibs = []\n", "1:1: unknown target 'bsd'"},
@@ -390,6 +394,29 @@ func TestLoadCSources(t *testing.T) {
 	_, err := LoadFS(fsys, "app", "app", true)
 	if err == nil || filepath.ToSlash(err.Error()) != "app/package.toml: C source 'native/missing.c' not found" {
 		t.Errorf("got %v", err)
+	}
+}
+
+// Host sources and exports of [c] and the target's section reach the C
+// compiler's options, with those of packages.
+func TestProjectCHost(t *testing.T) {
+	p, errs := ParseProject(diag.NewFile("package.toml", "[package]\nname = \"app\"\n\n[c]\nexports = [\"a\"]\n\n[c.ios]\nhost = [\"native/glue.m\"]\nexports = [\"b\"]\n"))
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	c := p.CFor(Target{OS: "ios", Arch: "arm64"})
+	if got := fmt.Sprintf("%q %q", c.CHost, c.CExports); got != `["native/glue.m"] ["a" "b"]` {
+		t.Errorf("ios: %s", got)
+	}
+	if c := p.CFor(Target{OS: "macos", Arch: "arm64"}); len(c.CHost) != 0 {
+		t.Errorf("macos host: %q", c.CHost)
+	}
+	prog := &Program{Dir: "/proj", CHost: c.CHost, CExports: c.CExports,
+		CPackages: []*CPackage{{Name: "ui", Dir: "/ui", Host: []string{"h.c"}, Exports: []string{"b", "c"}}}}
+	opts := prog.CCOptions()
+	got := fmt.Sprintf("%q %q %q", filepath.ToSlash(opts.HostSources[0]), filepath.ToSlash(opts.Packages[0].Host[0]), opts.Exports)
+	if want := `"/proj/native/glue.m" "/ui/h.c" ["a" "b" "c"]`; got != want {
+		t.Errorf("options\n got %s\nwant %s", got, want)
 	}
 }
 

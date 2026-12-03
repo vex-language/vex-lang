@@ -50,7 +50,7 @@ func TestXcodeSettings(t *testing.T) {
 		"IPHONEOS_DEPLOYMENT_TARGET": "17.0", "MACOSX_DEPLOYMENT_TARGET": "14.0",
 	}
 	s := xcodeEnv(func(k string) string { return env[k] })
-	if want := (xcodeSettings{"macosx", "arm64", "Release", "14.0", "/p/macos", true}); s != want {
+	if want := (xcodeSettings{"macosx", "arm64", "Release", "14.0", "/p/macos", true, false, "static", ""}); s != want {
 		t.Errorf("macosx: %+v", s)
 	}
 	env["PLATFORM_NAME"] = "iphoneos"
@@ -201,7 +201,7 @@ func TestXcodeBuildFromEnvironment(t *testing.T) {
 		t.Errorf("hello.h: %v\n%s", err, h)
 	}
 	// Only what vex writes is ignored, so committed files beside it stay tracked.
-	if ig, err := os.ReadFile(filepath.Join(out, ".gitignore")); err != nil || string(ig) != "# Written by vex build --xcode.\n/Generated.xcconfig\n/libhello.a\n/hello.h\n/.vex-*\n" {
+	if ig, err := os.ReadFile(filepath.Join(out, ".gitignore")); err != nil || string(ig) != "# Written by vex build --xcode.\n/Generated.xcconfig\n/libhello.a\n/libhello.dylib\n/libhello-host.a\n/App.framework\n/hello.h\n/.vex-*\n" {
 		t.Errorf(".gitignore: %v\n%s", err, ig)
 	}
 	stat := func() []int64 {
@@ -268,9 +268,10 @@ const xcodeProjectFile = `// !$*UTF8*$!
 		A10000000000000000000011 /* Products */ = {isa = PBXGroup; children = (A1000000000000000000000D); name = Products; sourceTree = "<group>"; };
 		A10000000000000000000020 /* Vex */ = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputPaths = (); name = Vex; outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "\"$VEX_ROOT/bin/vex\" build --xcode\n"; };
 		A10000000000000000000023 /* Vex Info.plist */ = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputPaths = ("$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)"); name = "Vex Info.plist"; outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "\"$VEX_ROOT/bin/vex\" build --xcode-info-plist\n"; };
+		A10000000000000000000024 /* Vex Embed */ = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputPaths = (); name = "Vex Embed"; outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "\"$VEX_ROOT/bin/vex\" build --xcode-embed\n"; };
 		A10000000000000000000021 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A1000000000000000000000B); runOnlyForDeploymentPostprocessing = 0; };
 		A10000000000000000000022 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		A10000000000000000000030 /* App */ = {isa = PBXNativeTarget; buildConfigurationList = A10000000000000000000041; buildPhases = (A10000000000000000000020, A10000000000000000000021, A10000000000000000000022, A10000000000000000000023); buildRules = (); dependencies = (); name = App; productName = App; productReference = A1000000000000000000000D; productType = "com.apple.product-type.application"; };
+		A10000000000000000000030 /* App */ = {isa = PBXNativeTarget; buildConfigurationList = A10000000000000000000041; buildPhases = (A10000000000000000000020, A10000000000000000000021, A10000000000000000000022, A10000000000000000000024, A10000000000000000000023); buildRules = (); dependencies = (); name = App; productName = App; productReference = A1000000000000000000000D; productType = "com.apple.product-type.application"; };
 		A10000000000000000000031 /* Project object */ = {isa = PBXProject; buildConfigurationList = A10000000000000000000040; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = A10000000000000000000010; productRefGroup = A10000000000000000000011; projectDirPath = ""; projectRoot = ""; targets = (A10000000000000000000030); };
 		A10000000000000000000050 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; ONLY_ACTIVE_ARCH = YES; }; name = Debug; };
 		A10000000000000000000051 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; }; name = Release; };
@@ -401,6 +402,51 @@ func TestXcodeApp(t *testing.T) {
 	}
 	if got := version(); got != "1.2.0 (7)" {
 		t.Errorf("version %s, want 1.2.0 (7)", got)
+	}
+	// With VEX_LINK = framework the app links App.framework, which the
+	// embed phase copies into it, so a changed .vx file replaces only the
+	// framework and needs one build.
+	launch := func() string {
+		app := filepath.Join(derived, "Build", "Products", "Debug-iphonesimulator", "App.app")
+		if out, err := exec.Command("xcrun", "simctl", "install", udid, app).CombinedOutput(); err != nil {
+			t.Fatalf("simctl install: %v\n%s", err, out)
+		}
+		got, err := exec.Command("xcrun", "simctl", "launch", "--console-pty", "--terminate-running-process", udid, bundle).Output()
+		if err != nil {
+			t.Fatalf("simctl launch: %v\n%s", err, got)
+		}
+		var lines []string
+		for _, line := range strings.SplitAfter(strings.ReplaceAll(string(got), "\r\n", "\n"), "\n") {
+			if !strings.HasPrefix(line, bundle+": ") {
+				lines = append(lines, line)
+			}
+		}
+		return strings.Join(lines, "")
+	}
+	if out, err := xcodebuild("Debug", "VEX_LINK=framework"); err == nil || !strings.Contains(out, "Generated.xcconfig changed") {
+		t.Fatalf("first framework build: %v\n%s", err, out)
+	}
+	if out, err := xcodebuild("Debug", "VEX_LINK=framework"); err != nil || !strings.Contains(out, "** BUILD SUCCEEDED **") || !strings.Contains(out, "Embedded ") {
+		t.Fatalf("framework build: %v\n%s", err, out)
+	}
+	embedded := filepath.Join(derived, "Build", "Products", "Debug-iphonesimulator", "App.app", "Frameworks", "App.framework", "App")
+	if got, err := exec.Command("otool", "-D", embedded).Output(); err != nil || !strings.Contains(string(got), "@rpath/App.framework/App") {
+		t.Errorf("otool -D %s: %q, %v", embedded, got, err)
+	}
+	if got := launch(); got != "debug true\nanswer 42\n" {
+		t.Errorf("framework app printed %q", got)
+	}
+	runner := filepath.Join(derived, "Build", "Products", "Debug-iphonesimulator", "App.app", "App")
+	writeProject(t, project, map[string]string{"main.vx": strings.ReplaceAll(xcodeHello, "=> 42", "=> 43")})
+	out, err = xcodebuild("Debug", "VEX_LINK=framework")
+	if err != nil || !strings.Contains(out, "** BUILD SUCCEEDED **") {
+		t.Fatalf("framework build after an edit: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "Ld "+runner) {
+		t.Errorf("an edited .vx file relinked the app:\n%s", out)
+	}
+	if got := launch(); got != "debug true\nanswer 43\n" {
+		t.Errorf("edited framework app printed %q", got)
 	}
 	if err := os.WriteFile(filepath.Join(project, "main.vx"), []byte("fn main() {\n    foo()\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
