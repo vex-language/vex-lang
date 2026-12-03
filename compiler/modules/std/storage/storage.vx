@@ -44,9 +44,10 @@ pub enum StorageError {
 pub fn appName() -> string => cAppName
 
 /// Returns the folder where [Storage.open] keeps stores: the app's folder
-/// in `~/Library/Application Support` on macOS, in `$XDG_DATA_HOME` (or
-/// `~/.local/share`) on Linux and in `%APPDATA%` on Windows, or the folder
-/// `VEX_DATA_DIR` names when it is set, as tests do.
+/// in `~/Library/Application Support` on macOS and iOS, where `~` is the
+/// app's container, in `$XDG_DATA_HOME` (or `~/.local/share`) on Linux and
+/// in `%APPDATA%` on Windows, or the folder `VEX_DATA_DIR` names when it is
+/// set, as tests do.
 pub fn dataDirectory() -> string {
     if let dir = os.env("VEX_DATA_DIR"), dir != "" {
         return dir
@@ -55,7 +56,8 @@ pub fn dataDirectory() -> string {
     if os.target == .windows {
         let base = os.env("APPDATA") ?? ((os.env("USERPROFILE") ?? ".") + "\\AppData\\Roaming")
         return base + "\\" + appName()
-    } else if os.target == .macos {
+    } else if os.target != .linux {
+        // macOS, or iOS, which other builds' Target doesn't name.
         return home + "/Library/Application Support/" + appName()
     }
     // The XDG specification ignores a relative XDG_DATA_HOME.

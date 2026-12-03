@@ -172,6 +172,11 @@ type Options struct {
 	// The system to build for; the zero value means the host.
 	Target Target
 
+	// The oldest OS version an Apple target's program runs on, such as
+	// 18.0; empty for [DefaultIOSMinOS] on iOS and clang's default on
+	// macOS.
+	MinOS string
+
 	// The folder with the C library of a Linux target, or the builtins of
 	// a microcontroller, used instead of the one its environment variable
 	// names.
@@ -272,7 +277,10 @@ func CompileWith(src, out string, opts Options) error {
 	if len(opts.MCUModules) > 0 {
 		return fmt.Errorf("%s can only be used on a microcontroller, with no operating system; build with --target rp2040, or --target mps2-an385 for QEMU, instead of for %s", mcuModuleNames(opts.MCUModules), target)
 	}
-	cross, err := crossFor(command, target, opts.Sysroot)
+	if target.OS == "ios" && opts.Output == Program {
+		return fmt.Errorf("an iOS app is built and launched by Xcode, so vex can't build a program for %s; build a static library with --archive and link it into the app", target)
+	}
+	cross, err := crossFor(command, target, opts.Sysroot, opts.MinOS)
 	if err != nil {
 		return err
 	}
@@ -329,7 +337,7 @@ func CompileWith(src, out string, opts Options) error {
 	case Shared:
 		args = append(args, "-shared")
 		switch target.OS {
-		case "macos":
+		case "macos", "ios":
 			args = append(args, "-Wl,-install_name,@rpath/"+filepath.Base(out))
 		case "linux":
 			args = append(args, "-Wl,-soname,"+filepath.Base(out))
@@ -350,13 +358,13 @@ func CompileWith(src, out string, opts Options) error {
 		case ".c":
 			args = append(args, path)
 		case ".swift":
-			obj, err := compileSwift(path, target)
+			obj, err := compileSwift(path, target, opts.MinOS)
 			if err != nil {
 				return err
 			}
 			args = append(args, obj)
-			if sdk, err := exec.Command("xcrun", "--show-sdk-path").Output(); err == nil {
-				args = append(args, "-L", filepath.Join(strings.TrimSpace(string(sdk)), "usr", "lib", "swift"))
+			if sdk, err := sdkPath(target); err == nil {
+				args = append(args, "-L", filepath.Join(sdk, "usr", "lib", "swift"))
 			}
 		}
 	}
@@ -400,8 +408,8 @@ func CompileWith(src, out string, opts Options) error {
 	for _, l := range opts.Libs {
 		args = append(args, "-l"+l)
 	}
-	if len(opts.Frameworks) > 0 && target.OS != "macos" {
-		return fmt.Errorf("frameworks in package.toml (%s) can only be linked on macOS", strings.Join(opts.Frameworks, ", "))
+	if len(opts.Frameworks) > 0 && !target.Apple() {
+		return fmt.Errorf("frameworks in package.toml (%s) can only be linked on macOS and iOS", strings.Join(opts.Frameworks, ", "))
 	}
 	for _, f := range opts.Frameworks {
 		args = append(args, "-framework", f)
@@ -482,7 +490,7 @@ func withoutLibraries(args []string, keep int) []string {
 // archiver of the C compiler [compiler], or llvm-ar or ar on PATH.
 func archive(compiler string, target Target, obj, out string) error {
 	tools := []string{"llvm-ar"}
-	if target.OS == Host().OS {
+	if target.OS == Host().OS || target.Apple() && Host().OS == "macos" {
 		tools = append(tools, "ar")
 	}
 	var ar string
@@ -541,8 +549,9 @@ func crossFailure(target Target, cross crossArgs, output string) string {
 // Compiles the Swift file at [path] into an object file next to it, whose
 // path it returns. The object names the Swift libraries it needs, so the
 // linker adds them. For a Mac other than the host, [target] picks the
-// processor.
-func compileSwift(path string, target Target) (string, error) {
+// processor; for iOS, the device or simulator SDK. [minOS] is the
+// deployment target, or empty for the default.
+func compileSwift(path string, target Target, minOS string) (string, error) {
 	swiftc, err := exec.LookPath("swiftc")
 	if err != nil {
 		return "", errors.New("vex:crypto uses CryptoKit, which needs swiftc from the Xcode Command Line Tools; install them with xcode-select --install")
@@ -550,12 +559,25 @@ func compileSwift(path string, target Target) (string, error) {
 	obj := strings.TrimSuffix(path, ".swift") + ".o"
 	name := strings.TrimSuffix(filepath.Base(path), ".swift")
 	args := []string{"-parse-as-library", "-emit-object", "-O", "-module-name", "vx_" + name, "-o", obj, path}
-	if target.Arch != Host().Arch {
+	switch {
+	case target.OS == "ios":
+		sdk, err := sdkPath(target)
+		if err != nil {
+			return "", err
+		}
+		if minOS == "" {
+			minOS = DefaultIOSMinOS
+		}
+		args = append(args, "-target", target.appleTriple(minOS), "-sdk", sdk)
+	case target.Arch != Host().Arch || minOS != "":
 		triple, err := swiftTriple(swiftc)
 		if err != nil {
 			return "", err
 		}
 		_, rest, _ := strings.Cut(triple, "-")
+		if minOS != "" {
+			rest = "apple-macosx" + minOS
+		}
 		args = append(args, "-target", target.cpu()+"-"+rest)
 	}
 	cmd := exec.Command(swiftc, args...)

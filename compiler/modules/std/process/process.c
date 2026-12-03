@@ -9,7 +9,7 @@
 // leaves other children, isolates and os.run alone. Functions return -1
 // or NULL when they fail, with the reason in vxh_proc_error and its kind
 // in vxh_proc_kind. Windows support is still to come, so there every
-// start fails.
+// start fails, as it does on iOS, where apps can't start programs.
 
 #if defined(__linux__)
 #define _GNU_SOURCE
@@ -25,6 +25,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+#if defined(_WIN32)
+#define VXH_NO_SPAWN "vex:process can't start programs on Windows yet"
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+#define VXH_NO_SPAWN "vex:process can't start programs on iOS"
+#endif
 
 #ifndef _WIN32
 #include <fcntl.h>
@@ -73,7 +82,7 @@ typedef struct vxh_proc {
     atomic_int refs;
 } vxh_proc;
 
-#ifndef _WIN32
+#ifndef VXH_NO_SPAWN
 
 extern char **environ;
 
@@ -471,7 +480,7 @@ int64_t vxh_proc_write(vxh_proc *p, const uint8_t *buf, int64_t len) {
 
 #else
 
-static const char vxh_unsupported[] = "vex:process can't start programs on Windows yet";
+static const char vxh_unsupported[] = VXH_NO_SPAWN;
 
 void vxh_proc_free(vxh_proc *p) { free(p); }
 

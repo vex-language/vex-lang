@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/vex-language/vex-lang/compiler/cc"
 	"github.com/vex-language/vex-lang/compiler/diag"
 	"github.com/vex-language/vex-lang/compiler/lexer"
 )
@@ -36,18 +37,30 @@ type Project struct {
 	// the `bind` entries of [c].
 	CBinds []CBind
 
-	// The C code for one target only, from sections such as [c.macos],
-	// by the name of the target.
+	// The C code for one system or target only, from sections such as
+	// [c.macos] or [c.ios-sim-arm64], by the name of the system or target.
 	CTargets map[string]*Project
 
 	// Where `vex deploy` sends the program, from the [deploy] section.
 	Deploy Deploy
 }
 
-// Returns the C code of [p] when building for the system [os]: the lists
-// of its [c] section followed by those of its [c.<os>] section, with the
-// headers of its `bind` entries among the headers.
-func (p *Project) CFor(os string) *Project {
+// Reports whether [name] can follow `c.` in a section of the project
+// file: an operating system, or a target other than a board.
+func validCTarget(name string) bool {
+	if slices.Contains(Targets, name) {
+		return true
+	}
+	t, err := cc.ParseTarget(name)
+	return err == nil && !t.Freestanding()
+}
+
+// Returns the C code of [p] when building for [t]: the lists of its [c]
+// section followed by those of its section for the system, such as
+// [c.ios], then those of its section for the target, such as
+// [c.ios-arm64], with the headers of its `bind` entries among the
+// headers.
+func (p *Project) CFor(t Target) *Project {
 	c := &Project{
 		CSources:    slices.Clip(p.CSources),
 		CLibs:       slices.Clip(p.CLibs),
@@ -62,12 +75,14 @@ func (p *Project) CFor(os string) *Project {
 			c.CHeaders = append(c.CHeaders, b.Header)
 		}
 	}
-	if t := p.CTargets[os]; t != nil {
-		c.CHeaders = append(c.CHeaders, t.CHeaders...)
-		c.CSources = append(c.CSources, t.CSources...)
-		c.CLibs = append(c.CLibs, t.CLibs...)
-		c.CFlags = append(c.CFlags, t.CFlags...)
-		c.CFrameworks = append(c.CFrameworks, t.CFrameworks...)
+	for _, name := range []string{t.OS, t.String()} {
+		if s := p.CTargets[name]; s != nil {
+			c.CHeaders = append(c.CHeaders, s.CHeaders...)
+			c.CSources = append(c.CSources, s.CSources...)
+			c.CLibs = append(c.CLibs, s.CLibs...)
+			c.CFlags = append(c.CFlags, s.CFlags...)
+			c.CFrameworks = append(c.CFrameworks, s.CFrameworks...)
+		}
 	}
 	return c
 }
@@ -184,8 +199,8 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 			switch {
 			case section == "package", section == "c", section == "deploy", section == "dependencies", section == "dev-dependencies":
 			case strings.HasPrefix(section, "c."):
-				if !slices.Contains(Targets, section[2:]) {
-					fail(col, len(line), "use [c."+strings.Join(Targets, "], [c.")+"]", "unknown target '%s'", section[2:])
+				if !validCTarget(section[2:]) {
+					fail(col, len(line), "use [c."+strings.Join(Targets, "], [c.")+"], or a target such as [c.ios-arm64]", "unknown target '%s'", section[2:])
 				}
 			default:
 				fail(col, len(line), "use [package], [c], [deploy], [dependencies] or [dev-dependencies]", "unknown section [%s]", section)

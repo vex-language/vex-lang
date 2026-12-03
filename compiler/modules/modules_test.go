@@ -289,6 +289,9 @@ flags = ["-DNAME=\"x, y\"", "-Inative", "-O3", "-Wall", "-Wno-unused", "-fvisibi
 		{"[c]\ncolour = []\n", "2:1: unknown key 'colour' in [c]"},
 		{"[c.linux]\ncolour = []\n", "2:1: unknown key 'colour' in [c.linux]"},
 		{"[c.bsd]\nlibs = []\n", "1:1: unknown target 'bsd'"},
+		{"[c.ios-sim]\nlibs = []\n", "1:1: unknown target 'ios-sim'"},
+		{"[c.rp2040]\nlibs = []\n", "1:1: unknown target 'rp2040'"},
+		{"[c.ios]\nlibs = [\"z\"]\n\n[c.ios-sim-arm64]\nlibs = [\"m\"]\n\n[c.linux-arm64]\nlibs = []\n", ""},
 		{"[c]\nlibs = [\"z\"]\nlibs = []\n", "3:1: 'libs' is already set on line 4"},
 		{"[c]\nlibs = [\"z\"\n", "2:8: the value of 'libs' must be a list of strings"},
 	}
@@ -582,6 +585,33 @@ func TestProcessCOptions(t *testing.T) {
 		if got := strings.Join(names, " "); got != "process.c" || len(opts.LinkArgs) > 0 {
 			t.Errorf("%s: files %q, links %v", os, got, opts.LinkArgs)
 		}
+	}
+}
+
+func TestProjectForIOS(t *testing.T) {
+	fsys := fstest.MapFS{
+		"app/package.toml": {Data: []byte("[package]\nname = \"app\"\n\n[c]\nsources = [\"all.c\"]\n\n[c.ios]\nsources = [\"glue.m\"]\nframeworks = [\"UIKit\"]\n\n" +
+			"[c.ios-sim-arm64]\nflags = [\"-DSIM\"]\n\n[c.ios-arm64]\nsources = [\"missing.c\"]\n\n[c.macos]\nsources = [\"missing.c\"]\n")},
+		"app/main.vx": {Data: []byte("import \"vex:os\"\n\nfn main() {}\n")},
+		"app/all.c":   {Data: []byte("")},
+		"app/glue.m":  {Data: []byte("")},
+	}
+	sim := Target{OS: "ios", Arch: "arm64", Simulator: true}
+	prog, err := loadFS(fsys, "app", "app", true, Options{Target: sim})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprintf("%q %q %q", prog.CSources, prog.CFrameworks, prog.CFlags); got != `["all.c" "glue.m"] ["UIKit"] ["-DSIM"]` {
+		t.Errorf("C code: %s", got)
+	}
+	src := targetSource(sim, false)
+	for _, want := range []string{"macos, linux, windows, ios\n", "target = Target.ios\n", "arch = Arch.arm64\n", "isSimulator = true\n"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("target.vx has no %q:\n%s", want, src)
+		}
+	}
+	if src := targetSource(Host(), false); strings.Contains(src, "ios") || !strings.Contains(src, "isSimulator = false\n") {
+		t.Errorf("host target.vx:\n%s", src)
 	}
 }
 

@@ -212,7 +212,7 @@ func (l *loader) packageC(p *Package, s *scope) {
 		l.errs = append(l.errs, errs...)
 		return
 	}
-	c := proj.CFor(l.prog.Target.OS)
+	c := proj.CFor(l.prog.Target)
 	if len(c.CSources)+len(c.CLibs)+len(c.CFlags)+len(c.CFrameworks)+len(c.CHeaders) == 0 {
 		return
 	}

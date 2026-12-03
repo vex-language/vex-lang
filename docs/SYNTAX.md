@@ -2302,7 +2302,7 @@ fn main() throws {
 
 `StorageError` has the cases `invalidName(name:)`, `database(error:)` with the [`SqliteError`](#sqlite) behind a failure, such as a full disk or a folder that can't be created, and `decoding(key:, error:)` with the `JsonError` of a value that doesn't fit the type asked for. Every call can throw, so reads are written `try prefs.getString("name") ?? "guest"`.
 
-- **The data folder.** Stores go in the app's folder of the system's place for app data: `~/Library/Application Support/<app>` on macOS, `$XDG_DATA_HOME/<app>` (`~/.local/share/<app>` when it isn't set) on Linux, and `%APPDATA%\<app>` on Windows. `<app>` is the package name of a project, or the file's name without `.vx` for a single file. `VEX_DATA_DIR` names another folder for every store, which tests use to keep to a temporary folder.
+- **The data folder.** Stores go in the app's folder of the system's place for app data: `~/Library/Application Support/<app>` on macOS and iOS (in the app's container), `$XDG_DATA_HOME/<app>` (`~/.local/share/<app>` when it isn't set) on Linux, and `%APPDATA%\<app>` on Windows. `<app>` is the package name of a project, or the file's name without `.vx` for a single file. `VEX_DATA_DIR` names another folder for every store, which tests use to keep to a temporary folder.
 - **Durability.** A store is an SQLite database with one table, in WAL mode with `synchronous = FULL`. Each write, or each transaction, is saved to disk before it returns, so a crash or a power cut keeps either the old value or the new one, never part of one.
 - **Sharing.** A store belongs to the isolate that opened it. Other isolates and programs may open the same store: each write waits for the others in turn, for up to 5 seconds. Tasks of one isolate share a store freely, since a call never waits in the middle.
 - Keys are any strings. Values are read from disk on each call, which takes microseconds, so there is no cache to keep in step with other isolates.
@@ -2685,7 +2685,8 @@ int64_t vex_poll(void);  // from the host's run loop, as often as it asks
 - Calling an `export fn` or `vex_poll` before `vex_start`, or from another thread, stops the program with a message that names the function. Other threads reach Vex through `async fn` callbacks, as above.
 - A library leaves the host's signal handlers alone, so running out of stack is reported by the host's crash handling rather than by Vex.
 - Instead of calling `vex_poll` on a timer, a host can sleep on `int vex_wake_fd(void)`, a descriptor that becomes readable whenever `vex_poll` has work that didn't come from the host's thread: a timer coming due, an isolate's result, a channel message, a call of an `async fn` callback from a C thread, or a socket or other descriptor a task waits for. iOS registers it with `CFFileDescriptor`, Android with `ALooper_addFd`, other hosts with `poll`; `vex_poll` drains it. Once a host has asked for it, `vex_poll` returns -1 rather than a short wait while only the descriptor can bring work. It is a kqueue on Apple systems and an epoll descriptor on Linux and Android; on Windows it is -1.
-- A static library holds one object with the runtime and the program's C sources; `vex build` prints the libraries and frameworks the host links with it, such as `-lm`. Shared libraries are built for this system, macOS for either processor, or Windows with LLVM-MinGW; static libraries for any `--target` with an operating system.
+- A static library holds one object with the runtime and the program's C sources; `vex build` prints the libraries and frameworks the host links with it, such as `-lm`. Shared libraries are built for this system, macOS for either processor, iOS, or Windows with LLVM-MinGW; static libraries for any `--target` with an operating system.
+- **iOS.** On a Mac with Xcode, `vex build --target ios-arm64 --archive` builds the library for iPhones and iPads, and `ios-sim-arm64` or `ios-sim-x64` for the iOS Simulator on Apple silicon or Intel Macs, each with Xcode's SDK for it (found with `xcrun`) and its clang target, such as `arm64-apple-ios18.0-simulator`. Add the library, its header and the frameworks `vex build` prints to the Xcode project, call `vex_start` once the app has launched and register `vex_wake_fd` with the main run loop. `--min-os 17.0` sets the deployment target to match the app's; without it the library runs on iOS 18 and later, the current and the previous iOS major release. An iOS app is built and launched by Xcode, so `vex build --target ios-arm64` without `--archive` or `--shared` is an error, as is `vex run --target ios-arm64`. iOS apps can't start other programs: `os.run`, `os.output` and `process.start` throw there.
 
 A project adds its own C code in `package.toml`:
 
@@ -2698,13 +2699,13 @@ flags = ["-DSQLITE_OMIT_LOAD_EXTENSION", "-Inative"]
 headers = ["native/sqlite3.h"]                     # for extern const
 ```
 
-`.m` files are Objective-C, compiled with automatic reference counting (`-fobjc-arc`). Together with `frameworks`, this is how Vex code reaches Apple's APIs. Frameworks can only be linked on macOS.
+`.m` files are Objective-C, compiled with automatic reference counting (`-fobjc-arc`). Together with `frameworks`, this is how Vex code reaches Apple's APIs. Frameworks can only be linked on macOS and iOS.
 
 Paths are relative to the project. Flags may start with `-D`, `-U`, `-I`, `-L`, `-O`, `-f`, `-W`, `-m` or `-std=`.
 
 A package's `[c]` section works the same way in every program that imports it, whether it comes from git or from a path, with paths relative to the package. Its sources are compiled with its own flags only, once for each build mode and target, and kept in the build cache until the source, a header in the package's folder or the flags change. Its `-I`, `-D`, `-U` and `-L` flags also apply to the program's own C, which includes the package's headers, and its libraries and frameworks are linked into the program.
 
-C code for one system goes in `[c.macos]`, `[c.linux]` or `[c.windows]`, with the same keys. Its lists are added to those of `[c]` when building for that system:
+C code for one system goes in `[c.macos]`, `[c.linux]`, `[c.windows]` or `[c.ios]`, and code for one target in a section named after it, such as `[c.ios-sim-arm64]` or `[c.linux-arm64]`, with the same keys. When building for a target, the lists of `[c]` come first, then those of its system's section, then those of its own:
 
 ```toml
 [c]
@@ -2815,7 +2816,7 @@ libs = ["sqlite3"]
 
 ### Platform conditionals
 
-`os.target` and `os.arch` are constants naming the system the program is built for, as the enums `os.Target` (`macos`, `linux`, `windows`) and `os.Arch` (`arm64`, `x64`, `armv7`). An `if` or `match` that tests them compiles only the branch for that system. A [microcontroller](#microcontrollers-experimental) build adds `none` and `armv6m`, which other builds don't have, so their `match` needs no case for them:
+`os.target` and `os.arch` are constants naming the system the program is built for, as the enums `os.Target` (`macos`, `linux`, `windows`) and `os.Arch` (`arm64`, `x64`, `armv7`). An `if` or `match` that tests them compiles only the branch for that system. A [microcontroller](#microcontrollers-experimental) build adds `none` and `armv6m`, and an iOS build adds `ios`, which other builds don't have, so their `match` needs no case for them. `os.isSimulator` is `true` in a build for the iOS Simulator and `false` in every other:
 
 ```swift
 import "vex:os"
@@ -2845,9 +2846,9 @@ let separator = match os.target {
       println("loaded {items.len} items in {elapsed} ms")
   }
   ```
-- The program is built for the system the compiler runs on, unless `vex build --target` names another: `linux-x64`, `linux-arm64`, `linux-armv7`, `macos-arm64`, `macos-x64` or `windows-x64`. The constants, the branches compiled and the `[c.<target>]` sections of `package.toml` all follow the target, so `vex build --target linux-arm64` on a Mac compiles the `.linux` branches and gives `os.arch == .arm64`.
+- The program is built for the system the compiler runs on, unless `vex build --target` names another: `linux-x64`, `linux-arm64`, `linux-armv7`, `macos-arm64`, `macos-x64`, `windows-x64`, or, as a [library](#c-functions), `ios-arm64`, `ios-sim-arm64` or `ios-sim-x64`. The constants, the branches compiled and the `[c.<target>]` sections of `package.toml` all follow the target, so `vex build --target linux-arm64` on a Mac compiles the `.linux` branches and gives `os.arch == .arm64`.
 - A Linux target other than the host is built as a static program with musl, by clang and lld, from a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_ARMV7`, `VEX_SYSROOT_LINUX_X64`), else the one the Linux SDK bundles for the other 64-bit Linux processor in `toolchain/sysroots/<target>`: a folder with musl's `usr/include` and `usr/lib` (`crt1.o`, `libc.a`), compiler-rt's builtins (`libclang_rt.builtins.a`, found in `usr/lib`, where Alpine's `compiler-rt` package puts it, or as GCC's `libgcc.a`) and, for `vex:crypto`, OpenSSL's headers and static `libcrypto.a`. Alpine's `musl-dev`, `compiler-rt`, `openssl-dev` and `openssl-libs-static` packages for the target unpacked into one folder make one; `tools/sysroot.sh` in the repository does that. On a Mac, Apple's clang compiles for Linux, and lld comes from `brew install lld`.
-- A Mac builds for either Mac processor with the Command Line Tools alone; Mac programs can't be built on other systems. A Windows program from another system needs `CC` set to the clang of LLVM-MinGW.
+- A Mac builds for either Mac processor with the Command Line Tools alone; Mac programs can't be built on other systems. `--min-os 13.0` sets the oldest macOS a Mac program runs on, which is otherwise clang's default. A Windows program from another system needs `CC` set to the clang of LLVM-MinGW.
 - `linux-armv7` is 32-bit ARM with hardware floating point (ARMv7-A with VFPv3, the hard-float ABI), such as a Raspberry Pi 2 or later running a 32-bit system. Programs behave as on 64-bit systems: `int` is still 64 bits, and async functions, generators, isolates and channels all work. What differs is cost and room. Arithmetic on `int` takes two registers, so it is slower, and division more so. A program has about 3 GB of addresses, so one string or list holds at most 2 GB and a larger one stops with out of memory, and each waiting task keeps 256 KB of them for its stack, which allows thousands of tasks at once rather than hundreds of thousands. The collector reads the stack 4 bytes at a time, so a number that happens to look like an address keeps an object alive more often than on 64-bit systems.
 - `vex deploy app.vx pi@raspberrypi.local` builds for a board (`linux-arm64` unless `--target` names another), copies the program there with the system's `scp` and runs it with `ssh`, streaming its output and returning its exit status. A `[deploy]` section in `package.toml` sets `host`, `target` and `dir` (the folder on the board, default `/tmp`), so `vex deploy` alone deploys the project.
 
