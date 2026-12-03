@@ -713,7 +713,7 @@ func (c *checker) bind(e *ast.CallExpr, slots []slot, callee string) []ast.Expr 
 				misplaced = true
 			} else if slots[i].hiddenIn != nil {
 				c.hiddenArg(a.Name, slots[i], "the initializer")
-				i = -1
+				i, misplaced = -1, true
 			} else if set[i] {
 				c.errorAt(a.Name, "", "argument '%s' is given twice", a.Name.Name)
 				i = -1
