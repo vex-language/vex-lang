@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -44,7 +45,7 @@ func TestBenchPrograms(t *testing.T) {
 	exe := filepath.Join(base, "multi")
 	if code, _, errOut := runCLI("build", filepath.Join(ui, "bench", "multi"), "-o", exe); code != exitOK {
 		t.Errorf("build: code %d, stderr %q", code, errOut)
-	} else if _, err := os.Stat(exe); err != nil {
+	} else if _, err := os.Stat(exe + exeSuffix()); err != nil {
 		t.Errorf("build: %v", err)
 	}
 
@@ -74,4 +75,12 @@ func TestBenchPrograms(t *testing.T) {
 	if code == exitOK || !strings.Contains(errOut, "only programs in bench/ can import '../../../bench/multi'") {
 		t.Errorf("import from lib: code %d, stderr %q", code, errOut)
 	}
+}
+
+// Returns the suffix `vex build` gives programs on this system.
+func exeSuffix() string {
+	if runtime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
 }
