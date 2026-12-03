@@ -293,6 +293,8 @@ Goal: editor support and a debugger on par with Flutter's. Tools that inspect ru
 - [ ] **V-617** Waking a host run loop: `vex_wake_fd()` gives a descriptor that becomes readable when the event loop has work (isolate results, channels, C threads, descriptors, timers due), so a host sleeps on it (a CFRunLoop source, `ALooper_addFd`) instead of calling `vex_poll` every 10 ms (S)
 - [ ] **V-618** `vex_poll` called from inside a task is a runtime error that names the cause, instead of returning 0 and running nothing; `Future.isDone` (S)
 - [ ] **V-620** Callbacks C doesn't keep: a way to declare a `fn(...)` parameter as used only during the call (as Swift's non-escaping closures), whose context is released when the extern call returns, so C that calls back synchronously and never calls `vex_release` doesn't leave a kept context per call; `vex bind` marks them where the header shows it; and a count of kept callback contexts that tests can read, to check that C released what it should (M)
+- [ ] **V-621** Build mode constant: `os.isDebug`, a compile-time `bool` that is `true` in `vex run`, `vex test` and `vex build --debug` and `false` in other builds, so `if os.isDebug { ... }` code is left out of release builds entirely, as Dart's `kDebugMode` (S)
+- [ ] **V-622** Tests that expect a fatal error: `@fatal("message") test "name" { ... }` passes only when the test stops with a runtime error whose message contains the text, as Rust's `should_panic`; each test already runs in its own process; needs the test loader, so it waits for the editor work on test loading to merge (S)
 
 ---
 
