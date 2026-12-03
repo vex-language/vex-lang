@@ -156,11 +156,28 @@ func projectFolders(root string) (dirs, untested []string, err error) {
 	return dirs, untested, err
 }
 
-// Reports whether folder [dir] holds a `.vx` file with a `test` block.
+// Reports whether folder [dir] holds a `.vx` file with a `test` block, or
+// its `lib` folder does when the project keeps its root module there.
 func hasTests(dir string) bool {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return false
+	}
+	lib := true
+	for _, e := range entries {
+		if !e.IsDir() && filepath.Ext(e.Name()) == ".vx" && !strings.HasSuffix(e.Name(), "_test.vx") {
+			lib = false
+		}
+	}
+	if info, err := os.Stat(filepath.Join(dir, "lib")); lib && err == nil && info.IsDir() {
+		if more, err := os.ReadDir(filepath.Join(dir, "lib")); err == nil {
+			for _, e := range more {
+				src, err := os.ReadFile(filepath.Join(dir, "lib", e.Name()))
+				if !e.IsDir() && filepath.Ext(e.Name()) == ".vx" && err == nil && testBlock.Match(src) {
+					return true
+				}
+			}
+		}
 	}
 	for _, e := range entries {
 		if e.IsDir() || filepath.Ext(e.Name()) != ".vx" {
