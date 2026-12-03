@@ -3615,7 +3615,7 @@ $ vex test                        # compares with them
 - `testing.updateSnapshots` is `true` when the tests run with `--update-snapshots`, which works with every target: a file, a module folder, a project and `./...`, and with `-filter`.
 - `testing.testFile` is the absolute path of the source file that declares the running test, whether it sits beside the module or under `test/`. It has the system's own separators, `\` on Windows, so it can go straight to `vex:fs`.
 - `testing.testName` is the running test's name, as written after `test`.
-- Only code that `vex test` builds can import `vex:testing`: test files, modules under `test/` such as `test/support`, and modules such as `package:ui/testing` when tests use them. Importing it from code that `vex build`, `vex run` or `vex check` compiles is an error, `vex:testing is only for tests`.
+- Only code that `vex test` builds can import `vex:testing`: test files and modules under `test/` such as `test/support`. A public module of a package, such as `package:ui/testing`, may import it too, which makes that module test support: tests can import it, `vex check` of the package accepts it, and importing it from other code is an error, `package:ui/testing uses vex:testing, so only tests can import it`. Anywhere else, such as the root module or `lib/src`, importing it is an error, `vex:testing is only for tests`.
 
 ## Documentation
 
