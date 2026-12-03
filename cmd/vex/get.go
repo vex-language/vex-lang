@@ -18,6 +18,15 @@ it downloads what package.toml lists and writes package.lock again.
   vex get https://github.com/ann/charts@0.3.1
   vex get --path camera https://github.com/vex-lang/packages
 
+A dependency can also be a folder on disk, written by hand in
+package.toml with a path relative to it and no git or version:
+
+  ui = { path = "../.." }
+
+Builds read such a folder on every build, so edits show up at once.
+vex get records it in package.lock with its path, not a hash. A package
+used from git can't have path dependencies.
+
 Flags:
   --path folder     the folder of the package, for repositories that hold
                     several packages (tagged camera/v0.2.0)
