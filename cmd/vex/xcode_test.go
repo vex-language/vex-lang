@@ -159,7 +159,7 @@ fn main() {
 func TestXcodeBuildFromEnvironment(t *testing.T) {
 	needIOSSDK(t, "iphonesimulator")
 	dir := t.TempDir()
-	writeProject(t, dir, map[string]string{"package.toml": "[package]\nname = \"hello\"\n", "main.vx": xcodeHello, "ios/.keep": ""})
+	writeProject(t, dir, map[string]string{"package.toml": "[package]\nname = \"hello\"\nversion = \"1.2.0+7\"\n\n[app]\nios = \"16.0\"\n", "main.vx": xcodeHello, "ios/.keep": ""})
 	ios := filepath.Join(dir, "ios")
 	for k, v := range map[string]string{
 		"PLATFORM_NAME": "iphonesimulator", "ARCHS": "arm64 x86_64", "CONFIGURATION": "Debug",
@@ -191,6 +191,7 @@ func TestXcodeBuildFromEnvironment(t *testing.T) {
 	for _, want := range []string{
 		"VEX_ROOT = " + cc.SDKRoot(exe) + "\n", "VEX_PROJECT = " + dir + "\n", "OTHER_LDFLAGS = $(inherited) -lhello -lm\n",
 		"LIBRARY_SEARCH_PATHS = $(inherited) \"" + out + "\"\n", "HEADER_SEARCH_PATHS = $(inherited) \"" + out + "\"\n",
+		"MARKETING_VERSION = 1.2.0\n", "CURRENT_PROJECT_VERSION = 7\n", "VEX_IOS_DEPLOYMENT_TARGET = 16.0\n",
 	} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("Generated.xcconfig lacks %q:\n%s", want, data)
@@ -216,6 +217,8 @@ func TestXcodeBuildFromEnvironment(t *testing.T) {
 	}
 	before := stat()
 	t.Setenv("OTHER_LDFLAGS", "-lhello -lm")
+	t.Setenv("MARKETING_VERSION", "1.2.0")
+	t.Setenv("CURRENT_PROJECT_VERSION", "7")
 	code, stdout, errOut = runCLI("build", "--xcode")
 	if code != exitOK || !strings.Contains(stdout, "is up to date") || errOut != "" {
 		t.Fatalf("second build: code %d, stdout %q, stderr %q", code, stdout, errOut)
@@ -227,6 +230,24 @@ func TestXcodeBuildFromEnvironment(t *testing.T) {
 	t.Setenv("CONFIGURATION", "Release")
 	if code, stdout, errOut = runCLI("build", "--xcode", dir); code != exitOK || !strings.Contains(stdout, "Built ") || !strings.Contains(stdout, "(release)") {
 		t.Fatalf("release build: code %d, stdout %q, stderr %q", code, stdout, errOut)
+	}
+
+	// Without Xcode's deployment target the app's own is used. A new
+	// version doesn't stop the build, since --xcode-info-plist sets it in
+	// the built Info.plist; a new deployment target warns.
+	t.Setenv("IPHONEOS_DEPLOYMENT_TARGET", "")
+	code, _, errOut = runCLI("build", "--xcode", "--build-name", "2.0.0", "--build-number", "9")
+	if code != exitOK || errOut != "warning: the iOS deployment target is now 16.0, which Xcode uses from the next build\n" {
+		t.Fatalf("new version: code %d, stderr %q", code, errOut)
+	}
+	if platform, minos := buildVersion(t, lib); platform != "7" || minos != "16.0" {
+		t.Errorf("default deployment target: platform %s, minos %s", platform, minos)
+	}
+	if data, err := os.ReadFile(config); err != nil || !strings.Contains(string(data), "MARKETING_VERSION = 2.0.0\nCURRENT_PROJECT_VERSION = 9\n") {
+		t.Errorf("new version: %v\n%s", err, data)
+	}
+	if code, stdout, errOut = runCLI("build", "--xcode", "--build-name", "2.0.0", "--build-number", "9"); code != exitOK || !strings.Contains(stdout, "is up to date") {
+		t.Errorf("same version: code %d, stdout %q, stderr %q", code, stdout, errOut)
 	}
 }
 
@@ -246,9 +267,10 @@ const xcodeProjectFile = `// !$*UTF8*$!
 		A10000000000000000000010 = {isa = PBXGroup; children = (A1000000000000000000000A, A1000000000000000000000C, A10000000000000000000011); sourceTree = "<group>"; };
 		A10000000000000000000011 /* Products */ = {isa = PBXGroup; children = (A1000000000000000000000D); name = Products; sourceTree = "<group>"; };
 		A10000000000000000000020 /* Vex */ = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputPaths = (); name = Vex; outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "\"$VEX_ROOT/bin/vex\" build --xcode\n"; };
+		A10000000000000000000023 /* Vex Info.plist */ = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputPaths = ("$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)"); name = "Vex Info.plist"; outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "\"$VEX_ROOT/bin/vex\" build --xcode-info-plist\n"; };
 		A10000000000000000000021 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A1000000000000000000000B); runOnlyForDeploymentPostprocessing = 0; };
 		A10000000000000000000022 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		A10000000000000000000030 /* App */ = {isa = PBXNativeTarget; buildConfigurationList = A10000000000000000000041; buildPhases = (A10000000000000000000020, A10000000000000000000021, A10000000000000000000022); buildRules = (); dependencies = (); name = App; productName = App; productReference = A1000000000000000000000D; productType = "com.apple.product-type.application"; };
+		A10000000000000000000030 /* App */ = {isa = PBXNativeTarget; buildConfigurationList = A10000000000000000000041; buildPhases = (A10000000000000000000020, A10000000000000000000021, A10000000000000000000022, A10000000000000000000023); buildRules = (); dependencies = (); name = App; productName = App; productReference = A1000000000000000000000D; productType = "com.apple.product-type.application"; };
 		A10000000000000000000031 /* Project object */ = {isa = PBXProject; buildConfigurationList = A10000000000000000000040; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = A10000000000000000000010; productRefGroup = A10000000000000000000011; projectDirPath = ""; projectRoot = ""; targets = (A10000000000000000000030); };
 		A10000000000000000000050 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; ONLY_ACTIVE_ARCH = YES; }; name = Debug; };
 		A10000000000000000000051 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; }; name = Release; };
@@ -307,7 +329,7 @@ func TestXcodeApp(t *testing.T) {
 	bundle := fmt.Sprintf("dev.vex.xcodetest%d", os.Getpid())
 	t.Cleanup(func() { exec.Command("xcrun", "simctl", "uninstall", udid, bundle).Run() })
 	writeProject(t, project, map[string]string{
-		"package.toml":                      "[package]\nname = \"hello\"\n",
+		"package.toml":                      "[package]\nname = \"hello\"\nversion = \"1.0.0+1\"\n",
 		"main.vx":                           xcodeHello,
 		"ios/main.m":                        xcodeMain,
 		"ios/Base.xcconfig":                 "#include? \"Vex/Generated.xcconfig\"\n",
@@ -363,6 +385,23 @@ func TestXcodeApp(t *testing.T) {
 			t.Errorf("%s app printed %q, %v; want %q", c.config, got, err, c.want)
 		}
 	}
+	plist := filepath.Join(derived, "Build", "Products", "Debug-iphonesimulator", "App.app", "Info.plist")
+	version := func() string {
+		name, _ := plistValue(plist, "CFBundleShortVersionString")
+		build, _ := plistValue(plist, "CFBundleVersion")
+		return name + " (" + build + ")"
+	}
+	if got := version(); got != "1.0.0 (1)" {
+		t.Errorf("version %s, want 1.0.0 (1)", got)
+	}
+	// A new version needs only one build.
+	writeProject(t, project, map[string]string{"package.toml": "[package]\nname = \"hello\"\nversion = \"1.2.0+7\"\n"})
+	if out, err := xcodebuild("Debug"); err != nil || !strings.Contains(out, "** BUILD SUCCEEDED **") {
+		t.Fatalf("xcodebuild with a new version: %v\n%s", err, out)
+	}
+	if got := version(); got != "1.2.0 (7)" {
+		t.Errorf("version %s, want 1.2.0 (7)", got)
+	}
 	if err := os.WriteFile(filepath.Join(project, "main.vx"), []byte("fn main() {\n    foo()\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -391,4 +430,74 @@ func copyExecutable(src, dst string) error {
 		return err
 	}
 	return out.Close()
+}
+
+// The last build phase sets the version in the built Info.plist, keeping
+// its format, unless the source Info.plist hardcodes it.
+func TestXcodeInfoPlist(t *testing.T) {
+	if _, err := exec.LookPath("plutil"); err != nil {
+		t.Skip("plutil isn't installed")
+	}
+	dir := t.TempDir()
+	writeProject(t, dir, map[string]string{
+		"package.toml":   "[package]\nname = \"hello\"\nversion = \"1.2.0+7\"\n",
+		"ios/Info.plist": plistXML("CFBundleShortVersionString", "$(MARKETING_VERSION)", "CFBundleVersion", "3"),
+	})
+	ios := filepath.Join(dir, "ios")
+	build := filepath.Join(dir, "build")
+	built := filepath.Join(build, "App.app", "Info.plist")
+	writeProject(t, build, map[string]string{"App.app/Info.plist": plistXML("CFBundleShortVersionString", "1.0.0", "CFBundleVersion", "3", "CFBundleName", "App")})
+	if out, err := exec.Command("plutil", "-convert", "binary1", built).CombinedOutput(); err != nil {
+		t.Fatalf("plutil: %v\n%s", err, out)
+	}
+	env := map[string]string{"TARGET_BUILD_DIR": build, "INFOPLIST_PATH": "App.app/Info.plist", "SRCROOT": ios, "INFOPLIST_FILE": "Info.plist"}
+	run := func(v versionFlags) (int, string, string) {
+		var stdout, stderr strings.Builder
+		code := runXcodeInfoPlist("", v, func(k string) string { return env[k] }, &stdout, &stderr)
+		return code, stdout.String(), stderr.String()
+	}
+	// CFBundleVersion is hardcoded in the source, so only the version name
+	// changes.
+	if code, out, errOut := run(versionFlags{}); code != exitOK || out != "Set CFBundleShortVersionString to 1.2.0 in "+built+"\n" {
+		t.Fatalf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	check := func(key, want string) {
+		t.Helper()
+		if got, ok := plistValue(built, key); !ok || got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	check("CFBundleShortVersionString", "1.2.0")
+	check("CFBundleVersion", "3")
+	check("CFBundleName", "App")
+	if data, _ := os.ReadFile(built); !strings.HasPrefix(string(data), "bplist") {
+		t.Errorf("the plist isn't binary any more")
+	}
+	if code, out, _ := run(versionFlags{}); code != exitOK || out != "" {
+		t.Errorf("second run: code %d, stdout %q", code, out)
+	}
+
+	// A generated Info.plist has no source; flags replace the version.
+	delete(env, "INFOPLIST_FILE")
+	if code, out, errOut := run(versionFlags{name: "2.0.0", number: "42"}); code != exitOK || !strings.Contains(out, "CFBundleVersion to 42") {
+		t.Fatalf("generated: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	check("CFBundleShortVersionString", "2.0.0")
+	check("CFBundleVersion", "42")
+
+	delete(env, "TARGET_BUILD_DIR")
+	if code, _, errOut := run(versionFlags{}); code != exitError || !strings.Contains(errOut, "sets TARGET_BUILD_DIR and INFOPLIST_PATH") {
+		t.Errorf("outside Xcode: code %d, stderr %q", code, errOut)
+	}
+}
+
+// Returns an XML property list of the string keys and values [kv].
+func plistXML(kv ...string) string {
+	var b strings.Builder
+	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n")
+	for i := 0; i+1 < len(kv); i += 2 {
+		fmt.Fprintf(&b, "\t<key>%s</key>\n\t<string>%s</string>\n", kv[i], kv[i+1])
+	}
+	b.WriteString("</dict>\n</plist>\n")
+	return b.String()
 }

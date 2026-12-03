@@ -1,0 +1,30 @@
+// Enums that implement interfaces, or define their own == and hash, work as
+// set and map keys.
+interface Named {
+    fn name() -> string
+}
+
+enum Weight: Named, Hashable {
+    regular
+    bold
+
+    fn name() -> string => "{self}"
+}
+
+enum Parity: Hashable {
+    even
+    odd
+
+    fn hash() -> int => 0
+}
+
+fn main() {
+    let weights: Set<Weight> = [.bold, .regular, .bold]
+    println(weights.len, weights)
+    var names: [Weight: string] = [:]
+    names[.regular] = "r"
+    names[.bold] = "b"
+    println(names[.regular] ?? "", names[.bold] ?? "", names.len)
+    let ps: Set<Parity> = [.even, .odd, .odd]
+    println(ps.len)
+}

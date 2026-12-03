@@ -415,3 +415,52 @@ func TestDocCoreInterface(t *testing.T) {
 		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
+
+// Tests in integration_test/ use the package as its users do, run only
+// when named, and are checked by vex check.
+func TestIntegrationTestFolder(t *testing.T) {
+	needCC(t)
+	useCache(t)
+	base := t.TempDir()
+	files := map[string]string{
+		"ui/lib/ui_test.vx":                      "test \"unit\" {\n    expect(version() == \"1\")\n}\n",
+		"ui/integration_test/app_test.vx":        "import \"package:ui\"\nimport \"package:ui/testing\"\nimport \"helpers\"\n\ntest \"app\" {\n    expect(ui.total(ui.View(state: ui.State())) + helpers.two() == 42)\n    expect(testing.fake() == \"fake 1\")\n}\n",
+		"ui/integration_test/helpers/helpers.vx": "pub fn two() -> int => 2\n",
+		"ui/integration_test/flows/flow_test.vx": "import \"vex:testing\"\n\ntest \"flow\" {\n    expect(testing.testName == \"flow\")\n}\n",
+	}
+	for k, v := range uiPackage {
+		files[k] = v
+	}
+	writeProject(t, base, files)
+	ui := filepath.Join(base, "ui")
+	integ := filepath.Join(ui, "integration_test")
+	if code, out, errOut := runCLI("test", ui); code != exitOK || out != "✓ unit\n\n1 test: 1 passed, 0 failed\n" {
+		t.Errorf("test: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, errOut := runCLI("test", filepath.Join(base, "...")); code != exitOK || strings.Contains(out, "integration_test") || !strings.Contains(out, "1 folder: 1 passed") {
+		t.Errorf("test ./...: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, errOut := runCLI("test", integ); code != exitOK || out != "✓ app\n\n1 test: 1 passed, 0 failed\n" {
+		t.Errorf("test integration_test: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, errOut := runCLI("test", filepath.Join(integ, "flows", "flow_test.vx")); code != exitOK || out != "✓ flow\n\n1 test: 1 passed, 0 failed\n" {
+		t.Errorf("test one file: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, errOut := runCLI("test", filepath.Join(integ, "...")); code != exitOK || !strings.Contains(out, "ok    .\nok    flows\n\n2 folders: 2 passed, 0 failed") {
+		t.Errorf("test integration_test/...: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+
+	// vex check finds errors in integration tests, and the package can't
+	// import them.
+	writeProject(t, base, map[string]string{"ui/integration_test/flows/flow_test.vx": "test \"flow\" {\n    expect(missing())\n}\n"})
+	if code, _, errOut := runCLI("check", ui); code == exitOK || !strings.Contains(errOut, "flow_test.vx") {
+		t.Errorf("check: code %d, stderr %q", code, errOut)
+	}
+	writeProject(t, base, map[string]string{
+		"ui/integration_test/flows/flow_test.vx": "test \"flow\" {}\n",
+		"ui/lib/src/b/extra.vx":                  "import \"../../../integration_test/helpers\"\n\npub fn extra() -> int => helpers.two()\n",
+	})
+	if code, _, errOut := runCLI("check", ui); code == exitOK || !strings.Contains(errOut, "only modules in integration_test/ can import") {
+		t.Errorf("import from the package: code %d, stderr %q", code, errOut)
+	}
+}
