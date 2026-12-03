@@ -302,7 +302,7 @@ Goal: editor support and a debugger on par with Flutter's. Tools that inspect ru
 - [x] **V-624** Tests in `test/`: `vex test` also runs `test/**/*_test.vx`, mirroring `lib/`, with each test file seeing the internals of the module it mirrors; tests beside sources keep working; needs the test loader, so it waits for the editor work on test loading to merge, with V-613 (M)
 - [x] **V-625** Bench programs: a package's `bench/` folder holds programs (`bench/<name>.vx` or `bench/<dir>/`) that belong to the package as its tests do, seeing `internal` names, implementing its sealed interfaces and importing `package:<self>` and `test/support`; `vex run bench/x.vx` builds them for release, `vex check` checks them, and nothing else compiles them (S)
 - [x] **V-817** Snapshot tests: `vex test --update-snapshots`, and `vex:testing`, importable only in test builds, with `updateSnapshots`, `testFile` (the absolute path of the running test's file) and `testName`, so test helpers can write and compare snapshot files, as Flutter's golden files (S)
-- [x] **V-819** Test-only modules: a package's public module that imports `vex:testing`, such as `package:ui/testing`, is test support; `vex check` of the package accepts it, tests can import it, and importing it from other code is an error naming the module (S)
+- [x] **V-819** Test-only modules: a package's public module that imports `vex:testing`, such as `package:ui/testing`, is test support; `vex check` of the package accepts it, tests and bench programs can import it, and importing it from other code is an error naming the module (S)
 
 ---
 

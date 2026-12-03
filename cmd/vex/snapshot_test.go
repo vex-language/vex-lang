@@ -76,6 +76,7 @@ var testOnlyProject = map[string]string{
 	"ui/lib/ui.vx":          "pub fn hello() -> string => \"hi\"\n",
 	"ui/lib/testing/t.vx":   "import \"vex:testing\"\n\npub fn current() -> string => testing.testName\n",
 	"ui/test/ui_test.vx":    "import \"package:ui/testing\"\n\ntest \"named\" {\n    expect(testing.current() == \"named\")\n}\n",
+	"ui/bench/b.vx":         "import \"package:ui/testing\"\n\nfn main() {\n    println(\"name '{testing.current()}'\")\n}\n",
 	"app/package.toml":      "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nui = { path = \"../ui\" }\n",
 	"app/main.vx":           "import \"package:ui/testing\"\n\nfn main() {\n    println(testing.current())\n}\n",
 	"ui2/package.toml":      "[package]\nname = \"ui2\"\nversion = \"0.1.0\"\n",
@@ -93,6 +94,10 @@ func TestTestOnlyModules(t *testing.T) {
 	}
 	if code, out, errOut := runCLI("test", ui); code != exitOK || !strings.Contains(out, "1 passed") {
 		t.Errorf("test: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	// Bench programs may use test support too; outside a test its values are empty.
+	if code, out, errOut := runCLI("run", filepath.Join(ui, "bench", "b.vx")); code != exitOK || out != "name ''\n" {
+		t.Errorf("bench: code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 	if code, _, errOut := runCLI("check", filepath.Join(base, "app")); code == exitOK || !strings.Contains(errOut, "package:ui/testing uses vex:testing, so only tests can import it") {
 		t.Errorf("app: code %d, stderr %q", code, errOut)
