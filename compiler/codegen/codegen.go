@@ -2393,6 +2393,8 @@ func (g *gen) value(e ast.Expr) string {
 			return g.mapEntries(g.info.Types[e.X].(*types.Map), g.expr(e.X))
 		case "isCancelled":
 			return "((" + g.expr(e.X) + ")->state == 3)"
+		case "isDone":
+			return "((" + g.expr(e.X) + ")->state != 0)"
 		case "stream":
 			return g.expr(e.X)
 		case "isClosed":
