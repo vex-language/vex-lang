@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -17,11 +16,30 @@ import (
 // folder under it, one at a time, through [runTest].
 func runTests(args []string, stdout, stderr io.Writer) int {
 	i, root, ok := recursiveTarget(args)
-	if !ok {
-		return runTest(args, stdout, stderr)
+	var dirs, untested []string
+	var err error
+	if ok {
+		dirs, untested, err = projectFolders(root)
+	} else {
+		// A project with tests in several modules runs each of them.
+		root = "."
+		if i, ok = positional(args); ok {
+			root = args[i]
+		} else {
+			i = len(args)
+		}
+		if _, err := os.Stat(filepath.Join(root, modules.ProjectFile)); err != nil {
+			return runTest(args, stdout, stderr)
+		}
+		dirs, _ = modules.TestFolders(root)
+		if abs, _ := filepath.Abs(root); len(dirs) == 0 || len(dirs) == 1 && dirs[0] == abs {
+			return runTest(args, stdout, stderr)
+		}
 	}
-	rest := append(append([]string{}, args[:i]...), args[i+1:]...)
-	dirs, untested, err := projectFolders(root)
+	rest := append([]string{}, args[:i]...)
+	if i < len(args) {
+		rest = append(rest, args[i+1:]...)
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
@@ -83,6 +101,25 @@ func runTests(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
+// Returns the index of the first argument of `vex test` that isn't a
+// flag or a flag's value.
+func positional(args []string) (int, bool) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return 0, false
+		}
+		if strings.HasPrefix(a, "-") {
+			if name := strings.TrimLeft(a, "-"); !strings.Contains(name, "=") && testValueFlags[name] {
+				i++
+			}
+			continue
+		}
+		return i, true
+	}
+	return 0, false
+}
+
 // The flags of `vex test` that take a value in the next argument when it
 // isn't written with `=`.
 var testValueFlags = map[string]bool{"filter": true, "timeout": true, "sanitize": true}
@@ -118,12 +155,11 @@ func recursiveTarget(args []string) (int, string, bool) {
 	return 0, "", false
 }
 
-var testBlock = regexp.MustCompile(`(?m)^\s*test\s+"`)
-
-// Returns the project folders under [root], itself included: those with
-// a project file whose own `.vx` files hold tests, and those whose files
-// hold none. Folders whose names start with `.` or `_`, and `testdata`
-// folders, are skipped, as Go skips them.
+// Returns the folders under [root] to test, itself included: each
+// project folder whose root module has tests and each module folder with
+// tests inside it, and the project folders without any tests. Folders
+// whose names start with `.` or `_`, and `testdata` folders, are skipped,
+// as Go skips them.
 func projectFolders(root string) (dirs, untested []string, err error) {
 	info, err := os.Stat(root)
 	if err != nil {
@@ -146,8 +182,8 @@ func projectFolders(root string) (dirs, untested []string, err error) {
 		if _, err := os.Stat(filepath.Join(p, modules.ProjectFile)); err != nil {
 			return nil
 		}
-		if hasTests(p) {
-			dirs = append(dirs, p)
+		if found, err := modules.TestFolders(p); err == nil && len(found) > 0 {
+			dirs = append(dirs, found...)
 		} else {
 			untested = append(untested, p)
 		}
@@ -156,44 +192,15 @@ func projectFolders(root string) (dirs, untested []string, err error) {
 	return dirs, untested, err
 }
 
-// Reports whether folder [dir] holds a `.vx` file with a `test` block, or
-// its `lib` folder does when the project keeps its root module there.
-func hasTests(dir string) bool {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return false
-	}
-	lib := true
-	for _, e := range entries {
-		if !e.IsDir() && filepath.Ext(e.Name()) == ".vx" && !strings.HasSuffix(e.Name(), "_test.vx") {
-			lib = false
-		}
-	}
-	if info, err := os.Stat(filepath.Join(dir, "lib")); lib && err == nil && info.IsDir() {
-		if more, err := os.ReadDir(filepath.Join(dir, "lib")); err == nil {
-			for _, e := range more {
-				src, err := os.ReadFile(filepath.Join(dir, "lib", e.Name()))
-				if !e.IsDir() && filepath.Ext(e.Name()) == ".vx" && err == nil && testBlock.Match(src) {
-					return true
-				}
-			}
-		}
-	}
-	for _, e := range entries {
-		if e.IsDir() || filepath.Ext(e.Name()) != ".vx" {
-			continue
-		}
-		src, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err == nil && testBlock.Match(src) {
-			return true
-		}
-	}
-	return false
-}
-
 // Returns folder [dir] relative to [root] for the summary, with `/`
 // between folders.
 func shownFolder(root, dir string) string {
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
 	rel, err := filepath.Rel(root, dir)
 	if err != nil {
 		return dir
