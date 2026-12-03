@@ -72,7 +72,7 @@ func DebugFields(t types.Type, x string) []DebugMember {
 		}
 		var out []DebugMember
 		for _, f := range t.Fields {
-			out = append(out, DebugMember{f.Name, "(" + x + ")->f_" + f.Name, f.Type})
+			out = append(out, DebugMember{f.Name, fieldRef(t, "("+x+")", f.Name), f.Type})
 		}
 		return out
 	case *types.Optional:

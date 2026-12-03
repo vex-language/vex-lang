@@ -331,6 +331,9 @@ type Struct struct {
 	// Set for instances whose arguments are type parameters. They are only
 	// used while checking generic code and are never compiled.
 	abstract bool
+
+	// Set when the struct is passed by value; see [Struct.ByValue].
+	byValue bool
 }
 
 // Returns the struct's name.

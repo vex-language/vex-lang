@@ -299,6 +299,9 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	g.writeTypeInfos()
 	g.externLayouts(info)
 	for _, s := range heapStructs(info) {
+		if s.ByValue() {
+			continue
+		}
 		g.line("struct %s {", structName(s))
 		if len(s.Interfaces) > 0 {
 			g.line("    const vx_desc *vx_t;")
@@ -499,6 +502,15 @@ func (g *gen) line(format string, args ...any) {
 
 func structName(s *types.Struct) string { return "S_" + structIdent(s) }
 
+// Returns C code reading the field [name] of [x], a value of the struct
+// [s]: through the pointer, or from the value of a by-value struct.
+func fieldRef(s *types.Struct, x, name string) string {
+	if s.ByValue() {
+		return "(" + x + ").f_" + name
+	}
+	return x + "->f_" + name
+}
+
 // Returns the type the extension type [t] compiles to, or nil when [t]
 // isn't an extension type.
 func wrapped(t types.Type) types.Type {
@@ -640,6 +652,9 @@ func ctype(t types.Type) string {
 	case *types.Struct:
 		if u := t.Underlying(); u != nil {
 			return ctype(u)
+		}
+		if t.ByValue() {
+			return structName(t)
 		}
 		return structName(t) + " *"
 	case *types.FuncType:
@@ -874,12 +889,21 @@ func constructorSig(s *types.Struct) string {
 	if len(params) == 0 {
 		params = []string{"void"}
 	}
-	return fmt.Sprintf("%s *new_%s(%s)", structName(s), structName(s), strings.Join(params, ", "))
+	return fmt.Sprintf("%s new_%s(%s)", ctype(s), structName(s), strings.Join(params, ", "))
 }
 
 func (g *gen) constructor(s *types.Struct) {
 	g.line("")
 	g.line("static %s {", constructorSig(s))
+	if s.ByValue() {
+		g.line("    %s o;", structName(s))
+		for _, f := range s.Fields {
+			g.line("    o.f_%s = f_%s;", f.Name, f.Name)
+		}
+		g.line("    return o;")
+		g.line("}")
+		return
+	}
 	g.line("    %s *o = vx_alloc_obj(sizeof(%s), VXPM_%s);", structName(s), structName(s), structName(s))
 	if len(s.Interfaces) > 0 {
 		g.line("    o->vx_t = &desc_%s;", structIdent(s))
@@ -1208,10 +1232,12 @@ func (g *gen) repr(name string, t types.Type) {
 			g.line("    vx_buf_add(b, VX_LIT(\")\"));")
 			break
 		}
-		g.line("    if (vx_repr_enter(v)) {")
-		g.line("        %s", writeLit("b", t.Name+"(...)"))
-		g.line("        return;")
-		g.line("    }")
+		if !t.ByValue() {
+			g.line("    if (vx_repr_enter(v)) {")
+			g.line("        %s", writeLit("b", t.Name+"(...)"))
+			g.line("        return;")
+			g.line("    }")
+		}
 		for i, f := range t.Fields {
 			label := f.Name + ": "
 			if i == 0 {
@@ -1220,7 +1246,7 @@ func (g *gen) repr(name string, t types.Type) {
 				label = ", " + label
 			}
 			g.line("    %s", writeLit("b", label))
-			g.line("    %s", write(f.Type, "b", "v->f_"+f.Name))
+			g.line("    %s", write(f.Type, "b", fieldRef(t, "v", f.Name)))
 		}
 		// A union shows each field read from its storage.
 		for i, f := range t.Members {
@@ -1236,7 +1262,9 @@ func (g *gen) repr(name string, t types.Type) {
 		if len(t.Fields) == 0 && len(t.Members) == 0 {
 			g.line("    %s", writeLit("b", t.Name+"("))
 		}
-		g.line("    vx_repr_leave(v);")
+		if !t.ByValue() {
+			g.line("    vx_repr_leave(v);")
+		}
 		g.line("    vx_buf_add(b, VX_LIT(\")\"));")
 	case *types.Optional:
 		g.line("    if (%s) {", present(t, "v"))
@@ -2209,7 +2237,7 @@ func (g *gen) value(e ast.Expr) string {
 			if wrapped(u.Owner) != nil {
 				return g.selfRef()
 			}
-			return g.selfRef() + "->f_" + u.Name
+			return fieldRef(u.Owner, g.selfRef(), u.Name)
 		case *types.Property:
 			return g.atLine(g.lineOf(e), g.memberCall(u.Get, g.selfType(), g.selfRef()))
 		case *types.SelfMember:
@@ -2436,7 +2464,7 @@ func (g *gen) value(e ast.Expr) string {
 			if wrapped(m.Field.Owner) != nil {
 				return x
 			}
-			return fmt.Sprintf("%s->f_%s", x, m.Field.Name)
+			return fieldRef(m.Field.Owner, x, m.Field.Name)
 		}
 		if g.info.Types[e.X] == types.String {
 			if m.Builtin == "isEmpty" {

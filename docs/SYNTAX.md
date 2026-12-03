@@ -642,6 +642,7 @@ u.tags.push("admin")             // ok: the list itself can still change
 - `let` stops the field from being assigned, not the value inside it from changing: a `let` list can still be pushed to.
 - A default that is `nil` or an empty `[]` or `[:]` needs a type: `parent: Node? = nil`.
 - Fields of generic structs always need a type.
+- A small struct whose fields are all `let` and hold only `int`, `float`, `bool`, optionals of those, or other such structs (at most 64 bytes in all), that lists no interfaces besides `Equatable` and has no `init`, and that no code compares with `===` or `!==`, is stored inline and passed by value instead of being allocated: `struct Size: Equatable { let width: float; let height: float }` costs no more than two floats, in a list, a field or a return value. Nothing can change such a struct or tell two copies apart, so this is invisible apart from the speed; it is how small geometry types such as sizes, points and rectangles avoid the collector.
 
 **Fields only the struct changes.** `private(set)` lets a field be read wherever it is visible but only assigned inside the struct's own methods, as in Swift:
 
