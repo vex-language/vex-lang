@@ -45,6 +45,9 @@ type checker struct {
 	info *Info
 	errs diag.List
 
+	// The structs that `===` or `!==` compares, which keep their identity.
+	identical map[*Struct]bool
+
 	// Local variables in the order declared, with their files, to warn
 	// about the ones never used.
 	locals []local
@@ -244,6 +247,7 @@ func (c *checker) run() (*Info, error) {
 		c.exposures()
 		c.bodies()
 	}()
+	c.markValueStructs()
 	c.fileTable()
 	c.warnUnused(0)
 	c.warnUnusedImports()

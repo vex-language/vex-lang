@@ -248,3 +248,59 @@ func TestIsDebug(t *testing.T) {
 		os.Remove(out + ".c")
 	}
 }
+
+// Tests built with `vex test --release` see `os.isDebug` false, with or
+// without sanitizers, and still report a failing test.
+func TestTestRelease(t *testing.T) {
+	needCC(t)
+	path := writeFile(t, "import \"vex:os\"\n\nfn main() {}\n\ntest \"mode\" {\n    println(\"isDebug:\", os.isDebug)\n}\n\nfn check(n: int) {\n    expect(n == 2)\n}\n\ntest \"fails\" {\n    check(3)\n}\n")
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "isDebug: true\n"},
+		{[]string{"--release"}, "isDebug: false\n"},
+		{[]string{"--sanitize=address,undefined", "--release"}, "isDebug: false\n"},
+	} {
+		args := append(append([]string{"test"}, tt.args...), path)
+		code, out, errOut := runCLI(args...)
+		if code != exitError || !strings.HasPrefix(out, tt.want+"✓ mode\n") {
+			t.Errorf("%v: code %d, stdout %q, stderr %q", tt.args, code, out, errOut)
+		}
+		for _, want := range []string{"✗ fails\n", ".vx:10: expect(n == 2)\n    left:  3\n", "2 tests: 1 passed, 1 failed"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%v: output lacks %q:\n%s", tt.args, want, out)
+			}
+		}
+	}
+	if code, out, _ := runCLI("test", "--release", "-filter", "mode", path); code != exitOK || out != "isDebug: false\n✓ mode\n\n1 test: 1 passed, 0 failed\n" {
+		t.Errorf("filtered: code %d, stdout %q", code, out)
+	}
+	if code, _, errOut := runCLI("test", "--release", "--debug", path); code != exitUsage || !strings.Contains(errOut, "--release and --debug") {
+		t.Errorf("--release --debug: code %d, stderr %q", code, errOut)
+	}
+
+	root := t.TempDir()
+	writeProject(t, root, map[string]string{
+		"package.toml":          "[package]\nname = \"app\"\n",
+		"main.vx":               "fn main() {}\n",
+		"app_test.vx":           "import \"vex:os\"\n\ntest \"root\" {\n    expect(!os.isDebug)\n}\n",
+		"util/package.toml":     "[package]\nname = \"util\"\n",
+		"util/util.vx":          "import \"vex:os\"\n\ntest \"nested\" {\n    expect(!os.isDebug)\n}\n",
+		"models/models.vx":      "pub fn one() -> int => 1\n",
+		"test/models/m_test.vx": "import \"vex:os\"\n\ntest \"module\" {\n    expect(!os.isDebug)\n}\n",
+	})
+	if code, out, errOut := runCLI("test", "--release", filepath.Join(root, "...")); code != exitOK || !strings.Contains(out, "3 folders: 3 passed, 0 failed") {
+		t.Errorf("./...: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, errOut := runCLI("test", "--release", filepath.Join(root, "models")); code != exitOK || !strings.Contains(out, "✓ module") {
+		t.Errorf("module: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, _ := runCLI("test", filepath.Join(root, "...")); code != exitError || !strings.Contains(out, "✗ root") {
+		t.Errorf("debug ./...: code %d, stdout %q", code, out)
+	}
+	code, out, _ := runCLI("help", "test")
+	if code != exitOK || !strings.Contains(out, "--release") {
+		t.Errorf("help test lacks --release:\n%s", out)
+	}
+}

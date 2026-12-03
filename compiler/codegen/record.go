@@ -62,7 +62,21 @@ func (g *gen) valueTypedefs() {
 			if u := t.Underlying(); u != nil {
 				emit(u)
 			}
+			if !t.ByValue() {
+				return
+			}
+			done[name] = true
+			var fields []string
+			for _, f := range t.Fields {
+				emit(f.Type)
+				fields = append(fields, decl(f.Type, "f_"+f.Name))
+			}
+			g.line("struct %s { %s; };", structName(t), strings.Join(fields, "; "))
+			g.layoutMacro(structName(t), fields)
 		}
+	}
+	for _, s := range heapStructs(g.info) {
+		emit(s)
 	}
 	for _, name := range sortedKeys(g.opts) {
 		emit(g.opts[name])

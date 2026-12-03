@@ -613,9 +613,10 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	filter := fs.String("filter", "", "run only the tests whose names contain this text")
 	timeout := fs.Int("timeout", 30, "fail a test that runs longer than this many seconds")
 	update := fs.Bool("update-snapshots", false, "set testing.updateSnapshots, so snapshot tests write what they see")
+	release := fs.Bool("release", false, "build the tests as vex build builds a program: os.isDebug false, no stack traces")
 	mode := addModeFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: vex test [file or folder] [-filter text] [-timeout seconds] [--update-snapshots] [--debug] [--sanitize=list]")
+		fmt.Fprintln(stderr, "Usage: vex test [file or folder] [-filter text] [-timeout seconds] [--update-snapshots] [--release | --debug] [--sanitize=list]")
 	}
 	var files []string
 	for len(args) > 0 {
@@ -632,9 +633,13 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return exitUsage
 	}
+	if *release && *mode.debug {
+		fmt.Fprintln(stderr, "vex: --release and --debug can't be combined")
+		return exitUsage
+	}
 	stop := catchStop()
 	defer stop.release()
-	opts := modules.Options{Tests: true}
+	opts := modules.Options{Tests: true, Release: *release}
 	project := target(files)
 	if dir, ok := moduleTarget(project); ok {
 		opts.TestDir, project = project, dir
@@ -654,7 +659,7 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	if !mode.apply(&ccOpts, stderr) {
 		return exitUsage
 	}
-	src := generate(prog, info, genOptions(prog, info, true, ccOpts))
+	src := generate(prog, info, genOptions(prog, info, !*release, ccOpts))
 	if err := cc.CompileWith(src, exe, ccOpts); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
