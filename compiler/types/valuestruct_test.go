@@ -22,6 +22,22 @@ struct Changing {
 }
 struct Named {
     let name: string
+    let alias: string?
+}
+struct Label {
+    let named: Named
+    let size: float
+    let text: string
+}
+struct Texts {
+    let a: string
+    let b: string
+    let c: string
+    let d: string
+    let e: bool
+}
+struct Tags {
+    let tags: [string]
 }
 struct Compared {
     let id: int
@@ -33,6 +49,9 @@ struct HoldsCompared {
     let c: Compared
 }
 struct Keyed: Hashable {
+    let id: int
+}
+struct Coded: Hashable, Codable {
     let id: int
 }
 struct Box<T> {
@@ -67,8 +86,8 @@ println(c === c, o !== nil, Box(value: 1).value)
 	}
 	want := map[string]bool{
 		"Size": true, "Optionals": true, "Frame": true,
-		"Changing": false, "Named": false, "Compared": false, "ComparedOptional": false, "HoldsCompared": false,
-		"Keyed": false, "Box<int>": false, "Chain": false, "Big": false, "Initialized": false, "Square": false,
+		"Changing": false, "Named": true, "Label": true, "Texts": false, "Tags": false, "Compared": false, "ComparedOptional": false, "HoldsCompared": false,
+		"Keyed": true, "Coded": false, "Box<int>": false, "Chain": false, "Big": false, "Initialized": false, "Square": false,
 	}
 	for _, s := range info.Structs {
 		if w, ok := want[s.Name]; ok {

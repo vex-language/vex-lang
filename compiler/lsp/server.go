@@ -252,6 +252,36 @@ func (s *server) dispatch(m *message) (any, *rpcError) {
 			return nil, err
 		}
 		return s.codeActions(p), nil
+	case "textDocument/documentSymbol":
+		var p documentParams
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		return s.documentSymbols(p), nil
+	case "textDocument/documentHighlight":
+		var p positionParams
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		return s.documentHighlights(p), nil
+	case "textDocument/semanticTokens/full":
+		var p documentParams
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		return s.semanticTokens(p), nil
+	case "textDocument/inlayHint":
+		var p inlayHintParams
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		return s.inlayHints(p), nil
+	case "workspace/symbol":
+		var p workspaceSymbolParams
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		return s.workspaceSymbols(p), nil
 	}
 	if m.ID == nil {
 		return nil, nil
@@ -282,6 +312,14 @@ func (s *server) capabilities() any {
 			"documentFormattingProvider": true,
 			"codeActionProvider": map[string]any{
 				"codeActionKinds": []string{"quickfix"},
+			},
+			"documentSymbolProvider":    true,
+			"documentHighlightProvider": true,
+			"workspaceSymbolProvider":   true,
+			"inlayHintProvider":         true,
+			"semanticTokensProvider": map[string]any{
+				"legend": map[string]any{"tokenTypes": tokenTypes, "tokenModifiers": tokenModifiers},
+				"full":   true,
 			},
 		},
 		"serverInfo": map[string]any{"name": "vex", "version": s.opts.Version},

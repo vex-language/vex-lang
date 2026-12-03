@@ -728,6 +728,33 @@ func same(a, b string) bool {
 	return err1 == nil && err2 == nil && os.SameFile(x, y)
 }
 
+// Returns the options that load the tests at [target], and the folder or
+// file to load. A module folder of a project is loaded with its project,
+// keeping that module's tests; a file of a project is loaded with the rest
+// of the project, so that its tests see the whole module, keeping only its
+// own tests.
+func testOptions(target string) (modules.Options, string) {
+	opts := modules.Options{Tests: true}
+	if dir, ok := moduleTarget(target); ok {
+		opts.TestDir = target
+		return opts, dir
+	}
+	if st, err := os.Stat(target); err == nil && !st.IsDir() {
+		dir := filepath.Dir(target)
+		if _, err := os.Stat(filepath.Join(dir, modules.ProjectFile)); err == nil {
+			opts.TestFile = filepath.Base(target)
+			return opts, dir
+		}
+	}
+	return opts, target
+}
+
+// Loads the program at [target] with its tests, as [testOptions] says.
+func loadTests(target string, stderr io.Writer) (*modules.Program, *types.Info, int) {
+	opts, project := testOptions(target)
+	return loadWith(opts, project, stderr)
+}
+
 func runTest(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -783,11 +810,8 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	}
 	stop := catchStop()
 	defer stop.release()
-	opts := modules.Options{Tests: true, Release: *release, Target: sys}
-	project := target(files)
-	if dir, ok := moduleTarget(project); ok {
-		opts.TestDir, project = project, dir
-	}
+	opts, project := testOptions(target(files))
+	opts.Release, opts.Target = *release, sys
 	prog, info, code := loadWith(opts, project, stderr)
 	if code != exitOK {
 		return code
