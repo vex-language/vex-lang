@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/cc"
@@ -181,7 +182,7 @@ func xcodeDiagnostic(f *diag.File, d diag.Diagnostic) string {
 // [xcodeOutputDir] names. Messages go to [stdout] and [stderr] in Xcode's
 // format; [traces] keeps stack traces in a release build. Returns the
 // exit code.
-func runXcode(arg string, s xcodeSettings, traces bool, stdout, stderr io.Writer) int {
+func runXcode(arg string, s xcodeSettings, version versionFlags, traces bool, stdout, stderr io.Writer) int {
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "error: "+format+"\n", a...)
 		return exitError
@@ -204,6 +205,14 @@ func runXcode(arg string, s xcodeSettings, traces bool, stdout, stderr io.Writer
 	project, err := xcodeProject(arg, s.SrcRoot)
 	if err != nil {
 		return fail("%v", err)
+	}
+	app, _, err := readAppInfo(project, version, xcodeWriter{stderr})
+	if err != nil {
+		return report(nil, err, xcodeWriter{stderr})
+	}
+	if s.MinOS == "" && s.Platform != "macosx" {
+		// The deployment target the app and its packages ask for.
+		s.MinOS = app.IOS
 	}
 	outDir := xcodeOutputDir(project, s.SrcRoot)
 	tmp, err := os.MkdirTemp("", "vex-xcode-")
@@ -270,7 +279,7 @@ func runXcode(arg string, s xcodeSettings, traces bool, stdout, stderr io.Writer
 			return fail("%v", err)
 		}
 	}
-	config := xcodeConfig(project, outDir, links)
+	config := xcodeConfig(project, outDir, links, app)
 	configPath := filepath.Join(outDir, "Generated.xcconfig")
 	libPath := filepath.Join(outDir, "lib"+name+".a")
 	var changed []string
@@ -304,11 +313,84 @@ func runXcode(arg string, s xcodeSettings, traces bool, stdout, stderr io.Writer
 		fmt.Fprintf(stdout, "%s for %s (%s) is up to date\n", libPath, strings.Join(names, ", "), mode)
 	}
 	// Xcode read the build settings before this phase ran, so a link line
-	// that changed only takes effect in the next build.
-	if s.InXcode && slices.Contains(changed, configPath) && !hasFlags(os.Getenv("OTHER_LDFLAGS"), links) {
-		return fail("%s changed, and Xcode read the old one before this build began; build again", configPath)
+	// that changed only takes effect in the next build. Versions reach the
+	// built Info.plist through --xcode-info-plist instead.
+	if s.InXcode && slices.Contains(changed, configPath) {
+		if !hasFlags(os.Getenv("OTHER_LDFLAGS"), links) {
+			return fail("%s changed, and Xcode read the old one before this build began; build again", configPath)
+		}
+		if app.IOS != "" && os.Getenv("VEX_IOS_DEPLOYMENT_TARGET") != app.IOS {
+			fmt.Fprintf(stderr, "warning: the iOS deployment target is now %s, which Xcode uses from the next build\n", app.IOS)
+		}
 	}
 	return exitOK
+}
+
+// Sets CFBundleShortVersionString and CFBundleVersion in the Info.plist
+// Xcode built, at $TARGET_BUILD_DIR/$INFOPLIST_PATH, to the app's version
+// from package.toml or [version], where they differ. A key the source
+// Info.plist at $SRCROOT/$INFOPLIST_FILE sets to a literal value, rather
+// than a build setting such as $(MARKETING_VERSION), is left alone.
+func runXcodeInfoPlist(arg string, version versionFlags, getenv func(string) string, stdout, stderr io.Writer) int {
+	fail := func(format string, a ...any) int {
+		fmt.Fprintf(stderr, "error: "+format+"\n", a...)
+		return exitError
+	}
+	dir, plistPath := getenv("TARGET_BUILD_DIR"), getenv("INFOPLIST_PATH")
+	if dir == "" || plistPath == "" {
+		return fail("vex build --xcode-info-plist runs in an Xcode Run Script phase, which sets TARGET_BUILD_DIR and INFOPLIST_PATH")
+	}
+	built := filepath.Join(dir, plistPath)
+	if _, err := os.Stat(built); err != nil {
+		return fail("%s isn't built yet; place the phase last, with $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH) as its input file", built)
+	}
+	srcRoot := getenv("SRCROOT")
+	project, err := xcodeProject(arg, srcRoot)
+	if err != nil {
+		return fail("%v", err)
+	}
+	app, _, err := readAppInfo(project, version, xcodeWriter{stderr})
+	if err != nil {
+		return report(nil, err, xcodeWriter{stderr})
+	}
+	source := ""
+	if f := getenv("INFOPLIST_FILE"); f != "" {
+		source = f
+		if !filepath.IsAbs(source) {
+			source = filepath.Join(srcRoot, f)
+		}
+	}
+	for _, kv := range []struct{ key, value string }{
+		{"CFBundleShortVersionString", app.VersionName},
+		{"CFBundleVersion", strconv.Itoa(app.BuildNumber)},
+	} {
+		if kv.value == "" {
+			continue
+		}
+		if source != "" {
+			if v, ok := plistValue(source, kv.key); ok && !strings.Contains(v, "$(") && !strings.Contains(v, "${") {
+				continue
+			}
+		}
+		if v, ok := plistValue(built, kv.key); ok && v == kv.value {
+			continue
+		}
+		if out, err := exec.Command("plutil", "-replace", kv.key, "-string", kv.value, built).CombinedOutput(); err != nil {
+			return fail("plutil couldn't set %s in %s: %v\n%s", kv.key, built, err, bytes.TrimSpace(out))
+		}
+		fmt.Fprintf(stdout, "Set %s to %s in %s\n", kv.key, kv.value, built)
+	}
+	return exitOK
+}
+
+// Returns the value of the string or number [key] in the property list
+// at [path], and whether it has one.
+func plistValue(path, key string) (string, bool) {
+	out, err := exec.Command("plutil", "-extract", key, "raw", "-o", "-", path).Output()
+	if err != nil {
+		return "", false
+	}
+	return strings.TrimSuffix(string(out), "\n"), true
 }
 
 // Returns the linker arguments [links] followed by those of [more] that
@@ -338,7 +420,7 @@ func mergeLinks(links, more []string) []string {
 
 // Returns the contents of Generated.xcconfig for [project], whose library
 // and header are in [outDir] and whose host links with [links].
-func xcodeConfig(project, outDir string, links []string) string {
+func xcodeConfig(project, outDir string, links []string, app appInfo) string {
 	root := ""
 	if exe, err := os.Executable(); err == nil {
 		root = cc.SDKRoot(exe)
@@ -350,6 +432,13 @@ func xcodeConfig(project, outDir string, links []string) string {
 	fmt.Fprintf(&b, "OTHER_LDFLAGS = $(inherited) %s\n", strings.Join(links, " "))
 	fmt.Fprintf(&b, "LIBRARY_SEARCH_PATHS = $(inherited) %q\n", outDir)
 	fmt.Fprintf(&b, "HEADER_SEARCH_PATHS = $(inherited) %q\n", outDir)
+	if app.VersionName != "" {
+		fmt.Fprintf(&b, "MARKETING_VERSION = %s\n", app.VersionName)
+	}
+	fmt.Fprintf(&b, "CURRENT_PROJECT_VERSION = %d\n", app.BuildNumber)
+	if app.IOS != "" {
+		fmt.Fprintf(&b, "VEX_IOS_DEPLOYMENT_TARGET = %s\n", app.IOS)
+	}
 	return b.String()
 }
 
