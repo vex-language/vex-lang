@@ -838,6 +838,41 @@ let grid: [(int, int): string] = [(0, 0): "origin"]
 - Records of key types are hashable, so they can be map keys without declaring anything.
 - Optionals of hashable types are hashable: `[int?: string]` and a `Hashable` struct with a `width: float?` field work, and `nil` hashes apart from every value. `hash(x)` takes them too.
 
+## Field listings
+
+`Fields<T>` lists a struct's fields of type `T`, in the order they are declared. As with `Equatable` and `Hashable`, the compiler writes it: a struct that lists `Fields<Disposable>` gets `fn fields() -> [Disposable]`. An interface that extends `Fields<T>` gives the listing to every struct that implements it, without opting in:
+
+```swift
+interface AnyState { fn adopt(from: AnyState) }
+struct State<T>: AnyState { ... }
+
+interface View: Fields<AnyState> {
+    fn body() -> View
+}
+
+struct Counter: View {
+    title: string
+    count = State.of(0)
+    fn body() -> View => Text("{title}: {count.value}")
+}
+
+let views: [View] = [Counter(title: "a")]
+println(views[0].fields().len)               // 1: count, read through View
+
+struct Session: Fields<Disposable> {
+    log: File
+    id: int
+    cache: File
+}
+for d in session.fields() { d.dispose() }    // log, then cache
+```
+
+- A field is listed when its declared type is a `T`: `T` itself, a struct or enum that implements it, or an interface that extends it. Fields of other types are left out.
+- A field that holds a `T` inside an optional, list, set or map, such as `State<int>?` or `[File]`, is an error, since leaving it out would go unnoticed and would shift the positions of the fields after it. Keep each in a field of its own, or write `fields()` yourself.
+- A type's own `fn fields()` replaces the generated one, as a hand-written `hash()` does. Enums list no fields.
+- A type has one `fields()`, so it can't get two `Fields<...>` with different element types; give both kinds of field one interface to implement.
+- Structs are shared references, so the list holds the field values themselves. Two instances of the same struct list their fields at the same positions, which lets a framework pair the old and new values of each field, for example to make the new `State` share the old one's storage ([design](design/derived-fields.md)).
+
 ## Generics
 
 Functions, structs, enums and methods can take type parameters in `< >`. The types are usually worked out from the arguments, or from the type the result is stored in; they can also be written at the call.
