@@ -1413,6 +1413,7 @@ warning: 'draw' is deprecated: use render() instead
   - `vex:net`: TCP connections and listeners, UDP sockets, and TLS clients and servers on the event loop, and the `NetError` enum (see [Networking](#networking))
   - `vex:http`: an HTTP/1.1 client with `get`, `post` and a `Client` that keeps connections open, follows redirects and streams large bodies, and the `HttpError` enum (see [HTTP](#http))
   - `vex:mqtt`: an MQTT 3.1.1 client over TCP or TLS, with messages as a stream, and the `MqttError` enum (see [MQTT](#mqtt))
+  - `vex:process`: `start` and `output`, which run other programs from a list of arguments, without a shell, with their streams piped, inherited or discarded, waited for on the event loop, and the `ProcessError` enum (see [Running programs](#running-programs))
   - `vex:storage`: a `Storage` of strings, numbers, bools, `Bytes` and Codable values by key in the app's data folder, and the `StorageError` enum (see [Key-value storage](#key-value-storage))
   - `vex:sqlite`: SQLite built in, with `Database`, prepared `Statement`s, `Row`s with typed columns and Codable decoding, transactions, and the `SqliteError` enum (see [SQLite](#sqlite))
   - `vex:os`: `args()`, `env`, `setEnv`, `exit`, `cwd`, `run` (a shell command, printing to the terminal; returns its exit status) and `output` (returns what it printed; throws on a non-zero status), `stdout` and `stderr`, writers with `write(text)`, `writeln(text)` and `flush()`, and `target` and `arch`, the system the program is built for (see [Platform conditionals](#platform-conditionals))
@@ -2105,6 +2106,55 @@ async fn main() throws {
 - Packet ids are chosen by the client, skipping those still in flight. Packets from the broker are checked as the specification asks, and a malformed one closes the connection, which then reconnects, rather than stopping the program.
 - **Limits.** MQTT 5 (properties, reason codes, shared subscriptions), client certificates and WebSockets aren't built in yet. Messages are kept in memory only, so a program that restarts doesn't resend what it published before.
 - CI tests the client against a small broker written in Vex in the test program (credentials, QoS 0, 1 and 2 both ways, retained messages, wills, keep-alive, reconnects, resends and malformed packets), the packet codec against the specification's layouts, TLS against a test broker with a certificate made for the test, and against Mosquitto where it is installed, as on Linux in CI. These run on Linux, macOS and Windows and under GC stress and ThreadSanitizer.
+
+## Running programs
+
+`vex:process` starts other programs from a list of arguments, never through a shell, so nothing needs quoting and nothing in an argument is run as a command. Reading what a program prints, writing to its input and waiting for it to exit are async: other tasks keep running meanwhile. Failures are a `process.ProcessError` enum.
+
+```swift
+import "vex:process"
+import "vex:time"
+
+async fn main() throws {
+    let r = try await process.output(["git", "status", "--short"])
+    print(r.stdout)                                           // the output as text
+    println(r.status, r.success)                              // exit code 0 true
+
+    let sort = try process.start(["sort"], stdin: .pipe, stdout: .pipe)
+    try await sort.stdin.writeString("pear\napple\n")
+    sort.stdin.close()                                        // sort answers once its input ends
+    for await line in sort.stdout.lines() {
+        println(line)                                         // apple, pear
+    }
+    let status = await sort.wait()
+
+    let server = try process.start(["./server", "--port", "8080"], dir: "build", env: ["LOG": "debug"])
+    if await time.timeout(server.wait(), 5000) == nil {
+        server.kill()                                         // SIGTERM; server.kill(.kill) can't be caught
+    }
+}
+```
+
+| Declaration | What it is for |
+|---|---|
+| `process.start(args, dir: nil, env: [:], clearEnv: false, stdin: .inherit, stdout: .inherit, stderr: .inherit)` | A running `Process`. `args[0]` is the program, looked up in the PATH folders unless it holds a `/`; `env` adds variables to this program's environment, or is the whole of it with `clearEnv: true`; `dir` is the folder it runs in |
+| `process.Stdio` | Where a stream goes: `.inherit` (shared with this program), `.pipe` (read or written through the `Process`) or `.discard` (`/dev/null`) |
+| `await process.output(args, dir:, env:, clearEnv:, stdin: nil, timeoutMs: 0)` | Runs a program to its end with stdout and stderr piped and read at once, and gives an `Output`: `stdout` and `stderr` as text, `stdoutBytes` and `stderrBytes`, `status` and `success`. `stdin` is `Bytes` to write to its input; without it the program reads nothing. A program still running after `timeoutMs` is killed and `timeout` thrown |
+| `p.pid`, `p.hasExited` | The process ID; whether it has exited |
+| `await p.wait()` | How it ended, an `ExitStatus`, waiting for it to exit |
+| `p.kill(signal: .term)` | Sends a `process.Signal`: `term`, `kill`, `interrupt`, `hangup`, `quit`, `user1` or `user2`. Does nothing once it has exited |
+| `await p.stdout.read(max: 65536)`, `readLine()`, `readAll()`, `readText()` | What it printed, as for a [socket](#networking): empty bytes and `nil` at the end; everything up to the end |
+| `p.stdout.incoming()`, `p.stdout.lines()` | A `Stream<Bytes>` of the output as it comes, and a `Stream<string>` of its lines; `p.stderr` has the same |
+| `await p.stdin.write(data)`, `writeString(text)`, `close()` | Writes to its input, waiting while the pipe is full; closing gives it the end of its input |
+| `ExitStatus` | `code`, the exit code, or 128 plus the signal's number for a program a signal stopped, as shells show it; `signal`, that number or `nil`; `success`; it prints as `exit code 1` or `killed by signal 9` |
+
+`ProcessError` has the cases `notFound(program:)`, `permissionDenied(program:)`, `notPiped(stream:)` for a stream started without `.pipe`, `closed(stream:)` for a stream this program closed or a program that stopped reading its input, `timeout` and `other(reason:)`. A missing program or folder throws from `start`, not later.
+
+- Every stream is `.inherit` by default for `start`, so a program prints where this one does. A piped output must be read, or the program stops once the pipe is full: `output` reads both at once for that reason, and code that pipes both streams itself reads them in tasks of their own, such as `let out = p.stdout.readAll()` before `await p.wait()`.
+- A timeout around `wait`, or a read, uses [`time.timeout`](#cancellation-and-timeouts) and leaves the program running: kill it if it must stop. Cancelling a task stops its waits, not the program.
+- When `env` sets `PATH`, the program is looked up in that one. A program still running when this one ends keeps running.
+- Each child is waited for by a small thread of its own that reaps only that child, so `os.run`, other children and other isolates aren't disturbed. Children start with the default action for `SIGPIPE`, which `vex:net` and `vex:process` ignore in this program, so a write to a closed pipe throws `closed` here instead of stopping it.
+- **Limits.** On Windows programs that import `vex:process` build, and `start` throws `other` saying that Windows isn't supported yet. Pseudo-terminals, process groups and stdin from a file aren't offered yet.
 
 ## Local storage
 

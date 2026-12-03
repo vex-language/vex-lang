@@ -707,6 +707,13 @@ try await s.writeString("HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n")
 println(try await s.readLine() ?? "")
 ```
 
+**Running programs.** `vex:process` starts programs from a list of arguments, without a shell, in a folder and environment of your choice, with each standard stream piped, inherited or discarded. Output is read as bytes or lines as it comes, input is written as the program reads it, and `wait`, `kill` and timeouts work on the event loop. `process.output` runs a program to its end and gives its output and exit status. Linux and macOS for now.
+
+```swift
+let r = try await process.output(["git", "status", "--short"])
+println(r.stdout, r.status)
+```
+
 **HTTP.** `vex:http` is an HTTP/1.1 client written in Vex on `vex:net`: `http.get` and `http.post` for one request, and an `http.Client` that keeps connections open per host, follows redirects, applies a timeout and streams large downloads. Responses carry the status, case-insensitive headers and the body as bytes, text or JSON, and gzip bodies are decoded on the way in. `vex:compress` is the gzip, zlib and deflate codec behind it, for files and data of your own, with an optional limit on the decoded size for untrusted input.
 
 ```swift
