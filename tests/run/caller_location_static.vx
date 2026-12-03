@@ -1,0 +1,51 @@
+// stress: 300
+// Each #callerLocation is one read-only object per call site, so using
+// it allocates nothing.
+import "vex:json"
+import "vex:runtime"
+
+struct Row: Codable {
+    id: int
+    origin: SourceLocation = #callerLocation
+}
+
+fn here(at: SourceLocation = #callerLocation) -> SourceLocation => at
+
+fn rows(n: int) -> [Row] {
+    var out: [Row] = []
+    for i in 0..n {
+        out.push(Row(id: i))
+    }
+    return out
+}
+
+fn main() throws {
+    let made = rows(10)
+    let before = runtime.stats()
+    var last = here()
+    for i in 0..1000 {
+        last = Row(id: i).origin
+    }
+    println("structs: {runtime.stats().since(before).allocations}")
+
+    let start = runtime.stats()
+    var lines = 0
+    for _ in 0..1000 {
+        lines += here().line
+    }
+    println("calls: {runtime.stats().since(start).allocations}")
+    println("lines: {lines}")
+
+    runtime.collect()
+    println(last)
+    println(made[9].origin)
+    println("same site: {made[0].origin === made[9].origin}")
+    println("equal: {made[0].origin == made[9].origin}")
+    println("hash: {hash(made[0].origin) == hash(SourceLocation(file: made[0].origin.file, line: 17, column: 18))}")
+    println("other site: {here() == here()}")
+    let set: Set<SourceLocation> = [made[0].origin, made[1].origin, here()]
+    println("set: {set.len}")
+    println(json.encode(made[2]))
+    let back = try json.decode<Row>(json.encode(made[2]))
+    println("decoded: {back.origin == made[2].origin}")
+}

@@ -192,7 +192,8 @@ check(total > 0)                           // at gets this line
 
 - `SourceLocation` is a built-in struct with `file`, `line` and `column`, which prints as `file:line:column`. It is `Hashable` and `Codable`, and can be created like any struct: `SourceLocation(file: "a.vx", line: 1, column: 1)`.
 - `file` is relative to the project folder, with forward slashes on every system: `main.vx`, `lib/cart.vx`, `test/cart_test.vx`. A program of one file gives its file name. A package's files start with `package:` and the package's name, as in `package:charts/lib/line.vx`.
-- `line` and `column` are where the call starts, counted from 1; for `cart.add(item)` that is the `c` of `cart`. Each is a constant written into the call, in every build.
+- `line` and `column` are where the call starts, counted from 1; for `cart.add(item)` that is the `c` of `cart`.
+- Each call site's `SourceLocation` is made once, when compiling: a read-only object outside the heap that the collector never scans or frees, so a call or struct creation that fills it in allocates nothing, in every build. The same call site always gives the same object, so two of its locations are `===` as well as `==`.
 - It works for functions, methods, static methods, extension methods, interface methods, generic functions and closures' calls of them. A function only sees its own caller: to report its caller's caller, take a `SourceLocation` parameter of its own and pass it on, as in `log(msg, at: at)`.
 - A struct field defaulting to `#callerLocation` gets the place where the struct is created, since fields are the parameters of its constructor: `Event(name: "start")` records that line in `struct Event { name: string; origin: SourceLocation = #callerLocation }`. JSON decoding that leaves the field out gives the location of the `#callerLocation` in the struct.
 - `#callerLocation` must be the whole default value: `= #callerLocation` and nothing else. Anywhere else, such as `let here = #callerLocation`, is an error, `#callerLocation can only be the default value of a parameter or field`.
@@ -678,7 +679,7 @@ println(c.count)                 // ok anywhere
 c.count = 5                      // error: count can only be set inside Counter
 ```
 
-Creating the struct or a copy of it can still give the field a value. Extensions of the struct in its own module count as inside it.
+Creating the struct or a copy of it can still give the field a value, wherever the field can be read: `private(set)` and `internal(set)` limit assignment only, not the constructor's parameters. Extensions of the struct in its own module count as inside it.
 
 **`init`.** An `init` block runs each time the struct is created, after its fields are set, as in Kotlin. It can check them, adjust them, and set `let` fields that have no default.
 
@@ -1387,9 +1388,10 @@ fn helper() {}                          // private to models
 ```
 
 - `pub` goes on functions, structs, enums, interfaces, fields and methods. Enum cases and interface methods are public whenever their enum or interface is, and so is a method a struct writes for one of its interfaces.
-- Another module can only create a struct whose private fields all have defaults. Otherwise give it a `pub static fn` that creates it.
+- A private field isn't a parameter of the constructor in other modules: it always takes its default there, and giving it is an error, `field 'y' of lib.Point is private to lib`. So another module can only create a struct whose private fields all have defaults. Otherwise give it a `pub static fn` that creates it.
 - A `pub` declaration can't name a private type of its own module, since other modules could reach it but never write the type: `pub fn make() -> Secret` with a private `struct Secret` is an error, and so are a `pub` field, method, enum case payload, interface method, `pub typedef` or constraint that names one. Mark the type `pub`, or drop `pub` from the declaration.
 - `internal` in place of `pub`, as in Kotlin, makes a declaration, field, method, getter or setter visible to every module of the same package or project and to no other, so a package can share code between its modules without making it part of its API: `internal fn layout()`, `internal tag: int`. `export` never passes internal names on, and `vex doc` leaves them out. `internal` is a keyword only before a declaration or member on the same line, so it can still name a variable.
+- In the same way, an internal field isn't a parameter of the constructor outside its package, as in Swift, where a memberwise initializer is no more visible than its fields. It takes its default there, so `pub struct ForEach { pub items: [int]; internal origin: SourceLocation = #callerLocation }` is created as `ui.ForEach(items: xs)` in an app, and `ui.ForEach(items: xs, origin: here)` is an error, `field 'origin' of ui.ForEach is internal to its package, so it isn't a parameter of the initializer here`. A struct with an internal field that has no default can't be created outside its package: `ui.Key can't be created outside its package because field 'id' is internal and has no default`. Inside the package, internal fields are parameters as usual.
 - `internal(set)` next to `pub` works like `private(set)`: `pub internal(set) count: int` is read wherever the struct is, and set only by code of its own package.
 - An import that the file never uses is a warning; remove the line. Using a module only for the extension methods it adds counts as using it.
 
@@ -3798,7 +3800,7 @@ error: index 5 is out of range for a list of length 3
 - Each async task has its own chain, which ends with the call that started it: `in a task started by main (app.vx:20)`. A generator's chain goes on with the code asking it for its next value.
 - An error thrown with `throw` and passed up out of `main` shows where it was thrown and the calls that led there, the same way.
 
-**Fatal error hook.** `os.onFatalError` registers a function the runtime calls once when a runtime error is about to stop the program, as Flutter's `FlutterError.onError` or a crash reporter's handler, to log the error or send it somewhere:
+**Fatal error hook.** `os.onFatalError` adds a function the runtime calls once when a runtime error is about to stop the program, as Flutter's `FlutterError.onError` or a crash reporter's handler, to log the error or send it somewhere:
 
 ```swift
 import "vex:os"
@@ -3816,10 +3818,11 @@ fn main() {
 
 - The hook gets an `os.FatalError` with `message` (the text after `error: `), `file` and `line` (where the error happened) and `frames`, the calls that led there, innermost first, each an `os.StackFrame` with `function` (named as in stack traces), `file` and `line`.
 - It runs for every runtime error listed above, for an error thrown out of `main`, for running out of memory and out of stack, and for a crash in C code that the runtime catches (a segmentation fault or bus error, or an access violation on Windows). Vex has no force unwrap, so no other operation can fail.
-- It runs on the failing thread, before the usual message, which follows once it returns. The program then exits with the status it would have had without a hook (1, or the crash's signal or exception code), whatever the hook does: calling `os.exit` in it ends it there, with that same status.
-- A runtime error or crash inside the hook cuts it short: the rest doesn't run, and the program ends with the first error's message and status. The hook never runs twice.
-- Each isolate has its own hook, since a closure belongs to the isolate that made it: an error in an isolate runs the hook that isolate's own code registered, if any, and never main's. When two threads fail at once, the first one's hook runs and the other waits for the program to end. A later call of `os.onFatalError` replaces the earlier hook.
-- While the hook runs, the collector doesn't, so the hook should do little: write a log line, flush a file, or set a flag for the next start.
+- Each call adds a hook, so a library's hook, such as one a UI framework registers, and the app's both run. On a fatal error all of the isolate's hooks run, newest first, each once, all with the first error.
+- They run on the failing thread, before the usual message, which follows once the last returns. The program then exits with the status it would have had without hooks (1, or the crash's signal or exception code), whatever the hooks do: calling `os.exit` in one ends that hook there, the hooks left still run, and the status stays the same.
+- A runtime error or crash inside a hook cuts that hook short: the rest of it doesn't run, the hooks left still run, and the program ends with the first error's message and status. A hook never runs twice. The hooks after a failed one run deeper on the same stack, since the failed one never returns; after a stack overflow inside a hook they run on the small stack the runtime keeps for crashes, so a hook should not recurse deeply.
+- Each isolate has its own hooks, since a closure belongs to the isolate that made it: an error in an isolate runs the hooks that isolate's own code registered, if any, and never main's. When two threads fail at once, the first one's hooks run and the other waits for the program to end.
+- While the hooks run, the collector doesn't, so a hook should do little: write a log line, flush a file, or set a flag for the next start.
 - It works in libraries too (see Libraries for a host app under [C functions](#c-functions)): an error in code that `vex_start`, `vex_poll` or an `export fn` runs calls the hook before the program stops.
 
 What the hook gets depends on the build:

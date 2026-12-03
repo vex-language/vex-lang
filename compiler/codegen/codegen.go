@@ -920,6 +920,34 @@ func (g *gen) constructor(s *types.Struct) {
 	g.line("}")
 }
 
+// Returns a pointer to a `SourceLocation` made once for the call [call]
+// that creates it from literals: a read-only static object, outside the
+// heap, so the collector never scans or frees it and each evaluation
+// allocates nothing. A struct passed by value needs no object.
+func (g *gen) staticLocation(call *ast.CallExpr) string {
+	c := g.info.Calls[call]
+	s := c.Struct
+	if s.ByValue() {
+		return g.expr(call)
+	}
+	var fields []string
+	if len(s.Interfaces) > 0 {
+		fields = append(fields, ".vx_t = &desc_"+structIdent(s))
+	}
+	for i, f := range s.Fields {
+		var v string
+		switch a := c.Args[i].(type) {
+		case *ast.StringLit:
+			v = fmt.Sprintf("{%s, %d}", cQuote(a.Value), len(a.Value))
+		default:
+			v = g.expr(a)
+		}
+		fields = append(fields, ".f_"+f.Name+" = "+v)
+	}
+	name := structName(s)
+	return fmt.Sprintf("({ static const %s vx_loc = {%s}; (%s *)&vx_loc; })", name, strings.Join(fields, ", "), name)
+}
+
 // Returns the C signature of [f], declaring its parameters when [define] is set.
 func (g *gen) signature(f *types.Func, define bool) string {
 	params := g.params(f, define)
@@ -2402,7 +2430,7 @@ func (g *gen) value(e ast.Expr) string {
 	case *ast.KnownExpr:
 		return g.expr(e.X)
 	case *ast.CallerLocation:
-		return g.expr(g.info.CallerLocations[e])
+		return g.staticLocation(g.info.CallerLocations[e])
 	case *ast.MemberExpr:
 		if f := g.info.TearOffs[e]; f != nil {
 			return g.expr(f)

@@ -541,17 +541,24 @@ static void *vx_rethrow(void *old, void *err) {
 // --- Fatal errors ---
 //
 // Every runtime error that ends the program goes through [vx_fatal], which
-// first calls the hook os.onFatalError registered on the failing thread,
-// then prints the usual message and ends the program with the usual
-// status, whatever the hook did.
+// first calls the hooks os.onFatalError registered on the failing thread,
+// newest first, then prints the usual message and ends the program with
+// the usual status, whatever the hooks did.
 
 // The function C calls for the hook: the message, the failing file and
 // line, and the stack as lines of "function\tfile\tline", innermost first.
 typedef void (*vx_fatal_fn)(void *ctx, const char *msg, const char *file, int64_t line, const char *frames);
 
-// The hook of the isolate running on this thread, and its context.
-static VX_TLS vx_fatal_fn vx_fatal_cb;
-static VX_TLS void *vx_fatal_ctx;
+// A fatal error hook: the function C calls and its closure's context.
+typedef struct {
+    vx_fatal_fn cb;
+    void *ctx;
+} vx_fatal_hook;
+
+// The hooks of the isolate running on this thread, oldest first. Each is
+// taken off before it is called, so it runs at most once.
+static VX_TLS vx_fatal_hook *vx_fatal_hooks;
+static VX_TLS size_t vx_fatal_hooks_len, vx_fatal_hooks_cap;
 
 // Set on the thread ending the program, from the first fatal error on.
 static VX_TLS bool vx_fatal_mine;
@@ -578,6 +585,7 @@ static struct {
 
 static const char *vx_overflow_text(bool in_task, size_t *len);
 static void vx_end_with_signal(int sig) __attribute__((noreturn));
+static void vx_fatal_call_hooks(void);
 
 // Ends the program as the first fatal error asks: its message on standard
 // error, then the status it implies.
@@ -650,12 +658,21 @@ static char *vx_fatal_frames(const vx_trace_buf *b) {
     return buf;
 }
 
+// Ends a hook that fails or calls os.exit: the hooks left run, deeper on
+// the same stack since the failed one never returns, and the program ends
+// with the first error.
+__attribute__((noreturn))
+static void vx_fatal_next(void) {
+    vx_fatal_call_hooks();
+    vx_fatal_finish();
+}
+
 // Starts ending the program for a fatal error on this thread. Returns
-// whether this thread goes on to call the hook and print the message;
+// whether this thread goes on to call the hooks and print the message;
 // another thread's error already doing so leaves this one waiting for the
-// end, and an error inside the hook ends the program with the first one.
+// end, and an error inside a hook goes on with the next one.
 static bool vx_fatal_claim(void) {
-    if (vx_fatal_mine) vx_fatal_finish();
+    if (vx_fatal_mine) vx_fatal_next();
 #ifdef VX_FREESTANDING
     vx_fatal_claimed = 1;
 #else
@@ -673,18 +690,23 @@ static bool vx_fatal_claim(void) {
     return true;
 }
 
-// Calls this thread's hook, if any, with the fatal error kept in
-// [vx_fatal_info].
-static void vx_fatal_call_hook(void) {
-    if (!vx_fatal_cb) return;
-    vx_fatal_fn cb = vx_fatal_cb;
-    vx_fatal_cb = NULL;
+// Calls this thread's hooks not yet called, newest first, with the fatal
+// error kept in [vx_fatal_info].
+static void vx_fatal_call_hooks(void) {
+    static const char *frames;
+    if (vx_fatal_hooks_len == 0) return;
     vx_gc_held = true;
     const char *file = vx_fatal_info.has_line ? vx_files[vx_fatal_info.line >> 20] : "";
     int64_t line = vx_fatal_info.has_line ? vx_fatal_info.line & 0xFFFFF : 0;
-    char *frames = vx_fatal_frames(&vx_fatal_info.trace);
-    cb(vx_fatal_ctx, vx_fatal_info.msg, file, line, frames ? frames : "");
-    fflush(stdout);
+    if (!frames) {
+        frames = vx_fatal_frames(&vx_fatal_info.trace);
+        if (!frames) frames = "";
+    }
+    while (vx_fatal_hooks_len > 0) {
+        vx_fatal_hook h = vx_fatal_hooks[--vx_fatal_hooks_len];
+        h.cb(h.ctx, vx_fatal_info.msg, file, line, frames);
+        fflush(stdout);
+    }
 }
 
 // Collects the calls that led to a fatal error at [line] into the record
@@ -715,13 +737,13 @@ static void vx_fatal(const char *msg, int line, bool has_line, const vx_trace_bu
     vx_fatal_info.print_trace = print_trace;
     if (trace) vx_fatal_info.trace = *trace;
     else vx_fatal_trace(has_line ? line : (vx_top ? vx_top->line : 0));
-    vx_fatal_call_hook();
+    vx_fatal_call_hooks();
     vx_fatal_finish();
 }
 
 // Whether a hook is registered on this thread, so that a fatal signal is
 // worth sending through [vx_fatal_signal].
-static inline bool vx_fatal_hooked(void) { return vx_fatal_cb != NULL || vx_fatal_mine; }
+static inline bool vx_fatal_hooked(void) { return vx_fatal_hooks_len > 0 || vx_fatal_mine; }
 
 // Calls the hook for a crash caught in a signal or exception handler:
 // the fatal signal [sig] or Windows exception [code] with the message
@@ -748,7 +770,7 @@ static void vx_fatal_signal(const char *msg, int overflow, int sig, unsigned lon
     vx_fatal_info.sig = sig;
     vx_fatal_info.code = code;
     vx_fatal_trace(vx_top ? vx_top->line : 0);
-    vx_fatal_call_hook();
+    vx_fatal_call_hooks();
 }
 
 // Ends the program with the signal [sig], as the crash it stands for
@@ -5350,9 +5372,9 @@ static const char *vx_os_arg(int64_t i) { return i >= 0 && i < vx_argc ? vx_argv
 
 __attribute__((noreturn))
 static void vx_os_exit(int64_t code) {
-    // Leaving from the fatal error hook ends the program as the error
-    // would have.
-    if (vx_fatal_mine) vx_fatal_finish();
+    // Leaving from a fatal error hook runs the hooks left, then ends the
+    // program as the error would have.
+    if (vx_fatal_mine) vx_fatal_next();
     fflush(stdout);
     exit((int)code);
 }
@@ -7969,13 +7991,12 @@ void vex_release(void *ctx) {
     else vx_cb_post(ctx, vx_cb_forget, NULL);
 }
 
-// Makes the closure behind [cb] and [ctx] this isolate's fatal error hook,
-// in place of the one before.
+// Adds the closure behind [cb] and [ctx] to this isolate's fatal error
+// hooks.
 __attribute__((unused))
 static void vx_os_on_fatal(vx_fatal_fn cb, void *ctx) {
-    if (vx_fatal_ctx) vex_release(vx_fatal_ctx);
-    vx_fatal_cb = cb;
-    vx_fatal_ctx = ctx;
+    if (vx_fatal_hooks_len == vx_fatal_hooks_cap) vx_fatal_hooks = vx_grow(vx_fatal_hooks, &vx_fatal_hooks_cap, sizeof(vx_fatal_hook));
+    vx_fatal_hooks[vx_fatal_hooks_len++] = (vx_fatal_hook){cb, ctx};
 }
 
 // Completes the futures of the messages that have arrived. Returns
