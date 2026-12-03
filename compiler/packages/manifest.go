@@ -81,7 +81,7 @@ func parseManifest(f *diag.File) (*manifest, error) {
 		}
 		seen[key] = i + 1
 		fields, ok := parseTable(val)
-		const form = `name = { git = "https://...", version = "1.0" }`
+		const form = `name = { git = "https://...", version = "1.0" } or name = { path = "../folder" }`
 		if !ok {
 			fail(form, "the dependency '%s' must be a table in braces", key)
 			continue
@@ -92,8 +92,17 @@ func parseManifest(f *diag.File) (*manifest, error) {
 				fail("a dependency has git, path and version", "unknown key '%s' in dependency '%s'", k, key)
 			}
 		}
+		if d.src.git == "" && d.src.path != "" {
+			if _, ok := fields["version"]; ok {
+				fail(`write name = { path = "../folder" }`, "the path dependency '%s' takes no version; it uses the files in its folder", key)
+				continue
+			}
+			d.src.local = localDir(filepath.Dir(f.Name), d.src.path)
+			m.deps = append(m.deps, d)
+			continue
+		}
 		if d.src.git == "" {
-			fail(form, "the dependency '%s' needs the git repository it comes from", key)
+			fail(form, "the dependency '%s' needs a git repository or a local path", key)
 			continue
 		}
 		if strings.HasPrefix(d.src.git, "-") {
@@ -114,6 +123,23 @@ func parseManifest(f *diag.File) (*manifest, error) {
 		return nil, errs
 	}
 	return m, nil
+}
+
+// Returns the absolute folder of a path dependency written as [p] in the
+// project file in folder [dir], with symbolic links resolved so that two
+// ways of naming one folder are one package.
+func localDir(dir, p string) string {
+	p = filepath.FromSlash(p)
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(dir, p)
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		p = real
+	}
+	return filepath.Clean(p)
 }
 
 // Reports whether [p] is a relative folder path without `..`.
@@ -209,6 +235,10 @@ func quote(s string) string {
 // Returns the line of the project file that lists dependency [d].
 func (d *dependency) line() string {
 	var b strings.Builder
+	if d.src.local != "" {
+		fmt.Fprintf(&b, "%s = { path = %s }", d.key, quote(d.src.path))
+		return b.String()
+	}
 	fmt.Fprintf(&b, "%s = { git = %s", d.key, quote(d.src.git))
 	if d.src.path != "" {
 		fmt.Fprintf(&b, ", path = %s", quote(d.src.path))
