@@ -1,0 +1,133 @@
+// Snapshots move values between builds for hot reload: round trips of
+// every kind of value, shared and cyclic references kept, and values that
+// can't leave the runtime refused.
+import "vex:runtime/reload"
+
+struct Size {
+    let w: float
+    let h: float
+}
+
+struct Node {
+    name: string
+    next: Node?
+    kids: [Node]
+}
+
+enum Shape {
+    circle(r: float)
+    rect(size: Size)
+    none
+}
+
+struct Box<T> {
+    value: T
+    tags: Set<string>
+}
+
+interface Animal {
+    fn sound() -> string
+}
+
+struct Dog: Animal {
+    name: string
+
+    fn sound() -> string => "woof {name}"
+}
+
+struct Cat: Animal {
+    lives: int
+
+    fn sound() -> string => "meow {lives}"
+}
+
+struct State {
+    count: int
+    title: string
+    shapes: [Shape]
+    scores: [string: [int]]
+    size: Size
+    pair: (int, {string label})
+    maybe: int?
+    box: Box<[int]>
+    pets: [Animal]
+    data: Bytes
+    span: Range
+}
+
+struct Holder {
+    onTap: (fn() -> int)?
+}
+
+struct Waiting {
+    pending: Future<int>
+}
+
+struct Pipe {
+    channel: Channel<int>
+}
+
+async fn later() -> int {
+    return 1
+}
+
+fn roundTrip<T>(x: T) -> T? {
+    guard let bytes = reload.snapshot(x) else {
+        return nil
+    }
+    return reload.restore<T>(bytes)
+}
+
+async fn main() {
+    let s = State(
+        count: 3,
+        title: "héllo",
+        shapes: [Shape.circle(r: 1.5), Shape.rect(size: Size(w: 2, h: 3)), Shape.none],
+        scores: ["a": [1], "b": []],
+        size: Size(w: 4, h: 5),
+        pair: (7, label: "x"),
+        maybe: nil,
+        box: Box(value: [1, 2, 3], tags: Set(["p", "q"])),
+        pets: [Dog(name: "rex"), Cat(lives: 9)],
+        data: Bytes([1, 2, 255]),
+        span: 2..10,
+    )
+    guard let bytes = reload.snapshot(s) else {
+        return
+    }
+    let back: State? = reload.restore(bytes)
+    guard let r = back else {
+        return
+    }
+    println(r.count, r.title, r.shapes, r.scores, r.size, r.pair, r.maybe)
+    println(r.box.value, r.box.tags, r.data, r.span, r === s)
+    for p in r.pets {
+        println(p.sound())
+    }
+
+    // Shared and cyclic references come back as one object each.
+    let a = Node(name: "a", next: nil, kids: [])
+    let b = Node(name: "b", next: a, kids: [a, a])
+    a.next = b
+    if let nb = roundTrip(b), let na = nb.next {
+        println(nb.name, na.name, na.next === nb, nb.kids[0] === nb.kids[1], nb.kids[0] === na)
+    }
+    let list = [1, 2]
+    if let pair = roundTrip((list, list)) {
+        println(pair.$1 === pair.$2)
+    }
+    println(roundTrip(Box(value: "x", tags: Set<string>()))?.value ?? "", roundTrip(3.5) ?? 0.0, roundTrip(Shape.none) === Shape.none)
+
+    // Functions, futures and channels stay in their runtime.
+    println(reload.snapshot(Holder(onTap: fn() -> int { return 1 })) == nil, reload.snapshot(Holder(onTap: nil)) != nil)
+    let f = later()
+    println(reload.snapshot(Waiting(pending: f)) == nil, reload.snapshot(Pipe(channel: Channel<int>())) == nil)
+    println(await f)
+
+    // Damaged bytes and other types are rejected.
+    println(reload.restore<Node>(bytes) == nil, reload.restore<State>(Bytes([1, 2, 3])) == nil)
+    let longer = bytes.copy()
+    longer.push(0)
+    println(reload.restore<State>(bytes[0..bytes.len - 1]) == nil, reload.restore<State>(longer) == nil)
+    println(reload.shapeOf<State>() == reload.shapeOf<State>(), reload.shapeOf<Box<int>>() != reload.shapeOf<Box<string>>())
+}
