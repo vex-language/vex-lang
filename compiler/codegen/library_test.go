@@ -1,6 +1,7 @@
 package codegen
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -57,6 +58,21 @@ fn main() {}
 		if !strings.Contains(h, want) {
 			t.Errorf("header lacks %q:\n%s", want, h)
 		}
+	}
+}
+
+// A shared library exports the runtime's entry points and the exported
+// functions.
+func TestLibraryExports(t *testing.T) {
+	info := check(t, "export fn add(a: int, b: int) -> int => a + b\n\nfn helper() {}\n\nfn main() {}\n")
+	got := strings.Join(LibraryExports(info), " ")
+	for _, want := range []string{"vex_start", "vex_poll", "vex_release", "vex_wake_fd", "add"} {
+		if !slices.Contains(strings.Fields(got), want) {
+			t.Errorf("exports %q lack %s", got, want)
+		}
+	}
+	if strings.Contains(got, "helper") {
+		t.Errorf("exports %q include helper", got)
 	}
 }
 
