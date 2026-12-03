@@ -181,9 +181,14 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	archive := fs.Bool("archive", false, "build a static library for a host app, with a C header")
 	shared := fs.Bool("shared", false, "build a shared library for a host app, with a C header")
 	minOS := fs.String("min-os", "", "the oldest iOS or macOS version to run on, such as 18.0")
+	xcode := fs.Bool("xcode", false, "build the library, header and Generated.xcconfig of an Xcode app, in a Run Script build phase")
+	platform := fs.String("platform", "", "the Xcode platform, with --xcode: iphoneos, iphonesimulator or macosx")
+	archs := fs.String("archs", "", "the architectures, with --xcode, such as \"arm64 x86_64\"")
+	configuration := fs.String("configuration", "", "the Xcode build configuration, with --xcode, such as Debug")
 	mode := addModeFlags(fs)
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--archive | --shared] [--target os-arch] [--min-os version] [--sysroot dir] [--heap size] [--traces] [--debug] [--sanitize=list]")
+		fmt.Fprintln(stderr, "       vex build --xcode [project folder] [--platform name] [--archs list] [--configuration name] [--min-os version] [--traces]")
 	}
 	// Accept the flag after the file name too: vex build app.vx -o app.
 	var files []string
@@ -200,6 +205,44 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	if len(files) > 1 || *archive && *shared {
 		fs.Usage()
 		return exitUsage
+	}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if *xcode {
+		for _, name := range []string{"o", "archive", "shared", "target", "sysroot", "heap", "debug", "sanitize"} {
+			if set[name] {
+				dash := "--"
+				if name == "o" {
+					dash = "-"
+				}
+				fmt.Fprintf(stderr, "vex: --xcode writes the Vex folder of an Xcode app and takes its platform, architectures and configuration from Xcode, so %s%s can't be given with it\n", dash, name)
+				return exitUsage
+			}
+		}
+		s := xcodeEnv(os.Getenv)
+		if set["platform"] {
+			s.Platform = *platform
+		}
+		if set["archs"] {
+			s.Archs = *archs
+		}
+		if set["configuration"] {
+			s.Configuration = *configuration
+		}
+		if set["min-os"] {
+			s.MinOS = *minOS
+		}
+		arg := ""
+		if len(files) == 1 {
+			arg = files[0]
+		}
+		return runXcode(arg, s, *traces, stdout, stderr)
+	}
+	for _, name := range []string{"platform", "archs", "configuration"} {
+		if set[name] {
+			fmt.Fprintf(stderr, "vex: --%s is for an Xcode build; add --xcode\n", name)
+			return exitUsage
+		}
 	}
 	output := cc.Program
 	if *archive {
