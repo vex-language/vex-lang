@@ -246,3 +246,23 @@ func TestOptLevel(t *testing.T) {
 		}
 	}
 }
+
+// Objective-C sources of an Apple build add Foundation and the
+// Objective-C runtime to what the host links, once.
+func TestHostLinkArgsObjC(t *testing.T) {
+	ios := Target{OS: "ios", Arch: "arm64"}
+	cases := []struct {
+		opts Options
+		want string
+	}{
+		{Options{Target: ios, Frameworks: []string{"UIKit"}}, "-framework UIKit -lm"},
+		{Options{Target: ios, Frameworks: []string{"UIKit"}, Packages: []Package{{Sources: []string{"/p/glue.m"}}}}, "-framework UIKit -framework Foundation -lobjc -lm"},
+		{Options{Target: ios, Frameworks: []string{"Foundation"}, Libs: []string{"objc"}, Sources: []string{"/a/b.m"}}, "-lobjc -framework Foundation -lm"},
+		{Options{Target: Target{OS: "linux", Arch: "arm64"}, Sources: []string{"/a/b.m"}}, "-lm"},
+	}
+	for _, c := range cases {
+		if got := strings.Join(c.opts.HostLinkArgs(), " "); got != c.want {
+			t.Errorf("%+v: got %q, want %q", c.opts, got, c.want)
+		}
+	}
+}

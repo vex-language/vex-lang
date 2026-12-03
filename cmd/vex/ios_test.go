@@ -367,6 +367,46 @@ func TestIOSPackageC(t *testing.T) {
 	}
 }
 
+// A shared library for iOS links what a package's Objective-C needs: the
+// frameworks of its [c.ios] section, Foundation and the Objective-C
+// runtime, which a static library reports for the host to link.
+func TestIOSSharedPackageC(t *testing.T) {
+	needIOSSDK(t, "iphoneos")
+	needIOSSDK(t, "iphonesimulator")
+	useCache(t)
+	t.Setenv("VEX_BUILD_CACHE", filepath.Join(t.TempDir(), "build"))
+	base := t.TempDir()
+	writeProject(t, base, map[string]string{
+		"widgets/package.toml": "[package]\nname = \"widgets\"\nversion = \"0.1.0\"\n\n[c.ios]\nsources = [\"glue.m\"]\nframeworks = [\"UIKit\"]\n",
+		"widgets/glue.m": "#import <UIKit/UIKit.h>\n#include <stdint.h>\n" +
+			"int64_t widgets_count(void) { return UIScreen.mainScreen.scale > 0 ? @[@1, @2].count : 0; }\n",
+		"widgets/widgets.vx": "extern fn widgets_count() -> int\n\npub fn count() -> int => widgets_count()\n",
+		"app/package.toml":   "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nwidgets = { path = \"../widgets\" }\n",
+		"app/main.vx":        "import \"package:widgets\"\n\nexport fn app_count() -> int => widgets.count()\n\nfn main() {}\n",
+	})
+	app := filepath.Join(base, "app")
+	for _, target := range []string{"ios-sim-arm64", "ios-arm64", "ios-sim-x64"} {
+		dir := t.TempDir()
+		code, out, errOut := runCLI("build", app, "--target", target, "--archive", "-o", filepath.Join(dir, "libapp.a"))
+		if code != exitOK || !strings.Contains(out, "Link it with: -framework UIKit -framework Foundation -lobjc -lm\n") {
+			t.Fatalf("%s archive: code %d, stdout %q, stderr %q", target, code, out, errOut)
+		}
+		lib := filepath.Join(dir, "libapp.dylib")
+		if code, out, errOut := runCLI("build", app, "--target", target, "--shared", "-o", lib); code != exitOK {
+			t.Fatalf("%s: code %d, stdout %q, stderr %q", target, code, out, errOut)
+		}
+		got, err := exec.Command("otool", "-L", lib).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"@rpath/libapp.dylib", "UIKit.framework/UIKit", "Foundation.framework/Foundation", "/usr/lib/libobjc"} {
+			if !strings.Contains(string(got), want) {
+				t.Errorf("%s: otool -L doesn't list %s:\n%s", target, want, got)
+			}
+		}
+	}
+}
+
 // --min-os sets the deployment target of a Mac program too.
 func TestMacMinOS(t *testing.T) {
 	if cc.Host().OS != "macos" {

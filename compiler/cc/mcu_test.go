@@ -58,6 +58,7 @@ func TestMicrocontrollerFailures(t *testing.T) {
 		"ld.lld: error: undefined symbol: pthread_create\n>>> referenced by main.c":         "rp2040 has no operating system, so the program can't use isolates, which need threads",
 		"ld.lld: error: undefined symbol: fopen\nld.lld: error: undefined symbol: getline":  "can't use files or reading standard input; await rp2040.Uart(number: 0).readLine()",
 		"ld.lld: error: undefined symbol: vx_board_temperature":                             "rp2040.temperature() for the temperature sensor",
+		"ld.lld: error: undefined symbol: sigaction\n>>> referenced by main.c":              "rp2040 has no operating system, so the program can't use signals",
 		"ld.lld: error: undefined symbol: sensor_read":                                      "a C function named by an extern isn't defined",
 		"ld.lld: error: section '.bss' will not fit in region 'RAM': overflowed by 4 bytes": "choose a smaller heap with --heap",
 		"ld.lld: error: section '.text' will not fit in region 'FLASH': overflowed by 4":    "doesn't fit in the flash of the RP2040",

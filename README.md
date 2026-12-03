@@ -209,7 +209,7 @@ vex bind c sqlite3.h --prefix sqlite3_,SQLITE_ -o sqlite.vx  # Vex declarations 
 vex repl                    # type lines of Vex and see their results
 vex doctor                  # check the C compiler, git, Xcode and Android tools
 vex lsp                     # the language server that editors start
-vex version
+vex version                 # the toolchain version, also runtime.version in programs
 ```
 
 **Cross builds.** `--target` builds for another system: `linux-x64`, `linux-arm64`, `linux-armv7`, `macos-arm64`, `macos-x64` or `windows-x64`, and `os.target` and `os.arch` follow it. A Mac builds for either Mac processor with nothing more. A Linux target from any other system gives a static musl program and needs clang, lld and a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_ARMV7`, `VEX_SYSROOT_LINUX_X64`): musl's headers and static libraries, compiler-rt's builtins and, for `vex:crypto` and `vex:net`, OpenSSL's static libcrypto and libssl. The Linux SDKs bundle the sysroot for the other 64-bit Linux processor, so they need neither for it; `tools/sysroot.sh linux-arm64 <dir>` makes one from Alpine's packages for other compilers and for linux-armv7. A Windows program from another system needs `CC` set to the clang of [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw). On a Mac with Xcode, `ios-arm64`, `ios-sim-arm64` and `ios-sim-x64` build a library (`--archive` or `--shared`) for an iPhone or the iOS Simulator, for iOS 18 and later unless `--min-os` names an older version; `os.target` is then `.ios` and `os.isSimulator` tells the simulator apart. `linux-armv7` is 32-bit ARM with hardware floating point, such as a Raspberry Pi 2 or later on a 32-bit system; `int` stays 64 bits there and async code, generators and isolates all work, though `int` arithmetic is slower and a program has about 3 GB of memory to use. `--target rp2040` is an experimental build for the Raspberry Pi Pico's microcontroller, with no operating system, where `vex:mmio` reads and writes registers and awaits interrupts and `vex:rp2040` drives pins, timer alarms, the ADC and PWM and reads console input (see [Microcontrollers](docs/SYNTAX.md#microcontrollers-experimental)). `vex help build` has the details.
@@ -233,7 +233,7 @@ On Windows it uses the OpenSSH client that comes with Windows. `vex help deploy`
 
 The [JetBrains plugin](editors/jetbrains) does the same in IntelliJ IDEA, Android Studio, CLion, GoLand and the other JetBrains IDEs from 2025.2 on: highlighting, the language server and the debugger (through the LSP4IJ plugin), run configurations for `vex run` and `vex test` with results in the test runner, and the shared snippets as live templates. Its [README](editors/jetbrains/README.md) explains how to build it and install it from disk.
 
-`vex lsp` is a language server: any editor that speaks the Language Server Protocol starts it and talks to it over standard input and output. It shows errors and warnings as you type, the type and `///` doc comment of a name on hover, goes to definitions (including the standard library's), finds references, renames across the project, completes locals, members after `.`, module names and `vex:` imports, shows a call's parameters, offers quick fixes for compiler hints such as `did you mean 'count'?`, and formats documents as `vex fmt` does, so the editor can format on save. A file in a folder with a `package.toml` is checked with its whole project; any other file on its own. Point the editor at the command `vex lsp` for `.vx` files, e.g. in Neovim:
+`vex lsp` is a language server: any editor that speaks the Language Server Protocol starts it and talks to it over standard input and output. It shows errors and warnings as you type, the type and `///` doc comment of a name on hover, goes to definitions (including the standard library's), finds references, renames across the project, completes locals, members after `.`, module names, the names imports give without a prefix and `vex:` imports, shows a call's parameters, offers quick fixes for compiler hints such as `did you mean 'count'?`, and formats documents as `vex fmt` does, so the editor can format on save. A file in a folder with a `package.toml` is checked with its whole project; any other file on its own. Point the editor at the command `vex lsp` for `.vx` files, e.g. in Neovim:
 
 ```lua
 vim.lsp.config('vex', { cmd = { 'vex', 'lsp' }, filetypes = { 'vex' } })
@@ -510,7 +510,7 @@ enum Suit: Sized {
 fn largest<T: Ordered<T>>(xs: [T]) -> T? { ... }
 ```
 
-**Modules.** A folder is a module, and a project is a folder with a `package.toml`. Only names marked `pub` are visible outside a module, and an import makes them usable without a prefix, as in Dart and Swift; the module's name still works as one, and `as` gives only the prefixed names.
+**Modules.** A folder is a module, and a project is a folder with a `package.toml`. Only names marked `pub` are visible outside a module, and an import makes them usable without a prefix, as in Dart and Swift; the module's name still works as one, and `as` gives only the prefixed names. An import such as `import ".."`, whose path gives no name, brings the names in only without a prefix.
 
 ```swift
 import "vex:math"
@@ -759,6 +759,8 @@ let todos: [Todo] = try db.fetchAll("SELECT * FROM todos WHERE done = 0")
 **Built-ins.** `print`, `println`, `input`, `int`, `float`, `str`, `panic` and `assert`.
 
 **Fatal error hook.** `os.onFatalError { e in ... }` adds a hook that runs once when a runtime error is about to stop the program, with the message, the `.vx` file and line, and the calls that led there, so the program can log it before it exits with the usual status. Every hook registered runs, newest first, so a library's and an app's both do.
+
+**Signals.** `os.onSignal(.interrupt) { ... }` runs a handler on Ctrl-C (and `.terminate`, `.hangup` for SIGTERM and SIGHUP) as a task on the event loop instead of ending the program, so it can save its work first; `for await _ in os.signals(.terminate)` reads them as a stream.
 
 **Error messages.** The compiler explains mistakes and suggests a fix:
 
