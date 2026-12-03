@@ -77,19 +77,25 @@ func (c *checker) enumMembers(e *Enum) {
 			c.errorAt(md.Name, "return a changed copy from a method instead", "enum values never change, so an enum can't define operator []=")
 			continue
 		}
-		e.Methods = append(e.Methods, m)
-		if c.genericMethod(m, e.abstract, e.generic == nil || isTemplate(e.Args, e.generic.params)) {
-			continue
-		}
-		if !e.abstract {
-			c.info.Funcs = append(c.info.Funcs, m)
-		}
-		c.signature(m)
-		if md.Accessor == ast.Operator {
+		if c.addEnumMethod(e, m) && md.Accessor == ast.Operator {
 			c.checkOperator(e, m)
 		}
 	}
 	c.enumConformances(e)
+}
+
+// Adds method [m] to [e], and reports whether it has a plain signature,
+// rather than type parameters of its own.
+func (c *checker) addEnumMethod(e *Enum, m *Func) bool {
+	e.Methods = append(e.Methods, m)
+	if c.genericMethod(m, e.abstract, e.generic == nil || isTemplate(e.Args, e.generic.params)) {
+		return false
+	}
+	if !e.abstract {
+		c.info.Funcs = append(c.info.Funcs, m)
+	}
+	c.signature(m)
+	return true
 }
 
 // Resolves the raw type of [e] and the raw value of each case: the value

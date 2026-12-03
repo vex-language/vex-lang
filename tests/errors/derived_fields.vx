@@ -1,0 +1,38 @@
+/// Fields that a derived fields() can't list, and a type listing two
+/// kinds of fields.
+interface Resource {
+    fn close()
+}
+
+struct Handle: Resource {
+    fn close() {}
+}
+
+interface Widget {
+    fn draw()
+}
+
+struct Pane: Widget {
+    fn draw() {}
+}
+
+struct Holder: Fields<Resource> {
+    one: Handle
+    maybe: Handle?
+    many: [Handle]
+    byName: [string: Resource]
+}
+
+struct Both: Fields<Resource>, Fields<Widget> {
+    h: Handle
+    p: Pane
+}
+
+fn main() {
+    println(Holder(one: Handle(), maybe: nil, many: [], byName: [:]).fields().len)
+}
+
+// error: 21:12: Fields<Resource> can't list field 'maybe' of type Handle?, since it holds a Resource inside it
+// error: 22:11: Fields<Resource> can't list field 'many' of type [Handle], since it holds a Resource inside it
+// error: 23:13: Fields<Resource> can't list field 'byName' of type [string: Resource], since it holds a Resource inside it
+// error: 26:32: struct Both gets both Fields<Resource> and Fields<Widget>, but a type has only one fields()
