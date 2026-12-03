@@ -477,7 +477,8 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 	if l.modules["vex:"+CoreName] == nil {
 		l.resolveImports(l.stdModule(CoreName, nil))
 	}
-	if !l.tests {
+	// Bench programs, like tests, may use test support.
+	if !l.tests && !l.prog.Bench {
 		l.checkTestOnly()
 	}
 	l.takeTests()
@@ -821,9 +822,9 @@ func (l *loader) resolve(m *Module, imp *Import) (*Module, string) {
 	switch {
 	case d.Path == "vex:"+CoreName:
 		l.errorAt(imp, "leave out the import", "%s is always available", d.Path)
-	case d.Path == "vex:"+TestingName && !l.tests && !m.testSupport():
+	case d.Path == "vex:"+TestingName && !l.tests && !l.prog.Bench && !m.testSupport():
 		l.errorAt(imp, "import it only from code that vex test builds, such as _test.vx files and test/ modules", "%s is only for tests", d.Path)
-	case d.Path == "vex:"+TestingName && !l.tests:
+	case d.Path == "vex:"+TestingName && !l.tests && !l.prog.Bench:
 		m.testOnly = true
 		return l.stdModule(TestingName, imp), TestingName
 	case strings.HasPrefix(d.Path, "vex:"):
