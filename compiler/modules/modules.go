@@ -86,6 +86,11 @@ type Program struct {
 	// file; paths are relative to [Dir] or the C compiler's include path.
 	CHeaders []string
 
+	// The C code of the packages the program imports, from the [c]
+	// sections of their own project files, in the order they are first
+	// imported.
+	CPackages []*CPackage
+
 	// The system the program is built for.
 	Target Target
 
@@ -97,23 +102,63 @@ type Program struct {
 	Tests   []*ast.FuncDecl
 }
 
-// Returns the C headers of the project file as the generated C includes
-// them: a header inside the project by its full path, others as written.
+// The C code of a package the program imports, from the [c] section of
+// its project file and the section for the program's system.
+type CPackage struct {
+	// The name the package gives itself.
+	Name string
+
+	// The package folder on disk, which the paths are relative to.
+	Dir string
+
+	Sources    []string
+	Libs       []string
+	Flags      []string
+	Frameworks []string
+	Headers    []string
+}
+
+// Returns the C headers of the project file and of the packages as the
+// generated C includes them: a header inside the project or a package by
+// its full path, others as written.
 func (p *Program) CHeaderPaths() []string {
 	var out []string
-	for _, h := range p.CHeaders {
-		if full := filepath.Join(p.Dir, filepath.FromSlash(h)); p.Dir != "" {
-			if _, err := os.Stat(full); err == nil {
-				h = filepath.ToSlash(full)
+	add := func(dir string, headers []string) {
+		for _, h := range headers {
+			if full := filepath.Join(dir, filepath.FromSlash(h)); dir != "" {
+				if _, err := os.Stat(full); err == nil {
+					h = filepath.ToSlash(full)
+				}
+			}
+			if !slices.Contains(out, h) {
+				out = append(out, h)
 			}
 		}
-		out = append(out, h)
+	}
+	add(p.Dir, p.CHeaders)
+	for _, c := range p.CPackages {
+		add(c.Dir, c.Headers)
 	}
 	return out
 }
 
-// Returns the C code of the project file, with paths made absolute, for
-// the C compiler.
+// Returns the C compiler flag [f] of the project or package in [dir],
+// with an include or library folder made absolute.
+func absFlag(dir, f string) string {
+	for _, prefix := range []string{"-I", "-L"} {
+		if d, ok := strings.CutPrefix(f, prefix); ok && !filepath.IsAbs(d) {
+			return prefix + filepath.Join(dir, filepath.FromSlash(d))
+		}
+	}
+	return f
+}
+
+// Returns the C code of the project file and of the packages, with paths
+// made absolute, for the C compiler.
+//
+// A package's sources are compiled on their own, with its flags only. Its
+// -I, -D, -U and -L flags also reach the program's own C, which includes
+// the package's headers, and its libraries and frameworks are linked.
 func (p *Program) CCOptions() cc.Options {
 	opts := cc.Options{Libs: p.CLibs, Frameworks: p.CFrameworks, Target: p.Target}
 	for _, s := range p.CSources {
@@ -121,12 +166,31 @@ func (p *Program) CCOptions() cc.Options {
 	}
 	for _, f := range p.CFlags {
 		// Include and library folders are relative to the project.
-		for _, prefix := range []string{"-I", "-L"} {
-			if dir, ok := strings.CutPrefix(f, prefix); ok && !filepath.IsAbs(dir) {
-				f = prefix + filepath.Join(p.Dir, filepath.FromSlash(dir))
+		opts.Flags = append(opts.Flags, absFlag(p.Dir, f))
+	}
+	for _, c := range p.CPackages {
+		pkg := cc.Package{Name: c.Name, Dir: c.Dir}
+		for _, s := range c.Sources {
+			pkg.Sources = append(pkg.Sources, filepath.Join(c.Dir, filepath.FromSlash(s)))
+		}
+		for _, f := range c.Flags {
+			f = absFlag(c.Dir, f)
+			pkg.Flags = append(pkg.Flags, f)
+			if len(f) > 2 && strings.Contains("IDUL", f[1:2]) && !slices.Contains(opts.Flags, f) {
+				opts.Flags = append(slices.Clip(opts.Flags), f)
 			}
 		}
-		opts.Flags = append(opts.Flags, f)
+		for _, l := range c.Libs {
+			if !slices.Contains(opts.Libs, l) {
+				opts.Libs = append(slices.Clip(opts.Libs), l)
+			}
+		}
+		for _, f := range c.Frameworks {
+			if !slices.Contains(opts.Frameworks, f) {
+				opts.Frameworks = append(slices.Clip(opts.Frameworks), f)
+			}
+		}
+		opts.Packages = append(opts.Packages, pkg)
 	}
 	for _, m := range p.Modules {
 		switch {
@@ -289,21 +353,9 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 			return nil, err
 		}
 		l.prog.Name = proj.Name
-		l.prog.CSources, l.prog.CLibs, l.prog.CFlags, l.prog.CFrameworks = proj.CSources, proj.CLibs, proj.CFlags, proj.CFrameworks
-		l.prog.CHeaders = proj.CHeaders
-		for _, b := range proj.CBinds {
-			// The bound header gives the values of its extern constants.
-			if !slices.Contains(l.prog.CHeaders, b.Header) {
-				l.prog.CHeaders = append(slices.Clip(l.prog.CHeaders), b.Header)
-			}
-		}
-		if t := proj.CTargets[l.prog.Target.OS]; t != nil {
-			l.prog.CHeaders = append(slices.Clip(l.prog.CHeaders), t.CHeaders...)
-			l.prog.CSources = append(slices.Clip(l.prog.CSources), t.CSources...)
-			l.prog.CLibs = append(slices.Clip(l.prog.CLibs), t.CLibs...)
-			l.prog.CFlags = append(slices.Clip(l.prog.CFlags), t.CFlags...)
-			l.prog.CFrameworks = append(slices.Clip(l.prog.CFrameworks), t.CFrameworks...)
-		}
+		c := proj.CFor(l.prog.Target.OS)
+		l.prog.CSources, l.prog.CLibs, l.prog.CFlags, l.prog.CFrameworks = c.CSources, c.CLibs, c.CFlags, c.CFrameworks
+		l.prog.CHeaders = c.CHeaders
 		for _, src := range l.prog.CSources {
 			if _, err := fs.Stat(l.fsys, path.Join(root, src)); err != nil {
 				return nil, fmt.Errorf("%s: C source '%s' not found", l.display(path.Join(root, ProjectFile)), src)

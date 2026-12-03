@@ -26,8 +26,9 @@ const trimMarker = "trim.txt"
 var trimOnce sync.Once
 
 // Returns the folder of the build cache, which keeps the compiled C
-// libraries of the standard library: `$VEX_BUILD_CACHE`, or `vex/build`
-// in the system's cache folder.
+// libraries of the standard library, the objects of packages' C code and
+// the declarations bound for read-only packages: `$VEX_BUILD_CACHE`, or
+// `vex/build` in the system's cache folder.
 func BuildCacheDir() (string, error) {
 	if dir := os.Getenv("VEX_BUILD_CACHE"); dir != "" {
 		return filepath.Abs(dir)
@@ -85,7 +86,7 @@ func trimBuildCache(dir string, now time.Time) {
 		}
 		age := now.Sub(info.ModTime())
 		switch {
-		case strings.HasSuffix(e.Name(), ".o") && age > unusedLimit:
+		case (strings.HasSuffix(e.Name(), ".o") || strings.HasSuffix(e.Name(), ".vx")) && age > unusedLimit:
 			os.Remove(filepath.Join(dir, e.Name()))
 		case strings.HasSuffix(e.Name(), ".tmp") && age > trimInterval:
 			os.Remove(filepath.Join(dir, e.Name()))

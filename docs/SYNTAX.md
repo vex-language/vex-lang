@@ -2537,6 +2537,8 @@ headers = ["native/sqlite3.h"]                     # for extern const
 
 Paths are relative to the project. Flags may start with `-D`, `-U`, `-I`, `-L`, `-O`, `-f`, `-W`, `-m` or `-std=`.
 
+A package's `[c]` section works the same way in every program that imports it, whether it comes from git or from a path, with paths relative to the package. Its sources are compiled with its own flags only, once for each build mode and target, and kept in the build cache until the source, a header in the package's folder or the flags change. Its `-I`, `-D`, `-U` and `-L` flags also apply to the program's own C, which includes the package's headers, and its libraries and frameworks are linked into the program.
+
 C code for one system goes in `[c.macos]`, `[c.linux]` or `[c.windows]`, with the same keys. Its lists are added to those of `[c]` when building for that system:
 
 ```toml
@@ -2633,7 +2635,7 @@ pub fn geom_describe(s: GeomShape) -> (int, {string? out}) {
 - Everything is `pub`, so the file can be a module of its own. Integer types follow the 64-bit system that generates the file: `long` is `int32` on Windows, and `size_t` and `long` are 64 bits elsewhere, so a header for `linux-armv7` should use fixed-size types such as `int64_t`.
 - The C compiler must be clang: the one `CC` names or the SDK's.
 
-A `bind` entry in the `[c]` section writes the file on build, again whenever the header or a header it includes from the project changes. It is checked by a hash in the file's second line, so a build whose headers are unchanged doesn't run clang. The bound header is also included for the values of the extern constants, and the flags of `[c]` and the target's section are passed to clang. `prefix` can be a list, or a string with commas as on the command line, `release` is a table of C type names (or `char`) and their release functions, and `async` lists the callbacks `--async` would name:
+A `bind` entry in the `[c]` section writes the file on build, again whenever the header or a header it includes from the project changes. It is checked by a hash in the file's second line, so a build whose headers are unchanged doesn't run clang. A package's `bind` entries are updated the same way before each build: in its folder for a path package, and for a package from git, which is read-only, in the build cache, read in place of a file the package lacks or has out of date. The bound header is also included for the values of the extern constants, and the flags of `[c]` and the target's section are passed to clang. `prefix` can be a list, or a string with commas as on the command line, `release` is a table of C type names (or `char`) and their release functions, and `async` lists the callbacks `--async` would name:
 
 ```toml
 [c]

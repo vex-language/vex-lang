@@ -151,13 +151,21 @@ func compileMCU(command []string, src, out string, opts Options) error {
 		args = append(args, "-Os")
 	}
 	args = append(args, strings.Fields(os.Getenv("VEX_CFLAGS"))...)
+	// Package sources are compiled into the temporary folder, since the
+	// flags name files there.
+	pkgObjs, archives, err := packageObjects(command, FromPath, target, args[len(command)-1:], opts.Packages, dir)
+	if err != nil {
+		return err
+	}
 	args = append(args, opts.Flags...)
 	args = append(args, "-nostdlib", "-fuse-ld=lld", "-Wl,--gc-sections", "-Wl,-L,"+dir, "-Wl,-T,"+b.script,
 		"-o", out, cfile, filepath.Join(dir, "libc.c"), filepath.Join(dir, "interrupts.c"))
 	for _, f := range b.files {
 		args = append(args, filepath.Join(dir, f))
 	}
+	args = append(args, pkgObjs...)
 	args = append(args, opts.Sources...)
+	args = append(args, archives...)
 	for _, l := range opts.Libs {
 		args = append(args, "-l"+l)
 	}

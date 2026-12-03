@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,6 +39,18 @@ func loadWith(opts modules.Options, target string, stderr io.Writer) (*modules.P
 	opts.Packages = pkgs
 	if err := updateBindings(target, stderr); err != nil {
 		return nil, nil, report(nil, err, stderr)
+	}
+	bound, err := updatePackageBindings(pkgs, stderr)
+	if err != nil {
+		return nil, nil, report(nil, err, stderr)
+	}
+	if len(bound) > 0 {
+		overlay := maps.Clone(opts.Overlay)
+		if overlay == nil {
+			overlay = map[string]string{}
+		}
+		maps.Copy(overlay, bound)
+		opts.Overlay = overlay
 	}
 	prog, err := modules.LoadWith(target, opts)
 	if prog != nil {

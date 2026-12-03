@@ -1,9 +1,13 @@
 package modules
 
 import (
+	"fmt"
+	"io/fs"
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/vex-language/vex-lang/compiler/diag"
 )
 
 // Choices for [LoadWith].
@@ -34,6 +38,10 @@ type Package struct {
 
 	// The folder holding the package's files.
 	Dir string
+
+	// Set for a path dependency, a folder the user edits, rather than a
+	// read-only copy in the package cache.
+	Local bool
 
 	// The packages its own `package:` imports name, by their key in its
 	// project file.
@@ -97,6 +105,7 @@ func (l *loader) packageModule(m *Module, imp *Import) (*Module, string) {
 			l.packages = map[*Package]*scope{}
 		}
 		l.packages[p] = s
+		l.packageC(p, s)
 	}
 	target := l.folder(path.Join(s.base, sub), imp, s)
 	name := path.Base(spec)
@@ -105,4 +114,33 @@ func (l *loader) packageModule(m *Module, imp *Import) (*Module, string) {
 		target.Name = name
 	}
 	return target, name
+}
+
+// Adds the C code of the [c] section of package [p], whose files [s]
+// holds, to the program.
+func (l *loader) packageC(p *Package, s *scope) {
+	file := path.Join(s.base, ProjectFile)
+	src, err := fs.ReadFile(l.fsys, file)
+	if err != nil {
+		return
+	}
+	l.source(file)
+	f := diag.NewFile(s.display(file), string(src))
+	proj, errs := ParseProject(f)
+	if len(errs) > 0 {
+		l.errs = append(l.errs, errs...)
+		return
+	}
+	c := proj.CFor(l.prog.Target.OS)
+	if len(c.CSources)+len(c.CLibs)+len(c.CFlags)+len(c.CFrameworks)+len(c.CHeaders) == 0 {
+		return
+	}
+	for _, src := range c.CSources {
+		if _, err := fs.Stat(l.fsys, path.Join(s.base, src)); err != nil {
+			l.errs = append(l.errs, diag.Diagnostic{File: f, Pos: diag.Pos{Line: 1, Col: 1}, Len: 1,
+				Message: fmt.Sprintf("C source '%s' of package '%s' not found", src, p.Name)})
+		}
+	}
+	l.prog.CPackages = append(l.prog.CPackages, &CPackage{Name: p.Name, Dir: p.Dir,
+		Sources: c.CSources, Libs: c.CLibs, Flags: c.CFlags, Frameworks: c.CFrameworks, Headers: c.CHeaders})
 }

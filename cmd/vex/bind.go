@@ -4,11 +4,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/bind"
+	"github.com/vex-language/vex-lang/compiler/cc"
 	"github.com/vex-language/vex-lang/compiler/diag"
 	"github.com/vex-language/vex-lang/compiler/modules"
 )
@@ -170,13 +173,63 @@ func runBind(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-// Writes again the files of the `bind` entries of the project at
-// [target] whose headers changed, before the project is loaded.
-func updateBindings(target string, stderr io.Writer) error {
-	dir := target
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		return nil
+// Writes again the files of the `bind` entries of the packages [pkgs]
+// and those they depend on whose headers changed, before the project is
+// loaded. A path package's files are written into its folder. A package
+// from the cache is read-only, so the files it lacks or has out of date
+// are kept in the build cache instead, and returned by the path each
+// stands for, for the loader to read in their place.
+func updatePackageBindings(pkgs map[string]*modules.Package, stderr io.Writer) (map[string]string, error) {
+	var all []*modules.Package
+	seen := map[*modules.Package]bool{}
+	var walk func(map[string]*modules.Package)
+	walk = func(m map[string]*modules.Package) {
+		for _, p := range m {
+			if !seen[p] {
+				seen[p] = true
+				all = append(all, p)
+				walk(p.Deps)
+			}
+		}
 	}
+	walk(pkgs)
+	sort.Slice(all, func(i, j int) bool { return all[i].Dir < all[j].Dir })
+	out := map[string]string{}
+	for _, p := range all {
+		proj := bindProject(p.Dir)
+		if proj == nil {
+			continue
+		}
+		flags := proj.CFlags
+		if t := proj.CTargets[modules.Host().OS]; t != nil {
+			flags = append(flags[:len(flags):len(flags)], t.CFlags...)
+		}
+		if p.Local {
+			wrote, err := bind.Update(p.Dir, proj, flags)
+			for _, w := range wrote {
+				fmt.Fprintf(stderr, "vex: wrote %s from its C header\n", filepath.Join(p.Dir, filepath.FromSlash(w)))
+			}
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
+		cache, err := cc.BuildCacheDir()
+		if err != nil {
+			return nil, err
+		}
+		files, err := bind.UpdateCached(p.Dir, proj, flags, cache)
+		if err != nil {
+			return nil, fmt.Errorf("package '%s': %w", p.Name, err)
+		}
+		maps.Copy(out, files)
+	}
+	return out, nil
+}
+
+// Returns the project file in the folder [dir] when it has `bind`
+// entries, or nil. Problems in the file are reported when it is loaded.
+func bindProject(dir string) *modules.Project {
 	path := filepath.Join(dir, modules.ProjectFile)
 	src, err := os.ReadFile(path)
 	if err != nil {
@@ -184,7 +237,20 @@ func updateBindings(target string, stderr io.Writer) error {
 	}
 	proj, errs := modules.ParseProject(diag.NewFile(path, string(src)))
 	if len(errs) > 0 || len(proj.CBinds) == 0 {
-		// Problems in the file are reported when it is loaded.
+		return nil
+	}
+	return proj
+}
+
+// Writes again the files of the `bind` entries of the project at
+// [target] whose headers changed, before the project is loaded.
+func updateBindings(target string, stderr io.Writer) error {
+	dir := target
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return nil
+	}
+	proj := bindProject(dir)
+	if proj == nil {
 		return nil
 	}
 	flags := proj.CFlags

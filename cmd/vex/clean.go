@@ -16,7 +16,9 @@ const cleanHelp = `Flags:
 Without flags, both caches are removed.
 
 The build cache keeps the C libraries of the standard library, such as
-SQLite and zlib, compiled once for each compiler and target. Builds
+SQLite and zlib, and the C code of packages, compiled once for each
+compiler and target, and the declarations bound for packages from git
+whose own are missing or out of date. Builds
 compile what they need again, and remove objects no build has used for
 five days on their own, so it rarely needs clearing.
 
