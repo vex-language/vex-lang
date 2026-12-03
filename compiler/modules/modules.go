@@ -516,7 +516,9 @@ func Core() (*Module, error) {
 	if len(l.errs) > 0 {
 		return nil, l.errs
 	}
-	m.Imports[m.Files[0]] = map[string]*Import{}
+	for _, f := range m.Files {
+		m.Imports[f] = map[string]*Import{}
+	}
 	return m, nil
 }
 

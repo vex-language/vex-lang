@@ -1,0 +1,47 @@
+import "ui"
+
+fn show(w: ui.Widget, t: ui.Text, table: ui.Table) {}
+
+fn main() {
+    println(ui.draw(), ui.render(), ui.accent)
+    ui.bare()
+    let t = ui.Text(value: "x")
+    var l = ui.Label(text: "y")
+    println(t.value, l.value, l.old(), ui.Label.create().text, l.length, ui.Label.max)
+    l.value = "z"
+    let v: ui.View = l
+    println(v.title(), v.describe(), v.loud())
+    let c = ui.Color.blue
+    let n = ui.Color.named(name: "n")
+    match c {
+        blue => println("blue")
+        primary => println("primary")
+        named(name) => println(name)
+        custom(rgb) => println(rgb)
+    }
+    println(n, "a".shout())
+    let f = ui.draw
+    println(f())
+}
+
+// warning: 3:12: 'Widget' is deprecated: use View
+// warning: 3:26: 'Text' is deprecated: use Label
+// warning: 3:42: 'Table' is deprecated: use [string: int]
+// warning: 6:13: 'draw' is deprecated: use render() instead
+// warning: 6:37: 'accent' is deprecated: use Color.primary
+// warning: 7:5: 'bare' is deprecated
+// warning: 8:13: 'Text' is deprecated: use Label
+// warning: 10:24: 'value' is deprecated: use text
+// warning: 10:33: 'old' is deprecated: use describe()
+// warning: 10:49: 'create' is deprecated: use Label.make()
+// warning: 10:66: 'length' is deprecated: use size
+// warning: 10:83: 'max' is deprecated: use Label.limit
+// warning: 11:7: 'value' is deprecated: use text
+// warning: 13:15: 'title' is deprecated: use describe()
+// warning: 13:40: 'loud' is deprecated: use the text helpers
+// warning: 14:22: 'blue' is deprecated: use primary
+// warning: 15:22: 'named' is deprecated: use custom(rgb:)
+// warning: 17:9: 'blue' is deprecated: use primary
+// warning: 19:9: 'named' is deprecated: use custom(rgb:)
+// warning: 22:20: 'shout' is deprecated: use upper()
+// warning: 23:13: 'draw' is deprecated: use render() instead

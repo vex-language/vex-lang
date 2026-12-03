@@ -1,0 +1,30 @@
+// Mistakes with attributes.
+@unknown
+fn a() {}
+
+@deprecated(42)
+fn b() {}
+
+@deprecated("x")
+@deprecated("y")
+fn c() {}
+
+@deprecated("x")
+import "vex:math"
+
+struct S {
+    @deprecated("x")
+    init {}
+}
+
+@ deprecated
+fn d() {}
+
+fn main() {}
+
+// error: 2:2: unknown attribute '@unknown'
+// error: 5:13: expected a message in quotes, found number 42
+// error: 9:2: @deprecated is written twice
+// error: 13:1: imports go at the top of the file
+// error: 17:5: @deprecated can't be used here
+// error: 20:3: an attribute's name follows '@' without a space

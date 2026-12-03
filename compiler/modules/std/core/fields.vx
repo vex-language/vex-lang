@@ -1,0 +1,7 @@
+/// A type that lists its fields of type [T], in the order they are
+/// declared. Structs get [fields] generated, as `Equatable` gets `==`, and
+/// so does every struct that implements an interface extending it.
+pub interface Fields<T> {
+    /// Returns the fields whose type is a [T], in declaration order.
+    fn fields() -> [T]
+}

@@ -315,3 +315,25 @@ func TestInferredVariableTypes(t *testing.T) {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
+
+func TestDeprecated(t *testing.T) {
+	mods := load(t, map[string]string{"main.vx": `
+/// Draws it.
+@deprecated("use render()")
+pub fn draw() {}
+
+pub struct Box {
+    @deprecated
+    pub size: int
+}
+
+fn main() {}
+`})
+	d := mods[0].Decls
+	if d[0].Deprecated == nil || *d[0].Deprecated != "use render()" || d[0].Doc != "Deprecated: use render()\n\nDraws it." {
+		t.Errorf("draw: %v, doc %q", d[0].Deprecated, d[0].Doc)
+	}
+	if m := d[1].Members[0]; m.Deprecated == nil || *m.Deprecated != "" || m.Doc != "Deprecated." {
+		t.Errorf("size: %v, doc %q", m.Deprecated, m.Doc)
+	}
+}

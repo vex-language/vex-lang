@@ -838,6 +838,41 @@ let grid: [(int, int): string] = [(0, 0): "origin"]
 - Records of key types are hashable, so they can be map keys without declaring anything.
 - Optionals of hashable types are hashable: `[int?: string]` and a `Hashable` struct with a `width: float?` field work, and `nil` hashes apart from every value. `hash(x)` takes them too.
 
+## Field listings
+
+`Fields<T>` lists a struct's fields of type `T`, in the order they are declared. As with `Equatable` and `Hashable`, the compiler writes it: a struct that lists `Fields<Disposable>` gets `fn fields() -> [Disposable]`. An interface that extends `Fields<T>` gives the listing to every struct that implements it, without opting in:
+
+```swift
+interface AnyState { fn adopt(from: AnyState) }
+struct State<T>: AnyState { ... }
+
+interface View: Fields<AnyState> {
+    fn body() -> View
+}
+
+struct Counter: View {
+    title: string
+    count = State.of(0)
+    fn body() -> View => Text("{title}: {count.value}")
+}
+
+let views: [View] = [Counter(title: "a")]
+println(views[0].fields().len)               // 1: count, read through View
+
+struct Session: Fields<Disposable> {
+    log: File
+    id: int
+    cache: File
+}
+for d in session.fields() { d.dispose() }    // log, then cache
+```
+
+- A field is listed when its declared type is a `T`: `T` itself, a struct or enum that implements it, or an interface that extends it. Fields of other types are left out.
+- A field that holds a `T` inside an optional, list, set or map, such as `State<int>?` or `[File]`, is an error, since leaving it out would go unnoticed and would shift the positions of the fields after it. Keep each in a field of its own, or write `fields()` yourself.
+- A type's own `fn fields()` replaces the generated one, as a hand-written `hash()` does. Enums list no fields.
+- A type has one `fields()`, so it can't get two `Fields<...>` with different element types; give both kinds of field one interface to implement.
+- Structs are shared references, so the list holds the field values themselves. Two instances of the same struct list their fields at the same positions, which lets a framework pair the old and new values of each field, for example to make the new `State` share the old one's storage ([design](design/derived-fields.md)).
+
 ## Generics
 
 Functions, structs, enums and methods can take type parameters in `< >`. The types are usually worked out from the arguments, or from the type the result is stored in; they can also be written at the call.
@@ -1328,6 +1363,35 @@ fn helper() {}                          // private to models
 - Another module can only create a struct whose private fields all have defaults. Otherwise give it a `pub static fn` that creates it.
 - A `pub` declaration can't name a private type of its own module, since other modules could reach it but never write the type: `pub fn make() -> Secret` with a private `struct Secret` is an error, and so are a `pub` field, method, enum case payload, interface method, `pub typedef` or constraint that names one. Mark the type `pub`, or drop `pub` from the declaration.
 - An import that the file never uses is a warning; remove the line. Using a module only for the extension methods it adds counts as using it.
+
+**Deprecation.** `@deprecated("message")` on the line before a declaration marks it as on its way out, with a message that names what to use instead, as Dart's `@Deprecated` and Kotlin's `@Deprecated` do:
+
+```swift
+@deprecated("use render() instead")
+pub fn draw() -> string => render()
+
+pub struct Label {
+    @deprecated("use text")
+    pub value: string = ""
+    pub text: string = ""
+}
+
+pub enum Color {
+    @deprecated("use primary")
+    blue
+    primary
+}
+```
+
+```text
+warning: 'draw' is deprecated: use render() instead
+ --> main.vx:4:13
+```
+
+- It goes on functions, structs, enums, interfaces, type aliases, extern types, constants, fields, methods, getters, setters, enum cases and interface requirements. On an extension it marks every member the extension adds. The message is optional: `@deprecated` alone warns without one.
+- Each use from another module is a warning at the use, in `vex build`, `vex run`, `vex check` and the editor. Uses inside the declaring module don't warn, as in Dart, so a library can keep calling its own deprecated code. A type that implements a deprecated interface requirement doesn't warn; calls through the interface do.
+- `vex doc` shows the message above the declaration's doc comment.
+- `@deprecated` is the only attribute.
 - `vex:` modules come with the compiler:
   - `vex:math`: `abs`, `min`, `max`, `clamp`, `pow` and `gcd` for integers and comparable values; `sqrt`, `cbrt`, `powf`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `floor`, `ceil`, `round`, `trunc`, `absf` and `pi()` for floats
   - `vex:strings`: `repeat`, `join`, `padLeft`, `padRight`, which are also the methods `s.repeat(n)`, `parts.join(sep)`, `s.padStart(width, with: fill)` and `s.padEnd(width, with: fill)`
