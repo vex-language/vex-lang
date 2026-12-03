@@ -1210,7 +1210,7 @@ println(k, k.runtimeType)                // 1 int
 - `is`, `as?` and typed patterns test the type held, which must be hashable: `k is int`, `case p: Point`.
 - Printing shows the value held. An AnyHashable is a small heap box, so it can't be sent to an isolate.
 
-**Sealed interfaces.** `sealed interface` closes an interface: only structs and enums of the same module can implement it, so the compiler knows every type a value can be, as with Kotlin's and Dart's sealed types. A `match` on it needs no `_` once every type has an arm:
+**Sealed interfaces.** `sealed interface` closes an interface: only structs and enums of the same package or project can implement it, in any of its modules, so the compiler knows every type a value can be, as with Kotlin's and Dart's sealed types. A `match` on it needs no `_` once every type has an arm:
 
 ```swift
 sealed interface Result {}
@@ -1240,7 +1240,7 @@ fn show(r: Result) -> string => match r {
   }
   ```
 
-- In other modules, a struct, enum or interface can't list a sealed interface, or one that extends it, after `:`. A match there must still name each type; one that is private to its module needs a `_` arm.
+- In other packages, a struct, enum or interface can't list a sealed interface, or one that extends it, after `:`. A match there must still name each type; one that is private to its module needs a `_` arm.
 - A generic sealed interface works the same for types that name an instance, `struct Word: Token<string>`. When a generic struct or enum implements a sealed interface, a match on it needs `_`, since it can't list every instance.
 - `sealed` is only a keyword before `interface`, so it can still name a variable.
 
@@ -1365,6 +1365,8 @@ fn helper() {}                          // private to models
 - `pub` goes on functions, structs, enums, interfaces, fields and methods. Enum cases and interface methods are public whenever their enum or interface is, and so is a method a struct writes for one of its interfaces.
 - Another module can only create a struct whose private fields all have defaults. Otherwise give it a `pub static fn` that creates it.
 - A `pub` declaration can't name a private type of its own module, since other modules could reach it but never write the type: `pub fn make() -> Secret` with a private `struct Secret` is an error, and so are a `pub` field, method, enum case payload, interface method, `pub typedef` or constraint that names one. Mark the type `pub`, or drop `pub` from the declaration.
+- `internal` in place of `pub`, as in Kotlin, makes a declaration, field, method, getter or setter visible to every module of the same package or project and to no other, so a package can share code between its modules without making it part of its API: `internal fn layout()`, `internal tag: int`. `export` never passes internal names on, and `vex doc` leaves them out. `internal` is a keyword only before a declaration or member on the same line, so it can still name a variable.
+- `internal(set)` next to `pub` works like `private(set)`: `pub internal(set) count: int` is read wherever the struct is, and set only by code of its own package.
 - An import that the file never uses is a warning; remove the line. Using a module only for the extension methods it adds counts as using it.
 
 **Deprecation.** `@deprecated("message")` on the line before a declaration marks it as on its way out, with a message that names what to use instead, as Dart's `@Deprecated` and Kotlin's `@Deprecated` do:
@@ -1553,7 +1555,7 @@ fn main() {
 - `show` keeps only the names listed, `hide` leaves the listed ones out; an export has at most one list, and each name in it must be a `pub` name of that module. Extensions come with their module either way: importing `package:ui` makes the extension methods of every module it exports usable.
 - Two exports giving one name, or an export giving a name the module declares itself, is an error at the `export` line; `hide` one of them.
 - An export can name any module the file could import: a folder, `package:` or `vex:`. It doesn't import the module: to write `core.View` in the same file, import it too. `export` is a keyword only at the top of a file, before a quoted path.
-- Sealed interfaces stay sealed to the module that declares them: an app sees `ui.Shape` and can `match` over it, but only `src/core` can implement it.
+- Sealed interfaces are sealed to the package that declares them: an app sees `ui.Shape` and can `match` over it, but only modules of `ui`, its tests included, can implement it.
 - `vex doc` lists the exported declarations on the exporting module's page and leaves out the modules under `lib/src`.
 
 ## JSON
