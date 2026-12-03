@@ -2128,8 +2128,22 @@ static vx_list *vx_ptr_bytes(const void *p, int64_t n, int line) {
     return vx_bytes_new(n, n > 0 ? p : NULL);
 }
 
+#ifdef VX_TEST_CLOCK
+// While [vx_clock_on] is set, the time a test clock shows, in nanoseconds
+// since 1970-01-01 UTC. Only `vex test` builds have one, and only the
+// isolate that started it reads it.
+static VX_TLS bool vx_clock_on;
+static VX_TLS int64_t vx_clock_ns;
+
+// Returns [a] divided by [b], rounded down.
+static int64_t vx_clock_floor(int64_t a, int64_t b) { return a / b - (a % b < 0); }
+#endif
+
 // Nanoseconds from a fixed point in the past, for measuring time.
 static int64_t vx_time_ns(void) {
+#ifdef VX_TEST_CLOCK
+    if (vx_clock_on) return vx_clock_ns;
+#endif
 #ifdef _WIN32
     static int64_t freq;
     LARGE_INTEGER now;
@@ -2148,10 +2162,18 @@ static int64_t vx_time_ns(void) {
 }
 
 // Seconds since 1970-01-01 UTC.
-static int64_t vx_time_unix(void) { return (int64_t)time(NULL); }
+static int64_t vx_time_unix(void) {
+#ifdef VX_TEST_CLOCK
+    if (vx_clock_on) return vx_clock_floor(vx_clock_ns, 1000000000);
+#endif
+    return (int64_t)time(NULL);
+}
 
 // Microseconds since 1970-01-01 UTC, for vex:datetime.
 static int64_t vx_datetime_now(void) {
+#ifdef VX_TEST_CLOCK
+    if (vx_clock_on) return vx_clock_floor(vx_clock_ns, 1000);
+#endif
 #ifdef _WIN32
     // In 100 ns steps since 1601-01-01 UTC.
     FILETIME ft;
@@ -6914,6 +6936,52 @@ static bool vx_outside_tasks(void) {
     return t == &vx_main_task;
 }
 
+static int64_t vx_poll(void);
+
+// Starts a test clock at [unix] seconds after 1970-01-01 UTC, for
+// time.testClock. Timers already set keep the time left until they are
+// due. Returns 0, or 1 when one is already running, 2 outside `vex test`
+// and 3 when [unix] is out of range.
+static int64_t vx_clock_start(int64_t unix) {
+#ifdef VX_TEST_CLOCK
+    if (vx_clock_on) return 1;
+    if (unix < 0 || unix > INT64_MAX / 2000000000) return 3;
+    int64_t real = vx_time_ns();
+    vx_clock_ns = unix * 1000000000;
+    for (size_t i = 0; i < vx_timers_len; i++) {
+        int64_t left = vx_timers[i].at - real;
+        vx_timers[i].at = left > INT64_MAX - vx_clock_ns ? INT64_MAX : vx_clock_ns + (left < 0 ? 0 : left);
+    }
+    vx_clock_on = true;
+    return 0;
+#else
+    (void)unix;
+    return 2;
+#endif
+}
+
+// Moves the test clock [ms] milliseconds forward, completing each timer
+// due by then in order and running the tasks it wakes before the next.
+// Returns 0, or 1 inside async code and 2 when no test clock is running.
+static int64_t vx_clock_advance(int64_t ms) {
+#ifdef VX_TEST_CLOCK
+    if (!vx_clock_on) return 2;
+    if (!vx_outside_tasks()) return 1;
+    int64_t target = ms > (INT64_MAX - vx_clock_ns) / 1000000 ? INT64_MAX : vx_clock_ns + ms * 1000000;
+    for (;;) {
+        vx_poll();
+        if (vx_timers_len == 0 || vx_timers[0].at > target) break;
+        vx_clock_ns = vx_timers[0].at;
+    }
+    vx_clock_ns = target;
+    vx_poll();
+    return 0;
+#else
+    (void)ms;
+    return 2;
+#endif
+}
+
 // Runs every task that is ready, and completes the timers that are due,
 // until nothing more can run now. Returns the milliseconds until the next
 // timer, or -1 when nothing is pending. Platform code with its own run
@@ -7544,6 +7612,14 @@ static bool vx_drain(void) {
 // Waits until the next timer is due or a message arrives, after vx_poll
 // found nothing to run.
 static void vx_idle(void) {
+#ifdef VX_TEST_CLOCK
+    // With nothing outside the isolate left to wake it, a test clock jumps
+    // to the next timer instead of waiting.
+    if (vx_clock_on && vx_timers_len > 0 && vx_fd_waiters_len == 0 && vx_remote_len == 0 && vx_listeners == 0) {
+        if (vx_timers[0].at > vx_clock_ns) vx_clock_ns = vx_timers[0].at;
+        return;
+    }
+#endif
     if (vx_fd_waiters_len > 0) {
         // poll can't see messages from other isolates or C threads, so it
         // wakes every 10 ms while one may come.
