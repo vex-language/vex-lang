@@ -298,7 +298,8 @@ func CompileWith(src, out string, opts Options) error {
 	}
 	var archives []string
 	if len(opts.Packages) > 0 {
-		base := append(slices.Clip(flags), compileOnly(cross.front)...)
+		// A copy, since deleting -pthread below would change [flags].
+		base := slices.Concat(flags, compileOnly(cross.front))
 		if target.OS == "windows" {
 			base = slices.DeleteFunc(base, func(f string) bool { return f == "-pthread" })
 		}
