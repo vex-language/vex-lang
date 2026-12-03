@@ -555,6 +555,8 @@ sources = ["native/geom.c"]
 bind = [{ header = "native/geom.h", prefix = "geom_", out = "geom.vx" }]
 ```
 
+A package's `[c]` section is built into every program that imports it, from git or a path, each source compiled with the package's own flags and kept in the build cache.
+
 [Wrapping a C library](docs/guides/c-interop.md) walks from one `extern fn` to a complete wrapper, with worked SQLite and libcurl examples in [examples/c](examples/c).
 
 **Closures.** Functions without a name, written like `fn` declarations. They capture variables by reference, and a trailing block passes one as the last argument.

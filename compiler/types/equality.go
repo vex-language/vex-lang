@@ -28,11 +28,26 @@ func isMarker(te *ast.NamedType) bool {
 // Reports whether the struct asked for == by listing `Equatable` or
 // `Hashable`.
 func (s *Struct) Equatable() bool {
-	return s.Decl != nil && (declares(s.Decl.Interfaces, "Equatable") || declares(s.Decl.Interfaces, "Hashable") || s.DerivesOrder())
+	return s.Decl != nil && (declares(s.Decl.Interfaces, "Equatable") || declares(s.Decl.Interfaces, "Hashable") || s.DerivesOrder()) || implies(s.Interfaces, "Equatable")
+}
+
+// Reports whether one of [ifaces] lists the built-in constraint [name],
+// or `Hashable` when [name] is `Equatable`.
+func implies(ifaces []*Interface, name string) bool {
+	for _, i := range ifaces {
+		for _, c := range i.Constraints {
+			if c == name || name == "Equatable" && c == "Hashable" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Reports whether the struct listed `Hashable`.
-func (s *Struct) Hashable() bool { return s.Decl != nil && declares(s.Decl.Interfaces, "Hashable") }
+func (s *Struct) Hashable() bool {
+	return s.Decl != nil && declares(s.Decl.Interfaces, "Hashable") || implies(s.Interfaces, "Hashable")
+}
 
 // Returns the struct's own `fn hash() -> int`, or nil.
 func (s *Struct) HashMethod() *Func { return hashMethod(s.Methods) }
@@ -40,11 +55,13 @@ func (s *Struct) HashMethod() *Func { return hashMethod(s.Methods) }
 // Reports whether the enum asked for == by listing `Equatable` or
 // `Hashable`. Enums whose cases carry no values always have ==.
 func (e *Enum) Equatable() bool {
-	return e.Decl != nil && (declares(e.Decl.Interfaces, "Equatable") || declares(e.Decl.Interfaces, "Hashable"))
+	return e.Decl != nil && (declares(e.Decl.Interfaces, "Equatable") || declares(e.Decl.Interfaces, "Hashable")) || implies(e.Interfaces, "Equatable")
 }
 
 // Reports whether the enum listed `Hashable`.
-func (e *Enum) Hashable() bool { return e.Decl != nil && declares(e.Decl.Interfaces, "Hashable") }
+func (e *Enum) Hashable() bool {
+	return e.Decl != nil && declares(e.Decl.Interfaces, "Hashable") || implies(e.Interfaces, "Hashable")
+}
 
 // Returns the enum's own `fn hash() -> int`, or nil.
 func (e *Enum) HashMethod() *Func { return hashMethod(e.Methods) }

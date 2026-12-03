@@ -350,6 +350,8 @@ fn main() throws {
 }
 ```
 
+To share the wrapper, make its folder a package with the `[c]` section in its own `package.toml`. Programs that depend on it, from git or by path, build its C sources with its flags, paths relative to the package, and regenerate its `bind` files when its headers change; the objects are kept in the build cache. Commit the bound files, so builds from a git tag don't have to generate them.
+
 ## 11. What is unsafe
 
 Vex checks everything on its side of the boundary and nothing on C's. A wrong declaration does what the same mistake does in C, without a message:

@@ -151,6 +151,10 @@ type Options struct {
 	// SQLite, each compiled once into an object kept in the build cache.
 	Libraries []Library
 
+	// The C code of the packages the program depends on, each source
+	// compiled on its own into an object kept in the build cache.
+	Packages []Package
+
 	// Linker arguments the standard library needs, such as -lcrypto.
 	LinkArgs []string
 
@@ -292,6 +296,25 @@ func CompileWith(src, out string, opts Options) error {
 		}
 		args = append(args, obj)
 	}
+	var archives []string
+	if len(opts.Packages) > 0 {
+		base := append(slices.Clip(flags), compileOnly(cross.front)...)
+		if target.OS == "windows" {
+			base = slices.DeleteFunc(base, func(f string) bool { return f == "-pthread" })
+		}
+		base = append(base, opts.modeFlags()...)
+		base = append(base, strings.Fields(os.Getenv("VEX_CFLAGS"))...)
+		cache := buildCache()
+		if cache == "" {
+			cache = dir
+		}
+		var objs []string
+		objs, archives, err = packageObjects(command, compiler.Origin, target, base, opts.Packages, cache)
+		if err != nil {
+			return err
+		}
+		args = append(args, objs...)
+	}
 	for _, s := range opts.Sources {
 		if filepath.Ext(s) == ".m" {
 			// Objective-C, with automatic reference counting.
@@ -300,6 +323,8 @@ func CompileWith(src, out string, opts Options) error {
 		}
 		args = append(args, s)
 	}
+	// After the program's own sources, which may use them.
+	args = append(args, archives...)
 	for _, l := range opts.Libs {
 		args = append(args, "-l"+l)
 	}
@@ -332,7 +357,7 @@ func CompileWith(src, out string, opts Options) error {
 		if errors.As(err, &exit) && slices.Contains(opts.LinkArgs, "-lcrypto") && missingLibcrypto(output.String()) {
 			return fmt.Errorf("vex:crypto needs the libcrypto library of OpenSSL 3; install it, such as with apt install libssl-dev or dnf install openssl-devel\n%s", strings.TrimSpace(output.String()))
 		}
-		if errors.As(err, &exit) && len(opts.Sources)+len(opts.Libs)+len(opts.Flags)+len(opts.Frameworks) > 0 {
+		if errors.As(err, &exit) && len(opts.Sources)+len(opts.Packages)+len(opts.Libs)+len(opts.Flags)+len(opts.Frameworks) > 0 {
 			return fmt.Errorf("the C compiler (%s) failed; check the C code and the [c] section of package.toml\n%s", command[0], strings.TrimSpace(output.String()))
 		}
 		if errors.As(err, &exit) && (strings.Contains(output.String(), "Undefined symbols") || strings.Contains(output.String(), "undefined reference") || strings.Contains(output.String(), "undefined symbol")) {

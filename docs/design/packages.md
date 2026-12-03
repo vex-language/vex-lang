@@ -114,7 +114,10 @@ Built as described above, with these choices where the design left room:
 - **Cache.** `<repository>[/<path>]@<version>` in the cache folder, where the repository has no scheme (`github.com/ann/charts`) and local repositories go under `local/`; `VEX_CACHE` names another folder. V-607 moved it from `~/.vex/pkg` to the system's cache folder and made it read-only; see [checksum log](checksum-log.md#the-package-cache).
 - **Git.** The system `git` fetches tags with a shallow clone; since V-607 the files are read from git's objects rather than a checkout. Besides URLs it takes `file://` URLs and local paths, which are resolved from the project folder, so tests run offline.
 
-Not done yet: `[dev-dependencies]`, and the `[c]` section of a package, whose C code isn't built into the program.
+- **C code (V-614).** A package's `[c]` section, and the section for the target, are built into every program that imports the package, from git, the cache or a path, with paths relative to the package's folder. Each `.c` and `.m` source is compiled on its own with the package's flags only, into an object in the build cache named after the package and the file and keyed by a hash of the source, every header (`.h`, `.inc`) in the package's folder, the flags, the build mode, the compiler and the target, so two packages' `util.c` never meet and a later build or another project reuses the object. Built `.o` files are linked as they are, and `.a` files after the program's own sources. The package's `-I`, `-D`, `-U` and `-L` flags also reach the program's generated C, which includes the package's `headers`; its `libs` and `frameworks` are linked. A package listed but never imported adds no C.
+- **Bound files of packages.** `bind` entries of every package are checked before each build. A path package's files are written into its folder, as the project's are. A package from the cache is read-only and its hash is checked on every build, so a file it lacks or has out of date (its author didn't commit it, or the flags differ on this system) is generated into the build cache as `bind-<hash>-<name>.vx` and read in place of the package's file; authors should commit bound files so most builds need neither clang's syntax tree nor the cache.
+
+Not done yet: `[dev-dependencies]`.
 
 ## Order
 

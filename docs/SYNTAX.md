@@ -1015,6 +1015,8 @@ v.body()                                     // Leaf's default
 - The default's signature must match the requirement. Static, generic and `Self` requirements can't get one, as in their own interface.
 - The most specific default wins: one from `Leaf` replaces one from `View`. A type that gets defaults from two interfaces where neither extends the other must write its own.
 
+An interface can also list `Equatable` or `Hashable` among those it extends. Each type that implements it gets `==`, and hashing for `Hashable`, as if it listed them itself, and a type parameter it constrains can be compared or used as a map key: `fn tally<K: Key>(keys: [K]) -> [K: int]` with `interface Key: Hashable { ... }`. Values of the interface itself still can't be compared with `==`; compare them through `Self` in an extension, as below.
+
 **Properties.** `get name -> T` requires a getter and `set name(value: T)` a setter. A struct can provide either with a getter or setter, or with a stored field of that type.
 
 ```swift
@@ -1117,6 +1119,19 @@ fn bigOnes<T: Shape>(xs: [T]) -> [T] => xs.filter { it.isBig() }
 
 - Unlike a default, an added method can't be replaced: a type that implements the interface can't have a method of the same name.
 - An extension can add methods, not getters, setters or static members.
+- An added method's body can use `Self` for the type of the value it is called on, as in Swift. Each implementing type gets its own copy, where `Self` is that type, and a call on an interface value runs the copy for the value's type. `Self` can't appear in the method's signature, so it stays callable on interface values, and such a method can't be generic or `async`:
+
+```swift
+interface Pure: View, Equatable {}
+
+extension Pure {
+    fn same(other: View) -> bool => if let o = other as? Self { o == self } else { false }
+}
+
+let old: View = Text("a")
+if let p = new as? Pure { p.same(old) }      // true when new is an equal Text
+```
+
 - An added method can have its own type parameters and constraints, like a generic function, worked out at each call on an interface value, a type that implements the interface, or a type parameter. Each set of type arguments gets its own copy. Used as a value, the expected function type gives the type arguments:
 
 ```swift
@@ -2525,6 +2540,8 @@ headers = ["native/sqlite3.h"]                     # for extern const
 
 Paths are relative to the project. Flags may start with `-D`, `-U`, `-I`, `-L`, `-O`, `-f`, `-W`, `-m` or `-std=`.
 
+A package's `[c]` section works the same way in every program that imports it, whether it comes from git or from a path, with paths relative to the package. Its sources are compiled with its own flags only, once for each build mode and target, and kept in the build cache until the source, a header in the package's folder or the flags change. Its `-I`, `-D`, `-U` and `-L` flags also apply to the program's own C, which includes the package's headers, and its libraries and frameworks are linked into the program.
+
 C code for one system goes in `[c.macos]`, `[c.linux]` or `[c.windows]`, with the same keys. Its lists are added to those of `[c]` when building for that system:
 
 ```toml
@@ -2621,7 +2638,7 @@ pub fn geom_describe(s: GeomShape) -> (int, {string? out}) {
 - Everything is `pub`, so the file can be a module of its own. Integer types follow the 64-bit system that generates the file: `long` is `int32` on Windows, and `size_t` and `long` are 64 bits elsewhere, so a header for `linux-armv7` should use fixed-size types such as `int64_t`.
 - The C compiler must be clang: the one `CC` names or the SDK's.
 
-A `bind` entry in the `[c]` section writes the file on build, again whenever the header or a header it includes from the project changes. It is checked by a hash in the file's second line, so a build whose headers are unchanged doesn't run clang. The bound header is also included for the values of the extern constants, and the flags of `[c]` and the target's section are passed to clang. `prefix` can be a list, or a string with commas as on the command line, `release` is a table of C type names (or `char`) and their release functions, and `async` lists the callbacks `--async` would name:
+A `bind` entry in the `[c]` section writes the file on build, again whenever the header or a header it includes from the project changes. It is checked by a hash in the file's second line, so a build whose headers are unchanged doesn't run clang. A package's `bind` entries are updated the same way before each build: in its folder for a path package, and for a package from git, which is read-only, in the build cache, read in place of a file the package lacks or has out of date. The bound header is also included for the values of the extern constants, and the flags of `[c]` and the target's section are passed to clang. `prefix` can be a list, or a string with commas as on the command line, `release` is a table of C type names (or `char`) and their release functions, and `async` lists the callbacks `--async` would name:
 
 ```toml
 [c]

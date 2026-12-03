@@ -442,7 +442,7 @@ func Resolve(dir string, log io.Writer) (map[string]*modules.Package, error) {
 				if err := seen.add(f.manifest.name, f.src, r.root); err != nil {
 					return nil, err
 				}
-				p := &modules.Package{Name: f.manifest.name, Dir: f.dir}
+				p := &modules.Package{Name: f.manifest.name, Dir: f.dir, Local: true}
 				pkgs[id] = p
 				if p.Deps, err = deps(f.manifest, f.manifest.name); err != nil {
 					return nil, err

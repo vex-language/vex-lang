@@ -929,6 +929,11 @@ func (g *gen) function(f *types.Func) {
 	if f.Decl.Variadic {
 		return
 	}
+	if f.PerType {
+		g.enter(g.b)
+		g.perTypeDispatch(f)
+		return
+	}
 	if f.Decl.Extern {
 		g.enter(g.b)
 		g.externFunction(f)

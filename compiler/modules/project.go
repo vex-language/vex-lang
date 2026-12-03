@@ -44,6 +44,34 @@ type Project struct {
 	Deploy Deploy
 }
 
+// Returns the C code of [p] when building for the system [os]: the lists
+// of its [c] section followed by those of its [c.<os>] section, with the
+// headers of its `bind` entries among the headers.
+func (p *Project) CFor(os string) *Project {
+	c := &Project{
+		CSources:    slices.Clip(p.CSources),
+		CLibs:       slices.Clip(p.CLibs),
+		CFlags:      slices.Clip(p.CFlags),
+		CFrameworks: slices.Clip(p.CFrameworks),
+		CHeaders:    slices.Clip(p.CHeaders),
+		CBinds:      p.CBinds,
+	}
+	for _, b := range p.CBinds {
+		// The bound header gives the values of its extern constants.
+		if !slices.Contains(c.CHeaders, b.Header) {
+			c.CHeaders = append(c.CHeaders, b.Header)
+		}
+	}
+	if t := p.CTargets[os]; t != nil {
+		c.CHeaders = append(c.CHeaders, t.CHeaders...)
+		c.CSources = append(c.CSources, t.CSources...)
+		c.CLibs = append(c.CLibs, t.CLibs...)
+		c.CFlags = append(c.CFlags, t.CFlags...)
+		c.CFrameworks = append(c.CFrameworks, t.CFrameworks...)
+	}
+	return c
+}
+
 // The [deploy] section of a project file, which `vex deploy` reads.
 type Deploy struct {
 	// The board to copy the program to, such as "pi@raspberrypi.local",
