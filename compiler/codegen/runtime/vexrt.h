@@ -119,6 +119,8 @@ static const char *const *vx_files = vx_main_src;
 // program started again, told the test to run in VEX_TEST_CHILD.
 
 static const char *vx_test_name;   // the test this process runs, or NULL
+static const char *vx_test_file;   // the absolute path of the file declaring it
+static bool vx_test_update;        // set by `vex test --update-snapshots`
 static int *vx_test_marked;        // set once the test is reported as failed
 
 // Set while the text printed last didn't end its line. A test's child
@@ -8419,14 +8421,25 @@ static bool vx_test_wait(pid_t pid, int *status, int64_t secs) {
 }
 #endif
 
-// Runs the [n] tests [fns], named [names], whose names contain the text
-// given as the program's first argument, and prints a summary. A test that
-// runs longer than the seconds given as the second argument, 30 by
-// default, fails. Returns the exit status: 1 when a test failed.
-static int vx_test_run(int n, const char *const names[], void (*const fns[])(void)) {
+// The values of `vex:testing`, read by the running test.
+__attribute__((unused))
+static bool vx_testing_update(void) { return vx_test_update; }
+__attribute__((unused))
+static const char *vx_testing_name(void) { return vx_test_name ? vx_test_name : ""; }
+__attribute__((unused))
+static const char *vx_testing_file(void) { return vx_test_file ? vx_test_file : ""; }
+
+// Runs the [n] tests [fns], named [names] and declared in the files
+// [files], whose names contain the text given as the program's first
+// argument, and prints a summary. A test that runs longer than the seconds
+// given as the second argument, 30 by default, fails. A third argument of
+// 1 sets `testing.updateSnapshots`. Returns the exit status: 1 when a test
+// failed.
+static int vx_test_run(int n, const char *const names[], const char *const files[], void (*const fns[])(void)) {
     const char *filter = vx_argc > 1 ? vx_argv[1] : "";
     int64_t secs = vx_argc > 2 ? atoll(vx_argv[2]) : 0;
     if (secs <= 0) secs = 30;
+    vx_test_update = vx_argc > 3 && strcmp(vx_argv[3], "1") == 0;
 #ifdef _WIN32
     const char *child = getenv("VEX_TEST_CHILD");
     if (child) {
@@ -8436,6 +8449,7 @@ static int vx_test_run(int n, const char *const names[], void (*const fns[])(voi
         if (!vx_test_marked || i < 0 || i >= n) return 1;
         vx_out_open = vx_test_marked + 1;
         vx_test_name = names[i];
+        vx_test_file = files[i];
         fns[i]();
         vx_loop();
         fflush(stdout);
@@ -8493,6 +8507,7 @@ static int vx_test_run(int n, const char *const names[], void (*const fns[])(voi
         }
         if (pid == 0) {
             vx_test_name = names[i];
+            vx_test_file = files[i];
             fns[i]();
             vx_loop();
             fflush(stdout);
