@@ -1,0 +1,7 @@
+start needs the program's name as the first argument
+start needs the program's name as the first argument
+the argument a\0b contains a NUL character
+can't set the environment variable A=B
+the folder name contains a NUL character
+true killed by signal 15
+Signal.term Stdio.pipe

@@ -1,0 +1,27 @@
+two words $HOME
+exit code 0 true
+oops 3 false
+killed by signal 9 137 9
+cat: first
+cat: second
+exit code 0 3
+300005 400000 true
+500000
+false
+killed by signal 15 true
+true
+killed by signal 9
+timed out
+hi
+/
+ONLY=this
+a b last end
+6 Bytes(0 bytes)
+stdin is closed
+stdout isn't piped; start the program with stdout: .pipe
+stdin isn't piped; start the program with stdin: .pipe
+stdout is closed
+can't find the program no-such-program-anywhere
+/etc/hosts isn't executable
+can't use the folder /no/such/folder: No such file or directory
+210

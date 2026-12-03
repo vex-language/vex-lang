@@ -1,0 +1,23 @@
+// vex:process checks what it starts before the system sees it, the same
+// way on every system.
+import "vex:process"
+
+fn main() {
+    try process.start([]) catch e {
+        println(e)
+    }
+    try process.start([""]) catch e {
+        println(e)
+    }
+    try process.start(["echo", "a\u{0}b"]) catch e {
+        println(e)
+    }
+    try process.start(["echo"], env: ["A=B": "c"]) catch e {
+        println(e)
+    }
+    try process.start(["echo"], dir: "x\u{0}") catch e {
+        println(e)
+    }
+    println(process.ExitStatus(code: 0, signal: nil).success, process.ExitStatus(code: 143, signal: 15))
+    println(process.Signal.term, process.Stdio.pipe)
+}
