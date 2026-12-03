@@ -1357,6 +1357,19 @@ name = "store"
 version = "0.1.0"
 ```
 
+`package.toml` holds `[package]`, the project's [C code](#c-functions) in `[c]` and `[c.<target>]`, `[deploy]` for [`vex deploy`](#platform-conditionals), and `[dependencies]` for [packages](#packages). An app built with an app framework keeps the framework's settings in `[app]` and any `[app.<name>]` table:
+
+```toml
+[app]
+title = "Store"
+
+[app.ios]
+bundle-id = "com.example.store"
+capabilities = ["push"]
+```
+
+These tables belong to the framework. vex checks only their TOML syntax (keys, and values that are strings in quotes, numbers, `true` or `false`, lists or inline tables) and passes them on to the framework's commands, so the keys and what they mean are documented by the framework.
+
 Imports go at the top of a file and belong to that file:
 
 ```swift
