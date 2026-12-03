@@ -281,6 +281,8 @@ func conversionHint(want, got Type) string {
 		return "parse it with float(...)"
 	case want == String && (got == Int || got == Float || got == Bool):
 		return `convert it with str(...) or "{...}"`
+	case want == AnyHashable:
+		return "an AnyHashable holds only hashable values; " + keyHint(got)
 	}
 	if o, ok := got.(*Optional); ok && Identical(o.Elem, want) && want != Invalid {
 		return "it may be nil: unwrap it with if let, or give a default with ?? value"
@@ -877,6 +879,12 @@ func (c *checker) typeOf(te ast.TypeExpr) Type {
 		}
 		if te.Name == "Bytes" {
 			return Bytes
+		}
+		if te.Name == "Type" {
+			return TypeType
+		}
+		if te.Name == "AnyHashable" {
+			return AnyHashable
 		}
 		if cNumbers[te.Name] != "" {
 			c.errorAt(te, "use int or float here; sized C numbers convert at the call", "%s is only for the signatures of extern fn and export fn, and fields of extern structs", te.Name)

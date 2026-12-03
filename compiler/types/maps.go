@@ -19,6 +19,8 @@ func mapKeyType(t Type) bool {
 		return t.Hashable()
 	case *TypeParam:
 		return t.Has("Hashable")
+	case *Optional:
+		return mapKeyType(t.Elem)
 	case *Record:
 		for _, f := range t.FieldTypes() {
 			if !mapKeyType(f) {
@@ -27,7 +29,7 @@ func mapKeyType(t Type) bool {
 		}
 		return true
 	}
-	return t == Int || t == Bool || t == String || t == Bytes
+	return t == Int || t == Bool || t == String || t == Bytes || t == TypeType || t == AnyHashable
 }
 
 func (c *checker) mapType(te *ast.MapType) Type {

@@ -121,6 +121,9 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 	if c.builtinBytes(name) {
 		return c.newBytes(e)
 	}
+	if name == "AnyHashable" && c.builtinHidden(name) {
+		return c.newAnyHashable(e)
+	}
 	if name == "Channel" && c.lookupVar(name) == nil && c.structs[name] == nil && c.genStructs[name] == nil && c.funcs[name] == nil && c.enums[name] == nil {
 		return c.newChannel(e, want)
 	}

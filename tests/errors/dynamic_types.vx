@@ -1,0 +1,41 @@
+/// Misused dynamic types: `as?` without type arguments, tests that can
+/// never hold, and values that can't be hashed.
+interface View {
+    fn body() -> View
+}
+struct Box<T>: View {
+    v: T
+    fn body() -> View => self
+}
+struct Plain<T> {
+    v: T
+}
+struct Loose {
+    x: int
+}
+fn main() {
+    let v: View = Box(v: 1)
+    let a = v as? Box
+    println(v is Plain)
+    let n = 3
+    println(n is Box)
+    let k: AnyHashable = Loose(x: 1)
+    let h = AnyHashable([1.5])
+    println(h is View, h is AnyHashable, h as? Box)
+    v.runtimeType = n.runtimeType
+    match v {
+        b: Box => println(b)
+        _ => println("other")
+    }
+}
+
+// error: 18:19: Box is generic, so 'as?' needs type arguments
+// error: 19:18: Plain doesn't implement View, so a View value is never one
+// error: 21:13: 'is' tests an interface value, but this is int
+// error: 22:26: expected AnyHashable, found Loose
+// error: 23:25: [float] can't be hashed, so it can't be an AnyHashable
+// error: 24:18: an AnyHashable holds only hashable values, and View isn't one
+// error: 24:29: every AnyHashable is an AnyHashable, so this always holds
+// error: 24:48: Box is generic, so 'as?' needs type arguments
+// error: 25:7: runtimeType can't be changed
+// error: 27:12: Box is generic, so a typed pattern needs type arguments

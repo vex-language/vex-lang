@@ -15,3 +15,40 @@ pub extern fn sleep(ms: int) -> Future<void> as "vx_sleep"
 // `timeout(future, ms)` is built into the compiler: it gives a future of the
 // value as an optional, nil when [ms] milliseconds pass first, and cancels
 // the late task.
+
+extern fn cClockStart(unix: int) -> int as "vx_clock_start"
+extern fn cClockAdvance(ms: int) -> int as "vx_clock_advance"
+
+/// A clock for tests that moves only when told to, from [testClock].
+pub struct TestClock {
+    /// Moves the clock [ms] milliseconds forward at once. Each timer due by
+    /// then completes in order, and the tasks it wakes run before the next,
+    /// so code that sleeps sees the time it asked for pass. Async code can't
+    /// call it.
+    pub fn advance(ms: int) {
+        if ms < 0 {
+            panic("TestClock.advance needs 0 or more milliseconds, found {ms}")
+        }
+        match cClockAdvance(ms) {
+            1 => panic("TestClock.advance can't be used inside async code"),
+            2 => panic("TestClock.advance needs the clock from testClock()"),
+            _ => {}
+        }
+    }
+}
+
+/// Replaces the clock of the running test with a [TestClock] that starts at
+/// [unix] seconds after 1970-01-01 UTC, 2000-01-01 by default. From then
+/// on [nanos], [unix], [sleep], `timeout` and `vex:datetime`'s `now()` read
+/// it, and time only passes through [TestClock.advance], or when nothing
+/// else can run while timers are waiting, when it jumps to the next one.
+/// It only works in tests run by `vex test`.
+pub fn testClock(unix: int = 946684800) -> TestClock {
+    match cClockStart(unix) {
+        1 => panic("testClock: the test already has a test clock"),
+        2 => panic("testClock only works in tests run by vex test"),
+        3 => panic("testClock needs a time from 1970 to 2116, found {unix}"),
+        _ => {}
+    }
+    return TestClock()
+}
