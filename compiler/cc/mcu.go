@@ -300,7 +300,7 @@ func mcuBuiltins(command []string, sysroot string) string {
 	}
 	dirs := []string{sysroot, os.Getenv(t.SysrootVar())}
 	if exe, err := executable(); err == nil {
-		dirs = append(dirs, filepath.Join(sdkRoot(exe), "toolchain", "sysroots", "armv6m"))
+		dirs = append(dirs, filepath.Join(SDKRoot(exe), "toolchain", "sysroots", "armv6m"))
 	}
 	for _, dir := range dirs {
 		if dir == "" {

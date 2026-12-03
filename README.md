@@ -196,6 +196,7 @@ vex build --traces app.vx   # runtime errors list the calls that led to them
 vex build --target linux-arm64 --sysroot ~/sysroots/linux-arm64 app.vx  # build for another system
 vex build --archive app.vx  # libapp.a and app.h for an iOS, Android or C host; --shared for libapp.dylib or .so
 vex build --target ios-arm64 --archive app.vx  # libapp.a for iPhones; ios-sim-arm64 for the simulator
+vex build --xcode           # in an Xcode Run Script phase: ios/Vex/libapp.a, app.h and Generated.xcconfig
 vex deploy app.vx pi@raspberrypi.local -- --verbose  # build for a board, copy it there with scp, run it with ssh
 vex flash blink.vx --monitor  # build for a Pico, copy it to the board in BOOTSEL mode, show its console
 vex monitor --port /dev/ttyUSB0  # a serial console at 115200 baud; Ctrl-C or Ctrl-] quits
