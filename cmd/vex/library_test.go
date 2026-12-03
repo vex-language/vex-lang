@@ -120,6 +120,13 @@ func runHost(t *testing.T, exe string) (string, string, int) {
 // Builds [src] as a library with [flag] into [dir] and returns the
 // library's path.
 func buildLibrary(t *testing.T, dir, src, flag string) string {
+	lib, _ := buildLibraryLinks(t, dir, src, flag)
+	return lib
+}
+
+// Builds [src] like [buildLibrary], also returning the arguments that
+// vex build says a host links the library with.
+func buildLibraryLinks(t *testing.T, dir, src, flag string) (string, []string) {
 	t.Helper()
 	path := filepath.Join(dir, "app.vx")
 	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
@@ -143,7 +150,8 @@ func buildLibrary(t *testing.T, dir, src, flag string) string {
 	if !strings.Contains(out, "Built "+lib+" and its header "+filepath.Join(dir, "app.h")) {
 		t.Fatalf("stdout %q", out)
 	}
-	return lib
+	_, links, _ := strings.Cut(out, "Link it with: ")
+	return lib, strings.Fields(links)
 }
 
 func TestLibraryOutputs(t *testing.T) {
@@ -265,5 +273,135 @@ func TestLibraryFileNames(t *testing.T) {
 		if got := libraryHeader(filepath.FromSlash(lib)); got != filepath.FromSlash(want) {
 			t.Errorf("libraryHeader(%q) = %q, want %q", lib, got, want)
 		}
+	}
+}
+
+// A program that waits for a timer, an isolate, a callback from a C
+// thread and a socket, in turn.
+const wakeApp = `import "vex:isolate"
+import "vex:net"
+import "vex:time"
+
+extern fn host_worker(port: int, cb: async fn(int))
+
+var done = false
+var port = 0
+
+export fn app_done() -> bool => done
+
+async fn steps() {
+    await time.sleep(30)
+    println("timer")
+    let n = await isolate.run(fn() -> int {
+        var total = 0
+        for i in 0..200000 {
+            total = (total + i) % 1000
+        }
+        return total
+    })
+    println("isolate {n}")
+    let listener = try await net.listen("127.0.0.1", 0) catch {
+        println("listen failed")
+        return
+    }
+    host_worker(listener.address.port, fn(code: int) {
+        println("callback {code}")
+    })
+    let client = try await listener.accept() catch {
+        println("accept failed")
+        return
+    }
+    let line = try await client.readLine() catch {
+        println("read failed")
+        return
+    }
+    println("socket {line ?? "closed"}")
+    client.close()
+    done = true
+}
+
+fn main() {
+    println("setup")
+    steps()
+}
+`
+
+// The host sleeps in poll on vex_wake_fd alone, ignoring what vex_poll
+// returns, and fails if the descriptor doesn't wake it within 5 seconds.
+const wakeHost = `#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include "app.h"
+
+typedef void (*callback)(void *ctx, int64_t code);
+static callback cb;
+static void *cb_ctx;
+static int64_t cb_port;
+
+static void *worker(void *arg) {
+    (void)arg;
+    usleep(30000);
+    cb(cb_ctx, 7);
+    vex_release(cb_ctx);
+    usleep(30000);
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a = {0};
+    a.sin_family = AF_INET;
+    a.sin_port = htons((uint16_t)cb_port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(s, (struct sockaddr *)&a, sizeof a) == 0) {
+        ssize_t n = write(s, "hello\n", 6);
+        (void)n;
+    }
+    usleep(100000);
+    close(s);
+    return 0;
+}
+
+void host_worker(int64_t port, callback f, void *ctx) {
+    cb = f;
+    cb_ctx = ctx;
+    cb_port = port;
+    pthread_t t;
+    pthread_create(&t, 0, worker, 0);
+    pthread_detach(t);
+}
+
+int main(void) {
+    vex_start();
+    int fd = vex_wake_fd();
+    int wakes = 0;
+    for (;;) {
+        vex_poll();
+        if (app_done()) break;
+        // Sleeps on the descriptor alone, ignoring what vex_poll returned.
+        struct pollfd p = {fd, POLLIN, 0};
+        if (poll(&p, 1, 5000) != 1) {
+            printf("not woken\n");
+            return 1;
+        }
+        wakes++;
+    }
+    printf("woken %s\n", wakes >= 4 && wakes < 40 ? "a few times" : "too often");
+    fprintf(stderr, "wakes: %d\n", wakes);
+    return 0;
+}
+`
+
+func TestLibraryWakeFd(t *testing.T) {
+	needCC(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("vex_wake_fd has no descriptor on Windows")
+	}
+	dir := t.TempDir()
+	lib, links := buildLibraryLinks(t, dir, wakeApp, "--archive")
+	exe := buildHost(t, dir, "host", wakeHost, append([]string{lib}, links...)...)
+	want := "setup\ntimer\nisolate 0\ncallback 7\nsocket hello\nwoken a few times\n"
+	if out, errOut, code := runHost(t, exe); code != 0 || out != want || !strings.HasPrefix(errOut, "wakes: ") {
+		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
