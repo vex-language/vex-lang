@@ -184,6 +184,40 @@ type Options struct {
 	// The standard library modules of the program that only work on a
 	// microcontroller, such as `mmio`.
 	MCUModules []string
+
+	// What the build writes: a program, or a library for a host app.
+	Output Output
+}
+
+// What a build writes.
+type Output int
+
+const (
+	// An executable program.
+	Program Output = iota
+	// A static library, such as libapp.a, holding one object.
+	Archive
+	// A shared library, such as libapp.dylib, libapp.so or app.dll.
+	Shared
+)
+
+// Returns the linker arguments a host needs when it links the static
+// library built with [opts]: the libraries and frameworks the program
+// uses, which an archive can't hold.
+func (o Options) HostLinkArgs() []string {
+	var out []string
+	for _, l := range o.Libs {
+		out = append(out, "-l"+l)
+	}
+	for _, f := range o.Frameworks {
+		out = append(out, "-framework", f)
+	}
+	out = append(out, o.LinkArgs...)
+	out = append(out, "-lm")
+	if o.target().OS == "windows" {
+		out = append(out, "-lbcrypt")
+	}
+	return out
 }
 
 // Returns the system [o] builds for.
@@ -230,6 +264,9 @@ func CompileWith(src, out string, opts Options) error {
 	command := compiler.Command
 	target := opts.target()
 	if target.Freestanding() {
+		if opts.Output != Program {
+			return fmt.Errorf("%s has no operating system to load a library; build a program instead", target)
+		}
 		return compileMCU(command, src, out, opts)
 	}
 	if len(opts.MCUModules) > 0 {
@@ -241,6 +278,24 @@ func CompileWith(src, out string, opts Options) error {
 	}
 	if len(opts.Sanitize) > 0 && (cross.front != nil || compiler.Origin == FromSDK && runtime.GOOS == "linux") {
 		return errors.New("sanitizers can't be built into static programs or programs for another system; install clang and set CC=clang to use them")
+	}
+	switch opts.Output {
+	case Archive:
+		if len(opts.Sanitize) > 0 {
+			return errors.New("sanitizers can't be built into a static library; build a shared one with --shared")
+		}
+		// The C is linked into one relocatable object, which the host's
+		// linker finishes, so the libraries are left to it.
+		cross = crossArgs{front: append(compileOnly(cross.front), linkerChoice(cross.front)...), sysroot: cross.sysroot}
+	case Shared:
+		if slices.Contains(cross.front, "-static") {
+			return fmt.Errorf("a shared library for %s has to be built on that system; build a static one with --archive", target)
+		}
+	}
+	if opts.Output != Program {
+		// Hosts may link the library into a shared object, such as an
+		// Android app's JNI library.
+		cross.front = append(slices.Clip(cross.front), "-fPIC")
 	}
 	dir, err := os.MkdirTemp("", "vex-build-")
 	if err != nil {
@@ -266,6 +321,22 @@ func CompileWith(src, out string, opts Options) error {
 	args = append(args, opts.modeFlags()...)
 	args = append(args, strings.Fields(os.Getenv("VEX_CFLAGS"))...)
 	args = append(args, opts.Flags...)
+	final := out
+	switch opts.Output {
+	case Archive:
+		out = filepath.Join(dir, strings.TrimSuffix(filepath.Base(final), filepath.Ext(final))+".o")
+		args = append(args, "-r")
+	case Shared:
+		args = append(args, "-shared")
+		switch target.OS {
+		case "macos":
+			args = append(args, "-Wl,-install_name,@rpath/"+filepath.Base(out))
+		case "linux":
+			args = append(args, "-Wl,-soname,"+filepath.Base(out))
+		case "windows":
+			args = append(args, "-Wl,--out-implib,"+out+".a")
+		}
+	}
 	args = append(args, "-o", out, cfile)
 	if len(opts.Files) > 0 {
 		args = append(args, "-I", dir)
@@ -341,6 +412,9 @@ func CompileWith(src, out string, opts Options) error {
 		args = append(args, "-lbcrypt")
 	}
 	args = append(args, cross.back...)
+	if opts.Output == Archive {
+		args = withoutLibraries(args, len(command)-1)
+	}
 	cmd := exec.Command(command[0], args...)
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
@@ -367,6 +441,67 @@ func CompileWith(src, out string, opts Options) error {
 			return fmt.Errorf("the C compiler (%s) failed on generated code; this is a bug in vex\n%s", command[0], strings.TrimSpace(output.String()))
 		}
 		return fmt.Errorf("running the C compiler (%s): %w", command[0], err)
+	}
+	if opts.Output == Archive {
+		return archive(command[0], target, out, final)
+	}
+	return nil
+}
+
+// Returns the arguments of [front] that choose the linker.
+func linkerChoice(front []string) []string {
+	var out []string
+	for _, a := range front {
+		if strings.HasPrefix(a, "-fuse-ld=") {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// Returns [args] without the libraries and frameworks to link, which a
+// static library leaves to its host. The first [keep] arguments are the
+// compiler's own and stay.
+func withoutLibraries(args []string, keep int) []string {
+	out := slices.Clone(args[:keep])
+	for i := keep; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-framework" && i+1 < len(args):
+			i++
+		case strings.HasPrefix(a, "-l") && a != "-lto":
+		default:
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// Writes the static library [out] holding the object [obj], with the
+// archiver of the C compiler [compiler], or llvm-ar or ar on PATH.
+func archive(compiler string, target Target, obj, out string) error {
+	tools := []string{"llvm-ar"}
+	if target.OS == Host().OS {
+		tools = append(tools, "ar")
+	}
+	var ar string
+	for _, name := range tools {
+		next := filepath.Join(filepath.Dir(compiler), Executable(name))
+		if info, err := os.Stat(next); err == nil && !info.IsDir() && filepath.IsAbs(compiler) {
+			ar = next
+			break
+		}
+		if path, err := exec.LookPath(name); err == nil {
+			ar = path
+			break
+		}
+	}
+	if ar == "" {
+		return fmt.Errorf("building a static library for %s needs llvm-ar; install LLVM, such as with brew install llvm or apt install llvm", target)
+	}
+	os.Remove(out)
+	if output, err := exec.Command(ar, "rcs", out, obj).CombinedOutput(); err != nil {
+		return fmt.Errorf("%s failed writing %s\n%s", filepath.Base(ar), out, strings.TrimSpace(string(output)))
 	}
 	return nil
 }

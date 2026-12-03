@@ -400,6 +400,9 @@ static VX_TLS const char *vx_vars_lo;
 static const struct vx_root *vx_vars_parts;
 static size_t vx_vars_len;
 static VX_TLS size_t vx_kept_len, vx_kept_cap;
+// The future of a library's async main that may fail, kept for vex_poll
+// to report its error.
+static VX_TLS struct vx_future *vx_main_future;
 // The async fn callbacks C may still call, which keep the event loop
 // waiting until vex_release lets them go.
 static VX_TLS int64_t vx_listeners;
@@ -1073,6 +1076,7 @@ static void vx_mark_roots(void) {
     vx_mark_range((const char *)&vx_json_src, (const char *)(&vx_json_src + 1));
     vx_mark_range((const char *)&vx_thrown, (const char *)(&vx_thrown + 1));
     if (vx_kept) vx_mark_range((const char *)vx_kept, (const char *)(vx_kept + vx_kept_len));
+    vx_mark_range((const char *)&vx_main_future, (const char *)(&vx_main_future + 1));
     if (vx_roots_lo) vx_mark_roots_at(vx_roots_lo, vx_roots_parts, vx_roots_len);
     if (vx_vars_lo) vx_mark_roots_at(vx_vars_lo, vx_vars_parts, vx_vars_len);
     // The stacks of the tasks that aren't running, the program's own
@@ -2031,6 +2035,9 @@ static void vx_inbox_init(void);
 static void vx_windows_init(void);
 #endif
 
+// Set once the runtime is prepared, by main or by a library's vex_start.
+static volatile bool vx_started;
+
 static void vx_init(void *base) {
 #ifdef _WIN32
     vx_windows_init();
@@ -2038,6 +2045,7 @@ static void vx_init(void *base) {
     vx_gc_init(base);
     vx_catch_stack_overflow();
     vx_inbox_init();
+    vx_started = true;
 }
 
 // --- Strings ---
@@ -7017,8 +7025,6 @@ static int64_t vx_poll(void) {
     return wait <= 0 ? 0 : wait / 1000000 + (wait % 1000000 != 0);
 }
 
-int64_t vex_poll(void) { return vx_poll(); }
-
 static void vx_idle(void);
 
 // Runs tasks and timers until nothing is pending, and while C may still
@@ -7952,6 +7958,80 @@ static void vx_chan_close(vx_chan *c) {
         vx_cond_broadcast(&c->cv);
     }
     vx_mutex_unlock(&c->mu);
+}
+
+// --- Libraries ---
+//
+// A program built as a library has no C main. The host calls vex_start
+// once, on the thread that runs Vex code from then on, and then vex_poll
+// from its own run loop.
+
+#if defined(__linux__) && !defined(VX_FREESTANDING)
+int pthread_getattr_np(pthread_t thread, pthread_attr_t *attr);
+#endif
+
+// Returns the top of the running thread's stack, the end it grows down
+// from, or [fallback] where the system doesn't tell it. The collector
+// scans from there, so C may enter Vex code from frames deeper or
+// shallower than the one that called vex_start.
+static void *vx_thread_stack_top(void *fallback) {
+#if defined(__APPLE__)
+    (void)fallback;
+    return pthread_get_stackaddr_np(pthread_self());
+#elif defined(__linux__) && !defined(VX_FREESTANDING)
+    pthread_attr_t attr;
+    void *lo;
+    size_t size;
+    if (pthread_getattr_np(pthread_self(), &attr) != 0) return fallback;
+    int err = pthread_attr_getstack(&attr, &lo, &size);
+    pthread_attr_destroy(&attr);
+    return err == 0 ? (char *)lo + size : fallback;
+#else
+    return fallback;
+#endif
+}
+
+// Prepares the runtime of a library on the thread calling vex_start. A
+// host owns the process, so its fault handlers are left alone.
+__attribute__((noinline, unused))
+static void vx_lib_init(void) {
+    if (vx_started) {
+        fputs("error: vex_start was called twice\n", stderr);
+        _Exit(1);
+    }
+#ifdef _WIN32
+    vx_windows_init();
+#endif
+    char here;
+    vx_gc_init(vx_thread_stack_top(&here));
+    vx_inbox_init();
+    vx_started = true;
+}
+
+// Stops the program when C calls [name], an exported function or one of
+// the runtime's, before vex_start or on a thread that doesn't run Vex.
+__attribute__((unused))
+static void vx_entry_check(const char *name) {
+    if (vx_self) return;
+    fflush(stdout);
+    if (!vx_started) {
+        fprintf(stderr, "error: %s was called before vex_start\n", name);
+    } else {
+        fprintf(stderr, "error: %s was called from a thread that doesn't run Vex; call it on the thread that started the program, or from code Vex called\n", name);
+    }
+    _Exit(1);
+}
+
+// Reports the error of an async main that failed, set by a library whose
+// main may throw.
+static void (*vx_main_uncaught)(void *err);
+
+// Runs everything that is ready, as vx_poll does, for a host's run loop.
+int64_t vex_poll(void) {
+    vx_entry_check("vex_poll");
+    int64_t ms = vx_poll();
+    if (vx_main_future && vx_main_future->state == 2) vx_main_uncaught(vx_main_future->err);
+    return ms;
 }
 
 static int64_t vx_cores(void) {
