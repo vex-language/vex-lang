@@ -64,61 +64,61 @@ type pubName struct {
 }
 
 // Returns the public top-level names declared in or exported by [t], in
-// the tables of [t].
+// the tables of [t]; internal ones stay in their package.
 func (t *tables) pubNames() []pubName {
 	var out []pubName
 	for n, x := range t.structs {
-		if x.Decl != nil && x.Decl.Pub {
+		if x.Decl != nil && x.Decl.Pub && !x.Decl.Internal {
 			out = append(out, pubName{n, x, func(d *tables) { d.structs[n] = x }})
 		}
 	}
 	for n, x := range t.enums {
-		if x.Decl != nil && x.Decl.Pub {
+		if x.Decl != nil && x.Decl.Pub && !x.Decl.Internal {
 			out = append(out, pubName{n, x, func(d *tables) { d.enums[n] = x }})
 		}
 	}
 	for n, x := range t.funcs {
-		if x.Decl != nil && x.Decl.Pub {
+		if x.Decl != nil && x.Decl.Pub && !x.Decl.Internal {
 			out = append(out, pubName{n, x, func(d *tables) { d.funcs[n] = x }})
 		}
 	}
 	for n, x := range t.interfaces {
-		if x.Decl != nil && x.Decl.Pub {
+		if x.Decl != nil && x.Decl.Pub && !x.Decl.Internal {
 			out = append(out, pubName{n, x, func(d *tables) { d.interfaces[n] = x }})
 		}
 	}
 	for n, x := range t.genFuncs {
-		if x.decl.Pub {
+		if x.decl.Pub && !x.decl.Internal {
 			out = append(out, pubName{n, x, func(d *tables) { d.genFuncs[n] = x }})
 		}
 	}
 	for n, x := range t.genStructs {
-		if x.decl.Pub {
+		if x.decl.Pub && !x.decl.Internal {
 			out = append(out, pubName{n, x, func(d *tables) { d.genStructs[n] = x }})
 		}
 	}
 	for n, x := range t.genEnums {
-		if x.decl.Pub {
+		if x.decl.Pub && !x.decl.Internal {
 			out = append(out, pubName{n, x, func(d *tables) { d.genEnums[n] = x }})
 		}
 	}
 	for n, x := range t.genIfaces {
-		if x.decl.Pub {
+		if x.decl.Pub && !x.decl.Internal {
 			out = append(out, pubName{n, x, func(d *tables) { d.genIfaces[n] = x }})
 		}
 	}
 	for n, x := range t.handles {
-		if x.Decl != nil && x.Decl.Pub {
+		if x.Decl != nil && x.Decl.Pub && !x.Decl.Internal {
 			out = append(out, pubName{n, x, func(d *tables) { d.handles[n] = x }})
 		}
 	}
 	for n, x := range t.consts {
-		if x.Decl != nil && x.Decl.Pub {
+		if x.Decl != nil && x.Decl.Pub && !x.Decl.Internal {
 			out = append(out, pubName{n, x, func(d *tables) { d.consts[n] = x }})
 		}
 	}
 	for n, x := range t.aliases {
-		if x.decl.Pub {
+		if x.decl.Pub && !x.decl.Internal {
 			out = append(out, pubName{n, x, func(d *tables) { d.aliases[n] = x }})
 		}
 	}
@@ -255,27 +255,27 @@ func (c *checker) reexport(final bool) {
 func isPub(obj any) bool {
 	switch x := obj.(type) {
 	case *Struct:
-		return x.Decl != nil && x.Decl.Pub
+		return x.Decl != nil && x.Decl.Pub && !x.Decl.Internal
 	case *Enum:
-		return x.Decl != nil && x.Decl.Pub
+		return x.Decl != nil && x.Decl.Pub && !x.Decl.Internal
 	case *Func:
-		return x.Decl != nil && x.Decl.Pub
+		return x.Decl != nil && x.Decl.Pub && !x.Decl.Internal
 	case *Interface:
-		return x.Decl != nil && x.Decl.Pub
+		return x.Decl != nil && x.Decl.Pub && !x.Decl.Internal
 	case *genericFunc:
-		return x.decl.Pub
+		return x.decl.Pub && !x.decl.Internal
 	case *genericStruct:
-		return x.decl.Pub
+		return x.decl.Pub && !x.decl.Internal
 	case *genericEnum:
-		return x.decl.Pub
+		return x.decl.Pub && !x.decl.Internal
 	case *genericIface:
-		return x.decl.Pub
+		return x.decl.Pub && !x.decl.Internal
 	case *Handle:
-		return x.Decl != nil && x.Decl.Pub
+		return x.Decl != nil && x.Decl.Pub && !x.Decl.Internal
 	case *Const:
-		return x.Decl != nil && x.Decl.Pub
+		return x.Decl != nil && x.Decl.Pub && !x.Decl.Internal
 	case *typeAlias:
-		return x.decl.Pub
+		return x.decl.Pub && !x.decl.Internal
 	}
 	return false
 }

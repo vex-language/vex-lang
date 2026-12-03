@@ -152,6 +152,10 @@ type checker struct {
 
 	// The struct whose field defaults are being checked, or nil.
 	defaultsOwner *Struct
+
+	// Set by [checker.reach] when it refused an internal declaration of
+	// another package, for the message [checker.private] gives.
+	internalOnly bool
 }
 
 // A place in the source, such as where an extension member is used.

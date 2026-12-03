@@ -409,18 +409,22 @@ func (c *checker) conform(t conformer) {
 }
 
 // Reports an error at [te] when [i], or an interface it extends, is sealed
-// in a module other than [mod], where [what] is declared.
+// in a package other than that of [mod], where [what] is declared.
 func (c *checker) checkSealed(te *ast.NamedType, i *Interface, mod *Module, what string, quiet bool) {
 	if quiet {
 		return
 	}
 	for _, j := range i.All() {
-		if j.Sealed && j.Module != mod {
-			hint := fmt.Sprintf("move %s into %s, or use an interface that isn't sealed", what, j.Module)
+		if j.Sealed && !samePackage(j.Module, mod) {
+			where := j.Module.String()
+			if j.Module.pkgName != "" {
+				where = "package " + j.Module.pkgName
+			}
+			hint := fmt.Sprintf("move %s into %s, or use an interface that isn't sealed", what, where)
 			if j != i {
-				c.errorAt(te, hint, "%s extends %s, which is sealed, so only types in %s can implement it", i, j, j.Module)
+				c.errorAt(te, hint, "%s extends %s, which is sealed, so only types in %s can implement it", i, j, where)
 			} else {
-				c.errorAt(te, hint, "%s is sealed, so only types in %s can implement it", j, j.Module)
+				c.errorAt(te, hint, "%s is sealed, so only types in %s can implement it", j, where)
 			}
 			return
 		}

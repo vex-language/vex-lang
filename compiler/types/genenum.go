@@ -108,7 +108,7 @@ func (c *checker) genEnumRef(x ast.Expr) *genericEnum {
 		}
 		g := m.genEnums[id.Name]
 		if g != nil {
-			c.private(id, m, g.decl.Pub, "enum '"+id.Name+"'")
+			c.private(id, m, c.reach(g.decl.Pub, g.decl.Internal, m), "enum '"+id.Name+"'")
 		}
 		return g
 	}

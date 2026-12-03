@@ -244,7 +244,7 @@ func (c *checker) visibleRecvs(name string) []*recvFunc {
 	out := slices.Clone(c.recvs[name])
 	for _, m := range c.visibleModules() {
 		for _, r := range m.recvs[name] {
-			if r.decl.Pub {
+			if c.reach(r.decl.Pub, r.decl.Internal, m) {
 				out = append(out, r)
 			}
 		}
