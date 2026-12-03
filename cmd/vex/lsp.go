@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/vex-language/vex-lang/compiler/lsp"
+	"github.com/vex-language/vex-lang/compiler/modules"
 )
 
 const lspHelp = `Runs the Vex language server, which an editor starts and talks to over
@@ -44,7 +45,7 @@ func runLSP(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Usage: vex lsp")
 		return exitUsage
 	}
-	if err := lsp.Serve(os.Stdin, stdout, lsp.Options{Version: version}); err != nil {
+	if err := lsp.Serve(os.Stdin, stdout, lsp.Options{Version: modules.Version()}); err != nil {
 		fmt.Fprintf(stderr, "vex lsp: %v\n", err)
 		return exitError
 	}

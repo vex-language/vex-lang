@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -343,6 +344,11 @@ func (c *checker) ident(id *ast.Ident) Type {
 		c.errorAt(id, fmt.Sprintf("use a name from it, e.g. %s.name", id.Name), "'%s' is a module, not a value", id.Name)
 		return Invalid
 	}
+	if d := c.namelessPrefix(id.Name); d != nil {
+		last := path.Base(d.Path)
+		c.errorAt(id, fmt.Sprintf("use its names without a prefix, or give it one: import %q as name", d.Path), "'%s' can't be used as a name in code", last)
+		return Invalid
+	}
 	hint := didYouMean(id.Name, c.visibleNames())
 	if modules.IsStd(id.Name) {
 		hint = fmt.Sprintf("import it at the top of the file: import \"vex:%s\"", id.Name)
@@ -351,7 +357,7 @@ func (c *checker) ident(id *ast.Ident) Type {
 		c.errorAt(id, "move the declaration of "+id.Name+" above this line", "local function '%s' is used before it is declared", id.Name)
 		return Invalid
 	}
-	c.errorAt(id, hint, "unknown name '%s'", id.Name)
+	c.errorAt(id, c.orRenamed(id.Name, hint), "unknown name '%s'", id.Name)
 	return Invalid
 }
 

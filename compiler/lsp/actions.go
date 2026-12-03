@@ -13,6 +13,7 @@ var (
 	convertTo  = regexp.MustCompile(`^(?:convert|parse) it with (\w+)\(\.\.\.\)`)
 	renameTo   = regexp.MustCompile(`or name it (_\w+)$`)
 	noParens   = regexp.MustCompile(`^write (if|while) .* \{$`)
+	addPrefix  = regexp.MustCompile(`^write ((\w+)\.(\w+)): names of a renamed import`)
 )
 
 func (s *server) codeActions(p codeActionParams) any {
@@ -91,6 +92,11 @@ func quickFix(src string, d diag.Diagnostic, start, end int) (string, []TextEdit
 		name := renameTo.FindStringSubmatch(hint)[1]
 		if strings.TrimPrefix(name, "_") == text {
 			return "Rename to " + name, edit(start, end, name)
+		}
+	case addPrefix.MatchString(hint):
+		m := addPrefix.FindStringSubmatch(hint)
+		if text == m[3] {
+			return "Change to '" + m[1] + "'", edit(start, end, m[1])
 		}
 	case noParens.MatchString(hint) && text == "(":
 		if close := matchingParen(src, start); close > 0 {

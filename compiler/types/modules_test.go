@@ -204,3 +204,40 @@ func TestSealedTestTypes(t *testing.T) {
 		t.Errorf("errors:\n%s", errs)
 	}
 }
+
+func TestRenamedImportHint(t *testing.T) {
+	fsys := fstest.MapFS{
+		"app/package.toml": {Data: []byte("[package]\nname = \"app\"\n")},
+		"app/main.vx": {Data: []byte(`import "util" as u
+
+fn take(p: Point) {}
+
+fn main() {
+    println(twice(2), limit, u.twice(1))
+}
+`)},
+		"app/util/util.vx": {Data: []byte("pub struct Point {}\n\npub fn twice(n: int) -> int => n * 2\n\npub let limit = 3\n")},
+	}
+	prog, err := modules.LoadFS(fsys, "app", "app", true)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	_, err = CheckProgram(prog)
+	var list diag.List
+	if !errors.As(err, &list) {
+		t.Fatalf("want errors, got %v", err)
+	}
+	list.Sort()
+	var got []string
+	for _, d := range list {
+		got = append(got, fmt.Sprintf("%s: %s (%s)", d.Pos, d.Message, d.Hint))
+	}
+	want := []string{
+		"3:12: unknown type 'Point' (write u.Point: names of a renamed import need the prefix)",
+		"6:13: unknown function 'twice' (write u.twice: names of a renamed import need the prefix)",
+		"6:23: unknown name 'limit' (write u.limit: names of a renamed import need the prefix)",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}

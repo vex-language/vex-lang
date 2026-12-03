@@ -1,0 +1,14 @@
+import ".."
+import "../my-utils"
+import "../util.v2"
+
+pub fn run() -> int => shared() + one() + two()
+
+fn one() -> int => my - utils.twice(1)
+
+fn two() -> int => util.v2.twice(2)
+
+// error: 5:24: 'shared' is ambiguous: it comes from main and ../util.v2
+// error: 7:20: 'my-utils' can't be used as a name in code
+// error: 7:25: unknown name 'utils'
+// error: 9:20: 'util.v2' can't be used as a name in code

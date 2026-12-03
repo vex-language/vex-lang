@@ -1,0 +1,6 @@
+import "../.." show origin, Point
+
+pub fn start() -> string {
+    let p: Point = origin()
+    return "start {p.x}"
+}
