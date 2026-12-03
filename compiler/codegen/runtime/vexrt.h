@@ -762,13 +762,20 @@ static vx_large *vx_large_of(uintptr_t p) {
     return p < (uintptr_t)(l + 1) + l->size ? l : NULL;
 }
 
+static int vx_uintptr_cmp(const void *a, const void *b) {
+    uintptr_t x = *(const uintptr_t *)a, y = *(const uintptr_t *)b;
+    return (x > y) - (x < y);
+}
+
 // A mark byte holds the mark in its low bit. Bit 1 flags an object already
 // in the remembered set, from when the set is compacted until the next
 // collection, which clears it before marking.
 #define VX_REMEMBERED 2
 
 // Compacts the full remembered set to one entry per object, and grows it
-// unless that freed half of it.
+// unless that freed half of it. An address outside the pages, as in a
+// large object, which can't be looked up until a collection sorts the
+// large objects, is kept once per address.
 __attribute__((noinline, cold))
 static void vx_rem_compact(void) {
     vx_heap *h = &vx_h;
@@ -787,7 +794,14 @@ static void vx_rem_compact(void) {
         }
         h->rem[k++] = (const void *)p;
     }
-    h->rem_len = h->rem_done = k;
+    // Page objects are distinct by now, so sorting leaves only repeated
+    // addresses of other objects next to each other.
+    qsort(h->rem, k, sizeof(void *), vx_uintptr_cmp);
+    size_t n = 0;
+    for (size_t i = 0; i < k; i++) {
+        if (n == 0 || h->rem[n - 1] != h->rem[i]) h->rem[n++] = h->rem[i];
+    }
+    h->rem_len = h->rem_done = n;
     if (h->rem_len * 2 > h->rem_cap) h->rem = vx_grow(h->rem, &h->rem_cap, sizeof(void *));
 }
 
@@ -1059,17 +1073,47 @@ static bool vx_object_at(uintptr_t p, char **start, size_t *size, bool *marked, 
 }
 
 // Empties the remembered set, clearing its flags. Unless [major], the
-// marked objects in it are scanned again, so what they now point to is
-// marked too.
+// marked objects in it are scanned again, once each however often they
+// were written, so what they now point to is marked too.
 static void vx_mark_remembered(bool major) {
     for (size_t i = 0; i < vx_h.rem_len; i++) {
         char *start;
         size_t size;
         bool marked, atomic;
-        if (!vx_object_at((uintptr_t)vx_h.rem[i], &start, &size, &marked, &atomic)) continue;
+        if (!vx_object_at((uintptr_t)vx_h.rem[i], &start, &size, &marked, &atomic)) {
+            vx_h.rem[i] = NULL;
+            continue;
+        }
+        vx_h.rem[i] = start;
         vx_page *pg = vx_page_of((uintptr_t)start);
         if (pg) pg->marks[(size_t)(start - pg->start) / pg->size] &= 1;
-        if (!major && marked && !atomic) vx_gray_push(start, pg ? vx_page_info(pg) : vx_large_info((vx_large *)start - 1));
+    }
+    if (!major) {
+        // An object pushed is flagged, so its other entries are skipped;
+        // the flags come off before marking reads the marks.
+        size_t first = vx_gray_len;
+        for (size_t i = 0; i < vx_h.rem_len; i++) {
+            char *start = (char *)vx_h.rem[i];
+            if (!start) continue;
+            vx_page *pg = vx_page_of((uintptr_t)start);
+            if (pg) {
+                uint8_t *mark = &pg->marks[(size_t)(start - pg->start) / pg->size];
+                if (*mark != 1 || pg->atomic) continue;
+                *mark |= VX_REMEMBERED;
+                vx_gray_push(start, vx_page_info(pg));
+            } else {
+                vx_large *l = (vx_large *)start - 1;
+                if (l->mark != 1 || l->atomic) continue;
+                l->mark |= VX_REMEMBERED;
+                vx_gray_push(start, vx_large_info(l));
+            }
+        }
+        for (size_t i = first; i < vx_gray_len; i++) {
+            char *start = vx_gray[i].ptr;
+            vx_page *pg = vx_page_of((uintptr_t)start);
+            if (pg) pg->marks[(size_t)(start - pg->start) / pg->size] = 1;
+            else ((vx_large *)start - 1)->mark = 1;
+        }
     }
     vx_h.rem_len = vx_h.rem_done = 0;
 }
@@ -1106,11 +1150,6 @@ static VX_TLS size_t vx_verify_pages_len;
 static VX_TLS vx_large **vx_verify_larges; // the old large objects that hold pointers, and their copies
 static VX_TLS char **vx_verify_large_copies;
 static VX_TLS size_t vx_verify_larges_len;
-
-static int vx_uintptr_cmp(const void *a, const void *b) {
-    uintptr_t x = *(const uintptr_t *)a, y = *(const uintptr_t *)b;
-    return (x > y) - (x < y);
-}
 
 // Checks the old object at [obj] against its copy [was].
 static void vx_verify_object(char *obj, const char *was, size_t size, const uintptr_t *rem, size_t rem_len) {

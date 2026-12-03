@@ -1364,6 +1364,56 @@ fn main() {
 	}
 }
 
+// The marking work of collections grows with the live heap, not with its
+// square: an old list written many times between collections is scanned
+// once, and a long linked chain is traced without rescans.
+func TestCollectionScalesWithLiveHeap(t *testing.T) {
+	scanned := func(n int) int {
+		exe := build(t, fmt.Sprintf(`struct Node {
+    id: int
+    label: string
+    kids: [Node] = []
+    next: Node? = nil
+}
+fn main() {
+    var keep: [Node] = []
+    var prev: Node? = nil
+    for i in 0..%d {
+        let x = Node(id: i, label: "row {i}", next: prev)
+        prev = x
+        keep.push(x)
+    }
+    var slot: [Node?] = [nil, nil, nil, nil]
+    var sum = 0
+    for i in 0..300000 {
+        let x = Node(id: i, label: "g {i}")
+        slot[i %% 4] = x
+        sum += x.id %% 3
+    }
+    println(keep.len, sum)
+}`, n))
+		out, errOut, code := execute(t, exe, "", "VEX_GC_STATS=1")
+		if code != 0 || out != fmt.Sprintf("%d 300000\n", n) {
+			t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
+		}
+		i := strings.Index(errOut, " major, ")
+		var kb int
+		if i < 0 {
+			t.Fatalf("bad stats %q", errOut)
+		}
+		if _, err := fmt.Sscanf(errOut[i:], " major, %d KB scanned", &kb); err != nil {
+			t.Fatalf("bad stats %q: %v", errOut, err)
+		}
+		return kb
+	}
+	small, large := scanned(50000), scanned(200000)
+	// Four times the live objects is about four times the work; the square
+	// would be sixteen.
+	if large > 8*small {
+		t.Errorf("collections scanned %d KB with 50000 live objects and %d KB with 200000", small, large)
+	}
+}
+
 func TestRuntimeErrors(t *testing.T) {
 	cases := []struct{ name, body, want string }{
 		{"index", "let xs = [1, 2, 3]\nprintln(xs[5])", "index 5 is out of range for a list of length 3\n --> main.vx:3"},
