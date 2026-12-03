@@ -536,3 +536,55 @@ func TestProjectDeploy(t *testing.T) {
 		}
 	}
 }
+
+// A package's [c] section and the section for the target join the
+// program's C code with paths inside the package, and only its include,
+// define and library flags reach the program's own C.
+func TestLoadPackageC(t *testing.T) {
+	fsys := fstest.MapFS{
+		"app/package.toml": {Data: []byte("[package]\nname = \"app\"\n\n[c]\nlibs = [\"z\"]\n")},
+		"app/main.vx":      {Data: []byte("import \"package:ui\"\nfn main() {}\n")},
+		"cache/ui/package.toml": {Data: []byte("[package]\nname = \"ui\"\n\n[c]\nsources = [\"native/ui.c\"]\nlibs = [\"z\", \"m\"]\n" +
+			"flags = [\"-Inative\", \"-DUI=1\", \"-O1\", \"-Llib\"]\nheaders = [\"native/ui.h\", \"stdio.h\"]\n\n[c.linux]\nsources = [\"native/x11.c\"]\nlibs = [\"X11\"]\n")},
+		"cache/ui/native/ui.c":  {Data: []byte("")},
+		"cache/ui/native/x11.c": {Data: []byte("")},
+		"cache/ui/ui.vx":        {Data: []byte("import \"package:plain\"\npub fn f() {}\n")},
+		"cache/plain/plain.vx":  {Data: []byte("pub fn g() {}\n")},
+	}
+	plain := &Package{Name: "plain", Dir: "cache/plain"}
+	ui := &Package{Name: "ui", Dir: "cache/ui", Deps: map[string]*Package{"plain": plain}}
+	linux := Target{OS: "linux", Arch: "x64"}
+	prog, err := loadFS(fsys, "app", "app", true, Options{Target: linux, Packages: map[string]*Package{"ui": ui}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prog.CPackages) != 1 {
+		t.Fatalf("C packages %v", prog.CPackages)
+	}
+	c := prog.CPackages[0]
+	if got := fmt.Sprintf("%s %q %q", c.Name, c.Sources, c.Libs); got != `ui ["native/ui.c" "native/x11.c"] ["z" "m" "X11"]` {
+		t.Errorf("package C: %s", got)
+	}
+	prog.Dir, c.Dir = "/app", "/cache/ui"
+	opts := prog.CCOptions()
+	slash := func(list []string) []string {
+		for i := range list {
+			list[i] = filepath.ToSlash(list[i])
+		}
+		return list
+	}
+	got := fmt.Sprintf("%q %q %q %q", opts.Libs, slash(opts.Flags), slash(opts.Packages[0].Sources), slash(opts.Packages[0].Flags))
+	want := `["z" "m" "X11"] ["-I/cache/ui/native" "-DUI=1" "-L/cache/ui/lib"] ["/cache/ui/native/ui.c" "/cache/ui/native/x11.c"] ["-I/cache/ui/native" "-DUI=1" "-O1" "-L/cache/ui/lib"]`
+	if got != want {
+		t.Errorf("C options\n got %s\nwant %s", got, want)
+	}
+
+	delete(fsys, "cache/ui/native/x11.c")
+	_, err = loadFS(fsys, "app", "app", true, Options{Target: linux, Packages: map[string]*Package{"ui": ui}})
+	if got := formatErrors(err); !strings.Contains(got, "C source 'native/x11.c' of package 'ui' not found") {
+		t.Errorf("missing source: %q", got)
+	}
+	if _, err := loadFS(fsys, "app", "app", true, Options{Target: Target{OS: "macos", Arch: "arm64"}, Packages: map[string]*Package{"ui": ui}}); err != nil {
+		t.Errorf("macos: %v", err)
+	}
+}
