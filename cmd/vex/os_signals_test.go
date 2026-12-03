@@ -226,3 +226,58 @@ int main(void) {
 		t.Errorf("code %d, stderr %q", code, errOut)
 	}
 }
+
+// A program whose output goes to a file handles an interrupt that comes
+// while it awaits a long sleep, every time: the signal never completes
+// the sleep early. Standard error tells when the handler is registered,
+// since a program can take seconds to start the first time it runs.
+func TestInterruptDuringSleepToFile(t *testing.T) {
+	exe := buildSignals(t, `import "vex:os"
+import "vex:time"
+
+async fn main() {
+    os.onSignal(.interrupt) {
+        println("got interrupt")
+        os.exit(0)
+    }
+    println("start")
+    eprintln("ready")
+    await time.sleep(60_000)
+    println("not reached")
+}
+`)
+	for i := 0; i < 5; i++ {
+		f, err := os.Create(filepath.Join(t.TempDir(), "out.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(exe)
+		cmd.Stdout = f
+		errPipe, _ := cmd.StderrPipe()
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		r := bufio.NewScanner(errPipe)
+		if !r.Scan() || r.Text() != "ready" {
+			cmd.Process.Kill()
+			t.Fatalf("run %d: no ready line", i)
+		}
+		// Later in some runs, so the signal comes while the loop sleeps.
+		time.Sleep(time.Duration(i) * 100 * time.Millisecond)
+		start := time.Now()
+		cmd.Process.Signal(syscall.SIGINT)
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case err = <-done:
+		case <-time.After(30 * time.Second):
+			cmd.Process.Kill()
+			t.Fatalf("run %d: the program ran on after the interrupt", i)
+		}
+		f.Close()
+		out, _ := os.ReadFile(f.Name())
+		if err != nil || string(out) != "start\ngot interrupt\n" {
+			t.Errorf("run %d after %v: %v, output %q", i, time.Since(start), err, out)
+		}
+	}
+}
