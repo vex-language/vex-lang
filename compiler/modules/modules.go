@@ -306,14 +306,14 @@ func (p *Program) addCrypto(opts *cc.Options) {
 		entries, _ := fs.ReadDir(stdFS, dir)
 		for _, e := range entries {
 			ext := path.Ext(e.Name())
-			if ext == ".c" || ext == ".h" || ext == ".swift" && p.Target.OS == "macos" {
+			if ext == ".c" || ext == ".h" || ext == ".swift" && p.Target.Apple() {
 				text, _ := fs.ReadFile(stdFS, dir+"/"+e.Name())
 				opts.Files = append(opts.Files, cc.File{Name: e.Name(), Text: text})
 			}
 		}
 	}
 	switch p.Target.OS {
-	case "macos":
+	case "macos", "ios":
 		opts.LinkArgs = append(opts.LinkArgs, "-framework", "Security", "-framework", "CoreFoundation")
 	case "linux":
 		opts.LinkArgs = append(opts.LinkArgs, "-lcrypto")
@@ -327,7 +327,7 @@ func (p *Program) addCrypto(opts *cc.Options) {
 func (p *Program) addNet(opts *cc.Options) {
 	addC(opts, "std/net")
 	switch p.Target.OS {
-	case "macos":
+	case "macos", "ios":
 		opts.LinkArgs = append(opts.LinkArgs, "-framework", "Security", "-framework", "CoreFoundation")
 	case "windows":
 		opts.LinkArgs = append(opts.LinkArgs, "-lws2_32", "-lsecur32", "-lcrypt32", "-lncrypt")
@@ -432,7 +432,7 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 		}
 		l.prog.Name = proj.Name
 		l.main.name = proj.Name
-		c := proj.CFor(l.prog.Target.OS)
+		c := proj.CFor(l.prog.Target)
 		l.prog.CSources, l.prog.CLibs, l.prog.CFlags, l.prog.CFrameworks = c.CSources, c.CLibs, c.CFlags, c.CFrameworks
 		l.prog.CHeaders = c.CHeaders
 		for _, src := range l.prog.CSources {

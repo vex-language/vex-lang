@@ -5,13 +5,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 )
 
 // A system to build programs for, such as linux-arm64.
 type Target struct {
-	// The operating system: macos, linux or windows.
+	// The operating system: macos, linux, windows or ios.
 	OS string
 
 	// The processor architecture: arm64, x64, armv7, 32-bit ARM with
@@ -22,6 +23,9 @@ type Target struct {
 	// The board of a microcontroller, which has no operating system ("none"
 	// above), such as rp2040; empty for other targets.
 	Board string
+
+	// Whether the target is the iOS Simulator rather than a device.
+	Simulator bool
 }
 
 // The targets `--target` accepts. The microcontroller ones are an
@@ -30,6 +34,21 @@ var Targets = []Target{
 	{OS: "linux", Arch: "x64"}, {OS: "linux", Arch: "arm64"}, {OS: "linux", Arch: "armv7"},
 	{OS: "macos", Arch: "arm64"}, {OS: "macos", Arch: "x64"}, {OS: "windows", Arch: "x64"},
 	{OS: "none", Arch: "armv6m", Board: "rp2040"}, {OS: "none", Arch: "armv6m", Board: "mps2-an385"},
+	{OS: "ios", Arch: "arm64"}, {OS: "ios", Arch: "arm64", Simulator: true}, {OS: "ios", Arch: "x64", Simulator: true},
+}
+
+// The iOS version programs are built for when `--min-os` names none.
+const DefaultIOSMinOS = "18.0"
+
+var minOSPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]+){0,2}$`)
+
+// Returns an error unless [version] is an OS version such as 18.0 or
+// 15.4.1.
+func ParseMinOS(version string) error {
+	if !minOSPattern.MatchString(version) {
+		return fmt.Errorf("--min-os takes a version such as 18.0, not %q", version)
+	}
+	return nil
 }
 
 // Returns the system vex runs on.
@@ -70,7 +89,34 @@ func (t Target) String() string {
 	if t.Board != "" {
 		return t.Board
 	}
+	if t.Simulator {
+		return t.OS + "-sim-" + t.Arch
+	}
 	return t.OS + "-" + t.Arch
+}
+
+// Reports whether [t] is one of Apple's systems, built with Xcode's SDKs.
+func (t Target) Apple() bool { return t.OS == "macos" || t.OS == "ios" }
+
+// Returns the name xcrun gives the SDK of [t], such as iphonesimulator.
+func (t Target) sdkName() string {
+	switch {
+	case t.OS == "macos":
+		return "macosx"
+	case t.Simulator:
+		return "iphonesimulator"
+	}
+	return "iphoneos"
+}
+
+// Returns the folder of the Xcode SDK for [t], found with xcrun.
+func sdkPath(t Target) (string, error) {
+	out, err := exec.Command("xcrun", "--sdk", t.sdkName(), "--show-sdk-path").Output()
+	path := strings.TrimSpace(string(out))
+	if err != nil || path == "" {
+		return "", fmt.Errorf("building for %s needs Xcode with its %s SDK; install Xcode and select it with xcode-select -s", t, t.sdkName())
+	}
+	return path, nil
 }
 
 // Returns the file name of the program [name] built for [t]: for Windows
@@ -131,8 +177,20 @@ func (t Target) triple() string {
 		return t.cpu() + "-unknown-linux-musl"
 	case "windows":
 		return t.cpu() + "-w64-mingw32"
+	case "ios":
+		return t.cpu() + "-apple-ios"
 	}
 	return t.cpu() + "-apple-macos"
+}
+
+// Returns the target triple of the Apple target [t] with the deployment
+// target [minOS], such as arm64-apple-ios18.0-simulator.
+func (t Target) appleTriple(minOS string) string {
+	out := t.triple() + minOS
+	if t.Simulator {
+		out += "-simulator"
+	}
+	return out
 }
 
 // The arguments that make [command] build for a target other than the
@@ -146,20 +204,35 @@ type crossArgs struct {
 
 // Returns the arguments that make the C compiler [command] build for
 // [t] instead of the host, with the Linux sysroot [sysroot] when it isn't
-// empty. A build for the host needs none, unless a sysroot is given.
-func crossFor(command []string, t Target, sysroot string) (crossArgs, error) {
+// empty and the deployment target [minOS] of an Apple system when it
+// isn't empty. A build for the host needs none, unless a sysroot or a
+// deployment target is given.
+func crossFor(command []string, t Target, sysroot, minOS string) (crossArgs, error) {
 	host := Host()
-	if t == host && sysroot == "" {
+	if t == host && sysroot == "" && minOS == "" {
 		return crossArgs{}, nil
+	}
+	if t.Apple() && host.OS != "macos" {
+		return crossArgs{}, fmt.Errorf("building for %s needs a Mac: Apple's SDK and linker can't be used on other systems", t)
 	}
 	switch t.OS {
 	case "linux":
 		return linuxArgs(command, t, sysroot)
 	case "macos":
-		if host.OS != "macos" {
-			return crossArgs{}, fmt.Errorf("building for %s needs a Mac: Apple's SDK and linker can't be used on other systems", t)
+		args := crossArgs{front: []string{"-arch", t.cpu()}}
+		if minOS != "" {
+			args.front = append(args.front, "-mmacosx-version-min="+minOS)
 		}
-		return crossArgs{front: []string{"-arch", t.cpu()}}, nil
+		return args, nil
+	case "ios":
+		sdk, err := sdkPath(t)
+		if err != nil {
+			return crossArgs{}, err
+		}
+		if minOS == "" {
+			minOS = DefaultIOSMinOS
+		}
+		return crossArgs{front: []string{"-target", t.appleTriple(minOS), "-isysroot", sdk}}, nil
 	}
 	if sysroot == "" {
 		sysroot = os.Getenv(t.SysrootVar())

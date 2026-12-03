@@ -47,6 +47,14 @@
 #endif
 #endif
 
+// iOS, on a device or the simulator, where a program can't start others.
+#if defined(__APPLE__) && !defined(VX_FREESTANDING)
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#define VX_IOS 1
+#endif
+#endif
+
 // Runtime state is per thread, so each isolate has its own heap and loop.
 // A microcontroller build has one thread.
 #ifdef VX_FREESTANDING
@@ -718,6 +726,10 @@ static void vx_fatal_trace(int line) {
 // [print_trace] says whether the message shows them.
 __attribute__((noreturn))
 static void vx_fatal(const char *msg, int line, bool has_line, const vx_trace_buf *trace, bool print_trace) {
+    // Makes the text at [msg] be written before this point. GCC otherwise
+    // takes a copy made just before this call, read only once the program
+    // is ending, for a dead store and drops it.
+    VX_KEEP(msg);
     vx_fatal_claim();
     vx_fatal_info.msg = msg;
     vx_fatal_info.line = line;
@@ -739,6 +751,7 @@ static inline bool vx_fatal_hooked(void) { return vx_fatal_hooks_len > 0 || vx_f
 // program when the hook fails again; otherwise returns, for the handler
 // to end it as it always does.
 static void vx_fatal_signal(const char *msg, int overflow, int sig, unsigned long code) {
+    VX_KEEP(msg);
     vx_fatal_claim();
     static char text[256];
     if (overflow) {
@@ -2357,7 +2370,11 @@ static void vx_on_fault(int sig, siginfo_t *info, void *ctx) {
         ssize_t n = write(STDERR_FILENO, msg, (size_t)len);
         (void)n;
     }
+    // Raised again rather than left to the faulting instruction, which a
+    // signal sent by raise or kill doesn't have; it is blocked until this
+    // handler returns, then ends the program.
     signal(sig, SIG_DFL);
+    raise(sig);
 }
 
 // Gives the running thread a stack for the fault handler, since the
@@ -4752,6 +4769,10 @@ static void vx_test_error(vx_str message) {
 
 static VX_TLS int vx_errno;
 static int vx_argc;
+
+// The vx_errno of a call that would start a program where none can be
+// started; no errno has this value.
+#define VX_NO_SPAWN (-1)
 static char **vx_argv;
 
 #ifdef _WIN32
@@ -4802,7 +4823,12 @@ static void vx_windows_init(void) {
 }
 #endif
 
-static const char *vx_os_error(void) { return strerror(vx_errno); }
+static const char *vx_os_error(void) {
+#ifdef VX_IOS
+    if (vx_errno == VX_NO_SPAWN) return "iOS apps can't start other programs";
+#endif
+    return strerror(vx_errno);
+}
 
 // Writes [text] to standard output when [fd] is 1, or standard error.
 static void vx_os_write(int64_t fd, vx_str text) {
@@ -5430,10 +5456,16 @@ static int64_t vx_os_status(int status) {
 // Runs [cmd] with the shell; returns its exit status, or -1 if it couldn't
 // start.
 static int64_t vx_os_run(const char *cmd) {
+#ifdef VX_IOS
+    (void)cmd;
+    vx_errno = VX_NO_SPAWN;
+    return -1;
+#else
     fflush(stdout);
     int status = system(cmd);
     if (status == -1) { vx_errno = errno; return -1; }
     return vx_os_status(status);
+#endif
 }
 
 static int64_t vx_os_last_status;
@@ -5441,6 +5473,11 @@ static int64_t vx_os_last_status;
 // Runs [cmd] with the shell and returns what it printed; its exit status
 // is left in vx_os_last_status.
 static const char *vx_os_output(const char *cmd) {
+#ifdef VX_IOS
+    (void)cmd;
+    vx_errno = VX_NO_SPAWN;
+    return NULL;
+#endif
     fflush(stdout);
     FILE *p = popen(cmd, "r");
     if (!p) { vx_errno = errno; return NULL; }

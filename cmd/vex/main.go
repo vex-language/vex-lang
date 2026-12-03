@@ -80,6 +80,12 @@ package.toml follow --target.
   linux-armv7       32-bit ARM with hardware floating point (ARMv7-A, VFPv3),
                     such as a Raspberry Pi 2 or later running a 32-bit system
   windows-x64       on another system, set CC to the clang of LLVM-MinGW
+  ios-arm64         an iPhone or iPad, built on a Mac with Xcode's iOS SDK;
+                    only --archive and --shared, since Xcode builds the app
+  ios-sim-arm64     the iOS Simulator on Apple silicon, or on an Intel Mac
+  ios-sim-x64       (x64), with the simulator SDK. os.target is ios and
+                    os.isSimulator is true. vex:process and os.run throw,
+                    since iOS apps can't start programs
   rp2040            experimental: a Raspberry Pi Pico's RP2040, with no
                     operating system, as <out>.elf, or with -o <name>.uf2
                     as a UF2 file for its USB boot loader (see vex help
@@ -109,8 +115,11 @@ func init() {
 				"                    <name>.dll, and its C header\n" +
 				"  --traces          list the calls that led to a runtime error; on with --debug\n" +
 				"  --target os-arch  the system to build for: linux-x64, linux-arm64,\n" +
-				"                    linux-armv7, macos-arm64, macos-x64, windows-x64, or\n" +
-				"                    the boards rp2040 and mps2-an385 (default: this one)\n" +
+				"                    linux-armv7, macos-arm64, macos-x64, windows-x64,\n" +
+				"                    ios-arm64, ios-sim-arm64, ios-sim-x64, or the boards\n" +
+				"                    rp2040 and mps2-an385 (default: this one)\n" +
+				"  --min-os version  the oldest iOS or macOS version the code runs on, such\n" +
+				"                    as 17.0 (default: 18.0 for iOS, clang's for macOS)\n" +
 				"  --sysroot dir     the C library of a Linux target (see below)\n" +
 				"  --heap size       the heap of a board, such as 128k (default 64k)\n" + modeHelp +
 				"  VEX_SYSROOT_LINUX_ARM64, VEX_SYSROOT_LINUX_ARMV7, VEX_SYSROOT_LINUX_X64\n" +
