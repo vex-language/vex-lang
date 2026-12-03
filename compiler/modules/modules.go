@@ -742,6 +742,9 @@ func (l *loader) stdModule(name string, imp *Import) *Module {
 	if name == "os" {
 		sources = append(sources, source{"target.vx", targetSource(l.prog.Target, !l.opts.Release)})
 	}
+	if name == "runtime" {
+		sources = append(sources, source{"version.vx", versionSource()})
+	}
 	for _, s := range sources {
 		f := diag.NewFile(key+"/"+s.name, s.text)
 		tree, err := parser.Parse(f)

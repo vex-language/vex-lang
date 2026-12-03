@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/vex-language/vex-lang/compiler/cc"
+	"github.com/vex-language/vex-lang/compiler/modules"
 )
 
 // A [system] made of canned files and program outputs.
@@ -159,7 +160,7 @@ func diagnose(sys system, verbose bool) (string, bool) {
 func TestDoctorHealthyMac(t *testing.T) {
 	out, ok := diagnose(healthyMac(), false)
 	want := `Doctor summary (to see all details, run vex doctor -v):
-[✓] Vex (` + version + `)
+[✓] Vex (` + modules.Version() + `)
 [✓] C toolchain - builds Vex programs (Apple clang 17.0.0)
 [✓] git - downloads packages for vex get (git 2.39.5)
 [✓] Xcode - builds iOS apps (Xcode 16.3)
@@ -175,7 +176,7 @@ func TestDoctorHealthyMac(t *testing.T) {
 func TestDoctorVerbose(t *testing.T) {
 	out, _ := diagnose(healthyMac(), true)
 	for _, want := range []string{
-		"[✓] Vex (" + version + ")\n    • Vex " + version + " at /usr/local/bin/vex\n    • Standard library built in: core, json\n\n",
+		"[✓] Vex (" + modules.Version() + ")\n    • Vex " + modules.Version() + " at /usr/local/bin/vex\n    • Standard library built in: core, json\n\n",
 		"    • Apple clang 17.0.0 at /usr/bin/clang (found on PATH)\n    • A test program compiles and links\n",
 		"    • swiftc at /usr/bin/swiftc, for vex:crypto\n",
 		"    • git 2.39.5 (Apple Git-154) at /usr/bin/git\n",
