@@ -1,0 +1,86 @@
+// Hashable structs of `let` scalar fields are values: making one allocates
+// nothing, and sets, maps and AnyHashable box copies that hash and compare
+// by value.
+import "vex:isolate"
+import "vex:runtime"
+
+struct Font: Hashable {
+    let size: float = 16
+    let weight: int = 400
+    let italic: bool = false
+
+    fn bolder() -> Font => Font(size: size, weight: weight + 300, italic: italic)
+}
+
+struct Insets: Hashable {
+    let top: float?
+    let font: Font
+}
+
+/// Has its own hash, which keys still use.
+struct Cell: Hashable {
+    let row: int
+    let col: int
+
+    fn hash() -> int => row
+}
+
+struct Style {
+    font: Font
+    insets: Insets?
+}
+
+fn fontOf(i: int) -> Font => Font(size: float(i % 4), weight: 400)
+
+async fn main() {
+    let before = runtime.stats()
+    var total = 0.0
+    for i in 0..999 {
+        let f = Font(size: float(i))
+        if f == Font(size: float(i)) && f.bolder().weight == 700 { total += f.size }
+    }
+    println(total, runtime.stats().since(before).allocations)
+
+    let a = Font()
+    let b = Font(size: 16)
+    println(a, a == b, a == a.bolder())
+
+    // Sets and maps key on the value.
+    var fonts = Set<Font>()
+    for i in 0..10 { fonts.insert(fontOf(i)) }
+    println(fonts.len, fonts.contains(Font(size: 2)), fonts.contains(Font(size: 5)))
+    var uses: [Font: int] = [:]
+    for i in 0..10 { uses[fontOf(i)] = (uses[fontOf(i)] ?? 0) + 1 }
+    println(uses.len, uses[Font(size: 1)] ?? 0, uses[Font(size: 3)] ?? 0)
+    let cells: Set<Cell> = [Cell(row: 1, col: 1), Cell(row: 1, col: 2), Cell(row: 1, col: 1)]
+    println(cells.len, cells.contains(Cell(row: 1, col: 2)))
+
+    // Nested and optional fields hash and compare by value.
+    let i1 = Insets(top: 2, font: a)
+    let i2 = Insets(top: 2, font: b)
+    let i3 = Insets(top: nil, font: a)
+    println(i1 == i2, i1 == i3)
+    let insets: Set<Insets> = [i1, i2, i3]
+    println(insets.len)
+
+    // AnyHashable boxes a copy.
+    let keys: [AnyHashable] = [AnyHashable(a), AnyHashable(b), AnyHashable(a.bolder()), AnyHashable(1)]
+    println(keys[0] == keys[1], keys[0] == keys[2], keys[0] == keys[3])
+    let byKey: [AnyHashable: string] = [AnyHashable(a): "regular", AnyHashable(a.bolder()): "bold"]
+    println(byKey[AnyHashable(Font())] ?? "", byKey[AnyHashable(Font(weight: 700))] ?? "", byKey.len)
+    if let f = keys[2] as? Font { println("unboxed", f.weight) }
+    println(keys[0] is Font, keys[3] is Font, keys[0])
+
+    // Fields of heap structs, lists and optionals hold them inline.
+    var style = Style(font: a, insets: i1)
+    style.font = style.font.bolder()
+    println(style.font.weight, style.insets?.font?.weight ?? 0)
+    let list = [a, b, a.bolder()]
+    println(list.contains(Font(weight: 700)), list.indexOf(b) ?? -1, list.map { f in f.weight })
+    let maybe: Font? = list.first
+    println(maybe == a, maybe?.size ?? 0)
+
+    // Copies cross isolates.
+    let sent = await isolate.run(fn() -> Set<Font> => [Font(), Font(size: 20), Font()])
+    println(sent.len, sent.contains(Font(size: 20)))
+}
