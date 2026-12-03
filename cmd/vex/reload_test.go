@@ -249,12 +249,15 @@ func TestXcodeLink(t *testing.T) {
 	c := config()
 	for _, want := range []string{
 		"OTHER_LDFLAGS = $(inherited) -framework App -force_load " + hostLib + " -framework Foundation -lobjc -lm\n",
-		"FRAMEWORK_SEARCH_PATHS = $(inherited) \"" + out + "\"\n",
+		"FRAMEWORK_SEARCH_PATHS = $(inherited) \"" + filepath.Join(out, "Stubs") + "\"\n",
 		"LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks\n",
 	} {
 		if !strings.Contains(c, want) {
 			t.Errorf("framework: Generated.xcconfig lacks %q:\n%s", want, c)
 		}
+	}
+	if stub, err := os.ReadFile(filepath.Join(out, "Stubs", "App.framework", "App.tbd")); err != nil || !strings.Contains(string(stub), "@rpath/App.framework/App") {
+		t.Errorf("stub: %v\n%s", err, stub)
 	}
 	if got, err := exec.Command("otool", "-D", filepath.Join(fw, "App")).Output(); err != nil || !strings.Contains(string(got), "\n@rpath/App.framework/App") {
 		t.Errorf("install name: %q, %v", got, err)
