@@ -759,6 +759,8 @@ let todos: [Todo] = try db.fetchAll("SELECT * FROM todos WHERE done = 0")
 
 **Fatal error hook.** `os.onFatalError { e in ... }` adds a hook that runs once when a runtime error is about to stop the program, with the message, the `.vx` file and line, and the calls that led there, so the program can log it before it exits with the usual status. Every hook registered runs, newest first, so a library's and an app's both do.
 
+**Signals.** `os.onSignal(.interrupt) { ... }` runs a handler on Ctrl-C (and `.terminate`, `.hangup` for SIGTERM and SIGHUP) as a task on the event loop instead of ending the program, so it can save its work first; `for await _ in os.signals(.terminate)` reads them as a stream.
+
 **Error messages.** The compiler explains mistakes and suggests a fix:
 
 ```
