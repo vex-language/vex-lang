@@ -14,7 +14,7 @@ type Set struct{ Elem Type }
 func (s *Set) String() string { return "Set<" + s.Elem.String() + ">" }
 
 // The members of every set, for suggestions.
-var setMemberNames = []string{"len", "isEmpty", "contains", "insert", "remove", "union", "intersection",
+var setMemberNames = []string{"len", "isEmpty", "contains", "insert", "remove", "clear", "union", "intersection",
 	"subtracting", "isSubset", "toList", "copy"}
 
 // Reports whether `Set` means the built-in set type, which a declaration
@@ -148,6 +148,8 @@ func setMember(s *Set, name string) *memberSig {
 		return &memberSig{nil, &List{Elem: s.Elem}}
 	case "copy":
 		return &memberSig{nil, s}
+	case "clear":
+		return &memberSig{nil, Void}
 	}
 	return nil
 }
@@ -156,7 +158,7 @@ func setMember(s *Set, name string) *memberSig {
 // name that isn't a set operation, which the caller then checks as usual.
 func (c *checker) setCall(e *ast.CallExpr, m *ast.MemberExpr, s *Set, name string) (Type, bool) {
 	switch name {
-	case "insert", "remove":
+	case "insert", "remove", "clear":
 		c.constChange(m.X, "set")
 		return nil, false
 	case "union", "intersection", "subtracting", "isSubset":

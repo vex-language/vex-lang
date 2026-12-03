@@ -2848,6 +2848,8 @@ func (g *gen) memberBuiltin(e *ast.CallExpr, c *types.Call, line int) string {
 					decl(m.Key, k), cs[1], ctype(o), r, decl(m.Value, v), cs[0], line, k, v, r, wrapOpt(o, v), r)
 			case "copy":
 				return "vx_map_copy(" + cs[0] + ")"
+			case "clear":
+				return fmt.Sprintf("vx_map_clear(vx_map_mut(%s, %d))", cs[0], line)
 			}
 			return g.mapMember(e, c, m, cs, line)
 		}
