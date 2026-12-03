@@ -93,3 +93,30 @@ func TestLibLayoutTests(t *testing.T) {
 		t.Errorf("test lib/src/a: code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
+
+func TestTestSupport(t *testing.T) {
+	needCC(t)
+	useCache(t)
+	base := t.TempDir()
+	files := map[string]string{
+		"ui/test/support/support.vx": "import \"../../lib/src/a\"\n\npub fn fresh() -> a.State {\n    var s = a.State()\n    s.bump()\n    return s\n}\n",
+		"ui/test/src/a/a_test.vx":    "import \"test/support\"\n\ntest \"mirrored\" {\n    expect(support.fresh().count + secret() == 3)\n}\n",
+		"ui/lib/src/b/b_test.vx":     "import \"test/support\"\n\ntest \"beside\" {\n    expect(total(View(state: support.fresh())) == 41)\n}\n",
+	}
+	for k, v := range uiPackage {
+		files[k] = v
+	}
+	writeProject(t, base, files)
+	ui := filepath.Join(base, "ui")
+	code, out, errOut := runCLI("test", ui)
+	if code != exitOK || !strings.Contains(out, "ok    lib/src/a\nok    lib/src/b\n") {
+		t.Errorf("test: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+
+	// The support module is never part of the package itself.
+	writeProject(t, base, map[string]string{"ui/lib/src/b/extra.vx": "import \"../../../test/support\"\n\npub fn extra() -> int => support.fresh().count\n"})
+	code, _, errOut = runCLI("check", ui)
+	if code == exitOK || !strings.Contains(errOut, "only tests can import '../../../test/support'") {
+		t.Errorf("check: code %d, stderr %q", code, errOut)
+	}
+}

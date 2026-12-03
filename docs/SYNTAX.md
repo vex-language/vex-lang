@@ -3455,7 +3455,10 @@ ui/
   test/
     ui_test.vx               // tests package:ui
     src/state/state_test.vx  // tests lib/src/state, sees its private names
+    support/fakes.vx         // helpers for any test: import "test/support"
 ```
+
+- Code that several tests share goes in a module under `test/`, such as `test/support`. A test file anywhere in the project imports it as `import "test/support"`, a path from the project's folder whatever the test's own place. It belongs to the package, so it sees `internal` names, and it imports the package's modules relative to its own folder (`import "../../lib/src/state"`). Only tests can import it: `vex build`, `vex run` and the package's users never compile it, and importing it from other code is an error.
 
 - `expect(cond)` reports a failure and lets the test go on, so one run shows every problem. When `cond` compares two values (`==`, `!=`, `<`, `<=`, `>`, `>=`), the failure shows both; an optional second argument adds a message. `expect` only works in tests.
 - A test with `throws` may use `try`; an error passed up out of it fails the test.
