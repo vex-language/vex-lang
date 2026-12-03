@@ -3728,7 +3728,7 @@ $ vex doc vex:json Json        # the standard library too
 
 | Name | Description |
 |---|---|
-| `print(a, b, ...)` / `println(...)` | Print values separated by spaces |
+| `print(a, b, ...)` / `println(...)` | Print values separated by spaces. Standard output passes each line on when it ends, to a terminal or a pipe alike, so `vex run app.vx \| tee log` shows progress as it happens; into a regular file (`> out.txt`) it is fully buffered, which is many times faster, and everything is written by the time the program exits. `os.stdout.flush()` writes out a line not yet ended. Standard error isn't buffered |
 | `eprint(...)` / `eprintln(...)` | Print to standard error, for warnings and problems, in the same way |
 | `input(prompt)` | Read a line from standard input; the prompt is optional |
 | `int(x)`, `float(x)`, `str(x)` | Convert between types; `int` and `float` ignore spaces around the number, and stop the program if the text isn't one |
