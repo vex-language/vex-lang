@@ -423,7 +423,9 @@ func (s *server) scopeCompletions(c *completions, d *document, off int) {
 		}
 		imports := make([]string, 0)
 		for name := range f.mod.Imports[f.file] {
-			imports = append(imports, name)
+			if !modules.Nameless(name) {
+				imports = append(imports, name)
+			}
 		}
 		sort.Strings(imports)
 		for _, name := range imports {

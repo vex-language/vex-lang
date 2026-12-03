@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -341,6 +342,11 @@ func (c *checker) ident(id *ast.Ident) Type {
 	}
 	if c.imported(id.Name) != nil {
 		c.errorAt(id, fmt.Sprintf("use a name from it, e.g. %s.name", id.Name), "'%s' is a module, not a value", id.Name)
+		return Invalid
+	}
+	if d := c.namelessPrefix(id.Name); d != nil {
+		last := path.Base(d.Path)
+		c.errorAt(id, fmt.Sprintf("use its names without a prefix, or give it one: import %q as name", d.Path), "'%s' can't be used as a name in code", last)
 		return Invalid
 	}
 	hint := didYouMean(id.Name, c.visibleNames())
