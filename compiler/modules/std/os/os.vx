@@ -137,16 +137,16 @@ fn parseFrames(text: string) -> [StackFrame] {
     return frames
 }
 
-/// Registers [hook] to be called once when a runtime error is about to
-/// stop the program: a panic, an index out of range, a failed force
+/// Adds [hook] to the functions called once when a runtime error is about
+/// to stop the program: a panic, an index out of range, a failed force
 /// unwrap, an error thrown out of `main`, running out of memory or stack,
-/// or a crash. The hook runs on the failing thread before the usual
-/// message is printed, and the program then exits with the usual status,
-/// whatever the hook does. A runtime error inside the hook, or a call of
-/// [exit], ends it there.
+/// or a crash. The hooks run on the failing thread, newest first and each
+/// once, before the usual message is printed, and the program then exits
+/// with the usual status, whatever they do. A runtime error inside a
+/// hook, or a call of [exit], ends that hook there, and the hooks left
+/// still run.
 ///
-/// Each isolate has its own hook, registered by its own code; a later
-/// call replaces the earlier hook.
+/// Each isolate has its own hooks, registered by its own code.
 pub fn onFatalError(hook: fn(FatalError)) {
     cOnFatal(fn(message: string, file: string, line: int, frames: string) {
         hook(FatalError(message: message, file: file, line: line, frames: parseFrames(frames)))

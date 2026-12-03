@@ -429,34 +429,6 @@ func requiredBy(ifaces []*Interface, m *Func) bool {
 	return false
 }
 
-// Reports when struct [s] of another module can't be created here because
-// of private fields: one is given, or one has no default.
-func (c *checker) constructPrivate(e *ast.CallExpr, s *Struct) bool {
-	if s.Module == nil || s.Module == c.mod {
-		return false
-	}
-	for _, f := range s.Fields {
-		if f.Decl == nil || c.reach(f.Decl.Pub, f.Decl.Internal, s.Module) || f.ByInit {
-			continue
-		}
-		for _, a := range e.Args {
-			if a.Name != nil && a.Name.Name == f.Name {
-				c.errorAt(a.Name, fmt.Sprintf("mark it pub in %s to set it from other modules", s.Module), "field '%s' of %s is private to %s", f.Name, s, s.Module)
-				return true
-			}
-		}
-		if f.Default == nil {
-			hint := fmt.Sprintf("give '%s' a default or mark it pub, or add a pub static fn that creates it", f.Name)
-			if strings.HasPrefix(s.Module.Path, "vex:") {
-				hint = fmt.Sprintf("use a function of %s that makes one", s.Module)
-			}
-			c.errorAt(e.Fn, hint, "%s can't be created outside %s because field '%s' is private", s, s.Module, f.Name)
-			return true
-		}
-	}
-	return false
-}
-
 // Returns the type written as `mod.Name`.
 func (c *checker) qualifiedType(te *ast.NamedType) Type {
 	m := c.imported(te.Module)
@@ -570,7 +542,7 @@ func (c *checker) moduleCall(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 		return c.genericStructCall(e, g, want)
 	case m.structs[name] != nil && m.structs[name].Decl != nil:
 		s := m.structs[name]
-		if c.private(id, m, c.reach(s.Decl.Pub, s.Decl.Internal, m), kindName(s.Decl)+" '"+name+"'") || c.constructPrivate(e, s) {
+		if c.private(id, m, c.reach(s.Decl.Pub, s.Decl.Internal, m), kindName(s.Decl)+" '"+name+"'") {
 			return fail()
 		}
 		return c.construct(e, s)
@@ -590,7 +562,7 @@ func (c *checker) moduleCall(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 		case *Struct:
 			if len(a.params) > 0 {
 				c.errorAt(id, "create it with the struct's own name", "%s.%s is a generic typedef, so it can't be called", id.Module, name)
-			} else if !c.constructPrivate(e, t) {
+			} else {
 				return c.construct(e, t)
 			}
 		case *Enum:
