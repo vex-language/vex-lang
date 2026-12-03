@@ -150,6 +150,9 @@ type gen struct {
 	// The iterator descriptors written so far, by element type.
 	genDescs map[string]bool
 
+	// The type identities written so far.
+	dyn dynTypes
+
 	// The enums of the JSON module, and the functions converting values
 	// to and from them, which come after the constants they may use.
 	json, jsonErr *types.Enum
@@ -215,6 +218,12 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	for _, t := range info.Converts {
 		g.needRepr(t)
 	}
+	for _, t := range info.TypeTests {
+		g.needRepr(t)
+	}
+	for _, t := range info.PatternTests {
+		g.needRepr(t)
+	}
 
 	// Function bodies come first, since they discover the closures and
 	// function values whose declarations must precede them.
@@ -278,6 +287,7 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	}
 	g.valueTypedefs()
 	g.descType()
+	g.writeTypeInfos()
 	g.externLayouts(info)
 	for _, s := range heapStructs(info) {
 		g.line("struct %s {", structName(s))
@@ -637,6 +647,10 @@ func ctype(t types.Type) string {
 		return "vx_range"
 	case types.Bytes:
 		return "vx_list *"
+	case types.TypeType:
+		return "const vx_tyinfo *"
+	case types.AnyHashable:
+		return "void *"
 	}
 	return "void"
 }
@@ -1056,6 +1070,10 @@ func repr(t types.Type, x string) string {
 		return "vx_range_str(" + x + ")"
 	case types.Bytes:
 		return "vx_bytes_str(" + x + ")"
+	case types.TypeType:
+		return "((" + x + ")->name)"
+	case types.AnyHashable:
+		return "vx_ah_repr(" + x + ")"
 	}
 	return "VX_LIT(\"\")"
 }
@@ -1087,6 +1105,9 @@ func writeLit(b, s string) string {
 func show(t types.Type, x string) string {
 	if t == types.String {
 		return x
+	}
+	if t == types.AnyHashable {
+		return "vx_ah_show(" + x + ")"
 	}
 	if showsInline(t) {
 		return fmt.Sprintf("show_%s(%s)", mangle(t), x)
@@ -1657,11 +1678,11 @@ func (g *gen) assign(s *ast.AssignStmt) {
 			g.indexSet(s, x, set)
 			return
 		}
-		if _, ok := g.info.Types[x.X].(*types.Map); ok {
+		if mt, ok := g.info.Types[x.X].(*types.Map); ok {
 			m, k := g.temp(), g.temp()
 			setup = append(setup,
 				fmt.Sprintf("vx_map *%s = %s;", m, g.expr(x.X)),
-				fmt.Sprintf("%s = %s;", decl(g.info.Types[x.Index], k), g.expr(x.Index)))
+				fmt.Sprintf("%s = %s;", decl(mt.Key, k), g.expr(x.Index)))
 			target = fmt.Sprintf("(*(%s*)vx_map_set(vx_map_mut(%s, %d), &%s))", ctype(t), m, g.lineOf(x), k)
 			break
 		}
@@ -2249,6 +2270,9 @@ func (g *gen) value(e ast.Expr) string {
 				cmp = "!="
 			}
 			return g.ordered([]ast.Expr{e.X, e.Y}, func(cs []string) string {
+				if _, ok := operand.(*types.FuncType); ok {
+					return fmt.Sprintf("(%svx_fn_same(%s, %s))", map[string]string{"!=": "!"}[cmp], cs[0], cs[1])
+				}
 				return fmt.Sprintf("((void *)(%s) %s (void *)(%s))", cs[0], cmp, cs[1])
 			})
 		}
@@ -2364,6 +2388,10 @@ func (g *gen) value(e ast.Expr) string {
 			return g.expr(e.X)
 		case "isClosed":
 			return "((" + g.expr(e.X) + ")->closed)"
+		case "runtimeType":
+			return g.runtimeType(g.info.Types[e.X], g.expr(e.X))
+		case "type.name":
+			return "((" + g.expr(e.X) + ")->name)"
 		case "isNaN":
 			return "((bool)isnan(" + g.expr(e.X) + "))"
 		case "isFinite":
@@ -2737,6 +2765,8 @@ func (g *gen) builtin(c *types.Call, result types.Type, line int) string {
 			return g.toJSON(g.info.Types[c.Args[0]], cs[0])
 		case "jsonAs":
 			return fmt.Sprintf("%s(%s, NULL, &%s)", g.fromJSONFunc(result), cs[0], g.tries[len(g.tries)-1].err)
+		case "AnyHashable":
+			return cs[0]
 		case "Bytes", "Bytes.count", "Bytes.list", "Bytes.fromHex":
 			return bytesBuiltin(c.Builtin, cs, result, line)
 		case "int.parse", "float.parse":

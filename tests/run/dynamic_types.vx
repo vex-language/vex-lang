@@ -1,0 +1,127 @@
+/// Dynamic types: runtimeType, Type as a map key, AnyHashable, `is` for
+/// any instance of a generic type, and optionals as hashable keys.
+interface View { fn body() -> View }
+struct Text: View {
+    s: string
+    fn body() -> View => self
+}
+struct A: View {
+    fn body() -> View => self
+    fn toString() -> string => "B()"
+}
+struct B: View {
+    fn body() -> View => self
+}
+struct ForEach<T, K: Hashable>: View {
+    items: [T]
+    id: fn(T) -> K
+    fn body() -> View => Text("x")
+}
+enum Shape: View {
+    circle
+    fn body() -> View => Text("c")
+}
+struct Point: Hashable {
+    x: int
+    y: int
+}
+struct Key: Hashable {
+    width: float?
+}
+fn keyOf<T, K: Hashable>(x: T, id: fn(T) -> K) -> AnyHashable => id(x)
+fn main() {
+    let a: View = A()
+    let b: View = B()
+    println(a.runtimeType == b.runtimeType)
+    println(a.runtimeType == A().runtimeType)
+    println(a.runtimeType, b.runtimeType.name)
+    let f: View = ForEach([1, 2], id: fn(x) => x)
+    let g: View = ForEach(["a"], id: fn(x) => x)
+    let h: View = ForEach([3], id: fn(x) => x)
+    println(f.runtimeType, g.runtimeType)
+    println(f.runtimeType == g.runtimeType, f.runtimeType == h.runtimeType)
+    println(f is ForEach, a is ForEach)
+    let s: View = Shape.circle
+    println(s.runtimeType)
+    var counts: [Type: int] = [:]
+    for v in [a, b, f, g, h, s, A()] {
+        counts[v.runtimeType] = (counts[v.runtimeType] ?? 0) + 1
+    }
+    println(counts)
+    println(5.runtimeType, "x".runtimeType, [1].runtimeType)
+
+    let k1: AnyHashable = 1
+    let k2 = AnyHashable("one")
+    let k3: AnyHashable = Point(x: 1, y: 2)
+    println(k1, k2, k3)
+    println([k1, k2, k3])
+    println(k1 == 1, k1 == AnyHashable(1), k1 == k2, k3 == Point(x: 1, y: 2))
+    println(k1.runtimeType, k3.runtimeType)
+    var m: [AnyHashable: string] = [1: "int", "one": "string"]
+    m[Point(x: 1, y: 2)] = "point"
+    m[(1, "a")] = "record"
+    println(m[1] ?? "-", m["one"] ?? "-", m[Point(x: 1, y: 2)] ?? "-", m[(1, "a")] ?? "-", m[2] ?? "-")
+    if let n = k1 as? int {
+        println("int", n + 1)
+    }
+    println(k1 as? string, k2 as? string, k3 as? Point, k1 is int, k1 is string)
+    let ks: [AnyHashable] = [1, 2, 1]
+    println(Set(ks).len)
+    println(keyOf("abc", id: fn(s) => s.len) == AnyHashable(3))
+    match k3 {
+        p: Point => println("point", p.x)
+        _ => println("other")
+    }
+    let cache: [Key: int] = [Key(width: nil): 1, Key(width: 2.5): 2]
+    println(cache, cache[Key(width: nil)] ?? 0, cache[Key(width: 2.5)] ?? 0)
+    let om: [int?: string] = [nil: "none", 1: "one"]
+    println(om[nil] ?? "-", om[1] ?? "-")
+    identities()
+    let none: int? = nil
+    let zero: int? = 0
+    let sizes: [Size: string] = [Size(width: nil, height: 1): "auto", Size(width: 3.0, height: 1): "fixed"]
+    println(sizes[Size(width: nil, height: 2)] ?? "-", sizes[Size(width: 3.0, height: nil)] ?? "-", hash(none) != hash(zero))
+}
+
+struct Size: Hashable {
+    width: float?
+    height: int?
+    operator ==(other: Size) -> bool => width == other.width
+    fn hash() -> int => hash(width)
+}
+
+struct Button: Equatable {
+    label: string
+    action: fn()
+    onLong: fn()?
+}
+
+fn hello() {
+    println("hello")
+}
+
+fn makeCounter() -> fn() -> int {
+    var n = 0
+    return fn() -> int {
+        n += 1
+        return n
+    }
+}
+
+fn identities() {
+    let f = fn() { println("f") }
+    let g = f
+    println(f === g, f !== g)
+    let c1 = makeCounter()
+    let c2 = makeCounter()
+    let c3 = c1
+    println(c1 === c2, c1 === c3)
+    let h1: fn() = hello
+    let h2: fn() = hello
+    println(h1 === h2)
+    let b1 = Button(label: "ok", action: f, onLong: nil)
+    let b2 = Button(label: "ok", action: g, onLong: nil)
+    let b3 = Button(label: "ok", action: fn() { println("new") }, onLong: nil)
+    let b4 = Button(label: "ok", action: f, onLong: f)
+    println(b1 == b2, b1 == b3, b1 == b4, b4 == b4.copy())
+}
