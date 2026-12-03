@@ -3,11 +3,12 @@
 package types
 
 import (
-	"github.com/vex-language/vex-lang/compiler/modules"
+	"slices"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
 	"github.com/vex-language/vex-lang/compiler/diag"
+	"github.com/vex-language/vex-lang/compiler/modules"
 )
 
 // A Vex type.
@@ -35,6 +36,16 @@ var (
 	// struct, enum or interface called Bytes hides.
 	Bytes = &Basic{"Bytes"}
 
+	// The identity of a type, which `x.runtimeType` gives: equatable,
+	// hashable and printed as the type's name. A struct, enum or interface
+	// called Type hides it.
+	TypeType = &Basic{"Type"}
+
+	// Any hashable value with its type erased, compared and hashed as the
+	// value it holds. A struct, enum or interface called AnyHashable
+	// hides it.
+	AnyHashable = &Basic{"AnyHashable"}
+
 	// The result type of a function that returns nothing.
 	Void = &Basic{"void"}
 
@@ -42,6 +53,25 @@ var (
 	// type, so one mistake doesn't cause a chain of follow-up errors.
 	Invalid = &Basic{"invalid"}
 )
+
+// A generic struct or enum written without type arguments in `x is Name`,
+// which holds for any of its instances.
+type AnyInstance struct {
+	Name   string
+	Module *Module
+
+	// The generic type's template, a [Struct] or [Enum], and example
+	// type arguments for hints.
+	tmpl    Type
+	example string
+}
+
+// Returns the generic type's template, a [Struct] or [Enum] whose type
+// arguments are its own type parameters.
+func (a *AnyInstance) Template() Type { return a.tmpl }
+
+// Returns the generic type's name.
+func (a *AnyInstance) String() string { return a.Name }
 
 // A list type such as `[int]`.
 type List struct{ Elem Type }
@@ -86,6 +116,14 @@ type Interface struct {
 	// Methods added by `extension Name { ... }`, which every implementing
 	// type gets and can't replace.
 	Exts []*Func
+
+	// Defaults it gives for members that interfaces it extends require,
+	// as in `interface Leaf: View { fn body() -> View => self }`.
+	Defaults []*Func
+
+	// The built-in constraints it lists among the interfaces it extends,
+	// `Equatable` or `Hashable`, which each implementing type gets.
+	Constraints []string
 
 	generic  *genericIface
 	abstract bool
@@ -195,7 +233,17 @@ func (t *TypeParam) String() string { return t.Name }
 // Reports whether the parameter guarantees [constraint]. Comparable and
 // Hashable types can also be compared with `==`.
 func (t *TypeParam) Has(constraint string) bool {
-	for _, c := range t.Constraints {
+	cs := slices.Clone(t.Constraints)
+	ifaces := t.Ifaces
+	if t.Self != nil {
+		ifaces = append(slices.Clone(ifaces), t.Self)
+	}
+	for _, i := range ifaces {
+		for _, j := range i.All() {
+			cs = append(cs, j.Constraints...)
+		}
+	}
+	for _, c := range cs {
 		if c == constraint || constraint == "Equatable" && (c == "Comparable" || c == "Hashable") {
 			return true
 		}
@@ -214,6 +262,12 @@ type FuncType struct {
 	// What the function throws: the built-in Error struct, an enum, or nil
 	// when it doesn't throw.
 	Throws Type
+
+	// For a callback an extern function takes, the C types of the sized
+	// numbers its parameters and result name, such as `int32_t`, or "".
+	// They don't change the type: a `fn(int32)` is a `fn(int)`.
+	CParams []string
+	CResult string
 }
 
 // Returns the type in source form, such as `fn(int) -> bool`.
@@ -277,6 +331,9 @@ type Struct struct {
 	// Set for instances whose arguments are type parameters. They are only
 	// used while checking generic code and are never compiled.
 	abstract bool
+
+	// Set when the struct is passed by value; see [Struct.ByValue].
+	byValue bool
 }
 
 // Returns the struct's name.
@@ -558,6 +615,16 @@ type Func struct {
 	// For a method with its own type parameters, as seen by generic code:
 	// the parameters and the instances. [TypeArgs] is then the parameters.
 	gen *genericMethod
+
+	// Set for a method an interface extension adds whose body uses
+	// `Self`. Each implementing type gets its own copy, one of [Copies],
+	// and calls on interface values pick the copy for the value's type.
+	PerType bool
+	Copies  []*Func
+	copies  map[Type]*Func
+
+	// Set for one of the [Copies] of a per-type method.
+	copied bool
 }
 
 // Returns the signature, such as `fn add(a: int, b: int) -> int`.
@@ -595,6 +662,11 @@ type Param struct {
 	Name    string
 	Type    Type
 	Default ast.Expr
+
+	// The module that declares the function when the parameter is marked
+	// `internal`, or nil. Outside that module's package the parameter
+	// isn't part of a call.
+	Internal *Module
 }
 
 // A local variable, parameter, loop variable or `self`.
@@ -664,6 +736,11 @@ type Match struct {
 	// The arm that runs when the subject is known when compiling, such as
 	// `os.target`, or -1. The other arms generate no code.
 	Known int
+
+	// The types declared in tests that implement the sealed interface the
+	// match is on. The arms needn't handle them, so a value of one that no
+	// arm matches stops the program.
+	TestTypes []Type
 }
 
 // The checked meaning of one match arm.
@@ -929,6 +1006,12 @@ type Info struct {
 	// without a call, each with the closure it stands for.
 	TearOffs map[*ast.MemberExpr]ast.Expr
 
+	// Each `#callerLocation`, with the `SourceLocation` it creates: the
+	// location of the call that left the argument out, for the copies
+	// [Call.Args] holds, or of the directive itself, for a default used
+	// with no call, as when JSON decoding fills in a missing field.
+	CallerLocations map[*ast.CallerLocation]*ast.CallExpr
+
 	// Operators a struct defines, used by binary and unary expressions,
 	// indexing and compound assignments. For an index assignment, the
 	// `[]` operator that reads the old value of a compound assignment.
@@ -940,6 +1023,10 @@ type Info struct {
 	// Enum cases used as values without a call: `Shape.empty`, `.up`.
 	CaseValues map[ast.Expr]*Case
 
+	// Static constants and variables named by `.name` where their type is
+	// expected, as in `.title` for `Font.title`.
+	ImplicitConsts map[*ast.ImplicitMember]*Const
+
 	// Problems that don't stop the program from building, such as a local
 	// variable that is never used.
 	Warnings diag.List
@@ -949,7 +1036,11 @@ type Info struct {
 	Testing bool
 	Tests   []*ast.FuncDecl
 
-	// Conditions of `if` known when compiling, such as
+	// The absolute path of the file declaring each of [Tests], when the
+	// program was loaded from disk.
+	TestFiles []string
+
+	// Conditions of `if` and `guard` known when compiling, such as
 	// `os.target == .macos`, with their value. The branch not taken is
 	// checked but generates no code.
 	Known map[ast.Expr]bool

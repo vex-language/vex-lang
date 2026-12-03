@@ -38,6 +38,12 @@ func readLock(dir, root string) (map[string]*lockEntry, error) {
 		if cur == nil {
 			return nil
 		}
+		if cur.src.git == "" && cur.src.path != "" {
+			// A path dependency, read from its folder on every build.
+			cur.src.local = localDir(root, cur.src.path)
+			entries[cur.src.id(root)] = cur
+			return nil
+		}
 		if cur.src.git == "" || strings.HasPrefix(cur.src.git, "-") || cur.src.path != "" && !validPath(cur.src.path) || cur.hash == "" || cur.version.parts != 3 {
 			return fmt.Errorf("%s:%d: the entry above is incomplete; run 'vex get' to write the lock file again", p, line)
 		}
@@ -84,6 +90,8 @@ func readLock(dir, root string) (map[string]*lockEntry, error) {
 }
 
 // Writes the lock file in [dir] with [entries], sorted by name and source.
+// A path dependency gets its folder relative to [dir] and no version or
+// hash, since its files are read from disk on every build.
 func writeLock(dir string, entries []*lockEntry) error {
 	sort.Slice(entries, func(i, j int) bool {
 		a, b := entries[i], entries[j]
@@ -94,7 +102,20 @@ func writeLock(dir string, entries []*lockEntry) error {
 	})
 	var b strings.Builder
 	b.WriteString("# Written by vex get; don't edit it by hand. Commit it with the project.\n")
+	// Path dependencies hold folders with symbolic links resolved.
+	base := dir
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		base = real
+	}
 	for _, e := range entries {
+		if e.src.local != "" {
+			rel, err := filepath.Rel(base, e.src.local)
+			if err != nil {
+				rel = e.src.local
+			}
+			fmt.Fprintf(&b, "\n[[package]]\nname = %s\npath = %s\n", quote(e.name), quote(filepath.ToSlash(rel)))
+			continue
+		}
 		fmt.Fprintf(&b, "\n[[package]]\nname = %s\ngit = %s\n", quote(e.name), quote(e.src.git))
 		if e.src.path != "" {
 			fmt.Fprintf(&b, "path = %s\n", quote(e.src.path))

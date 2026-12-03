@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,13 +32,31 @@ func load(target string, stderr io.Writer) (*modules.Program, *types.Info, int) 
 // Loads and checks the program at [target] like [load], with its tests
 // and for the system [opts] choose.
 func loadWith(opts modules.Options, target string, stderr io.Writer) (*modules.Program, *types.Info, int) {
-	pkgs, err := packages.Resolve(target, stderr)
+	// A program in a package's bench folder builds with the package's
+	// dependencies and bindings.
+	project := target
+	if dir := modules.BenchPackage(target); dir != "" {
+		project = dir
+	}
+	pkgs, err := packages.Resolve(project, stderr)
 	if err != nil {
 		return nil, nil, report(nil, err, stderr)
 	}
 	opts.Packages = pkgs
-	if err := updateBindings(target, stderr); err != nil {
+	if err := updateBindings(project, stderr); err != nil {
 		return nil, nil, report(nil, err, stderr)
+	}
+	bound, err := updatePackageBindings(pkgs, stderr)
+	if err != nil {
+		return nil, nil, report(nil, err, stderr)
+	}
+	if len(bound) > 0 {
+		overlay := maps.Clone(opts.Overlay)
+		if overlay == nil {
+			overlay = map[string]string{}
+		}
+		maps.Copy(overlay, bound)
+		opts.Overlay = overlay
 	}
 	prog, err := modules.LoadWith(target, opts)
 	if prog != nil {
@@ -158,9 +177,13 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	traces := fs.Bool("traces", false, "list the calls that led to a runtime error")
 	targetName := fs.String("target", "", "the system to build for, such as linux-arm64")
 	sysroot := fs.String("sysroot", "", "the folder with the C library of a Linux target")
+	heap := fs.String("heap", "", "the heap of a microcontroller build, such as 64k")
+	archive := fs.Bool("archive", false, "build a static library for a host app, with a C header")
+	shared := fs.Bool("shared", false, "build a shared library for a host app, with a C header")
+	minOS := fs.String("min-os", "", "the oldest iOS or macOS version to run on, such as 18.0")
 	mode := addModeFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--target os-arch] [--sysroot dir] [--traces] [--debug] [--sanitize=list]")
+		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--archive | --shared] [--target os-arch] [--min-os version] [--sysroot dir] [--heap size] [--traces] [--debug] [--sanitize=list]")
 	}
 	// Accept the flag after the file name too: vex build app.vx -o app.
 	var files []string
@@ -174,9 +197,15 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		files = append(files, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
-	if len(files) > 1 {
+	if len(files) > 1 || *archive && *shared {
 		fs.Usage()
 		return exitUsage
+	}
+	output := cc.Program
+	if *archive {
+		output = cc.Archive
+	} else if *shared {
+		output = cc.Shared
 	}
 	path := target(files)
 	sys := cc.Host()
@@ -188,12 +217,26 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		}
 		sys = t
 	}
-	prog, info, code := loadWith(modules.Options{Target: sys}, path, stderr)
+	if sys.OS == "ios" && output == cc.Program {
+		fmt.Fprintf(stderr, "vex: an iOS app is built and launched by Xcode, so vex can't build a program for %s; build a static library with --archive and link it into the app\n", sys)
+		return exitUsage
+	}
+	if *minOS != "" {
+		if !sys.Apple() {
+			fmt.Fprintf(stderr, "vex: --min-os is for iOS and macOS targets, not %s\n", sys)
+			return exitUsage
+		}
+		if err := cc.ParseMinOS(*minOS); err != nil {
+			fmt.Fprintf(stderr, "vex: %v\n", err)
+			return exitUsage
+		}
+	}
+	prog, info, code := loadWith(modules.Options{Target: sys, Release: !*mode.debug}, path, stderr)
 	if code != exitOK {
 		return code
 	}
 	name := prog.Name
-	if name == "" {
+	if name == "" || prog.Bench {
 		name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	}
 	named := *out != ""
@@ -201,8 +244,10 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		*out = name
 	}
 	opts := prog.CCOptions()
+	opts.Output = output
 	opts.Sysroot = *sysroot
-	if !mode.apply(&opts, stderr) {
+	opts.MinOS = *minOS
+	if !mode.apply(&opts, stderr) || !applyHeap(*heap, sys, &opts, stderr) {
 		return exitUsage
 	}
 	sources := append(slices.Clip(prog.Sources), opts.Sources...)
@@ -215,15 +260,34 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 		*out = filepath.Join(*out, name)
+		named = false
 	}
-	*out = sys.Executable(*out)
+	// A board's program is an ELF file, or a UF2 file for its boot loader
+	// when the output ends in .uf2.
+	uf2 := sys.Freestanding() && strings.EqualFold(filepath.Ext(*out), ".uf2")
+	if uf2 && !sys.HasUF2() {
+		fmt.Fprintf(stderr, "vex: %s has no UF2 boot loader; write an ELF file instead\n", sys)
+		return exitUsage
+	}
+	switch {
+	case output != cc.Program:
+		*out = libraryFile(*out, named, sys, output)
+	case !uf2:
+		*out = sys.Executable(*out)
+	}
 	if msg := checkOutput(*out, sources); msg != "" {
 		fmt.Fprintf(stderr, "vex: %s\n", msg)
 		return exitUsage
 	}
+	if output != cc.Program {
+		if msg := checkOutput(libraryHeader(*out), sources); msg != "" {
+			fmt.Fprintf(stderr, "vex: %s\n", msg)
+			return exitUsage
+		}
+	}
 	if opts.Debug {
 		keep := *out
-		if sys.OS == "windows" {
+		if sys.OS == "windows" || uf2 || output != cc.Program {
 			keep = strings.TrimSuffix(keep, filepath.Ext(keep))
 		}
 		opts.KeepC = keep + ".c"
@@ -232,17 +296,53 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 	}
-	src := generate(prog, info, genOptions(prog, info, *traces || *mode.debug, opts))
+	gen := genOptions(prog, info, *traces || *mode.debug, opts)
+	gen.Library = output != cc.Program
+	src := generate(prog, info, gen)
 	if opts.KeepC != "" {
 		// At the end, so the line numbers of #line directives that point
 		// back at the file stay right.
 		src += keptCMarker
 	}
-	if err := cc.CompileWith(src, *out, opts); err != nil {
+	exe := *out
+	if uf2 {
+		dir, err := os.MkdirTemp("", "vex-uf2-")
+		if err != nil {
+			fmt.Fprintf(stderr, "vex: %v\n", err)
+			return exitError
+		}
+		defer os.RemoveAll(dir)
+		exe = filepath.Join(dir, name+".elf")
+	}
+	if err := cc.CompileWith(src, exe, opts); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
 	}
-	if sys != cc.Host() {
+	if uf2 {
+		if err := cc.WriteUF2(exe, *out, sys); err != nil {
+			fmt.Fprintf(stderr, "vex: %v\n", err)
+			return exitError
+		}
+	}
+	if output != cc.Program {
+		header := libraryHeader(*out)
+		stem := strings.TrimSuffix(filepath.Base(header), ".h")
+		if err := os.WriteFile(header, []byte(codegen.Header(info, stem)), 0o644); err != nil {
+			fmt.Fprintf(stderr, "vex: %v\n", err)
+			return exitError
+		}
+		fmt.Fprintf(stdout, "Built %s and its header %s\n", *out, header)
+		if output == cc.Archive {
+			fmt.Fprintf(stdout, "Link it with: %s\n", strings.Join(opts.HostLinkArgs(), " "))
+		}
+		if opts.KeepC != "" {
+			fmt.Fprintf(stdout, "Kept the C code in %s\n", opts.KeepC)
+		}
+		return exitOK
+	}
+	if flash, ram, err := cc.ImageSize(exe); err == nil && sys.Freestanding() {
+		fmt.Fprintf(stdout, "Built %s for %s: %d KB of flash, %d KB of RAM\n", *out, sys, (flash+1023)/1024, (ram+1023)/1024)
+	} else if sys != cc.Host() {
 		fmt.Fprintf(stdout, "Built %s for %s\n", *out, sys)
 	} else {
 		fmt.Fprintf(stdout, "Built %s\n", *out)
@@ -253,6 +353,65 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
+// Returns the file name of the library [output] for [sys] at [out]: a
+// name the user chose gets the library's extension when it has none, and
+// the program's own name becomes libname.a, libname.dylib, libname.so or
+// name.dll.
+func libraryFile(out string, named bool, sys cc.Target, output cc.Output) string {
+	ext := ".a"
+	if output == cc.Shared {
+		switch sys.OS {
+		case "macos", "ios":
+			ext = ".dylib"
+		case "windows":
+			ext = ".dll"
+		default:
+			ext = ".so"
+		}
+	}
+	if named {
+		if filepath.Ext(out) == "" {
+			out += ext
+		}
+		return out
+	}
+	base := filepath.Base(out)
+	if output == cc.Archive || sys.OS != "windows" {
+		base = "lib" + base
+	}
+	return filepath.Join(filepath.Dir(out), base+ext)
+}
+
+// Returns the path of the C header of the library at [lib], next to it
+// and named without its lib prefix and extension: app.h for libapp.a.
+func libraryHeader(lib string) string {
+	stem := strings.TrimSuffix(filepath.Base(lib), filepath.Ext(lib))
+	if len(stem) > 3 && strings.HasPrefix(stem, "lib") {
+		stem = stem[3:]
+	}
+	return filepath.Join(filepath.Dir(lib), stem+".h")
+}
+
+// Sets the heap of a microcontroller build for [sys] from the --heap
+// flag [heap], reporting a bad size or another target to [stderr].
+// Returns false when it fails.
+func applyHeap(heap string, sys cc.Target, opts *cc.Options, stderr io.Writer) bool {
+	if heap == "" {
+		return true
+	}
+	if !sys.Freestanding() {
+		fmt.Fprintln(stderr, "vex: --heap is for microcontroller targets, such as --target rp2040")
+		return false
+	}
+	n, err := cc.ParseSize(heap)
+	if err != nil {
+		fmt.Fprintf(stderr, "vex: %v\n", err)
+		return false
+	}
+	opts.Heap = n
+	return true
+}
+
 func runRun(args []string, stdout, stderr io.Writer) int {
 	// Flags come first; then the program, when the next argument names a
 	// .vx file or a folder, or any file outside a project; the rest, after
@@ -260,12 +419,19 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	mode := addModeFlags(fs)
+	targetName := fs.String("target", "", "the system to run on, which must be this one")
 	fs.Usage = func() { fmt.Fprintln(stderr, "Usage: vex run [--debug] [--sanitize=list] [file or folder] [-- args]") }
 	if len(args) > 0 && args[0] != "--" && strings.HasPrefix(args[0], "-") {
 		if err := fs.Parse(args); err != nil {
 			return exitUsage
 		}
 		args = fs.Args()
+	}
+	if *targetName != "" {
+		if msg := runTargetError(*targetName); msg != "" {
+			fmt.Fprintf(stderr, "vex: %s\n", msg)
+			return exitUsage
+		}
 	}
 	var program []string
 	if len(args) > 0 && args[0] != "--" {
@@ -280,7 +446,10 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	}
 	stop := catchStop()
 	defer stop.release()
-	prog, info, code := load(target(program), stderr)
+	// Bench programs run as vex build makes them: os.isDebug is false and
+	// stack traces are left out, unless --debug is given.
+	bench := modules.BenchPackage(target(program)) != ""
+	prog, info, code := loadWith(modules.Options{Release: bench && !*mode.debug}, target(program), stderr)
 	if code != exitOK {
 		return code
 	}
@@ -295,7 +464,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	if !mode.apply(&opts, stderr) {
 		return exitUsage
 	}
-	src := generate(prog, info, genOptions(prog, info, true, opts))
+	src := generate(prog, info, genOptions(prog, info, !bench || *mode.debug, opts))
 	if err := cc.CompileWith(src, exe, opts); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
@@ -304,6 +473,23 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	return execute(exe, args, stdout, stderr)
+}
+
+// Returns why `vex run --target [name]` can't run a program, or "" when
+// [name] is the host, where it runs as without the flag.
+func runTargetError(name string) string {
+	t, err := cc.ParseTarget(name)
+	switch {
+	case err != nil:
+		return err.Error()
+	case t == cc.Host():
+		return ""
+	case t.OS == "ios":
+		return fmt.Sprintf("vex run can't run a program for %s: an iOS app is built and launched by Xcode; build a static library with vex build --target %s --archive and link it into the app", t, t)
+	case t.Freestanding():
+		return fmt.Sprintf("vex run can't run a program for %s; build it with vex build --target %s and copy it to the board with vex flash", t, t)
+	}
+	return fmt.Sprintf("vex run runs programs on this computer, not %s; build one with vex build --target %s and copy it there, or use vex deploy", t, t)
 }
 
 // Runs the program [exe] with [args] and returns its exit code, reporting
@@ -370,6 +556,28 @@ func windowsCrash(code uint32) string {
 // The last line of the C code a debug build keeps, which marks the file
 // as one later debug builds may replace.
 const keptCMarker = "// Generated by vex build --debug; replaced by each debug build.\n"
+
+// Returns the project folder holding [target] when [target] is a folder
+// without a project file inside a project, a module folder whose tests
+// `vex test` runs.
+func moduleTarget(target string) (string, bool) {
+	if info, err := os.Stat(target); err != nil || !info.IsDir() {
+		return "", false
+	}
+	if _, err := os.Stat(filepath.Join(target, modules.ProjectFile)); err == nil {
+		return "", false
+	}
+	dir, err := filepath.Abs(target)
+	if err != nil {
+		return "", false
+	}
+	for parent := filepath.Dir(dir); parent != dir; dir, parent = parent, filepath.Dir(parent) {
+		if _, err := os.Stat(filepath.Join(parent, modules.ProjectFile)); err == nil {
+			return parent, true
+		}
+	}
+	return "", false
+}
 
 // Reports whether the folder [dir] holds `.vx` files of [prog] other than
 // those of its project folder.
@@ -439,19 +647,31 @@ func same(a, b string) bool {
 	return err1 == nil && err2 == nil && os.SameFile(x, y)
 }
 
-// Loads the program at [target] with its tests. A file of a project is
-// loaded with the rest of the project, so that its tests see the whole
-// module, and only its own tests are kept.
-func loadTests(target string, stderr io.Writer) (*modules.Program, *types.Info, int) {
+// Returns the options that load the tests at [target], and the folder or
+// file to load. A module folder of a project is loaded with its project,
+// keeping that module's tests; a file of a project is loaded with the rest
+// of the project, so that its tests see the whole module, keeping only its
+// own tests.
+func testOptions(target string) (modules.Options, string) {
 	opts := modules.Options{Tests: true}
+	if dir, ok := moduleTarget(target); ok {
+		opts.TestDir = target
+		return opts, dir
+	}
 	if st, err := os.Stat(target); err == nil && !st.IsDir() {
 		dir := filepath.Dir(target)
 		if _, err := os.Stat(filepath.Join(dir, modules.ProjectFile)); err == nil {
 			opts.TestFile = filepath.Base(target)
-			target = dir
+			return opts, dir
 		}
 	}
-	return loadWith(opts, target, stderr)
+	return opts, target
+}
+
+// Loads the program at [target] with its tests, as [testOptions] says.
+func loadTests(target string, stderr io.Writer) (*modules.Program, *types.Info, int) {
+	opts, project := testOptions(target)
+	return loadWith(opts, project, stderr)
 }
 
 func runTest(args []string, stdout, stderr io.Writer) int {
@@ -459,9 +679,15 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	filter := fs.String("filter", "", "run only the tests whose names contain this text")
 	timeout := fs.Int("timeout", 30, "fail a test that runs longer than this many seconds")
+	update := fs.Bool("update-snapshots", false, "set testing.updateSnapshots, so snapshot tests write what they see")
+	release := fs.Bool("release", false, "build the tests as vex build builds a program: os.isDebug false, no stack traces")
+	archive := fs.Bool("archive", false, "build the tests into a static library whose vex_test_main runs them")
+	targetName := fs.String("target", "", "the system to build the tests for, with --archive")
+	minOS := fs.String("min-os", "", "the oldest iOS or macOS version the tests run on, with --archive")
+	out := fs.String("o", "", "the static library to write, with --archive")
 	mode := addModeFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: vex test [file or folder] [-filter text] [-timeout seconds] [--debug] [--sanitize=list]")
+		fmt.Fprintln(stderr, "Usage: vex test [file or folder] [-filter text] [-timeout seconds] [--update-snapshots] [--release | --debug] [--sanitize=list] [--archive [--target os-arch] [--min-os version] [-o output]]")
 	}
 	var files []string
 	for len(args) > 0 {
@@ -478,11 +704,45 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return exitUsage
 	}
+	if *release && *mode.debug {
+		fmt.Fprintln(stderr, "vex: --release and --debug can't be combined")
+		return exitUsage
+	}
+	sys := cc.Host()
+	if *targetName != "" {
+		t, err := cc.ParseTarget(*targetName)
+		if err != nil {
+			fmt.Fprintf(stderr, "vex: %v\n", err)
+			return exitUsage
+		}
+		sys = t
+	}
+	if msg := testArchiveError(fs, *archive, sys); msg != "" {
+		fmt.Fprintf(stderr, "vex: %s\n", msg)
+		return exitUsage
+	}
+	if *minOS != "" {
+		if err := cc.ParseMinOS(*minOS); err != nil {
+			fmt.Fprintf(stderr, "vex: %v\n", err)
+			return exitUsage
+		}
+	}
 	stop := catchStop()
 	defer stop.release()
-	prog, info, code := loadTests(target(files), stderr)
+	opts, project := testOptions(target(files))
+	opts.Release, opts.Target = *release, sys
+	prog, info, code := loadWith(opts, project, stderr)
 	if code != exitOK {
 		return code
+	}
+	ccOpts := prog.CCOptions()
+	if !mode.apply(&ccOpts, stderr) {
+		return exitUsage
+	}
+	if *archive {
+		ccOpts.Output = cc.Archive
+		ccOpts.MinOS = *minOS
+		return buildTestArchive(prog, info, ccOpts, project, opts.TestDir, *out, !*release, stdout, stderr)
 	}
 	dir, err := os.MkdirTemp("", "vex-test-")
 	if err != nil {
@@ -491,17 +751,111 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	}
 	defer os.RemoveAll(dir)
 	exe := cc.Executable(filepath.Join(dir, "test"))
-	opts := prog.CCOptions()
-	if !mode.apply(&opts, stderr) {
-		return exitUsage
-	}
-	src := generate(prog, info, genOptions(prog, info, true, opts))
-	if err := cc.CompileWith(src, exe, opts); err != nil {
+	src := generate(prog, info, genOptions(prog, info, !*release, ccOpts))
+	if err := cc.CompileWith(src, exe, ccOpts); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
 	}
 	if code, ok := stop.stopped(); ok {
 		return code
 	}
-	return execute(exe, []string{*filter, strconv.Itoa(*timeout)}, stdout, stderr)
+	// The test program reads the filter, the timeout and whether to update
+	// snapshots from its arguments, in that order.
+	args = []string{*filter, strconv.Itoa(*timeout), "0"}
+	if *update {
+		args[2] = "1"
+	}
+	return execute(exe, args, stdout, stderr)
+}
+
+// Returns why `vex test` can't take the flags set in [fs] with or
+// without --archive, [archive], for the system [sys], or "" when it can.
+func testArchiveError(fs *flag.FlagSet, archive bool, sys cc.Target) string {
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if !archive {
+		switch {
+		case sys.OS == "ios":
+			return fmt.Sprintf("vex test can't run tests for %s: an iOS app is built and launched by Xcode; build them into a static library with vex test --target %s --archive and return vex_test_main(argc, argv) from the host's main", sys, sys)
+		case sys != cc.Host() && sys.Freestanding():
+			return fmt.Sprintf("vex test runs tests on this computer, not on %s", sys)
+		case sys != cc.Host():
+			return fmt.Sprintf("vex test runs tests on this computer, not %s; build them into a static library with vex test --target %s --archive and link it into a host there", sys, sys)
+		case set["min-os"] || set["o"]:
+			return "--min-os and -o build a test library; add --archive"
+		}
+		return ""
+	}
+	switch {
+	case sys.Freestanding():
+		return fmt.Sprintf("%s has no operating system to load a library; run tests on this computer instead", sys)
+	case set["min-os"] && !sys.Apple():
+		return fmt.Sprintf("--min-os is for iOS and macOS targets, not %s", sys)
+	case set["filter"] || set["timeout"] || set["update-snapshots"]:
+		return "with --archive, -filter, -timeout and --update-snapshots are arguments of vex_test_main, given when the host runs the tests"
+	}
+	return ""
+}
+
+// Builds the tests of [prog] into a static library and its header, with
+// vex_test_main in place of main, and returns the exit code. [project]
+// and [testDir] are what vex test was given, and [out] the -o flag, a
+// file or a folder; [traces] keeps stack traces.
+func buildTestArchive(prog *modules.Program, info *types.Info, opts cc.Options, project, testDir, out string, traces bool, stdout, stderr io.Writer) int {
+	name := prog.Name
+	if name == "" {
+		name = strings.TrimSuffix(strings.TrimSuffix(filepath.Base(project), filepath.Ext(project)), "_test")
+	}
+	if testDir != "" {
+		if rel, err := filepath.Rel(prog.Dir, testDir); err == nil {
+			name += "_" + rel
+		}
+	}
+	name = archiveStem(name) + "_test"
+	// An output naming a folder puts the library inside it.
+	named := out != ""
+	if info, err := os.Stat(out); named && err == nil && info.IsDir() {
+		out, named = filepath.Join(out, name), false
+	} else if !named {
+		out = name
+	}
+	out = libraryFile(out, named, opts.Target, cc.Archive)
+	sources := append(slices.Clip(prog.Sources), opts.Sources...)
+	for _, f := range []string{out, libraryHeader(out)} {
+		if msg := checkOutput(f, sources); msg != "" {
+			fmt.Fprintf(stderr, "vex: %s\n", msg)
+			return exitUsage
+		}
+	}
+	gen := genOptions(prog, info, traces, opts)
+	gen.Library = true
+	if err := cc.CompileWith(generate(prog, info, gen), out, opts); err != nil {
+		fmt.Fprintf(stderr, "vex: %v\n", err)
+		return exitError
+	}
+	header := libraryHeader(out)
+	if err := os.WriteFile(header, []byte(codegen.TestHeader), 0o644); err != nil {
+		fmt.Fprintf(stderr, "vex: %v\n", err)
+		return exitError
+	}
+	fmt.Fprintf(stdout, "Built %s and its header %s\n", out, header)
+	fmt.Fprintf(stdout, "Link it with: %s\n", strings.Join(opts.HostLinkArgs(), " "))
+	return exitOK
+}
+
+// Returns [name] with each run of characters that can't be in a C
+// identifier replaced by one underscore, for a library's file name.
+func archiveStem(name string) string {
+	var b strings.Builder
+	under := false
+	for _, r := range filepath.ToSlash(name) {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+			under = false
+		} else if !under && b.Len() > 0 {
+			b.WriteByte('_')
+			under = true
+		}
+	}
+	return strings.TrimSuffix(b.String(), "_")
 }

@@ -1,0 +1,43 @@
+// Takes commands typed into `vex monitor` on a Raspberry Pi Pico: `on` and
+// `off` drive the LED, `temp` reads the temperature sensor, and `roll`
+// rolls a die. The LED blinks while the program waits, since reading the
+// console only parks its task. Build it with `vex flash --monitor`.
+import "vex:random"
+import "vex:rp2040"
+import "vex:time"
+
+async fn main() {
+    let led = rp2040.outputPin(25)
+    var blinking = true
+    heartbeat(led, fn() => blinking)
+    let console = rp2040.Uart(number: 0)
+    println("commands: on, off, temp, roll")
+    print("> ")
+    for await line in console.lines() {
+        match line.trim() {
+            "on" => {
+                blinking = false
+                led.write(true)
+            }
+            "off" => {
+                blinking = false
+                led.write(false)
+            }
+            "temp" => println("{rp2040.temperature():.1} C")
+            "roll" => println("{random.nextInt(1..=6)}")
+            "" => {}
+            _ => println("unknown command {line}")
+        }
+        print("> ")
+    }
+}
+
+/// Toggles [led] twice a second while [on] says so.
+async fn heartbeat(led: rp2040.Pin, on: fn() -> bool) {
+    while true {
+        await time.sleep(500)
+        if on() {
+            led.toggle()
+        }
+    }
+}

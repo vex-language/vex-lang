@@ -1,0 +1,12 @@
+// Mistakes with type arguments before a trailing block.
+struct Keyed<K, V> {
+    make: fn(K) -> V
+}
+
+fn main() {
+    let a = Keyed<int, string> { id in id }
+    let b = Keyed<int> { id in "b" }
+}
+
+// error: 7:40: expected string, found int
+// error: 8:19: Keyed takes 2 type arguments, found 1

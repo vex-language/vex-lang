@@ -1,15 +1,20 @@
-# Adds clang and lld from the LLVM release, a musl sysroot and a static
-# OpenSSL libcrypto to the SDK at $sdk/toolchain, so programs are built as
-# static executables that run on any x86-64 Linux. Sourced by build.sh on
-# an x86-64 Linux machine with curl, zstd, make, perl and patchelf.
+# Adds clang and lld from the LLVM release, a musl sysroot and static
+# OpenSSL libcrypto and libssl to the SDK at $sdk/toolchain, so programs
+# are built as static executables that run on any Linux with the same
+# processor.
+# Sourced by build.sh for linux-x64 or linux-arm64, on Linux with that
+# processor, curl, zstd, make, perl and patchelf.
 
-[ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] || {
-	echo "error: the linux-x64 SDK must be built on x86-64 Linux" >&2
+case $target in
+linux-x64) cpu=x86_64 llvm=LLVM-$LLVM_VERSION-Linux-X64 llvm_sha256=$LLVM_LINUX_X64_SHA256 ;;
+linux-arm64) cpu=aarch64 llvm=LLVM-$LLVM_VERSION-Linux-ARM64 llvm_sha256=$LLVM_LINUX_ARM64_SHA256 ;;
+esac
+[ "$(uname -s)-$(uname -m)" = "Linux-$cpu" ] || {
+	echo "error: the $target SDK must be built on $cpu Linux" >&2
 	exit 1
 }
 
-llvm=LLVM-$LLVM_VERSION-Linux-X64
-fetch "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/$llvm.tar.zst" "$LLVM_SHA256"
+fetch "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/$llvm.tar.zst" "$llvm_sha256"
 fetch "https://musl.libc.org/releases/musl-$MUSL_VERSION.tar.gz" "$MUSL_SHA256"
 fetch "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz" "$OPENSSL_SHA256"
 
@@ -32,8 +37,8 @@ ln -sf llvm-ranlib "$tc/bin/ranlib"
 res=lib/clang/$(echo "$LLVM_VERSION" | cut -d. -f1)
 mkdir -p "$tc/$res/lib"
 cp -R "$src/$res/include" "$tc/$res/"
-cp -R "$src/$res/lib/x86_64-unknown-linux-gnu" "$tc/$res/lib/"
-cp -R "$src/$res/lib/x86_64-unknown-linux-gnu" "$tc/$res/lib/x86_64-unknown-linux-musl"
+cp -R "$src/$res/lib/$cpu-unknown-linux-gnu" "$tc/$res/lib/"
+cp -R "$src/$res/lib/$cpu-unknown-linux-gnu" "$tc/$res/lib/$cpu-unknown-linux-musl"
 
 # Shared libraries the tools need beyond glibc, such as libLLVM and
 # libstdc++, go to toolchain/lib, which the tools find through their
@@ -60,15 +65,15 @@ tar -xzf "$cache/musl-$MUSL_VERSION.tar.gz" -C "$work"
 (
 	cd "$work/musl-$MUSL_VERSION"
 	./configure --prefix="$sysroot/usr" --syslibdir="$sysroot/lib" --disable-shared \
-		CC="$tc/bin/clang --target=x86_64-unknown-linux-musl" \
+		CC="$tc/bin/clang --target=$cpu-unknown-linux-musl" \
 		AR="$tc/bin/llvm-ar" RANLIB="$tc/bin/llvm-ranlib" >/dev/null
 	make -j"$(nproc)" >/dev/null
 	make install >/dev/null
 )
 
 # From here on, plain `clang` builds static musl programs.
-cat >"$tc/bin/clang.cfg" <<'EOF'
---target=x86_64-unknown-linux-musl
+cat >"$tc/bin/clang.cfg" <<EOF
+--target=$cpu-unknown-linux-musl
 --sysroot=<CFGDIR>/../sysroot
 -static
 -fuse-ld=lld
@@ -82,10 +87,10 @@ tar -xzf "$cache/openssl-$OPENSSL_VERSION.tar.gz" -C "$work"
 kernel=$work/kernel-headers
 mkdir -p "$kernel"
 cp -R /usr/include/linux /usr/include/asm-generic "$kernel/"
-cp -R /usr/include/x86_64-linux-gnu/asm "$kernel/"
+cp -R "/usr/include/$cpu-linux-gnu/asm" "$kernel/"
 (
 	cd "$work/openssl-$OPENSSL_VERSION"
-	./Configure linux-x86_64 no-shared no-module no-dso no-engine no-async no-afalgeng \
+	./Configure "linux-$cpu" no-shared no-module no-dso no-engine no-async no-afalgeng \
 		no-tests no-docs --prefix="$sysroot/usr" --libdir=lib --openssldir=/etc/ssl \
 		CC="$tc/bin/clang" AR="$tc/bin/llvm-ar" RANLIB="$tc/bin/llvm-ranlib" \
 		CFLAGS="-O2 -idirafter $kernel" >/dev/null
@@ -98,24 +103,28 @@ echo "Checking the toolchain"
 cat >"$work/check.c" <<'EOF'
 #include <math.h>
 #include <openssl/evp.h>
+#include <openssl/ssl.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 
 int main(void) {
-    printf("%.3f %d\n", sqrt(2.0), EVP_MD_fetch(NULL, "SHA256", NULL) != NULL);
+    atomic_long n = 1;
+    atomic_fetch_add(&n, 1);
+    printf("%.3f %d %d %ld\n", sqrt(2.0), EVP_MD_fetch(NULL, "SHA256", NULL) != NULL, SSL_CTX_new(TLS_client_method()) != NULL, atomic_load(&n));
     return 0;
 }
 EOF
-"$tc/bin/clang" -O2 -pthread -o "$work/check" "$work/check.c" -lcrypto -lm
-[ "$("$work/check")" = "1.414 1" ]
+"$tc/bin/clang" -O2 -pthread -o "$work/check" "$work/check.c" -lssl -lcrypto -lm
+[ "$("$work/check")" = "1.414 1 1 2" ]
 if ldd "$work/check" >/dev/null 2>&1; then
 	echo "error: the toolchain built a dynamic executable" >&2
 	exit 1
 fi
 
 notice "LLVM (clang, lld and compiler-rt), in toolchain/ (Apache-2.0 WITH LLVM-exception)" "$here/licenses/llvm.txt"
-notice "musl libc, in toolchain/sysroot and linked into Linux programs (MIT)" "$work/musl-$MUSL_VERSION/COPYRIGHT"
-notice "OpenSSL libcrypto, in toolchain/sysroot and linked into programs that import vex:crypto (Apache-2.0)" \
+notice "musl libc, in toolchain/ and linked into Linux programs (MIT)" "$work/musl-$MUSL_VERSION/COPYRIGHT"
+notice "OpenSSL libcrypto and libssl, in toolchain/ and linked into programs that import vex:crypto or vex:net (Apache-2.0)" \
 	"$work/openssl-$OPENSSL_VERSION/LICENSE.txt"
 # Libraries copied from the build machine, such as libstdc++, with the
 # notices of the packages they come from.

@@ -1,0 +1,6 @@
+fn depth(n: int) -> int => if n == 0 { 0 } else { 1 + depth(n - 1) }
+
+fn main() {
+    println(depth(50))
+    println(depth(100000))
+}

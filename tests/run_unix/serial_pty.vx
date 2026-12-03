@@ -1,0 +1,50 @@
+// Serial ports through a pseudo-terminal: the program holds both ends.
+import "vex:serial"
+
+var ptyPath = ""
+
+/// Prints the error [f] throws, with the pseudo-terminal's path as PTY.
+fn fails(f: fn() throws) {
+    try f() catch e { println(e.message.replace(ptyPath, "PTY")) }
+}
+
+async fn main() throws {
+    let pty = try serial.openPseudoTerminal()
+    ptyPath = pty.path
+    let port = try serial.Port.open(pty.path, baud: 115200)
+    println(port.baud, port.path == pty.path)
+
+    try await pty.port.writeString("hello\r\nworld\npartial")
+    println(try await port.readLine() ?? "nil")
+    println(try await port.readLine() ?? "nil")
+    println(try await port.read(max: 4))
+    println(try await port.read())
+
+    try await port.write(Bytes([0, 1, 254, 255]))
+    println(try await pty.port.read())
+
+    // A large write waits while the other side reads it in pieces.
+    let total = 200000
+    let reader = async fn() -> int {
+        var got = 0
+        for await chunk in pty.port.incoming() {
+            got += chunk.len
+            if got >= total {
+                break
+            }
+        }
+        return got
+    }
+    let counted = reader()
+    try await port.write(Bytes(count: total))
+    println("received {await counted}")
+
+    port.close()
+    println("after close {try await pty.port.read()}")
+    fails { try port.drain() }
+    fails { let _ = try serial.Port.open(pty.path, dataBits: 9) }
+    fails { let _ = try serial.Port.open(pty.path, stopBits: 3) }
+    fails { let _ = try serial.Port.open("/dev/null") }
+    fails { let _ = try serial.Port.open("/dev/missing-port") }
+    pty.port.close()
+}

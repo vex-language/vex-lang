@@ -28,11 +28,26 @@ func isMarker(te *ast.NamedType) bool {
 // Reports whether the struct asked for == by listing `Equatable` or
 // `Hashable`.
 func (s *Struct) Equatable() bool {
-	return s.Decl != nil && (declares(s.Decl.Interfaces, "Equatable") || declares(s.Decl.Interfaces, "Hashable") || s.DerivesOrder())
+	return s.Decl != nil && (declares(s.Decl.Interfaces, "Equatable") || declares(s.Decl.Interfaces, "Hashable") || s.DerivesOrder()) || implies(s.Interfaces, "Equatable")
+}
+
+// Reports whether one of [ifaces] lists the built-in constraint [name],
+// or `Hashable` when [name] is `Equatable`.
+func implies(ifaces []*Interface, name string) bool {
+	for _, i := range ifaces {
+		for _, c := range i.Constraints {
+			if c == name || name == "Equatable" && c == "Hashable" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Reports whether the struct listed `Hashable`.
-func (s *Struct) Hashable() bool { return s.Decl != nil && declares(s.Decl.Interfaces, "Hashable") }
+func (s *Struct) Hashable() bool {
+	return s.Decl != nil && declares(s.Decl.Interfaces, "Hashable") || implies(s.Interfaces, "Hashable")
+}
 
 // Returns the struct's own `fn hash() -> int`, or nil.
 func (s *Struct) HashMethod() *Func { return hashMethod(s.Methods) }
@@ -40,11 +55,13 @@ func (s *Struct) HashMethod() *Func { return hashMethod(s.Methods) }
 // Reports whether the enum asked for == by listing `Equatable` or
 // `Hashable`. Enums whose cases carry no values always have ==.
 func (e *Enum) Equatable() bool {
-	return e.Decl != nil && (declares(e.Decl.Interfaces, "Equatable") || declares(e.Decl.Interfaces, "Hashable"))
+	return e.Decl != nil && (declares(e.Decl.Interfaces, "Equatable") || declares(e.Decl.Interfaces, "Hashable")) || implies(e.Interfaces, "Equatable")
 }
 
 // Reports whether the enum listed `Hashable`.
-func (e *Enum) Hashable() bool { return e.Decl != nil && declares(e.Decl.Interfaces, "Hashable") }
+func (e *Enum) Hashable() bool {
+	return e.Decl != nil && declares(e.Decl.Interfaces, "Hashable") || implies(e.Interfaces, "Hashable")
+}
 
 // Returns the enum's own `fn hash() -> int`, or nil.
 func (e *Enum) HashMethod() *Func { return hashMethod(e.Methods) }
@@ -59,7 +76,12 @@ func hashMethod(ms []*Func) *Func {
 
 // Reports whether [t] can be a field of a struct that hashes its fields:
 // a map key type, or a float.
-func hashableField(t Type) bool { return t == Float || mapKeyType(t) }
+func hashableField(t Type) bool {
+	if o, ok := t.(*Optional); ok {
+		return hashableField(o.Elem)
+	}
+	return t == Float || mapKeyType(t)
+}
 
 // Checks the structs and enums that list `Equatable` or `Hashable`: their
 // fields must have == and hash, unless they write their own.
@@ -121,7 +143,7 @@ func (c *checker) checkEqualFields(name string, at ast.Node, fields []*Field, ow
 			where = f.Decl.Type
 		}
 		switch {
-		case !ownEq && !comparable(f.Type):
+		case !ownEq && !equatableField(f.Type):
 			c.errorAt(where, equalHint(f.Type, "Equatable"), "field '%s' is %s, which has no ==, so %s can't be Equatable", f.Name, f.Type, name)
 		case hashable && !ownEq && own == nil && !hashableField(f.Type):
 			c.errorAt(where, equalHint(f.Type, "Hashable"), "field '%s' is %s, which can't be hashed, so %s can't be Hashable", f.Name, f.Type, name)
@@ -177,12 +199,27 @@ func (c *checker) ownHashWithParams() bool {
 	return m != nil && len(m.Params) > 0
 }
 
+// Reports whether [t] can be a field of a type that compares its fields:
+// a type with ==, or a function, which compares by identity as `===`
+// does, so a closure made anew is never equal to the old one.
+func equatableField(t Type) bool {
+	switch t := t.(type) {
+	case *FuncType:
+		return true
+	case *Optional:
+		return equatableField(t.Elem)
+	}
+	return comparable(t)
+}
+
 // Reports whether values of [t] are references, which `===` can compare.
+// A function value compares the code and the variables it captured, so a
+// copy is identical to the original.
 func reference(t Type) bool {
 	switch t := t.(type) {
 	case *Struct:
 		return t.Underlying() == nil
-	case *List, *Map, *Set, *Interface, *Handle:
+	case *List, *Map, *Set, *Interface, *Handle, *FuncType:
 		return true
 	case *Enum:
 		return !t.Simple()
@@ -190,27 +227,41 @@ func reference(t Type) bool {
 	return t == Bytes
 }
 
-// Checks `a === b` or `a !== b`.
+// Checks `a === b` or `a !== b`. Either side can be an optional, or
+// `nil`: two nils are identical, and nil is never identical to an object.
 func (c *checker) identity(e *ast.BinaryExpr) Type {
 	op := "==="
 	if e.Op == lexer.NotEqEq {
 		op = "!=="
 	}
-	x := c.expr(e.X, nil)
-	y := c.expr(e.Y, x)
+	first, second := e.X, e.Y
+	if isNil(first) {
+		first, second = second, first
+	}
+	x := c.expr(first, nil)
+	y := c.expr(second, x)
 	if x == Invalid || y == Invalid {
 		return Bool
 	}
 	for _, t := range []Type{x, y} {
-		if !reference(t) {
+		c.noteIdentity(t)
+		if !reference(unwrapOpt(t)) {
 			c.errorAt(e, "use == to compare values", "'%s' compares references, but %s is a value", op, article(t))
 			return Bool
 		}
 	}
-	if !assignableType(x, y) && !assignableType(y, x) {
+	if bx, by := unwrapOpt(x), unwrapOpt(y); !assignableType(bx, by) && !assignableType(by, bx) {
 		c.errorAt(e, "", "can't compare %s and %s with '%s'", x, y, op)
 	}
 	return Bool
+}
+
+// Returns the type inside the optional [t], or [t] itself.
+func unwrapOpt(t Type) Type {
+	if o, ok := t.(*Optional); ok {
+		return o.Elem
+	}
+	return t
 }
 
 // Checks `hash(a, b, ...)`, which combines the hashes of its arguments.

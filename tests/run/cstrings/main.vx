@@ -1,0 +1,47 @@
+// String arrays passed to C, C's char ** read through pointers to
+// pointers, and callbacks that take and give sized numbers.
+
+extern fn strs_join(items: [string], sep: string, out: Pointer<Pointer<uint8>>) -> int32
+extern fn strs_total(n: int32, items: [string]) -> int
+extern fn strs_name(i: int32, out: Pointer<Pointer<int8>>)
+extern fn strs_each(n: int32, cb: fn(int32, uint8) -> int32) -> int32
+extern fn strs_visit(items: [string], cb: fn(int32, Pointer<Pointer<uint8>>))
+extern fn strs_later(cb: async fn(uint16))
+extern fn free(p: Pointer<uint8>)
+
+fn main() {
+    let out = Pointer<Pointer<uint8>>(count: 1)
+    println(out[0] == nil)
+    var words = ["a", "bb", "ccc"]
+    for i in 0..3 {
+        words.push("w{i}")
+    }
+    let n = strs_join(words, "-", out)
+    if let p = out[0] {
+        println(n, p.copyString())
+        free(p)
+    }
+    out[0] = nil
+    println(out[0] == nil)
+    out.free()
+    println(strs_join([], ",", Pointer<Pointer<uint8>>(count: 1)))
+
+    let items = ["four", "five5"]
+    println(strs_total(items.len, items))
+
+    let name = Pointer<Pointer<int8>>(count: 1)
+    for i in 0..3 {
+        strs_name(i, name)
+        println(name[0]?.copyString() ?? "none")
+    }
+    name.free()
+
+    println(strs_each(3, fn(i: int, b: int) -> int { return i * 10 + b }))
+    strs_visit(["x", "yy"], fn(count: int, strs: Pointer<Pointer<uint8>>) {
+        for i in 0..count {
+            print(strs[i]?.copyString() ?? "", "")
+        }
+        println()
+    })
+    strs_later(fn(v: int) { println("later", v) })
+}

@@ -20,8 +20,28 @@ type Module struct {
 	// The module's place in the program; 0 for the root module.
 	Index int
 
+	// The same value for every module of one package, or nil for the
+	// standard library; see [modules.Module.PackageID].
+	pkg     any
+	pkgName string
+
+	// Set for a support module of the tests, in the project's test folder.
+	test bool
+
+	// Set for a module of a program in the package's bench folder.
+	bench bool
+
+	// The modules it exports, and the export each exported name came
+	// through.
+	exports      []*export
+	exportedFrom map[string]*export
+
 	tables
 }
+
+// Reports whether the module belongs to a program in its package's bench
+// folder.
+func (m *Module) Bench() bool { return m.bench }
 
 // Returns the module as written in messages, such as `vex:math`.
 func (m *Module) String() string {
@@ -158,11 +178,31 @@ func (c *checker) imported(name string) *Module { return c.imports[name] }
 // Reports, and returns true, when [what] in module [m] can't be used here
 // because it isn't marked pub.
 func (c *checker) private(at ast.Node, m *Module, pub bool, what string) bool {
+	internal := c.internalOnly
+	c.internalOnly = false
 	if pub || m == nil || m == c.mod {
 		return false
 	}
+	if internal {
+		c.errorAt(at, fmt.Sprintf("mark it pub instead of internal in %s to use it from other packages", m), "%s is internal to its package", what)
+		return true
+	}
 	c.errorAt(at, fmt.Sprintf("mark it pub in %s to use it from other modules", m), "%s is private to %s", what, m)
 	return true
+}
+
+// Reports whether modules [a] and [b] belong to the same package. Each
+// module of the standard library is a package of its own.
+func samePackage(a, b *Module) bool {
+	return a == b || a != nil && b != nil && a.pkg != nil && a.pkg == b.pkg
+}
+
+// Reports whether a declaration of module [m], marked pub as [pub] and
+// internal as [internal], can be used outside [m] from here: internal
+// ones only within [m]'s package.
+func (c *checker) reach(pub, internal bool, m *Module) bool {
+	c.internalOnly = pub && internal && !samePackage(m, c.mod)
+	return pub && !c.internalOnly
 }
 
 // Returns the names module [m] makes public, for suggestions.
@@ -269,7 +309,12 @@ func CheckProgram(prog *modules.Program) (*Info, error) {
 	c.info.CHeaders = prog.CHeaderPaths()
 	mods := map[*modules.Module]*Module{}
 	for i, pm := range prog.Modules {
-		mods[pm] = &Module{Path: pm.Path, Name: pm.Name, Index: i, tables: newTables()}
+		mods[pm] = &Module{Path: pm.Path, Name: pm.Name, Index: i, pkg: pm.PackageID(), pkgName: pm.PackageName(), test: pm.Test(), bench: pm.Bench(), tables: newTables()}
+	}
+	for pm, m := range mods {
+		for _, ex := range pm.Exports {
+			m.exports = append(m.exports, &export{mod: mods[ex.Module], decl: ex.Decl, file: ex.File})
+		}
 	}
 	root := mods[prog.Root]
 	c.root = root
@@ -292,6 +337,8 @@ func CheckProgram(prog *modules.Program) (*Info, error) {
 				u.imports[coreKey] = core
 			}
 			tree := pm.Trees[i]
+			c.sourcePaths[f] = pm.SourcePath(f)
+			c.callerDefaults(tree)
 			qualify(tree, u.imports)
 			u.used = moduleUses(tree)
 			c.files = append(c.files, u)
@@ -308,7 +355,9 @@ func CheckProgram(prog *modules.Program) (*Info, error) {
 		c.rootUnit = &unit{mod: root, imports: map[string]*Module{}}
 	}
 	c.testing = prog.Testing
-	c.info.Testing, c.info.Tests = prog.Testing, prog.Tests
+	c.bench = prog.Bench
+	c.library = prog.Library
+	c.info.Testing, c.info.Tests, c.info.TestFiles = prog.Testing, prog.Tests, prog.TestFiles
 	c.setUnit(c.rootUnit)
 	return c.run()
 }
@@ -334,7 +383,7 @@ func (c *checker) fieldPrivate(at ast.Node, f *Field) bool {
 	if f.Owner == nil || f.Decl == nil {
 		return false
 	}
-	return c.private(at, f.Owner.Module, f.Decl.Pub, fmt.Sprintf("field '%s' of %s", f.Name, f.Owner))
+	return c.private(at, f.Owner.Module, c.reach(f.Decl.Pub, f.Decl.Internal, f.Owner.Module), fmt.Sprintf("field '%s' of %s", f.Name, f.Owner))
 }
 
 // Reports, and returns true, when method [m] is private to another
@@ -343,12 +392,12 @@ func (c *checker) methodPrivate(at ast.Node, m *Func) bool {
 	if c.extensionHidden(at, m) {
 		return true
 	}
-	if m.Decl == nil || m.Decl.Pub || m.Iface != nil && m.Ext == nil {
+	if m.Decl == nil || m.Decl.Pub && !m.Decl.Internal || m.Iface != nil && m.Ext == nil {
 		return false
 	}
 	if m.Ext != nil {
 		kind := map[ast.Accessor]string{ast.Method: "method", ast.Getter: "getter", ast.Setter: "setter", ast.Operator: "operator"}[m.Decl.Accessor]
-		return c.private(at, m.Ext, false, fmt.Sprintf("%s '%s' of the extension", kind, m.Name))
+		return c.private(at, m.Ext, c.reach(m.Decl.Pub, m.Decl.Internal, m.Ext), fmt.Sprintf("%s '%s' of the extension", kind, m.Name))
 	}
 	var mod *Module
 	owner := ""
@@ -367,41 +416,13 @@ func (c *checker) methodPrivate(at ast.Node, m *Func) bool {
 		return false
 	}
 	kind := map[ast.Accessor]string{ast.Method: "method", ast.Getter: "getter", ast.Setter: "setter", ast.Operator: "operator"}[m.Decl.Accessor]
-	return c.private(at, mod, false, fmt.Sprintf("%s '%s' of %s", kind, m.Name, owner))
+	return c.private(at, mod, c.reach(m.Decl.Pub, m.Decl.Internal, mod), fmt.Sprintf("%s '%s' of %s", kind, m.Name, owner))
 }
 
 // Reports whether one of [ifaces] requires [m], which makes it public.
 func requiredBy(ifaces []*Interface, m *Func) bool {
 	for _, i := range ifaces {
 		if memberOf(i.Methods, m.Name, m.Decl.Accessor) != nil {
-			return true
-		}
-	}
-	return false
-}
-
-// Reports when struct [s] of another module can't be created here because
-// of private fields: one is given, or one has no default.
-func (c *checker) constructPrivate(e *ast.CallExpr, s *Struct) bool {
-	if s.Module == nil || s.Module == c.mod {
-		return false
-	}
-	for _, f := range s.Fields {
-		if f.Decl == nil || f.Decl.Pub || f.ByInit {
-			continue
-		}
-		for _, a := range e.Args {
-			if a.Name != nil && a.Name.Name == f.Name {
-				c.errorAt(a.Name, fmt.Sprintf("mark it pub in %s to set it from other modules", s.Module), "field '%s' of %s is private to %s", f.Name, s, s.Module)
-				return true
-			}
-		}
-		if f.Default == nil {
-			hint := fmt.Sprintf("give '%s' a default or mark it pub, or add a pub static fn that creates it", f.Name)
-			if strings.HasPrefix(s.Module.Path, "vex:") {
-				hint = fmt.Sprintf("use a function of %s that makes one", s.Module)
-			}
-			c.errorAt(e.Fn, hint, "%s can't be created outside %s because field '%s' is private", s, s.Module, f.Name)
 			return true
 		}
 	}
@@ -416,7 +437,7 @@ func (c *checker) qualifiedType(te *ast.NamedType) Type {
 		return Invalid
 	}
 	if g := m.genStructs[te.Name]; g != nil {
-		if c.private(te, m, g.decl.Pub, kindName(g.decl)+" '"+te.Name+"'") {
+		if c.private(te, m, c.reach(g.decl.Pub, g.decl.Internal, m), kindName(g.decl)+" '"+te.Name+"'") {
 			return Invalid
 		}
 		if len(te.Args) == 0 {
@@ -426,7 +447,7 @@ func (c *checker) qualifiedType(te *ast.NamedType) Type {
 		return c.genericInst(te, g, c.typeArgs(te))
 	}
 	if g := m.genEnums[te.Name]; g != nil {
-		if c.private(te, m, g.decl.Pub, "enum '"+te.Name+"'") {
+		if c.private(te, m, c.reach(g.decl.Pub, g.decl.Internal, m), "enum '"+te.Name+"'") {
 			return Invalid
 		}
 		if len(te.Args) == 0 {
@@ -436,7 +457,7 @@ func (c *checker) qualifiedType(te *ast.NamedType) Type {
 		return c.genericEnumInst(te, g, c.typeArgs(te))
 	}
 	if g := m.genIfaces[te.Name]; g != nil {
-		if c.private(te, m, g.decl.Pub, "interface '"+te.Name+"'") {
+		if c.private(te, m, c.reach(g.decl.Pub, g.decl.Internal, m), "interface '"+te.Name+"'") {
 			return Invalid
 		}
 		if len(te.Args) == 0 {
@@ -446,7 +467,7 @@ func (c *checker) qualifiedType(te *ast.NamedType) Type {
 		return c.genericIfaceInst(te, g, c.typeArgs(te))
 	}
 	if a := m.aliases[te.Name]; a != nil {
-		if c.private(te, m, a.decl.Pub, "typedef '"+te.Name+"'") {
+		if c.private(te, m, c.reach(a.decl.Pub, a.decl.Internal, m), "typedef '"+te.Name+"'") {
 			return Invalid
 		}
 		return c.aliasType(te, a)
@@ -456,16 +477,16 @@ func (c *checker) qualifiedType(te *ast.NamedType) Type {
 	switch {
 	case m.structs[te.Name] != nil && m.structs[te.Name].Decl != nil:
 		s := m.structs[te.Name]
-		t, pub = s, s.Decl.Pub
+		t, pub = s, c.reach(s.Decl.Pub, s.Decl.Internal, m)
 	case m.enums[te.Name] != nil:
 		e := m.enums[te.Name]
-		t, pub = e, e.Decl.Pub
+		t, pub = e, c.reach(e.Decl.Pub, e.Decl.Internal, m)
 	case m.interfaces[te.Name] != nil:
 		i := m.interfaces[te.Name]
-		t, pub = i, i.Decl.Pub
+		t, pub = i, c.reach(i.Decl.Pub, i.Decl.Internal, m)
 	case m.handles[te.Name] != nil:
 		h := m.handles[te.Name]
-		t, pub = h, h.Decl.Pub
+		t, pub = h, c.reach(h.Decl.Pub, h.Decl.Internal, m)
 	default:
 		c.unknownIn(te, m, te.Name)
 		return Invalid
@@ -502,31 +523,31 @@ func (c *checker) moduleCall(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 		return c.callValue(e)
 	case m.funcs[name] != nil:
 		f := m.funcs[name]
-		if c.private(id, m, f.Decl.Pub, "function '"+name+"'") {
+		if c.private(id, m, c.reach(f.Decl.Pub, f.Decl.Internal, m), "function '"+name+"'") {
 			return fail()
 		}
 		c.info.Calls[e] = &Call{Kind: FuncCall, Func: f, Args: c.bindCall(e, f, id.Module+"."+name)}
 		return f.Result
 	case m.genFuncs[name] != nil:
 		g := m.genFuncs[name]
-		if c.private(id, m, g.decl.Pub, "function '"+name+"'") {
+		if c.private(id, m, c.reach(g.decl.Pub, g.decl.Internal, m), "function '"+name+"'") {
 			return fail()
 		}
 		return c.genericFuncCall(e, g, want)
 	case m.genStructs[name] != nil:
 		g := m.genStructs[name]
-		if c.private(id, m, g.decl.Pub, kindName(g.decl)+" '"+name+"'") {
+		if c.private(id, m, c.reach(g.decl.Pub, g.decl.Internal, m), kindName(g.decl)+" '"+name+"'") {
 			return fail()
 		}
 		return c.genericStructCall(e, g, want)
 	case m.structs[name] != nil && m.structs[name].Decl != nil:
 		s := m.structs[name]
-		if c.private(id, m, s.Decl.Pub, kindName(s.Decl)+" '"+name+"'") || c.constructPrivate(e, s) {
+		if c.private(id, m, c.reach(s.Decl.Pub, s.Decl.Internal, m), kindName(s.Decl)+" '"+name+"'") {
 			return fail()
 		}
 		return c.construct(e, s)
 	case m.enums[name] != nil:
-		if c.private(id, m, m.enums[name].Decl.Pub, "enum '"+name+"'") {
+		if c.private(id, m, c.reach(m.enums[name].Decl.Pub, m.enums[name].Decl.Internal, m), "enum '"+name+"'") {
 			return fail()
 		}
 		return c.enumCall(e, m.enums[name], id, id.Module+".")
@@ -534,14 +555,14 @@ func (c *checker) moduleCall(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 		c.errorAt(id, "", "%s.%s is an interface, so it can't be created", id.Module, name)
 	case m.aliases[name] != nil:
 		a := m.aliases[name]
-		if c.private(id, m, a.decl.Pub, "typedef '"+name+"'") {
+		if c.private(id, m, c.reach(a.decl.Pub, a.decl.Internal, m), "typedef '"+name+"'") {
 			return fail()
 		}
 		switch t := c.aliasTarget(a).(type) {
 		case *Struct:
 			if len(a.params) > 0 {
 				c.errorAt(id, "create it with the struct's own name", "%s.%s is a generic typedef, so it can't be called", id.Module, name)
-			} else if !c.constructPrivate(e, t) {
+			} else {
 				return c.construct(e, t)
 			}
 		case *Enum:
@@ -561,7 +582,7 @@ func (c *checker) moduleIdent(id *ast.Ident) Type {
 	m := c.imported(id.Module)
 	name := id.Name
 	if k := m.consts[name]; k != nil {
-		if c.private(id, m, k.Decl.Pub, "constant '"+name+"'") {
+		if c.private(id, m, c.reach(k.Decl.Pub, k.Decl.Internal, m), "constant '"+name+"'") {
 			return Invalid
 		}
 		c.checkConst(k)
@@ -569,11 +590,11 @@ func (c *checker) moduleIdent(id *ast.Ident) Type {
 		return k.Type
 	}
 	if f := m.funcs[name]; f != nil {
-		if c.private(id, m, f.Decl.Pub, "function '"+name+"'") {
+		if c.private(id, m, c.reach(f.Decl.Pub, f.Decl.Internal, m), "function '"+name+"'") {
 			return Invalid
 		}
 		c.info.Uses[id] = f
-		if c.variadicValue(id, f) {
+		if c.variadicValue(id, f) || c.internalValue(id, f) {
 			return Invalid
 		}
 		return funcValue(f)
@@ -594,15 +615,15 @@ func (c *checker) moduleIdent(id *ast.Ident) Type {
 func (c *checker) moduleRef(id *ast.Ident) (*Struct, *Enum) {
 	m := c.imported(id.Module)
 	if s := m.structs[id.Name]; s != nil && s.Decl != nil {
-		c.private(id, m, s.Decl.Pub, kindName(s.Decl)+" '"+id.Name+"'")
+		c.private(id, m, c.reach(s.Decl.Pub, s.Decl.Internal, m), kindName(s.Decl)+" '"+id.Name+"'")
 		return s, nil
 	}
 	if e := m.enums[id.Name]; e != nil {
-		c.private(id, m, e.Decl.Pub, "enum '"+id.Name+"'")
+		c.private(id, m, c.reach(e.Decl.Pub, e.Decl.Internal, m), "enum '"+id.Name+"'")
 		return nil, e
 	}
 	if a, t := c.aliasedNominal(m, id.Name); a != nil {
-		c.private(id, m, a.decl.Pub, "typedef '"+id.Name+"'")
+		c.private(id, m, c.reach(a.decl.Pub, a.decl.Internal, m), "typedef '"+id.Name+"'")
 		s, _ := t.(*Struct)
 		e, _ := t.(*Enum)
 		return s, e

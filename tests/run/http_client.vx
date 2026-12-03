@@ -1,0 +1,456 @@
+// HTTP clients against a small server in this program, on loopback:
+// methods, bodies, headers, Content-Length and chunked bodies, keep-alive,
+// redirects, streaming, gzip bodies, timeouts and malformed responses.
+// stress: 20
+import "vex:compress"
+import "vex:http"
+import "vex:net"
+import "vex:time"
+
+/// A request as the server read it.
+struct Seen {
+    let method: string
+    let target: string
+    let headers: [string: string]
+    let body: Bytes
+}
+
+/// A server that speaks enough HTTP/1.1 for the tests.
+struct Server {
+    let listener: net.Listener
+    connections = 0
+    requests = 0
+    log: [Seen] = []
+
+    get base -> string => "http://127.0.0.1:{listener.address.port}"
+
+    async fn serve() {
+        for await c in listener.connections() {
+            connections += 1
+            serveClient(c)
+        }
+    }
+
+    async fn serveClient(c: net.Socket) {
+        defer { c.close() }
+        var dropNext = false
+        while true {
+            guard let line = try await c.readLine() catch { nil } else {
+                return
+            }
+            if line.isEmpty {
+                return
+            }
+            let parts = line.split(" ")
+            var headers: [string: string] = [:]
+            while true {
+                guard let h = try await c.readLine() catch { nil } else {
+                    return
+                }
+                if h.isEmpty {
+                    break
+                }
+                let kv = h.split(":", limit: 2)
+                headers[kv[0].lower()] = kv[1].trim()
+            }
+            let length = int(headers["content-length"] ?? "0")
+            let body = try await c.readExactly(length) catch {
+                return
+            }
+            if dropNext {
+                return
+            }
+            dropNext = parts[1] == "/then-drop"
+            requests += 1
+            let seen = Seen(method: parts[0], target: parts[1], headers: headers, body: body)
+            log.push(seen)
+            if !(await respond(c, seen)) {
+                return
+            }
+        }
+    }
+
+    /// Answers [r]; false closes the connection.
+    async fn respond(c: net.Socket, r: Seen) -> bool {
+        let path = r.target.split("?")[0]
+        if path == "/hello" {
+            return await send(c, r.method, "200 OK", ["Content-Type": "text/plain"], "hello, world".toBytes())
+        }
+        if path == "/echo" {
+            var echoed: [string] = ["{r.method} {r.target}"]
+            for name in ["content-type", "content-length", "x-token", "user-agent", "host", "authorization", "x-default"] {
+                if let v = r.headers[name] {
+                    echoed.push("{name}={v}")
+                }
+            }
+            echoed.push("body={r.body.decodeUtf8() ?? "binary"}")
+            return await send(c, r.method, "200 OK", ["X-Echo": "yes", "Set-Cookie": "a=1"], echoed.join("; ").toBytes())
+        }
+        if path == "/json" {
+            let doc = r"""
+                {"name": "vex", "tags": ["a", "b"], "n": 3}
+                """
+            return await send(c, r.method, "201 Created", ["Content-Type": "application/json"], doc.toBytes())
+        }
+        if path == "/chunked" {
+            await write(c, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nX-Two: 1\r\nx-two: 2\r\n\r\n")
+            await write(c, "5;ext=1\r\nhello\r\n")
+            await time.sleep(5)
+            await write(c, "7\r\n, chunk\r\nA\r\ned world!\n\r\n0\r\nTrailer: x\r\n\r\n")
+            return true
+        }
+        if path == "/accept" {
+            return await send(c, r.method, "200 OK", ["X-Accept": r.headers["accept-encoding"] ?? "none"], "ok".toBytes())
+        }
+        if path == "/gzip-pieces" {
+            // Two gzip members, sent in chunks of 3 bytes.
+            let data = compress.encode("first member, ".toBytes())
+            data.append(compress.encode("second member".toBytes(), level: 9))
+            await write(c, "HTTP/1.1 200 OK\r\nContent-Encoding: GZIP\r\nTransfer-Encoding: chunked\r\n\r\n")
+            var i = 0
+            while i < data.len {
+                let end = if i + 3 < data.len { i + 3 } else { data.len }
+                await write(c, "{end - i}\r\n")
+                try await c.write(data[i..end]) catch {
+                    return false
+                }
+                await write(c, "\r\n")
+                i = end
+            }
+            await write(c, "0\r\n\r\n")
+            return true
+        }
+        if path == "/gzip-empty" {
+            await write(c, "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
+            return true
+        }
+        if path == "/gzip-garbage" {
+            let data = compress.encode("valid start".toBytes())
+            data.append("garbage".toBytes())
+            return await send(c, r.method, "200 OK", ["Content-Encoding": "gzip"], data)
+        }
+        if path == "/deflate" {
+            return await send(c, r.method, "200 OK", ["Content-Encoding": "deflate"], compress.encode("zlib".toBytes(), format: .zlib))
+        }
+        if path == "/until-close" {
+            await write(c, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nread until the end")
+            return false
+        }
+        if path == "/http10" {
+            await write(c, "HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            return true
+        }
+        if path == "/empty" {
+            return await send(c, r.method, "204 No Content", [:], Bytes())
+        }
+        if path == "/interim" {
+            await write(c, "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\n")
+            return await send(c, r.method, "200 OK", [:], "after interim".toBytes())
+        }
+        if path == "/latin1" {
+            await write(c, "HTTP/1.1 200 Gr")
+            try await c.write(Bytes([0xfc, 0xdf])) catch {}
+            await write(c, "e\r\nX-Name: caf")
+            try await c.write(Bytes([0xe9])) catch {}
+            await write(c, "\r\nContent-Length: 3\r\n\r\n")
+            try await c.write(Bytes([0x61, 0xff, 0x62])) catch {}
+            return true
+        }
+        if path.startsWith("/redirect/") {
+            // /redirect/CODE/N redirects N times with CODE, then to /echo.
+            let p = path.split("/")
+            let code = p[2]
+            let n = int(p[3])
+            let location = if n > 1 { "/redirect/{code}/{n - 1}" } else { "../../echo?from={code}" }
+            return await send(c, r.method, "{code} Moved", ["Location": location], "moved".toBytes())
+        }
+        if path == "/no-location" {
+            return await send(c, r.method, "302 Found", [:], "nowhere".toBytes())
+        }
+        if path == "/elsewhere" {
+            let target = r.target.split("?to=")[1]
+            return await send(c, r.method, "307 Temporary Redirect", ["Location": http.decodeComponent(target) ?? ""], Bytes())
+        }
+        if path == "/slow" {
+            await time.sleep(2000)
+            return await send(c, r.method, "200 OK", [:], "late".toBytes())
+        }
+        if path == "/stall" {
+            await write(c, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npart")
+            await time.sleep(2000)
+            return false
+        }
+        if path == "/big" {
+            let size = 4 << 20
+            await write(c, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+            let piece = Bytes(count: 50000)
+            var sent = 0
+            while sent < size {
+                let n = if size - sent < piece.len { size - sent } else { piece.len }
+                for i in 0..n {
+                    piece[i] = (sent + i) % 251
+                }
+                await write(c, "{str(n, radix: 16)}\r\n")
+                try await c.write(if n == piece.len { piece } else { piece[0..n] }) catch {
+                    return false
+                }
+                await write(c, "\r\n")
+                sent += n
+            }
+            await write(c, "0\r\n\r\n")
+            return true
+        }
+        if path == "/then-drop" {
+            return await send(c, r.method, "200 OK", [:], "kept".toBytes())
+        }
+        if path == "/close-after" {
+            // Answers without saying it closes, then closes: the client
+            // finds out only when it next uses the connection.
+            await send(c, r.method, "200 OK", [:], "once".toBytes())
+            await time.sleep(20)
+            return false
+        }
+        let raw = match path {
+            "/bad-status" => "HTTP/1.1 OK\r\n\r\n"
+            "/bad-version" => "SPDY/3 200 OK\r\n\r\n"
+            "/bad-length" => "HTTP/1.1 200 OK\r\nContent-Length: 5, 6\r\n\r\nhello"
+            "/negative-length" => "HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\n"
+            "/folded" => "HTTP/1.1 200 OK\r\nX-A: 1\r\n continued\r\n\r\n"
+            "/no-colon" => "HTTP/1.1 200 OK\r\nbroken header\r\n\r\n"
+            "/truncated" => "HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\nonly a few"
+            "/bad-chunk" => "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nhello\r\n0\r\n\r\n"
+            "/long-chunk" => "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhello\r\n0\r\n\r\n"
+            "/nothing" => ""
+            _ => "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nnot found"
+        }
+        await write(c, raw)
+        return path == "/missing"
+    }
+
+    async fn send(c: net.Socket, method: string, status: string, headers: [string: string], body: Bytes) -> bool {
+        var head = "HTTP/1.1 {status}\r\n"
+        for name, value in headers {
+            head += "{name}: {value}\r\n"
+        }
+        if !status.startsWith("204") {
+            head += "Content-Length: {body.len}\r\n"
+        }
+        await write(c, head + "\r\n")
+        if method == "HEAD" {
+            return true
+        }
+        try await c.write(body) catch {
+            return false
+        }
+        return true
+    }
+
+    async fn write(c: net.Socket, text: string) {
+        try await c.writeString(text) catch {}
+    }
+}
+
+/// The server's port, shown as PORT so the output stays the same.
+var serverPort = 0
+
+fn hidePort(s: string) -> string => s.replace(":{serverPort}", ":PORT")
+
+async fn show(what: string, f: Future<http.Response, http.HttpError>) {
+    let r = try await f catch e {
+        println(hidePort("{what}: error: {e}"))
+        return
+    }
+    println(hidePort("{what}: {r} \"{r.text()}\""))
+}
+
+async fn main() throws {
+    let s = Server(listener: try await net.listen("127.0.0.1", 0))
+    let serving = s.serve()
+    let base = s.base
+    serverPort = s.listener.address.port
+
+    // The functions that make a client for one request.
+    let r = try await http.get("{base}/hello")
+    println(r.status, r.reason, r.isSuccess, r.headers["content-type"], r.headers["CONTENT-LENGTH"], r.text())
+    println(r.url == "{base}/hello", r.body.len)
+    await show("post text", http.post("{base}/echo", body: "a=1", headers: ["X-Token": "t"]))
+    await show("post bytes", http.post("{base}/echo", bytes: Bytes([0xff, 0x00])))
+    let sent = r"""
+        {"a":1}
+        """
+    await show("post json", http.post("{base}/echo", body: sent, headers: ["content-type": "application/json"]))
+    await show("put", http.put("{base}/echo?x=1&y=a%20b", body: "new"))
+    await show("patch", http.patch("{base}/echo", body: "change"))
+    await show("delete", http.delete("{base}/echo"))
+    await show("empty post", http.post("{base}/echo"))
+    let h = try await http.head("{base}/hello")
+    println("head:", h.status, h.headers["content-length"], h.body.len)
+    await show("missing", http.get("{base}/missing"))
+    await show("both bodies", http.post("{base}/echo", body: "a", bytes: Bytes()))
+
+    // Headers keep their order and repeats, matched ignoring case.
+    let e = try await http.get("{base}/echo")
+    println(e.headers["x-echo"], e.headers.all("set-cookie"), e.headers.contains("X-ECHO"), e.headers.len)
+    println(e.headers.entries[0])
+
+    // JSON bodies.
+    let j = try await http.get("{base}/json")
+    let doc = try j.json()
+    println(j.status, doc.get("name")?.asString ?? "?", doc.get("tags")?.at(1)?.asString ?? "?")
+
+    // Chunked bodies, with extensions and trailers; repeated fields.
+    let ch = try await http.get("{base}/chunked")
+    println("chunked: {ch.text().trim()} | {ch.headers["x-two"]}")
+    await show("until close", http.get("{base}/until-close"))
+    await show("HTTP/1.0", http.get("{base}/http10"))
+    await show("204", http.get("{base}/empty"))
+    await show("interim", http.get("{base}/interim"))
+    let l = try await http.get("{base}/latin1")
+    println("latin1:", l.reason, l.headers["x-name"], l.text())
+
+    // Gzip: asked for unless the request names an encoding or a range,
+    // or is a HEAD request; decoded across chunks and members.
+    let a = try await http.get("{base}/accept")
+    let ah = try await http.head("{base}/accept")
+    let ar = try await http.get("{base}/accept", headers: ["Range": "bytes=0-1"])
+    let aid = try await http.get("{base}/accept", headers: ["accept-encoding": "identity"])
+    println("accept-encoding:", a.headers["x-accept"], ah.headers["x-accept"], ar.headers["x-accept"], aid.headers["x-accept"])
+    let gp = try await http.get("{base}/gzip-pieces")
+    println("gzip pieces:", gp.decompressed, gp.text(), gp.headers.contains("content-encoding"))
+    let ge = try await http.get("{base}/gzip-empty")
+    println("gzip empty:", ge.decompressed, ge.body.len)
+    await show("gzip garbage", http.get("{base}/gzip-garbage"))
+    let df = try await http.get("{base}/deflate")
+    println("deflate kept:", df.decompressed, df.headers["content-encoding"], (try compress.decode(df.body, format: .zlib)).decodeUtf8())
+
+    // One client keeps its connection and the server sees one.
+    let before = s.connections
+    let client = http.Client(headers: ["X-Default": "d", "User-Agent": "test/1"])
+    for i in 0..3 {
+        let x = try await client.get("{base}/echo?i={i}")
+        println(hidePort(x.text()))
+    }
+    let y = try await client.get("{base}/chunked")
+    let z = try await client.head("{base}/hello")
+    let w = try await client.get("{base}/empty")
+    println("reused: {s.connections - before} connection, {client.idleConnections} idle, {y.status} {z.status} {w.status}")
+
+    // Requests at once from tasks use connections of their own, kept
+    // afterwards up to a limit.
+    let many = try await all([client.get("{base}/hello"), client.get("{base}/hello"), client.get("{base}/hello"), client.get("{base}/hello"), client.get("{base}/hello"), client.get("{base}/hello")])
+    println("at once: {many.len} answers, {client.idleConnections} idle")
+    client.close()
+    println("after close: {client.idleConnections} idle")
+
+    // A connection the server closed while idle is replaced.
+    let c2 = http.Client()
+    let first = try await c2.get("{base}/close-after")
+    await time.sleep(300)
+    let second = try await c2.get("{base}/hello")
+    println("after the server closed: {first.text()} {second.text()}")
+    // A kept connection that the server drops on the next request is
+    // replaced for a GET, which can be repeated, but not for a POST.
+    try await c2.get("{base}/then-drop")
+    println("dropped, repeated: {(try await c2.get("{base}/hello")).text()}")
+    try await c2.get("{base}/then-drop")
+    await show("dropped POST", c2.post("{base}/echo", body: "once"))
+    // HTTP/1.0 and Connection: close answers aren't kept.
+    try await c2.get("{base}/until-close")
+    try await c2.get("{base}/http10")
+    println("closing answers kept: {c2.idleConnections}")
+    c2.close()
+
+    // Redirects: 301, 302 and 303 turn POST into GET; 307 and 308 keep it.
+    for code in [301, 302, 303, 307, 308] {
+        await show("{code}", http.post("{base}/redirect/{code}/2", body: "data", headers: ["Authorization": "secret"]))
+    }
+    await show("303 HEAD", http.head("{base}/redirect/303/1"))
+    await show("too many", http.get("{base}/redirect/302/6"))
+    await show("five", http.get("{base}/redirect/302/5"))
+    await show("no location", http.get("{base}/no-location"))
+    let manual = http.Client(followRedirects: false)
+    let m = try await manual.get("{base}/redirect/301/1")
+    println("not followed:", m.status, m.headers["location"])
+    let limited = http.Client(maxRedirects: 1)
+    await show("limit 1", limited.get("{base}/redirect/307/2"))
+    // Credentials stay with the host they were meant for.
+    let other = "http://localhost:{s.listener.address.port}/echo"
+    await show("other host", http.get("{base}/elsewhere?to={http.encodeComponent(other)}", headers: ["Authorization": "secret", "X-Token": "kept"]))
+
+    // Streaming a large body in pieces.
+    let streamer = http.Client()
+    let big = try await streamer.stream(http.Request(url: "{base}/big"))
+    var total = 0
+    var pieces = 0
+    var same = true
+    for await piece in big.body {
+        for i, b in piece {
+            if b != (total + i) % 251 {
+                same = false
+            }
+        }
+        total += piece.len
+        pieces += 1
+    }
+    println("streamed {total} bytes in pieces: {pieces > 1}, same: {same}, error: {big.error}, kept: {streamer.idleConnections}")
+    // Leaving early closes the connection.
+    let early = try await streamer.stream(http.Request(url: "{base}/big"))
+    for await _ in early.body {
+        break
+    }
+    await time.sleep(10)
+    let next = try await early.read()
+    println("left early: {next == nil}, kept: {streamer.idleConnections}")
+    let whole = try await (try await streamer.stream(http.Request(url: "{base}/chunked"))).toResponse()
+    println("streamed then whole: {whole.text().trim()}")
+
+    // Timeouts: a server that doesn't answer, and one that stops halfway.
+    let quick = http.Client(timeoutMs: 200)
+    await show("slow", quick.get("{base}/slow"))
+    await show("stalled", quick.get("{base}/stall"))
+    let stalled = try await quick.stream(http.Request(url: "{base}/stall"))
+    println("stalled header: {stalled.status}")
+    let firstPiece = try await stalled.read()
+    println("first piece: {firstPiece?.decodeUtf8() ?? "nil"}")
+    try await stalled.read() catch e {
+        println("stalled body: {e}, error kept: {stalled.error}")
+    }
+    let late = try await time.timeout(http.get("{base}/slow"), 100)
+    println("time.timeout: {late == nil}")
+
+    // Malformed responses throw protocol errors.
+    for path in ["bad-status", "bad-version", "bad-length", "negative-length", "folded", "no-colon", "truncated", "bad-chunk", "long-chunk", "nothing"] {
+        await show(path, http.get("{base}/{path}"))
+    }
+
+    // Requests that can't be sent.
+    await show("ftp", http.get("ftp://127.0.0.1/"))
+    await show("no scheme", http.get("127.0.0.1/hello"))
+    await show("user", http.get("http://ann:pw@127.0.0.1/"))
+    await show("port", http.get("http://127.0.0.1:99999/"))
+    await show("header", http.get("{base}/echo", headers: ["X-Bad": "a\r\nInjected: 1"]))
+    await show("header name", http.get("{base}/echo", headers: ["Bad Name": "a"]))
+    await show("method", http.Client().send(http.Request(method: "GET /x", url: "{base}/echo")))
+    await show("encoding", http.get("{base}/echo", headers: ["Transfer-Encoding": "chunked"]))
+
+    // Connection failures carry the NetError.
+    let closed = try await net.listen("127.0.0.1", 0)
+    let port = closed.address.port
+    closed.close()
+    try await http.get("http://127.0.0.1:{port}/") catch e {
+        match e {
+            network(n) => match n {
+                refused(a) => println("refused by {a == "127.0.0.1:{port}"}")
+                _ => println("unexpected: {n}")
+            }
+            _ => println("unexpected: {e}")
+        }
+    }
+    for c in [streamer, manual, limited, quick] {
+        c.close()
+    }
+    println("requests served: {s.requests > 50}")
+    s.listener.close()
+    await serving
+    println("done")
+}

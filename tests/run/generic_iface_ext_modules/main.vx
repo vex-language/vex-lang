@@ -1,0 +1,18 @@
+import "ui"
+
+struct Badge: ui.View {
+    count: int
+    fn describe() -> string => "Badge({count})"
+}
+
+fn main() {
+    let v = ui.Text(text: "x").onChange(of: 1) { println("got {it}") }
+    println(v.describe())
+    let b = Badge(count: 2)
+    b.onChange(of: "s") { println("badge {it}") }
+    println(b.keyed(value: 5)[5] ?? "")
+    let views: [ui.View] = [b, ui.Text(text: "y")]
+    for w in views {
+        println(w.keyed(value: true)[true] ?? "")
+    }
+}

@@ -1,0 +1,38 @@
+Format.gzip stored is larger: true level 9 is smaller than 1: true empty: 0
+Format.zlib stored is larger: true level 9 is smaller than 1: true empty: 0
+Format.deflate stored is larger: true level 9 is smaller than 1: true empty: 0
+1f8b08000000000000ffcb48cdc9c957c8402701e3513d8d17000000
+pieces of 1: true
+pieces of 7: true
+pieces of 1000: true
+pieces of 65536: true
+pieces of 1048576: true
+encoded in pieces: true
+Format.gzip: "The quick brown fox jumps over the lazy dog"
+Format.gzip: "one two"
+Format.gzip: ""
+Format.zlib: "vex compress"
+Format.deflate: "aaaaaaaaaabbbbbbbbbb"
+header byte by byte: The quick brown fox jumps over the lazy dog
+Format.gzip: corrupt compressed data: the gzip checksum doesn't match
+Format.gzip: corrupt compressed data: the gzip checksum doesn't match
+Format.gzip: corrupt compressed data: the gzip size doesn't match
+Format.gzip: corrupt compressed data: not gzip data
+Format.gzip: corrupt compressed data: an unknown gzip compression method
+Format.gzip: corrupt compressed data: reserved gzip header flags are set
+Format.gzip: corrupt compressed data: the gzip header's checksum doesn't match
+Format.zlib: corrupt compressed data: the zlib checksum doesn't match
+Format.zlib: corrupt compressed data: incorrect header check
+Format.zlib: corrupt compressed data: incorrect header check
+Format.deflate: corrupt compressed data: invalid block type
+cut short: 39 of 39
+Format.gzip: corrupt compressed data: not gzip data
+Format.zlib: corrupt compressed data: data follows the end of the stream
+again: corrupt compressed data: not gzip data
+again: corrupt compressed data: not gzip data
+half decoded: true true false
+at the limit: true
+over the limit: the decompressed data is larger than 299999 bytes
+stopped at 0 of 8175 bytes after 0: the decompressed data is larger than 100000 bytes
+finish: the decompressed data is larger than 100000 bytes
+no limit: 8388608

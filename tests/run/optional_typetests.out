@@ -1,0 +1,12 @@
+int 2 true 1
+string two false nil
+other false nil
+nil false nil
+true false 2
+false true nil
+circle area 3 r 1
+false false nil
+true 7
+false nil
+hi
+false true

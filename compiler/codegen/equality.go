@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/vex-language/vex-lang/compiler/ast"
 	"github.com/vex-language/vex-lang/compiler/types"
 )
 
@@ -27,6 +28,8 @@ func (g *gen) eq(t types.Type, a, b string) string {
 		}
 	case *types.Handle, *types.Pointer:
 		return fmt.Sprintf("(%s == %s)", a, b)
+	case *types.FuncType:
+		return fmt.Sprintf("vx_fn_same(%s, %s)", a, b)
 	case *types.Struct:
 		if f := t.Operator("=="); f != nil {
 			return fmt.Sprintf("%s(%s, %s)", funcName(f), a, b)
@@ -41,11 +44,15 @@ func (g *gen) eq(t types.Type, a, b string) string {
 		return fmt.Sprintf("vx_range_eq(%s, %s)", a, b)
 	case types.Bytes:
 		return fmt.Sprintf("vx_bytes_eq(%s, %s)", a, b)
+	case types.TypeType:
+		return fmt.Sprintf("vx_ty_eq(%s, %s)", a, b)
+	case types.AnyHashable:
+		return fmt.Sprintf("vx_ah_eq(%s, %s)", a, b)
 	}
 	return fmt.Sprintf("%s(%s, %s)", g.eqFunc(t), a, b)
 }
 
-// Reports whether == on values of [t] calls a generated function.
+// Reports whether == on values of [t] needs more than C's ==.
 func needsEqFunc(t types.Type) bool {
 	switch t := t.(type) {
 	case *types.Struct, *types.Record, *types.List, *types.Map, *types.Set, *types.Optional:
@@ -53,7 +60,7 @@ func needsEqFunc(t types.Type) bool {
 	case *types.Enum:
 		return !t.Simple()
 	}
-	return t == types.Range || t == types.Bytes
+	return t == types.Range || t == types.Bytes || t == types.AnyHashable || t == types.TypeType
 }
 
 // Returns the name of the generated function comparing two values of [t].
@@ -69,12 +76,15 @@ func (g *gen) eqFunc(t types.Type) string {
 	switch t := t.(type) {
 	case *types.Struct:
 		parts := []string{"a == b"}
+		if t.ByValue() {
+			parts = nil
+		}
 		if types.IsExternUnion(t) {
 			parts = append(parts, "memcmp(&a->u, &b->u, sizeof a->u) == 0")
 		}
 		var fields []string
 		for _, f := range t.Fields {
-			fields = append(fields, g.eq(f.Type, "a->f_"+f.Name, "b->f_"+f.Name))
+			fields = append(fields, g.eq(f.Type, fieldRef(t, "a", f.Name), fieldRef(t, "b", f.Name)))
 		}
 		switch {
 		case len(fields) > 0:
@@ -154,12 +164,16 @@ func (g *gen) hashOf(t types.Type, x string) string {
 		return fmt.Sprintf("({ vx_str hs = %s; vx_hash_bytes(hs.ptr, hs.len); })", x)
 	case types.Bytes:
 		return fmt.Sprintf("({ vx_list *hb = %s; vx_hash_bytes(hb->data, hb->len); })", x)
+	case types.TypeType:
+		return fmt.Sprintf("((%s)->id)", x)
+	case types.AnyHashable:
+		return fmt.Sprintf("vx_ah_hash(%s)", x)
 	}
 	return fmt.Sprintf("%s(%s)", g.hashFunc(t), x)
 }
 
-// Returns the name of the generated function hashing a struct, enum or
-// record of [t] from its fields.
+// Returns the name of the generated function hashing a struct, enum,
+// record or optional of [t] from its parts.
 func (g *gen) hashFunc(t types.Type) string {
 	name := "hash_" + mangle(t)
 	if g.codecs[name] {
@@ -176,7 +190,7 @@ func (g *gen) hashFunc(t types.Type) string {
 			b.WriteString("h = vx_hash_add(h, vx_hash_bytes((const char *)&v->u, sizeof v->u)); ")
 		}
 		for _, f := range t.Fields {
-			add(f.Type, "v->f_"+f.Name)
+			add(f.Type, fieldRef(t, "v", f.Name))
 		}
 	case *types.Enum:
 		b.WriteString("h = vx_hash_add(h, (uint64_t)v->tag); switch (v->tag) { ")
@@ -195,6 +209,11 @@ func (g *gen) hashFunc(t types.Type) string {
 		for i, f := range t.FieldTypes() {
 			add(f, "v."+recordFields(t)[i])
 		}
+	case *types.Optional:
+		// nil hashes apart from every value, which mixes in a marker first.
+		fmt.Fprintf(&g.codecDefs, "static uint64_t %s(%s v) { return %s ? vx_hash_add(0x9e3779b97f4a7c15ULL, %s) : 0x243f6a8885a308d3ULL; }\n",
+			name, ct, present(t, "v"), g.hashOf(t.Elem, unwrap(t, "v")))
+		return name
 	default:
 		panic("no hash for " + t.String())
 	}
@@ -235,4 +254,37 @@ func (g *gen) hashCall(ts []types.Type, cs []string) string {
 	}
 	b.WriteString("(int64_t)h; })")
 	return b.String()
+}
+
+// Returns C code for `===` (when [cmp] is "==") or `!==` of [x] and [y],
+// the C values of the sides of [e]. Two nil optionals are identical.
+func (g *gen) identity(e *ast.BinaryExpr, cmp, x, y string) string {
+	xt, yt := g.sideType(e.X), g.sideType(e.Y)
+	xo, xOpt := xt.(*types.Optional)
+	yo, yOpt := yt.(*types.Optional)
+	elem := xt
+	if xOpt {
+		elem = xo.Elem
+	}
+	same := func(a, b string) string {
+		if _, ok := elem.(*types.FuncType); ok {
+			return fmt.Sprintf("vx_fn_same(%s, %s)", a, b)
+		}
+		return fmt.Sprintf("((void *)(%s) == (void *)(%s))", a, b)
+	}
+	not := map[string]string{"!=": "!"}[cmp]
+	if !xOpt && !yOpt {
+		return "(" + not + same(x, y) + ")"
+	}
+	a, b := g.temp(), g.temp()
+	has := func(o *types.Optional, opt bool, v string) (string, string) {
+		if !opt {
+			return "true", v
+		}
+		return present(o, v), unwrap(o, v)
+	}
+	ha, va := has(xo, xOpt, a)
+	hb, vb := has(yo, yOpt, b)
+	return fmt.Sprintf("({ %s = %s; %s = %s; %s(%s == %s && (!%s || %s)); })",
+		decl(xt, a), x, decl(yt, b), y, not, ha, hb, ha, same(va, vb))
 }

@@ -5,7 +5,8 @@ The SDK is one download with everything needed to build Vex programs: the `vex` 
 | Archive | Contents |
 |---|---|
 | `vex-sdk-<version>-windows-x64.zip` | `vex.exe` and [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw) (clang, lld, the MinGW-w64 headers and libraries, UCRT) |
-| `vex-sdk-<version>-linux-x64.tar.xz` | `vex`, clang and lld from the LLVM release, a [musl](https://musl.libc.org) sysroot and a static OpenSSL libcrypto |
+| `vex-sdk-<version>-linux-x64.tar.xz` | `vex`, clang and lld from the LLVM release, a [musl](https://musl.libc.org) sysroot and a static OpenSSL libcrypto, plus the linux-arm64 sysroot for cross builds |
+| `vex-sdk-<version>-linux-arm64.tar.xz` | The same for 64-bit ARM, plus the linux-x64 sysroot |
 | `vex-sdk-<version>-macos-arm64.tar.xz` | `vex`; programs are built with the Xcode Command Line Tools |
 | `vex-sdk-<version>-macos-x64.tar.xz` | The same, for Intel Macs |
 
@@ -19,6 +20,8 @@ vex-sdk/
   toolchain/              the C toolchain (Windows and Linux only)
     bin/clang[.exe]
     sysroot/              Linux: musl and libcrypto, headers and static libraries
+    sysroots/linux-arm64/ Linux: the same for the other Linux processor, with
+                          compiler-rt's builtins, for cross builds
   docs/
     SYNTAX.md             the language guide
     README.md
@@ -57,13 +60,15 @@ Nothing is looked up by absolute path, so the folder can be moved, renamed, put 
 
 ## Linux: static programs
 
-The Linux toolchain targets `x86_64-linux-musl`. A `clang.cfg` next to clang sets the target, the sysroot, `-static`, lld and compiler-rt, so every program it builds is a static executable that runs on any x86-64 Linux, whatever its C library. `vex:crypto` links the sysroot's static libcrypto from OpenSSL 3.5 (LTS), so no `libssl-dev` is needed; it adds a few megabytes to programs that import it.
+The Linux toolchain targets `x86_64-linux-musl` (`aarch64-linux-musl` in the arm64 SDK). A `clang.cfg` next to clang sets the target, the sysroot, `-static`, lld and compiler-rt, so every program it builds is a static executable that runs on any Linux with that processor, whatever its C library. `vex:crypto` links the sysroot's static libcrypto from OpenSSL 3.5 (LTS), so no `libssl-dev` is needed; it adds a few megabytes to programs that import it.
 
 clang itself is the LLVM release build, which needs glibc 2.35 or newer on the machine building programs (Ubuntu 22.04, Debian 12, Fedora 36 or newer). Sanitizers need the system's dynamic C library, so `--sanitize` asks for `CC=clang` with the distribution's clang instead.
 
 ## Cross builds
 
-`vex build --target <os-arch>` builds for another system. The SDK bundles no sysroot for other targets: a Linux target needs compiler-rt's builtins built for its processor, which LLVM ships only inside that processor's release (over a gigabyte to fetch for one small library), and most users never cross build. Instead `vex` takes a sysroot from `--sysroot` or `VEX_SYSROOT_<OS>_<ARCH>`, such as `VEX_SYSROOT_LINUX_ARM64`, and links it itself, so any clang works, the SDK's, a distribution's or Apple's:
+`vex build --target <os-arch>` builds for another system. `vex` takes a Linux sysroot from `--sysroot`, else `VEX_SYSROOT_<OS>_<ARCH>`, such as `VEX_SYSROOT_LINUX_ARM64`, else the SDK's `toolchain/sysroots/<target>`, and links it itself, so any clang works, the SDK's, a distribution's or Apple's.
+
+Each Linux SDK bundles the sysroot of the other: the x64 SDK has `toolchain/sysroots/linux-arm64` and the arm64 SDK `toolchain/sysroots/linux-x64`, so `vex build --target linux-arm64` works on a fresh x64 machine with nothing else installed. A Linux target needs compiler-rt's builtins built for its processor, which LLVM ships only inside that processor's release, over a gigabyte to fetch for one small library. The release builds both Linux SDKs anyway, so after both are built the `cross sysroots` job copies each one's `toolchain/sysroot`, with its builtins in `usr/lib/libclang_rt.builtins.a`, into the other (`tools/sdk/add-sysroots.sh`): the same pinned musl and OpenSSL, built and checked on their own processor, with nothing extra to download or build. It adds about 3 MB to archives of about 120 MB. The Windows and macOS SDKs bundle no Linux sysroot; `--sysroot` serves them.
 
 - For a Linux target other than the host, `vex` passes `--target=<cpu>-unknown-linux-musl` (`armv7-unknown-linux-musleabihf` for 32-bit ARM) `--sysroot=<dir> -static -fuse-ld=lld -nostdlib`, names the sysroot's `crt1.o`, `crti.o` and `crtn.o`, and links `libc.a` with compiler-rt's builtins. The builtins come from the compiler when it has them for the target, else from the sysroot: `usr/lib/libclang_rt.builtins.a`, the folder where Alpine's `compiler-rt` package puts them, or GCC's `libgcc.a`. clang isn't left to find them, since it looks only among its own files. On arm64, atomics are compiled inline (`-mno-outline-atomics`), so builtins without the outline helpers do. On armv7 the builtins are named for the hard-float ABI, `libclang_rt.builtins-armhf.a`, and they also do the 64-bit division and overflow checks that `int` needs.
 - Alpine's `musl-dev`, `compiler-rt`, `openssl-dev` and `openssl-libs-static` packages for the target, unpacked into one folder, make a complete sysroot; `tools/sysroot.sh` does it, and CI uses it to build for linux-arm64 and linux-armv7 and run the results under qemu: for armv7, every example and every program in `tests/run`, in ARM mode and again in Thumb mode (`go test ./tests -run TestExamples -target linux-armv7 -runner qemu-arm`).
@@ -83,28 +88,23 @@ The runtime was written for 64-bit pointers in a few places, and armv7 changes t
 
 What still differs is cost, not behaviour: 64-bit arithmetic is slower, about 3 GB of addresses limit the heap and the number of task stacks (256 KB each), and the conservative stack scan keeps dead objects alive more often, since more numbers look like heap addresses.
 
-An SDK for Linux on arm64 fetches that release anyway, so it may bundle a sysroot for the other Linux processor in `toolchain/` later; `--sysroot` and the variables keep working either way.
 
-## Embedding the SDK
+## Frameworks and extension commands
 
-A framework built on Vex, such as the native UI framework, ships its own archive with this SDK inside it, the way Flutter's archive carries the Dart SDK:
+Every command is a `vex` command (decided 2026-12-03). A framework built on Vex, such as the native UI framework, adds its commands to `vex` instead of shipping a tool of its own: `vex run` on a simulator, `vex devices`, store builds and app checks in `vex doctor` come from the framework, and the user only ever types `vex`. V-515 builds the hand-off; the framework's command names are designed with it (vex-ui U-109).
 
-```
-ui-sdk/
-  bin/ui                  the framework's own tool
-  bin/cache/vex-sdk/      this SDK, unpacked as released
-```
+The planned shape:
 
-The contract:
-
-- The framework embeds one released SDK archive, unchanged, at a version it pins, and checks its SHA-256 from the release's `SHA256SUMS`.
-- It runs `<vex-sdk>/bin/vex` by path. It doesn't add the SDK to `PATH`, set `$CC`, or copy files out of it; `vex` finds its toolchain on its own.
-- It reads `<vex-sdk>/version` to show and compare versions, and to decide when to replace the folder on update. A folder is replaced whole, never patched.
-- Anything the framework needs beyond the SDK, such as Xcode or Android Studio, stays the user's to install; the framework checks for it as `vex doctor` does.
+- A framework is installed into the SDK as an extension folder, `<vex-sdk>/extensions/<name>/`, holding an `extension.toml` and its files. The framework's download is this SDK with the extension already inside, so one archive gives both, pinned together.
+- `extension.toml` lists the commands the extension adds, the templates it offers to `vex new` (such as an app template, chosen with `vex new --template app`), and the checks it adds to `vex doctor`.
+- `vex <cmd>` runs a built-in command when there is one; built-in commands can't be replaced. Otherwise it looks for `<cmd>` in the installed extensions' manifests, then for an executable named `vex-<cmd>` on `PATH`, as git and cargo do, and runs it with the remaining arguments. The child gets `VEX` (the path of this `vex`) and `VEX_SDK` (the SDK folder) in its environment, so it calls the same toolchain.
+- `vex help` lists extension commands under their extension's name, and `vex help <cmd>` asks the extension for its help text.
+- Two extensions that add the same command are an error naming both.
+- Anything a framework needs beyond the SDK, such as Xcode or Android Studio, stays the user's to install; its `vex doctor` checks say what is missing.
 
 ## Releases
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`. It builds each archive with `tools/sdk/build.sh`, signs `vex` where the secrets for it are set (codesigning and notarization on macOS, Authenticode on Windows), writes `SHA256SUMS` and signs it with minisign, then unpacks each archive on a fresh runner, in a folder with spaces and with no other compiler on `PATH`, and runs `vex doctor`, a hello world, a `vex:crypto` program and `vex test`. Only then are the archives attached to the GitHub release and a `winget` manifest offered for the Windows one.
+Pushing a `v*` tag runs `.github/workflows/release.yml`. It builds each archive with `tools/sdk/build.sh`, the arm64 Linux one on GitHub's arm64 runner, adds each Linux SDK's sysroot to the other, signs `vex` where the secrets for it are set (codesigning and notarization on macOS, Authenticode on Windows), writes `SHA256SUMS` and signs it with minisign, then unpacks each archive on a fresh runner, in a folder with spaces and with no other compiler on `PATH`, and runs `vex doctor`, a hello world, a `vex:crypto` program and `vex test`. The Linux SDKs also cross build both programs with their bundled sysroot and check the processor of the result. Only then are the archives attached to the GitHub release, the Homebrew formula updated for macOS and Linux on both processors, and a `winget` manifest offered for the Windows one. A manual run of the workflow (`gh workflow run release.yml --ref <branch>`) builds and tests everything and publishes nothing.
 
 An archive can be built locally the same way:
 
@@ -112,6 +112,7 @@ An archive can be built locally the same way:
 tools/sdk/build.sh macos-arm64 dist      # writes dist/vex-sdk-<version>-macos-arm64.tar.xz
 tools/sdk/build.sh windows-x64 dist      # on any machine with curl and zip
 tools/sdk/build.sh linux-x64 dist        # on x86-64 Linux
+tools/sdk/build.sh linux-arm64 dist      # on arm64 Linux
 ```
 
 Downloads are pinned by version and SHA-256 at the top of `tools/sdk/build.sh`.

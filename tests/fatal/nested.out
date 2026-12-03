@@ -1,0 +1,4 @@
+hook: division by zero
+error: division by zero
+ --> fatal/nested.vx:13
+exit status 1

@@ -1,0 +1,56 @@
+// Drives the ADC, PWM, UART input and the random seed of an emulated
+// RP2040. CI runs it in Renode, which sets ADC channel 0 and types lines
+// into UART0 as its run step lists.
+import "vex:random"
+import "vex:rp2040"
+import "vex:time"
+
+async fn main() {
+    let a0 = rp2040.analogPin(26)
+    println("adc0 {a0.read()} {a0.voltage():.2} V")
+    let t = rp2040.temperature()
+    println("temperature {t > 20.0 && t < 30.0}")
+    var seen: [int] = []
+    let start = rp2040.micros()
+    for await s in a0.samples(perSecond: 10_000) {
+        seen.push(s)
+        if seen.len == 5 {
+            break
+        }
+    }
+    let took = rp2040.micros() - start
+    println("samples {seen} took enough {took >= 400}, not too long {took < 2000}")
+    await time.sleep(300)
+    println("adc0 after {a0.read()}")
+
+    let led = rp2040.pwmPin(25, frequency: 1000.0, duty: 0.25)
+    let other = rp2040.pwmPin(24, frequency: 1000.0)
+    println("{led} slice {led.slice()} channel {led.channel()} enabled {led.isEnabled()}")
+    println("frequency {led.frequency():.1} duty {led.duty():.3} {other.duty():.3}")
+    other.setDuty(1.0)
+    led.setFrequency(50.0)
+    println("frequency {led.frequency():.2} duty {led.duty():.3} {other.duty():.3}")
+    led.setFrequency(5_000_000.0)
+    println("frequency {led.frequency():.1} duty {led.duty():.3} {other.duty():.3}")
+    led.disable()
+    println("enabled {led.isEnabled()}")
+
+    let roll = random.nextInt(1..=6)
+    println("random {roll >= 1 && roll <= 6}")
+
+    let console = rp2040.Uart(number: 0)
+    println("type a line")
+    let line = await console.readLine()
+    println("got [{line}]")
+    var n = 0
+    for await l in console.lines(echo: false) {
+        n += 1
+        println("line {n} [{l}]")
+        if n == 2 {
+            break
+        }
+    }
+    let bytes = await console.read()
+    println("bytes {bytes}")
+    println("done")
+}

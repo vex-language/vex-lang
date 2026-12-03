@@ -1,0 +1,25 @@
+// Every hook runs, newest first, each once: one that fails or calls
+// os.exit is cut short and the next still runs, and the first error is
+// the one reported.
+import "vex:os"
+
+fn main() {
+    os.onFatalError { e in
+        println("library hook: {e.message} at line {e.line}")
+    }
+    os.onFatalError { e in
+        println("failing hook: {e.message}")
+        let empty: [string] = []
+        println(empty[e.line])
+        println("not reached")
+    }
+    os.onFatalError { e in
+        println("exiting hook: {e.message}")
+        os.exit(0)
+    }
+    os.onFatalError { e in
+        println("app hook: {e.message}")
+    }
+    let d = os.args().len
+    println(10 / d)
+}

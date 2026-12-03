@@ -18,12 +18,36 @@ it downloads what package.toml lists and writes package.lock again.
   vex get https://github.com/ann/charts@0.3.1
   vex get --path camera https://github.com/vex-lang/packages
 
+A dependency can also be a folder on disk, written by hand in
+package.toml with a path relative to it and no git or version:
+
+  ui = { path = "../.." }
+
+Builds read such a folder on every build, so edits show up at once.
+vex get records it in package.lock with its path, not a hash. A package
+used from git can't have path dependencies.
+
 Flags:
   --path folder     the folder of the package, for repositories that hold
                     several packages (tagged camera/v0.2.0)
 
+Each version is downloaded once into a shared, read-only cache. When
+VEX_SUMDB names a checksum log, a public record of the hash every version
+had when it was first fetched, a version new to package.lock is checked
+against it, so a moved tag or a changed download stops it. Builds check
+every package against package.lock and need no network once the cache
+holds them.
+
 Environment:
-  VEX_CACHE         where downloaded packages are kept (default: ~/.vex/pkg)
+  VEX_CACHE         where downloaded packages are kept (default: vex/pkg in
+                    the system's cache folder); vex clean --packages empties it
+  VEX_SUMDB         the checksum log: its verifier key, then optionally a
+                    space and its URL (default: none yet); off turns the
+                    check off
+  VEX_PRIVATE       comma-separated patterns of private repositories, such
+                    as github.com/acme or *.corp.example, never sent to the
+                    checksum log
+  VEX_NOSUMCHECK    patterns of repositories that skip the checksum log
 `
 
 func runGet(args []string, stdout, stderr io.Writer) int {

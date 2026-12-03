@@ -36,6 +36,9 @@ const (
 	// value is the text after the colon.
 	FormatSpec
 
+	// A name after `#`, as in `#callerLocation`; the value is the name.
+	Directive
+
 	keywordsStart
 	Fn
 	Let
@@ -89,6 +92,7 @@ const (
 	Question
 	QuestionDot
 	QuestionQuestion
+	At
 
 	Plus
 	Minus
@@ -239,6 +243,7 @@ var operators = []struct {
 	{"<", Lt},
 	{">", Gt},
 	{"?", Question},
+	{"@", At},
 }
 
 var kindNames = map[Kind]string{
@@ -252,6 +257,7 @@ var kindNames = map[Kind]string{
 	StringMid:  "string",
 	StringTail: "string",
 	FormatSpec: "format spec",
+	Directive:  "directive",
 	Shr:        "'>>'",
 	ShrAssign:  "'>>='",
 }

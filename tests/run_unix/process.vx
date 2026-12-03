@@ -1,0 +1,123 @@
+// Starting programs with vex:process: arguments without a shell, exit
+// codes and signals, piped streams read and written on the event loop,
+// killing, timeouts, environment and working folder.
+import "vex:process"
+import "vex:time"
+
+async fn ticker(n: int) -> int {
+    for _ in 0..n {
+        await time.sleep(1)
+    }
+    return n
+}
+
+async fn main() throws {
+    // Arguments reach the program as they are, spaces and all.
+    let echo = try await process.output(["/bin/echo", "two words", "$HOME"])
+    print(echo.stdout)
+    println(echo.status, echo.success)
+
+    // Exit codes and the error stream.
+    let failed = try await process.output(["sh", "-c", "echo oops >&2; exit 3"])
+    println(failed.stderr.trim(), failed.status.code, failed.success)
+
+    // A signal shows as 128 plus its number, and in signal.
+    let killed = try await process.output(["sh", "-c", "kill -KILL $$"])
+    println(killed.status, killed.status.code, killed.status.signal ?? 0)
+
+    // stdin piped to cat, read back line by line while other tasks run.
+    let cat = try process.start(["cat"], stdin: .pipe, stdout: .pipe)
+    let ticks = ticker(3)
+    try await cat.stdin.writeString("first\nsecond\n")
+    cat.stdin.close()
+    for await line in cat.stdout.lines() {
+        println("cat: {line}")
+    }
+    println(await cat.wait(), await ticks)
+
+    // More output on both streams than a pipe holds: read in turn, one
+    // stream would fill while the other was waited on.
+    let big = try await process.output(["sh", "-c", "head -c 300000 /dev/zero; head -c 400000 /dev/zero >&2; echo done"])
+    println(big.stdoutBytes.len, big.stderrBytes.len, big.success)
+
+    // Input larger than a pipe holds, written while the program reads it.
+    let data = Bytes(count: 500000)
+    let counted = try await process.output(["wc", "-c"], stdin: data)
+    println(counted.stdout.trim())
+
+    // kill sends SIGTERM by default.
+    let sleeper = try process.start(["sleep", "10"])
+    println(sleeper.hasExited)
+    sleeper.kill()
+    println(await sleeper.wait(), sleeper.hasExited)
+    sleeper.kill()
+
+    // A timeout leaves the program running until it is killed.
+    let slow = try process.start(["sleep", "10"])
+    println(await time.timeout(slow.wait(), 20) == nil)
+    slow.kill(.kill)
+    println(await slow.wait())
+    try await process.output(["sleep", "10"], timeoutMs: 20) catch e {
+        println(e)
+    }
+
+    // The environment is added to, or replaced, and the folder chosen.
+    let env = try await process.output(["sh", "-c", "echo $GREETING; pwd"], dir: "/", env: ["GREETING": "hi"])
+    print(env.stdout)
+    let clean = try await process.output(["/usr/bin/env"], env: ["ONLY": "this"], clearEnv: true)
+    print(clean.stdout)
+
+    // Reading byte by byte, and to the end.
+    let p = try process.start(["printf", "a\\nb\\r\\nlast"], stdout: .pipe, stderr: .discard)
+    println(try await p.stdout.readLine() ?? "-", try await p.stdout.readLine() ?? "-", try await p.stdout.readLine() ?? "-", try await p.stdout.readLine() ?? "end")
+    await p.wait()
+    let q = try process.start(["/bin/echo", "chunk"], stdout: .pipe)
+    var chunks = 0
+    for await c in q.stdout.incoming() {
+        chunks += c.len
+    }
+    println(chunks, try await q.stdout.readAll())
+
+    // Writing to a program that has exited, and streams that aren't piped.
+    let gone = try process.start(["true"], stdin: .pipe)
+    await gone.wait()
+    try await gone.stdin.write(Bytes(count: 100000)) catch e {
+        println(e)
+    }
+    let quiet = try process.start(["true"])
+    try await quiet.stdout.read() catch e {
+        println(e)
+    }
+    try await quiet.stdin.writeString("x") catch e {
+        println(e)
+    }
+    let closed = try process.start(["sleep", "10"], stdout: .pipe)
+    closed.stdout.close()
+    try await closed.stdout.read() catch e {
+        println(e)
+    }
+    closed.kill()
+    await closed.wait()
+
+    // Programs that can't start.
+    try process.start(["no-such-program-anywhere"]) catch e {
+        println(e)
+    }
+    try process.start(["/etc/hosts"]) catch e {
+        println(e)
+    }
+    try process.start(["sh"], dir: "/no/such/folder") catch e {
+        println(e)
+    }
+
+    // Many at once.
+    var runs: [Future<process.Output, process.ProcessError>] = []
+    for n in 1..=20 {
+        runs.push(process.output(["sh", "-c", "echo {n}"]))
+    }
+    var total = 0
+    for r in runs {
+        total += int.parse((try await r).stdout.trim()) ?? 0
+    }
+    println(total)
+}

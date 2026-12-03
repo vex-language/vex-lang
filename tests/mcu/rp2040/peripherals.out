@@ -1,0 +1,17 @@
+adc0 2048 1.65 V
+temperature true
+samples [2048, 2048, 2048, 2048, 2048] took enough true, not too long true
+adc0 after 620
+PwmPin(25) slice 4 channel 1 enabled true
+frequency 1000.0 duty 0.250 0.000
+frequency 50.00 duty 0.250 1.000
+frequency 5000000.0 duty 0.240 1.000
+enabled false
+random true
+type a line
+hello
+got [hello]
+line 1 [first]
+line 2 [second]
+bytes Bytes(5 bytes: 72 61 77 34 0a)
+done

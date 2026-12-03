@@ -34,8 +34,23 @@ func (c *checker) expr(e ast.Expr, want Type) Type {
 	t := c.exprType(e, hint)
 	t = c.throwingRef(e, t, hint)
 	c.info.Types[e] = t
+	return c.fit(e, t, want, hint)
+}
+
+// Converts [e], checked as [t], to [hint] or [want] where that happens
+// implicitly, such as an int used as an AnyHashable or wrapped in an
+// optional, and returns the type it ends up with.
+func (c *checker) fit(e ast.Expr, t, want, hint Type) Type {
+	o, opt := want.(*Optional)
+	_, gotOpt := t.(*Optional)
 	switch {
 	case hint == nil || t == Invalid:
+	case opt && gotOpt:
+		// A T? converts to a U? as a whole, so nil stays nil.
+		if convertible(want, t) {
+			c.info.Converts[e] = want
+			return want
+		}
 	case convertible(hint, t):
 		c.info.Converts[e] = hint
 		t = hint
@@ -50,6 +65,14 @@ func (c *checker) expr(e ast.Expr, want Type) Type {
 		}
 	}
 	return t
+}
+
+// Reports whether [t] is AnyHashable or its optional.
+func anyHashable(t Type) bool {
+	if o, ok := t.(*Optional); ok {
+		t = o.Elem
+	}
+	return t == AnyHashable
 }
 
 func (c *checker) exprType(e ast.Expr, want Type) Type {
@@ -76,6 +99,8 @@ func (c *checker) exprType(e ast.Expr, want Type) Type {
 		return Float
 	case *ast.BoolLit:
 		return Bool
+	case *ast.CallerLocation:
+		return c.callerLocation(e, e)
 	case *ast.StringLit:
 		return String
 	case *ast.InterpolatedString:
@@ -153,10 +178,14 @@ func (c *checker) exprType(e ast.Expr, want Type) Type {
 	case *ast.FuncLit:
 		return c.funcLit(e, want)
 	case *ast.ImplicitMember:
-		if en := c.implicitEnum(e, want); en != nil {
+		owner := c.implicitOwner(e, want)
+		if en, ok := owner.(*Enum); ok && en.Case(e.Name.Name) != nil {
 			return c.caseValue(e, en, e.Name, "."+e.Name.Name)
 		}
-		return Invalid
+		if owner == nil {
+			return Invalid
+		}
+		return c.implicitStatic(e, owner, want)
 	case *ast.IfExpr:
 		return c.ifValue(e, want)
 	case *ast.JumpExpr:
@@ -272,7 +301,7 @@ func (c *checker) ident(id *ast.Ident) Type {
 	}
 	if f := c.funcs[id.Name]; f != nil {
 		c.info.Uses[id] = f
-		if c.variadicValue(id, f) {
+		if c.variadicValue(id, f) || c.internalValue(id, f) {
 			return Invalid
 		}
 		return funcValue(f)
@@ -606,7 +635,18 @@ func (c *checker) binary(e *ast.BinaryExpr, want Type) Type {
 	if r, ok := x.(*Record); ok && (e.Op == lexer.Eq || e.Op == lexer.NotEq) {
 		operandWant = r
 	}
+	if x == AnyHashable && equality {
+		operandWant = AnyHashable
+	}
 	y := c.expr(e.Y, operandWant)
+	if equality && anyHashable(y) && !anyHashable(x) && x != Invalid {
+		// `7 == k` converts the left side, as `k == 7` does the right.
+		hint := y
+		if o, ok := y.(*Optional); ok {
+			hint = o.Elem
+		}
+		x = c.fit(e.X, x, y, hint)
+	}
 	if x == Int && y == Float && isIntConst(e.X) {
 		c.toFloat(e.X)
 		x = Float
@@ -826,7 +866,7 @@ func comparable(t Type) bool {
 	case *Handle, *Pointer:
 		return true
 	}
-	return t == Int || t == Float || t == Bool || t == String || t == Range || t == Bytes
+	return t == Int || t == Float || t == Bool || t == String || t == Range || t == Bytes || t == TypeType || t == AnyHashable
 }
 
 func (c *checker) index(e *ast.IndexExpr) Type {
@@ -995,6 +1035,9 @@ func (c *checker) member(e *ast.MemberExpr) Type {
 		return c.genericTearOff(e, names, want, written(e.X)+".new", func(x ast.Expr) ast.Expr { return x })
 	}
 	x := c.recv(e)
+	if t := c.typeMember(e, x, writing); t != nil {
+		return t
+	}
 	switch x := x.(type) {
 	case *Record:
 		ft := x.Field(name)
@@ -1072,7 +1115,7 @@ func (c *checker) member(e *ast.MemberExpr) Type {
 		c.errorAt(e.Name, didYouMean(name, memberNames(x)), "%s has no field '%s'", x.Name, name)
 		return Invalid
 	case *Future:
-		if name == "isCancelled" {
+		if name == "isCancelled" || name == "isDone" {
 			c.info.Members[e] = &Member{Builtin: name}
 			return Bool
 		}

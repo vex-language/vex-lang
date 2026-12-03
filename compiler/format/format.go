@@ -430,6 +430,8 @@ func space(a, b *elem) bool {
 		return false
 	case ak == lexer.LParen || ak == lexer.LBracket:
 		return false
+	case ak == lexer.At:
+		return false
 	case a.role == opName:
 		return false
 	case b.role == opName:

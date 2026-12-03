@@ -46,10 +46,62 @@ type Module struct {
 	// Set for the module holding `main`.
 	Root bool
 
-	dir   string
-	std   bool
-	scope *scope
+	// The modules whose public names this module exports as its own, one
+	// per `export` line.
+	Exports []*Import
+
+	dir     string
+	std     bool
+	private bool
+	scope   *scope
+
+	// Set for a package module outside the root and lib/src that imports
+	// vex:testing, which makes it test support only tests may import.
+	testOnly bool
+
+	// The path of each file as [Module.SourcePath] gives it.
+	paths map[*diag.File]string
 }
+
+// Returns the path of [f], one of the module's files, as
+// `#callerLocation` gives it: relative to the project folder with forward
+// slashes, as in `lib/cart.vx`; `package:name/` and the path inside the
+// package for a package's files; and `vex:name/file.vx` for the standard
+// library.
+func (m *Module) SourcePath(f *diag.File) string {
+	if p, ok := m.paths[f]; ok {
+		return p
+	}
+	return filepath.ToSlash(f.Name)
+}
+
+// Returns a value that is the same for the modules of one package or
+// project and differs between packages, or nil for the standard library.
+func (m *Module) PackageID() any {
+	if m.std || m.scope == nil {
+		return nil
+	}
+	return m.scope
+}
+
+// Returns the name of the package or project [m] belongs to, or "" for
+// the standard library and a program of one file.
+func (m *Module) PackageName() string {
+	if m.std || m.scope == nil {
+		return ""
+	}
+	return m.scope.name
+}
+
+// Reports whether [m] is a support module of the project's tests, in its
+// `test` folder.
+func (m *Module) Test() bool {
+	return m.scope != nil && inside(m.dir, path.Join(m.scope.base, "test"))
+}
+
+// Reports whether [m] is under the `lib/src` folder of its package, so
+// only modules of the same package can import it.
+func (m *Module) Private() bool { return m.private }
 
 // An import of a module by one file.
 type Import struct {
@@ -86,8 +138,17 @@ type Program struct {
 	// file; paths are relative to [Dir] or the C compiler's include path.
 	CHeaders []string
 
+	// The C code of the packages the program imports, from the [c]
+	// sections of their own project files, in the order they are first
+	// imported.
+	CPackages []*CPackage
+
 	// The system the program is built for.
 	Target Target
+
+	// Set when `os.isDebug` is true, as in `vex run` and `vex test`; see
+	// [Options.Release].
+	Debug bool
 
 	// Set for a program built to run its tests: the root module's
 	// `_test.vx` files are loaded, and its test blocks become [Tests],
@@ -95,45 +156,128 @@ type Program struct {
 	// are left out.
 	Testing bool
 	Tests   []*ast.FuncDecl
+
+	// The absolute path of the file declaring each of [Tests], in the
+	// system's own form (with `\` on Windows); set when loading from disk.
+	TestFiles []string
+
+	// Set when the program may be a library, so the checker doesn't ask
+	// for `main`; see [Options.Library].
+	Library bool
+
+	// Set for a program in the `bench` folder of a package, which belongs
+	// to the package as its tests do; [Dir] is the package folder.
+	Bench bool
 }
 
-// Returns the C headers of the project file as the generated C includes
-// them: a header inside the project by its full path, others as written.
+// The C code of a package the program imports, from the [c] section of
+// its project file and the section for the program's system.
+type CPackage struct {
+	// The name the package gives itself.
+	Name string
+
+	// The package folder on disk, which the paths are relative to.
+	Dir string
+
+	Sources    []string
+	Libs       []string
+	Flags      []string
+	Frameworks []string
+	Headers    []string
+}
+
+// Returns the C headers of the project file and of the packages as the
+// generated C includes them: a header inside the project or a package by
+// its full path, others as written.
 func (p *Program) CHeaderPaths() []string {
 	var out []string
-	for _, h := range p.CHeaders {
-		if full := filepath.Join(p.Dir, filepath.FromSlash(h)); p.Dir != "" {
-			if _, err := os.Stat(full); err == nil {
-				h = filepath.ToSlash(full)
+	add := func(dir string, headers []string) {
+		for _, h := range headers {
+			if full := filepath.Join(dir, filepath.FromSlash(h)); dir != "" {
+				if _, err := os.Stat(full); err == nil {
+					h = filepath.ToSlash(full)
+				}
+			}
+			if !slices.Contains(out, h) {
+				out = append(out, h)
 			}
 		}
-		out = append(out, h)
+	}
+	add(p.Dir, p.CHeaders)
+	for _, c := range p.CPackages {
+		add(c.Dir, c.Headers)
 	}
 	return out
 }
 
-// Returns the C code of the project file, with paths made absolute, for
-// the C compiler.
+// Returns the C compiler flag [f] of the project or package in [dir],
+// with an include or library folder made absolute.
+func absFlag(dir, f string) string {
+	for _, prefix := range []string{"-I", "-L"} {
+		if d, ok := strings.CutPrefix(f, prefix); ok && !filepath.IsAbs(d) {
+			return prefix + filepath.Join(dir, filepath.FromSlash(d))
+		}
+	}
+	return f
+}
+
+// Returns the C code of the project file and of the packages, with paths
+// made absolute, for the C compiler.
+//
+// A package's sources are compiled on their own, with its flags only. Its
+// -I, -D, -U and -L flags also reach the program's own C, which includes
+// the package's headers, and its libraries and frameworks are linked.
 func (p *Program) CCOptions() cc.Options {
-	opts := cc.Options{Libs: p.CLibs, Frameworks: p.CFrameworks, Target: p.Target}
+	opts := cc.Options{Libs: p.CLibs, Frameworks: p.CFrameworks, Target: p.Target, VexDebug: p.Debug}
 	for _, s := range p.CSources {
 		opts.Sources = append(opts.Sources, filepath.Join(p.Dir, filepath.FromSlash(s)))
 	}
 	for _, f := range p.CFlags {
 		// Include and library folders are relative to the project.
-		for _, prefix := range []string{"-I", "-L"} {
-			if dir, ok := strings.CutPrefix(f, prefix); ok && !filepath.IsAbs(dir) {
-				f = prefix + filepath.Join(p.Dir, filepath.FromSlash(dir))
+		opts.Flags = append(opts.Flags, absFlag(p.Dir, f))
+	}
+	for _, c := range p.CPackages {
+		pkg := cc.Package{Name: c.Name, Dir: c.Dir}
+		for _, s := range c.Sources {
+			pkg.Sources = append(pkg.Sources, filepath.Join(c.Dir, filepath.FromSlash(s)))
+		}
+		for _, f := range c.Flags {
+			f = absFlag(c.Dir, f)
+			pkg.Flags = append(pkg.Flags, f)
+			if len(f) > 2 && strings.Contains("IDUL", f[1:2]) && !slices.Contains(opts.Flags, f) {
+				opts.Flags = append(slices.Clip(opts.Flags), f)
 			}
 		}
-		opts.Flags = append(opts.Flags, f)
+		for _, l := range c.Libs {
+			if !slices.Contains(opts.Libs, l) {
+				opts.Libs = append(slices.Clip(opts.Libs), l)
+			}
+		}
+		for _, f := range c.Frameworks {
+			if !slices.Contains(opts.Frameworks, f) {
+				opts.Frameworks = append(slices.Clip(opts.Frameworks), f)
+			}
+		}
+		opts.Packages = append(opts.Packages, pkg)
 	}
 	for _, m := range p.Modules {
 		switch {
+		case m.std && m.Name == "compress":
+			addCompress(&opts)
 		case m.std && m.Name == "crypto":
 			p.addCrypto(&opts)
 		case m.std && slices.Contains(hardwareModules, m.Name):
 			addC(&opts, "std/"+m.Name)
+		case m.std && m.Name == "net":
+			p.addNet(&opts)
+		case m.std && m.Name == "process":
+			addC(&opts, "std/process")
+		case m.std && m.Name == "sqlite":
+			addSqlite(&opts)
+		case m.std && m.Name == "storage":
+			p.addStorage(&opts)
+		case m.std && slices.Contains(mcuModules, m.Name):
+			opts.MCUModules = append(opts.MCUModules, m.Name)
 		}
 	}
 	return opts
@@ -141,7 +285,11 @@ func (p *Program) CCOptions() cc.Options {
 
 // The standard library modules that reach devices through C files of
 // their own.
-var hardwareModules = []string{"gpio"}
+var hardwareModules = []string{"gpio", "i2c", "serial", "spi"}
+
+// The standard library modules that drive a microcontroller's own
+// hardware, which other builds reject.
+var mcuModules = []string{"mmio", "rp2040"}
 
 // Adds the `.c` files of the standard library folder [dir] to [opts].
 func addC(opts *cc.Options, dir string) {
@@ -162,19 +310,33 @@ func (p *Program) addCrypto(opts *cc.Options) {
 		entries, _ := fs.ReadDir(stdFS, dir)
 		for _, e := range entries {
 			ext := path.Ext(e.Name())
-			if ext == ".c" || ext == ".h" || ext == ".swift" && p.Target.OS == "macos" {
+			if ext == ".c" || ext == ".h" || ext == ".swift" && p.Target.Apple() {
 				text, _ := fs.ReadFile(stdFS, dir+"/"+e.Name())
 				opts.Files = append(opts.Files, cc.File{Name: e.Name(), Text: text})
 			}
 		}
 	}
 	switch p.Target.OS {
-	case "macos":
+	case "macos", "ios":
 		opts.LinkArgs = append(opts.LinkArgs, "-framework", "Security", "-framework", "CoreFoundation")
 	case "linux":
 		opts.LinkArgs = append(opts.LinkArgs, "-lcrypto")
 	case "windows":
 		opts.LinkArgs = append(opts.LinkArgs, "-lbcrypt")
+	}
+}
+
+// Adds what `vex:net` builds on to [opts]: its C file and the system's
+// sockets and TLS libraries.
+func (p *Program) addNet(opts *cc.Options) {
+	addC(opts, "std/net")
+	switch p.Target.OS {
+	case "macos", "ios":
+		opts.LinkArgs = append(opts.LinkArgs, "-framework", "Security", "-framework", "CoreFoundation")
+	case "windows":
+		opts.LinkArgs = append(opts.LinkArgs, "-lws2_32", "-lsecur32", "-lcrypt32", "-lncrypt")
+	default:
+		opts.LinkArgs = append(opts.LinkArgs, "-lssl", "-lcrypto")
 	}
 }
 
@@ -221,8 +383,15 @@ func LoadWith(target string, opts Options) (*Program, error) {
 	}
 	rel := filepath.ToSlash(strings.TrimPrefix(abs, volume))
 	opts.volume = filepath.ToSlash(volume)
+	if opts.TestDir != "" {
+		dir, err := filepath.Abs(opts.TestDir)
+		if err != nil {
+			return nil, err
+		}
+		opts.testDir = filepath.ToSlash(strings.TrimPrefix(dir, volume))
+	}
 	prog, err := loadFS(fsys, rel, target, isDir, opts)
-	if prog != nil && isDir {
+	if prog != nil && isDir && !prog.Bench {
 		prog.Dir = abs
 	}
 	return prog, err
@@ -243,47 +412,69 @@ func LoadTestsFS(fsys fs.FS, root, shown string, isDir bool) (*Program, error) {
 func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program, error) {
 	tests := opts.Tests
 	l := &loader{fsys: fsys, shown: shown, modules: map[string]*Module{}, tests: tests, opts: opts}
-	if isDir {
+	bench := benchPackage(fsys, root, isDir)
+	switch {
+	case bench != "":
+		l.base = bench
+		l.shown = filepath.Join(shown, "..", "..")
+	case isDir:
 		l.base = root
-	} else {
+	default:
 		l.base = path.Dir(root)
 		l.shown = filepath.Dir(shown)
 	}
-	l.main = &scope{base: l.base, shown: l.shown, deps: opts.Packages}
-	l.prog = &Program{Target: Host(), Testing: tests}
+	l.main = &scope{base: l.base, shown: l.shown, deps: opts.Packages, root: l.base}
+	l.prog = &Program{Target: Host(), Testing: tests, Library: opts.Library, Debug: !opts.Release}
 	if opts.Target != (Target{}) {
 		l.prog.Target = opts.Target
 	}
 	var m *Module
-	if isDir {
-		proj, err := l.project(root)
+	if isDir || bench != "" {
+		proj, err := l.project(l.base)
 		if err != nil {
 			return nil, err
 		}
 		l.prog.Name = proj.Name
-		l.prog.CSources, l.prog.CLibs, l.prog.CFlags, l.prog.CFrameworks = proj.CSources, proj.CLibs, proj.CFlags, proj.CFrameworks
-		l.prog.CHeaders = proj.CHeaders
-		for _, b := range proj.CBinds {
-			// The bound header gives the values of its extern constants.
-			if !slices.Contains(l.prog.CHeaders, b.Header) {
-				l.prog.CHeaders = append(slices.Clip(l.prog.CHeaders), b.Header)
-			}
-		}
-		if t := proj.CTargets[l.prog.Target.OS]; t != nil {
-			l.prog.CHeaders = append(slices.Clip(l.prog.CHeaders), t.CHeaders...)
-			l.prog.CSources = append(slices.Clip(l.prog.CSources), t.CSources...)
-			l.prog.CLibs = append(slices.Clip(l.prog.CLibs), t.CLibs...)
-			l.prog.CFlags = append(slices.Clip(l.prog.CFlags), t.CFlags...)
-			l.prog.CFrameworks = append(slices.Clip(l.prog.CFrameworks), t.CFrameworks...)
-		}
+		l.main.name = proj.Name
+		c := proj.CFor(l.prog.Target)
+		l.prog.CSources, l.prog.CLibs, l.prog.CFlags, l.prog.CFrameworks = c.CSources, c.CLibs, c.CFlags, c.CFrameworks
+		l.prog.CHeaders = c.CHeaders
 		for _, src := range l.prog.CSources {
-			if _, err := fs.Stat(l.fsys, path.Join(root, src)); err != nil {
-				return nil, fmt.Errorf("%s: C source '%s' not found", l.display(path.Join(root, ProjectFile)), src)
+			if _, err := fs.Stat(l.fsys, path.Join(l.base, src)); err != nil {
+				return nil, fmt.Errorf("%s: C source '%s' not found", l.display(path.Join(l.base, ProjectFile)), src)
 			}
 		}
-		m = l.folder(root, nil, l.main)
+		l.layout(l.main)
+		dir := l.main.root
+		if bench != "" {
+			l.prog.Bench = true
+			if l.opts.volume != "" {
+				l.prog.Dir = filepath.FromSlash(l.opts.volume + bench)
+			}
+			dir = root
+		}
+		if tests && bench == "" && opts.testDir != "" && opts.testDir != root {
+			dir = opts.testDir
+			if !inside(dir, l.main.root) || inside(dir, path.Join(root, "test")) {
+				return nil, fmt.Errorf("%s isn't a module folder of the project in %s", l.main.display(dir), shown)
+			}
+		}
+		switch {
+		case bench != "" && !isDir:
+			m = &Module{Imports: map[*diag.File]map[string]*Import{}, dir: path.Dir(root), scope: l.main}
+			l.modules[m.dir] = m
+			l.prog.Modules = append(l.prog.Modules, m)
+			if err := l.addFile(m, root, l.main.display(root)); err != nil {
+				return nil, err
+			}
+		default:
+			m = l.folder(dir, nil, l.main)
+		}
 		if m != nil && len(m.Files) == 0 {
-			return nil, fmt.Errorf("no .vx files in %s", shown)
+			return nil, fmt.Errorf("no .vx files in %s", l.main.display(dir))
+		}
+		if m != nil && tests && bench == "" {
+			l.mirroredTests(m)
 		}
 	} else {
 		m = &Module{Imports: map[*diag.File]map[string]*Import{}, dir: l.base, scope: l.main}
@@ -304,6 +495,10 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 	}
 	if l.modules["vex:"+CoreName] == nil {
 		l.resolveImports(l.stdModule(CoreName, nil))
+	}
+	// Bench programs, like tests, may use test support.
+	if !l.tests && !l.prog.Bench {
+		l.checkTestOnly()
 	}
 	l.takeTests()
 	for i, m := range l.prog.Modules {
@@ -330,6 +525,41 @@ type loader struct {
 	// The project's own files, and the scope of each package loaded.
 	main     *scope
 	packages map[*Package]*scope
+
+	// The path in [fsys] of each file read.
+	paths map[*diag.File]string
+}
+
+// Reports whether [m] may become test support by importing vex:testing: a
+// module of a package other than its root module and its lib/src modules,
+// such as package:ui/testing.
+func (m *Module) testSupport() bool {
+	return m.scope != nil && !m.std && !m.Root && !m.private
+}
+
+// Reports an error for each import or export of a test-only module by a
+// module that isn't one, in a build that isn't for tests.
+func (l *loader) checkTestOnly() {
+	for _, m := range l.prog.Modules {
+		if m.testOnly {
+			continue
+		}
+		for _, f := range m.Files {
+			for _, imp := range m.Imports[f] {
+				l.refuseTestOnly(imp)
+			}
+		}
+		for _, ex := range m.Exports {
+			l.refuseTestOnly(ex)
+		}
+	}
+}
+
+// Reports an error when [imp] names a test-only module.
+func (l *loader) refuseTestOnly(imp *Import) {
+	if imp.Module != nil && imp.Module.testOnly {
+		l.errorAt(imp, "import it only from code that vex test builds, such as _test.vx files and test/ modules", "%s uses vex:testing, so only tests can import it", imp.Decl.Path)
+	}
 }
 
 // Replaces the test blocks of the root module with their functions when
@@ -347,10 +577,36 @@ func (l *loader) takeTests() {
 				case l.tests && m.Root && wanted:
 					t.Fn.Name.Name = fmt.Sprintf("test#%d", len(l.prog.Tests)+1)
 					l.prog.Tests = append(l.prog.Tests, t.Fn)
+					file := ""
+					if p, ok := l.paths[m.Files[i]]; ok && l.opts.volume != "" {
+						file = filepath.FromSlash(l.opts.volume + p)
+					}
+					l.prog.TestFiles = append(l.prog.TestFiles, file)
 					decls = append(decls, t.Fn)
 				}
 			}
 			tree.Decls = decls
+		}
+	}
+}
+
+// Adds to [m] the `_test.vx` files of its mirror under the project's
+// `test` folder: `test/src/state` for the module in `lib/src/state`, or
+// `test` itself for the root module. They belong to [m] as if they were in
+// its folder, imports included.
+func (l *loader) mirroredTests(m *Module) {
+	rel := strings.TrimPrefix(strings.TrimPrefix(m.dir, l.main.root), "/")
+	dir := path.Join(l.main.base, "test", rel)
+	entries, err := fs.ReadDir(l.fsys, dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), "_test.vx") {
+			p := path.Join(dir, e.Name())
+			if err := l.addFile(m, p, l.main.display(p)); err != nil {
+				l.errs = append(l.errs, diag.Diagnostic{Message: err.Error()})
+			}
 		}
 	}
 }
@@ -373,6 +629,10 @@ func (l *loader) addFile(m *Module, p, shown string) error {
 	}
 	l.source(p)
 	f := diag.NewFile(shown, string(src))
+	if l.paths == nil {
+		l.paths = map[*diag.File]string{}
+	}
+	l.paths[f] = p
 	tree, err := parser.Parse(f)
 	var list diag.List
 	if errors.As(err, &list) {
@@ -388,6 +648,10 @@ func (l *loader) addFile(m *Module, p, shown string) error {
 	}
 	m.Files = append(m.Files, f)
 	m.Trees = append(m.Trees, tree)
+	if m.paths == nil {
+		m.paths = map[*diag.File]string{}
+	}
+	m.paths[f] = m.scope.sourcePath(p)
 	return nil
 }
 
@@ -409,6 +673,7 @@ func (l *loader) folder(dir string, imp *Import, s *scope) *Module {
 		return nil
 	}
 	m := &Module{Imports: map[*diag.File]map[string]*Import{}, dir: dir, scope: s}
+	m.private = s.lib && inside(dir, path.Join(s.root, "src"))
 	var names []string
 	for _, e := range entries {
 		if !e.IsDir() && strings.HasSuffix(e.Name(), ".vx") && (!strings.HasSuffix(e.Name(), "_test.vx") || l.tests && imp == nil) {
@@ -462,7 +727,7 @@ func (l *loader) stdModule(name string, imp *Import) *Module {
 		}
 	}
 	if name == "os" {
-		sources = append(sources, source{"target.vx", targetSource(l.prog.Target)})
+		sources = append(sources, source{"target.vx", targetSource(l.prog.Target, !l.opts.Release)})
 	}
 	for _, s := range sources {
 		f := diag.NewFile(key+"/"+s.name, s.text)
@@ -481,6 +746,10 @@ func (l *loader) stdModule(name string, imp *Import) *Module {
 // can use without importing it, such as `Iterable`.
 const CoreName = "core"
 
+// The name of the standard module that only programs built by `vex test`
+// can import.
+const TestingName = "testing"
+
 // Returns a fresh copy of the core module, for programs built without a
 // loader.
 func Core() (*Module, error) {
@@ -489,7 +758,9 @@ func Core() (*Module, error) {
 	if len(l.errs) > 0 {
 		return nil, l.errs
 	}
-	m.Imports[m.Files[0]] = map[string]*Import{}
+	for _, f := range m.Files {
+		m.Imports[f] = map[string]*Import{}
+	}
 	return m, nil
 }
 
@@ -529,7 +800,7 @@ func inside(dir, base string) bool {
 
 var validName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// Finds the modules imported by each file of [m].
+// Finds the modules imported and exported by each file of [m].
 func (l *loader) resolveImports(m *Module) {
 	for i, tree := range m.Trees {
 		f := m.Files[i]
@@ -537,48 +808,7 @@ func (l *loader) resolveImports(m *Module) {
 		m.Imports[f] = names
 		for _, d := range tree.Imports {
 			imp := &Import{Decl: d, File: f}
-			var target *Module
-			var name string
-			switch {
-			case d.Path == "vex:"+CoreName:
-				l.errorAt(imp, "leave out the import", "%s is always available", d.Path)
-				continue
-			case strings.HasPrefix(d.Path, "vex:"):
-				name = strings.TrimPrefix(d.Path, "vex:")
-				target = l.stdModule(name, imp)
-			case strings.HasPrefix(d.Path, "package:"):
-				if m.std {
-					l.errorAt(imp, "", "the standard library can only import vex: modules")
-					continue
-				}
-				target, name = l.packageModule(m, imp)
-			case strings.Contains(d.Path, ":"):
-				l.errorAt(imp, `use "vex:name" for the standard library, or a folder of this project`, "unknown import scheme in '%s'", d.Path)
-				continue
-			case path.IsAbs(d.Path) || strings.Contains(d.Path, "\\"):
-				l.errorAt(imp, "write the folder relative to this file, with /", "import paths must be relative")
-				continue
-			default:
-				dir := path.Join(path.Dir(path.Join(m.dir, "x")), d.Path)
-				if m.std {
-					l.errorAt(imp, "", "the standard library can only import vex: modules")
-					continue
-				}
-				if !inside(dir, m.scope.base) {
-					l.errorAt(imp, "", "'%s' is outside the %s", d.Path, m.scope.kind())
-					continue
-				}
-				if dir == m.dir {
-					l.errorAt(imp, "files in the same folder share their names without importing", "a module can't import its own folder")
-					continue
-				}
-				name = path.Base(d.Path)
-				target = l.folder(dir, imp, m.scope)
-				if target != nil && target.Path == "" && !target.Root {
-					target.Path = d.Path
-					target.Name = name
-				}
-			}
+			target, name := l.resolve(m, imp)
 			if target == nil {
 				continue
 			}
@@ -595,7 +825,82 @@ func (l *loader) resolveImports(m *Module) {
 			}
 			names[name] = imp
 		}
+		for _, d := range tree.Exports {
+			ex := &Import{Decl: d, File: f}
+			if target, _ := l.resolve(m, ex); target != nil {
+				if target == m {
+					l.errorAt(ex, "", "a module can't export itself")
+					continue
+				}
+				ex.Module = target
+				m.Exports = append(m.Exports, ex)
+			}
+		}
 	}
+}
+
+// Loads the module that the import or export [imp] in module [m] names,
+// and returns it with the name code uses for it by default.
+func (l *loader) resolve(m *Module, imp *Import) (*Module, string) {
+	d := imp.Decl
+	switch {
+	case d.Path == "vex:"+CoreName:
+		l.errorAt(imp, "leave out the import", "%s is always available", d.Path)
+	case d.Path == "vex:"+TestingName && !l.tests && !l.prog.Bench && !m.testSupport():
+		l.errorAt(imp, "import it only from code that vex test builds, such as _test.vx files and test/ modules", "%s is only for tests", d.Path)
+	case d.Path == "vex:"+TestingName && !l.tests && !l.prog.Bench:
+		m.testOnly = true
+		return l.stdModule(TestingName, imp), TestingName
+	case strings.HasPrefix(d.Path, "vex:"):
+		name := strings.TrimPrefix(d.Path, "vex:")
+		return l.stdModule(name, imp), name
+	case strings.HasPrefix(d.Path, "package:"):
+		if m.std {
+			l.errorAt(imp, "", "the standard library can only import vex: modules")
+			return nil, ""
+		}
+		return l.packageModule(m, imp)
+	case strings.Contains(d.Path, ":"):
+		l.errorAt(imp, `use "vex:name" for the standard library, or a folder of this project`, "unknown import scheme in '%s'", d.Path)
+	case path.IsAbs(d.Path) || strings.Contains(d.Path, "\\"):
+		l.errorAt(imp, "write the folder relative to this file, with /", "import paths must be relative")
+	default:
+		dir := path.Join(path.Dir(path.Join(m.dir, "x")), d.Path)
+		if m.std {
+			l.errorAt(imp, "", "the standard library can only import vex: modules")
+			return nil, ""
+		}
+		tests := path.Join(m.scope.base, "test")
+		test := strings.HasSuffix(imp.File.Name, "_test.vx") || inside(m.dir, tests) || m.Bench()
+		if test && m.scope == l.main && (d.Path == "test" || strings.HasPrefix(d.Path, "test/")) {
+			// Tests name the support modules in test/ from the project's
+			// folder, wherever they are.
+			dir = path.Join(m.scope.base, d.Path)
+		}
+		switch {
+		case inside(dir, tests) && !test:
+			l.errorAt(imp, "move the code into the package, or import it only from tests", "only tests can import '%s'", d.Path)
+			return nil, ""
+		case !l.benchImport(m, imp, m.scope, dir):
+			return nil, ""
+		case inside(dir, tests) && m.scope == l.main:
+		case !inside(dir, m.scope.root) && !((inside(m.dir, tests) || m.Bench()) && inside(dir, m.scope.base)):
+			l.errorAt(imp, "", "'%s' is outside the %s", d.Path, m.scope.kind())
+			return nil, ""
+		}
+		if dir == m.dir {
+			l.errorAt(imp, "files in the same folder share their names without importing", "a module can't import its own folder")
+			return nil, ""
+		}
+		name := path.Base(d.Path)
+		target := l.folder(dir, imp, m.scope)
+		if target != nil && target.Path == "" && !target.Root {
+			target.Path = d.Path
+			target.Name = name
+		}
+		return target, name
+	}
+	return nil, ""
 }
 
 func (l *loader) errorAt(imp *Import, hint, format string, args ...any) {

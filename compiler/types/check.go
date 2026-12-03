@@ -45,6 +45,9 @@ type checker struct {
 	info *Info
 	errs diag.List
 
+	// The structs that `===` or `!==` compares, which keep their identity.
+	identical map[*Struct]bool
+
 	// Local variables in the order declared, with their files, to warn
 	// about the ones never used.
 	locals []local
@@ -79,6 +82,12 @@ type checker struct {
 	// Set when checking a program built to run its tests.
 	testing bool
 
+	// Set when checking a program in a package's bench folder.
+	bench bool
+
+	// Set for a program checked as a library, which needn't have main.
+	library bool
+
 	// The declarations of every module, and where each one lives.
 	decls    []ast.Decl
 	units    map[ast.Node]*unit
@@ -91,6 +100,13 @@ type checker struct {
 
 	// The struct or enum declaration each extension adds members to.
 	extTargets map[*ast.ExtensionDecl]ast.Decl
+
+	// The path `#callerLocation` gives for each file.
+	sourcePaths map[*diag.File]string
+
+	// The `#callerLocation` directives written as the whole default value
+	// of a parameter or field, the only place they may be.
+	callerOK map[*ast.CallerLocation]bool
 
 	// The module and file being checked, the modules the file imports,
 	// and the module's top-level names.
@@ -152,6 +168,10 @@ type checker struct {
 
 	// The struct whose field defaults are being checked, or nil.
 	defaultsOwner *Struct
+
+	// Set by [checker.reach] when it refused an internal declaration of
+	// another package, for the message [checker.private] gives.
+	internalOnly bool
 }
 
 // A place in the source, such as where an extension member is used.
@@ -170,41 +190,45 @@ func Check(f *diag.File, file *ast.File) (info *Info, err error) {
 
 func newChecker() *checker {
 	return &checker{
-		units: map[ast.Node]*unit{},
+		units:       map[ast.Node]*unit{},
+		sourcePaths: map[*diag.File]string{},
+		callerOK:    map[*ast.CallerLocation]bool{},
 
 		extTargets: map[*ast.ExtensionDecl]ast.Decl{},
 		info: &Info{
-			Types:          map[ast.Expr]Type{},
-			Uses:           map[*ast.Ident]any{},
-			Defs:           map[*ast.Ident]*Var{},
-			Calls:          map[*ast.CallExpr]*Call{},
-			Members:        map[*ast.MemberExpr]*Member{},
-			Selves:         map[*ast.FuncDecl]*Var{},
-			Captures:       map[*ast.FuncLit][]*Var{},
-			CaseValues:     map[ast.Expr]*Case{},
-			Wraps:          map[ast.Expr]*Optional{},
-			Converts:       map[ast.Expr]Type{},
-			ThrowingRefs:   map[ast.Expr]bool{},
-			Elements:       map[*ast.ExprStmt]ast.Expr{},
-			IfValues:       map[*ast.ExprStmt]*ast.IfExpr{},
-			Known:          map[ast.Expr]bool{},
-			TypeTests:      map[*ast.TypeTest]Type{},
-			PatternTests:   map[ast.Pattern]Type{},
-			Observers:      map[*ast.AssignStmt]*Func{},
-			Chains:         map[ast.Expr]bool{},
-			TearOffs:       map[*ast.MemberExpr]ast.Expr{},
-			Operators:      map[ast.Node]*Func{},
-			IndexSets:      map[*ast.IndexExpr]*Func{},
-			Matches:        map[*ast.MatchExpr]*Match{},
-			PatternTypes:   map[ast.Pattern]Type{},
-			PatternCases:   map[ast.Pattern]*Case{},
-			PatternStructs: map[*ast.CasePattern]*Struct{},
-			PatternVars:    map[ast.Pattern][]*Var{},
-			FuncOf:         map[*ast.FuncDecl]*Func{},
-			Throwing:       map[ast.Expr]Type{},
-			Spawns:         map[*ast.CallExpr]bool{},
-			Iterables:      map[*ast.ForStmt]*Interface{},
-			Tries:          map[*ast.TryExpr]*Try{},
+			Types:           map[ast.Expr]Type{},
+			Uses:            map[*ast.Ident]any{},
+			Defs:            map[*ast.Ident]*Var{},
+			Calls:           map[*ast.CallExpr]*Call{},
+			Members:         map[*ast.MemberExpr]*Member{},
+			Selves:          map[*ast.FuncDecl]*Var{},
+			Captures:        map[*ast.FuncLit][]*Var{},
+			CaseValues:      map[ast.Expr]*Case{},
+			ImplicitConsts:  map[*ast.ImplicitMember]*Const{},
+			Wraps:           map[ast.Expr]*Optional{},
+			Converts:        map[ast.Expr]Type{},
+			ThrowingRefs:    map[ast.Expr]bool{},
+			Elements:        map[*ast.ExprStmt]ast.Expr{},
+			IfValues:        map[*ast.ExprStmt]*ast.IfExpr{},
+			Known:           map[ast.Expr]bool{},
+			TypeTests:       map[*ast.TypeTest]Type{},
+			PatternTests:    map[ast.Pattern]Type{},
+			Observers:       map[*ast.AssignStmt]*Func{},
+			Chains:          map[ast.Expr]bool{},
+			TearOffs:        map[*ast.MemberExpr]ast.Expr{},
+			Operators:       map[ast.Node]*Func{},
+			IndexSets:       map[*ast.IndexExpr]*Func{},
+			Matches:         map[*ast.MatchExpr]*Match{},
+			PatternTypes:    map[ast.Pattern]Type{},
+			PatternCases:    map[ast.Pattern]*Case{},
+			PatternStructs:  map[*ast.CasePattern]*Struct{},
+			PatternVars:     map[ast.Pattern][]*Var{},
+			FuncOf:          map[*ast.FuncDecl]*Func{},
+			Throwing:        map[ast.Expr]Type{},
+			Spawns:          map[*ast.CallExpr]bool{},
+			Iterables:       map[*ast.ForStmt]*Interface{},
+			Tries:           map[*ast.TryExpr]*Try{},
+			CallerLocations: map[*ast.CallerLocation]*ast.CallExpr{},
 		},
 	}
 }
@@ -223,9 +247,11 @@ func (c *checker) run() (*Info, error) {
 		c.exposures()
 		c.bodies()
 	}()
+	c.markValueStructs()
 	c.fileTable()
 	c.warnUnused(0)
 	c.warnUnusedImports()
+	c.warnDeprecated()
 	if len(c.errs) > 0 {
 		c.errs = dedupe(c.errs)
 		c.errs.Sort()
@@ -280,6 +306,8 @@ func conversionHint(want, got Type) string {
 		return "parse it with float(...)"
 	case want == String && (got == Int || got == Float || got == Bool):
 		return `convert it with str(...) or "{...}"`
+	case want == AnyHashable:
+		return "an AnyHashable holds only hashable values; " + keyHint(got)
 	}
 	if o, ok := got.(*Optional); ok && Identical(o.Elem, want) && want != Invalid {
 		return "it may be nil: unwrap it with if let, or give a default with ?? value"
@@ -437,6 +465,7 @@ func (c *checker) collect() {
 			}
 		}
 	})
+	c.reexport(false)
 	each(func(d ast.Decl) {
 		if xd, ok := d.(*ast.ExtensionDecl); ok {
 			c.declareExtension(xd)
@@ -456,6 +485,7 @@ func (c *checker) collect() {
 			}
 		}
 	})
+	c.reexport(true)
 	c.queueGenericBodies()
 	for _, i := range c.info.Interfaces {
 		c.ifaceMembers(i)
@@ -702,6 +732,10 @@ func (c *checker) signature(f *Func) {
 	for _, p := range f.Decl.Params {
 		t, ct := c.nativeType(p.Type, native)
 		param := &Param{Name: p.Name.Name, Type: t, Default: p.Default}
+		if p.Internal {
+			param.Internal = c.mod
+			c.internalParam(f, p)
+		}
 		f.Params = append(f.Params, param)
 		if native {
 			f.CParams = append(f.CParams, ct)
@@ -727,6 +761,22 @@ func (c *checker) signature(f *Func) {
 	}
 	if f.Name == "toString" && (f.Owner != nil || f.Enum != nil) && f.Decl.Accessor == ast.Method {
 		c.checkToString(f)
+	}
+}
+
+// Reports when parameter [p] of [f] can't be marked internal: it needs a
+// default, which callers outside the package always get, and only
+// functions those callers call by name can have one.
+func (c *checker) internalParam(f *Func, p *ast.Param) {
+	switch {
+	case f.Decl.Extern:
+		c.errorAt(p, "remove internal: C takes every argument", "parameters of extern functions can't be internal")
+	case f.Decl.Export:
+		c.errorAt(p, "remove internal: C passes every argument", "parameters of export functions can't be internal")
+	case f.Iface != nil && f.Ext == nil:
+		c.errorAt(p, "remove internal, or declare the method in an extension of the interface", "parameters of interface methods can't be internal")
+	case p.Default == nil:
+		c.errorAt(p, fmt.Sprintf("give it a default: %s: %s = ...", p.Name.Name, ast.TypeString(p.Type)), "internal parameter '%s' needs a default value, since calls from other packages always leave it out", p.Name.Name)
 	}
 }
 
@@ -877,6 +927,12 @@ func (c *checker) typeOf(te ast.TypeExpr) Type {
 		if te.Name == "Bytes" {
 			return Bytes
 		}
+		if te.Name == "Type" {
+			return TypeType
+		}
+		if te.Name == "AnyHashable" {
+			return AnyHashable
+		}
 		if cNumbers[te.Name] != "" {
 			c.errorAt(te, "use int or float here; sized C numbers convert at the call", "%s is only for the signatures of extern fn and export fn, and fields of extern structs", te.Name)
 			return Invalid
@@ -998,7 +1054,9 @@ func (c *checker) checkMain() {
 		return
 	}
 	if main == nil {
-		c.errorAtPos(diag.Pos{Line: 1, Col: 1}, 1, "add fn main() { ... } where the program starts", "no main function")
+		if !c.library {
+			c.errorAtPos(diag.Pos{Line: 1, Col: 1}, 1, "add fn main() { ... } where the program starts", "no main function")
+		}
 		return
 	}
 	defer c.enter(main.Decl)()
@@ -1223,7 +1281,7 @@ func terminates(s ast.Stmt) bool {
 	case *ast.IfStmt:
 		return s.Else != nil && terminates(s.Then) && terminates(s.Else)
 	case *ast.WhileStmt:
-		if s.Bind != nil || len(s.More) > 0 {
+		if s.Bind != nil || s.Case != nil || len(s.More) > 0 {
 			return false
 		}
 		lit, ok := s.Cond.(*ast.BoolLit)
@@ -1329,48 +1387,19 @@ func (c *checker) stmt(s ast.Stmt) {
 			c.errorAt(s.X, "store it with let, or remove it", "this value isn't used")
 		}
 	case *ast.IfStmt:
-		if s.Bind != nil {
-			elem := c.unwrapped(c.expr(s.Cond, nil), s.Cond, "if let")
-			c.push()
-			c.declare(s.Bind, elem, false, LocalVar)
-			_, pushed := c.conds(s.More, "if")
-			c.stmt(s.Then)
-			c.popN(pushed)
-			c.pop()
-		} else if s.Case != nil {
-			t := c.expr(s.Cond, nil)
-			c.push()
-			b := newBinder(PatternVar, false)
-			c.pattern(s.Case, t, b, false, false)
-			c.info.PatternVars[s.Case] = b.order
-			if s.Guard != nil {
-				c.cond(s.Guard, "when")
-			}
-			c.stmt(s.Then)
-			c.pop()
-		} else {
-			c.cond(s.Cond, "if")
-			c.pushNarrowed(s.Cond)
-			_, pushed := c.conds(s.More, "if")
-			c.stmt(s.Then)
-			c.popN(pushed)
-			c.pop()
-		}
+		c.push()
+		_, pushed := c.conds(s.Conds(), "if")
+		c.stmt(s.Then)
+		c.popN(pushed)
+		c.pop()
 		if s.Else != nil {
 			c.stmt(s.Else)
 		}
 	case *ast.GuardStmt:
 		c.guardStmt(s)
 	case *ast.WhileStmt:
-		if s.Bind != nil {
-			elem := c.unwrapped(c.expr(s.Cond, nil), s.Cond, "while let")
-			c.push()
-			c.declare(s.Bind, elem, false, LocalVar)
-		} else {
-			c.cond(s.Cond, "while")
-			c.pushNarrowed(s.Cond)
-		}
-		_, pushed := c.conds(s.More, "while")
+		c.push()
+		_, pushed := c.conds(s.Conds(), "while")
 		c.loops++
 		c.stmt(s.Body)
 		c.loops--
@@ -1404,11 +1433,36 @@ func (c *checker) stmt(s ast.Stmt) {
 	}
 }
 
+// Returns the value of the condition [e] when it is known when compiling.
+// A known left side of `&&` or `||` that decides the result is enough,
+// since the right side then never runs: `os.isDebug && verbose` is false
+// in a release build.
+func (c *checker) knownCond(e ast.Expr) (bool, bool) {
+	switch e := e.(type) {
+	case *ast.UnaryExpr:
+		if e.Op == lexer.Not {
+			v, ok := c.knownCond(e.X)
+			return !v, ok
+		}
+	case *ast.BinaryExpr:
+		if e.Op == lexer.AndAnd || e.Op == lexer.OrOr {
+			x, xok := c.knownCond(e.X)
+			y, yok := c.knownCond(e.Y)
+			if xok && x == (e.Op == lexer.OrOr) {
+				return x, true
+			}
+			return y, xok && yok
+		}
+	}
+	v, ok := c.fold(e, Bool).(bool)
+	return v, ok
+}
+
 // Checks that the condition of [keyword] is a bool.
 func (c *checker) cond(e ast.Expr, keyword string) {
 	t := c.expr(e, Bool)
 	if Identical(t, Bool) {
-		if v, ok := c.fold(e, Bool).(bool); ok && keyword == "if" {
+		if v, ok := c.knownCond(e); ok && (keyword == "if" || keyword == "guard") {
 			c.info.Known[e] = v
 		}
 		return

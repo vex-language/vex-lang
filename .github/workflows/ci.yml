@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   test:
@@ -16,6 +17,8 @@ jobs:
             cc: clang
           - os: ubuntu-latest
             cc: gcc
+          - os: ubuntu-24.04-arm
+            cc: clang
     runs-on: ${{ matrix.os }}
     env:
       CC: ${{ matrix.cc }}
@@ -24,10 +27,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Install OpenSSL headers for vex:crypto
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev
+      - name: Install OpenSSL headers for vex:crypto, and SQLite and libcurl for examples/c, and Mosquitto for vex:mqtt
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev libsqlite3-dev libcurl4-openssl-dev mosquitto ${{ matrix.cc }}
       - name: Set up the linux-arm64 and linux-armv7 cross builds
-        if: matrix.cc == 'clang'
+        if: matrix.cc == 'clang' && runner.arch == 'X64'
         run: |
           sudo apt-get update -q && sudo apt-get install -y lld qemu-user
           for target in linux-arm64 linux-armv7; do
@@ -46,6 +49,7 @@ jobs:
         run: go test -count=1 ./...
         env:
           VEX_DAP_REQUIRED: ${{ matrix.cc == 'clang' && '1' || '' }}
+          VEX_C_LIBS_REQUIRED: '1'
 
   armv7:
     name: run programs (linux-armv7, qemu)
@@ -137,10 +141,87 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libssl-dev
       - name: Test generated programs under ASan and UBSan
         run: go test -count=1 ./compiler/codegen ./tests
-      - name: Test async and isolates under TSan
+      - name: Test async, isolates, sockets, MQTT, HTTP, SQLite and storage under TSan
         env:
           VEX_CFLAGS: -fsanitize=thread -g
-        run: go test -count=1 -run 'TestExamples/(async|isolates)' ./tests
+        run: go test -count=1 -run 'TestExamples/(async|isolates|net_|mqtt_|http_|sqlite|storage)|TestNet' ./tests
+
+  macos:
+    name: net (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test vex:net, vex:mqtt, vex:http, vex:sqlite, vex:storage and the event loop
+        run: go test -count=1 -timeout 10m -run 'TestNet|TestExamples/(net_|mqtt_|http_|async|sqlite|storage)' ./tests
+
+  microcontroller:
+    name: microcontroller (qemu, renode)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install clang, lld, llvm-ar and QEMU
+        run: sudo apt-get update -q && sudo apt-get install -y clang lld llvm qemu-system-arm
+      - name: Cache the builtins for ARMv6-M
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/sysroot-armv6m
+          key: armv6m-builtins-${{ hashFiles('tools/mcu-sysroot.sh') }}
+      - name: Build the builtins for ARMv6-M
+        run: |
+          test -f "$RUNNER_TEMP/sysroot-armv6m/lib/libclang_rt.builtins-armv6m.a" || tools/mcu-sysroot.sh "$RUNNER_TEMP/sysroot-armv6m"
+          echo "VEX_SYSROOT_ARMV6M=$RUNNER_TEMP/sysroot-armv6m" >> "$GITHUB_ENV"
+      - name: Run tests/mcu on the board QEMU emulates
+        run: go test -count=1 -v -run 'TestMicrocontroller' ./tests
+        env:
+          VEX_MCU_REQUIRED: '1'
+      - name: Write UF2 files and flash one to a fake BOOTSEL drive
+        run: go test -count=1 -v -run 'TestBuildUF2' ./cmd/vex
+      - name: Install Renode
+        run: |
+          curl -fsSL https://github.com/renode/renode/releases/download/v1.17.1/renode-1.17.1.linux-portable.tar.gz | tar -xzf - -C "$RUNNER_TEMP"
+          echo "RENODE=$(echo "$RUNNER_TEMP"/renode_*/renode)" >> "$GITHUB_ENV"
+      - name: Blink and read the sensor on an emulated RP2040
+        run: |
+          go run ./cmd/vex build --target rp2040 -o "$RUNNER_TEMP/blink.elf" examples/mcu/blink.vx
+          tools/renode-rp2040.sh "$RUNNER_TEMP/blink.elf" "$RUNNER_TEMP/rp2040-models" | tee "$RUNNER_TEMP/uart.txt"
+          grep -qx 'led off toggles 6' "$RUNNER_TEMP/uart.txt"
+          grep -qx 'temperature 2[0-9]\.[0-9] C' "$RUNNER_TEMP/uart.txt"
+          grep -qx 'done' "$RUNNER_TEMP/uart.txt"
+      - name: Drive registers, alarms and pin interrupts on an emulated RP2040
+        run: |
+          go run ./cmd/vex build --target rp2040 -o "$RUNNER_TEMP/pins.elf" tests/mcu/rp2040/pins.vx
+          tools/renode-rp2040.sh "$RUNNER_TEMP/pins.elf" "$RUNNER_TEMP/rp2040-models" 1.2 \
+            0.5:15=0 0.5005:14=0 0.6:15=1 0.6005:14=1 0.7:15=0 0.8:13=0 0.805:13=1 0.9:13=0 > "$RUNNER_TEMP/pins.txt"
+          diff tests/mcu/rp2040/pins.out "$RUNNER_TEMP/pins.txt"
+          go run ./cmd/vex build --target rp2040 -o "$RUNNER_TEMP/button.elf" examples/mcu/button.vx
+          tools/renode-rp2040.sh "$RUNNER_TEMP/button.elf" "$RUNNER_TEMP/rp2040-models" 2.5 \
+            1.0:15=0 1.001:15=1 1.002:15=0 1.3:15=1 1.6:15=0 1.605:15=1 1.9:15=0 2.2:15=1 | tee "$RUNNER_TEMP/button.txt"
+          grep -qx 'alarm after true' "$RUNNER_TEMP/button.txt"
+          grep -qx 'press 2, led off' "$RUNNER_TEMP/button.txt"
+          ! grep -q 'press 3' "$RUNNER_TEMP/button.txt"
+      - name: Read the ADC, drive PWM and read console input on an emulated RP2040
+        run: |
+          go run ./cmd/vex build --target rp2040 -o "$RUNNER_TEMP/peripherals.elf" tests/mcu/rp2040/peripherals.vx
+          tools/renode-rp2040.sh "$RUNNER_TEMP/peripherals.elf" "$RUNNER_TEMP/rp2040-models" 1.5 \
+            0:adc0=1.65 0.2:adc0=0.5 0.7:uart=hello 0.8:uart=first 0.9:uart=second 1.0:uart=raw4 > "$RUNNER_TEMP/peripherals.txt"
+          diff tests/mcu/rp2040/peripherals.out "$RUNNER_TEMP/peripherals.txt"
+          go run ./cmd/vex build --target rp2040 -o "$RUNNER_TEMP/console.elf" examples/mcu/console.vx
+          tools/renode-rp2040.sh "$RUNNER_TEMP/console.elf" "$RUNNER_TEMP/rp2040-models" 1 0.3:uart=temp 0.6:uart=roll | tee "$RUNNER_TEMP/console.txt"
+          grep -qx '> temp' "$RUNNER_TEMP/console.txt"
+          grep -qx '2[0-9]\.[0-9] C' "$RUNNER_TEMP/console.txt"
+          grep -qx '[1-6]' "$RUNNER_TEMP/console.txt"
 
   devices:
     name: devices (ubuntu, simulated)
@@ -214,3 +295,31 @@ jobs:
         with:
           name: vex-vscode
           path: editors/vscode/*.vsix
+
+  jetbrains:
+    name: JetBrains plugin
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: editors/jetbrains
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21.0.9"
+      # Caches the Gradle distribution, the dependencies and the IDE the plugin
+      # is built, tested and verified against.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Build
+        run: ./gradlew buildPlugin
+      - name: Test
+        run: ./gradlew test
+      - name: Verify
+        run: ./gradlew verifyPlugin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vex-jetbrains
+          path: editors/jetbrains/build/distributions/*.zip

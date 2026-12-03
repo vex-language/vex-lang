@@ -1,0 +1,7 @@
+hello over tls
+echoed 1048576 bytes, same: true
+untrusted: certificate error
+wrong name: certificate error
+insecure
+missing CA file: tls error
+silent server: timed out

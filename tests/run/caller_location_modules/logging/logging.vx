@@ -1,0 +1,4 @@
+/// Prints [msg] with the location of the call.
+pub fn log(msg: string, at: SourceLocation = #callerLocation) {
+    println("{at}: {msg}")
+}

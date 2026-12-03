@@ -60,7 +60,7 @@ charts = { git = "https://github.com/ann/charts", version = "0.3.1" }
 
 The lock file is committed, so a build that works today builds identically later, and a dependency whose content changed under the same tag is rejected.
 
-Downloads go into one shared cache, `~/.vex/pkg/<repository>@<version>`, not a folder inside each project.
+Downloads go into one shared, read-only cache, `vex/pkg/<repository>@<version>` in the system's cache folder, not a folder inside each project.
 
 ## Publishing a package
 
@@ -95,14 +95,12 @@ A searchable package index. It stores no code.
 
 If the website is down, `vex get` still works, because it talks to git directly.
 
-## Later: cache and checksum log
+## Cache and checksum log
 
-Once Vex has outside users:
+- **Cache.** Each version is downloaded once into a shared, read-only cache that parallel builds can use at once, and a project whose packages are cached builds offline.
+- **Checksum log.** A public, append-only record of every version's hash, so nobody can quietly replace the code behind an existing tag. `vex get` checks each version new to `package.lock` against it; builds never ask it.
 
-- **Cache.** A server that keeps a copy of every published version, so an app still builds if the author deletes the repository or GitHub is unreachable.
-- **Checksum log.** A public, append-only record of every version's hash, so nobody can quietly replace the code behind an existing tag.
-
-Both are optional for `vex get`, which can always fall back to git.
+Both are described in [checksum log](checksum-log.md) (V-607). A server that keeps a copy of every published version, so an app still builds if the author deletes the repository, may come later.
 
 ## Implementation notes (V-121)
 
@@ -112,11 +110,16 @@ Built as described above, with these choices where the design left room:
 - **Selection.** Each requirement picks the oldest tag that meets it; a full `x.y.z` is taken as it is, without asking the repository. Requirements from every version visited are kept, and the highest wins, as in Go's minimal version selection.
 - **`vex get` arguments.** Without a version, the newest tag; with `@0.3`, the newest 0.3.x; with `@0.3.1`, that tag. `package.toml` then gets the exact version. `--path folder` picks a folder of a repository that holds several packages. `vex get` with no arguments downloads and locks what `package.toml` lists.
 - **Lock file.** TOML, one `[[package]]` table per package with its own `name`, `git`, `path` when set, `version`, `commit` and `hash`. Only the project's lock file is used; those of packages are ignored, as in Go and Dart.
-- **Hash.** `sha256:` and the SHA-256 of a list of each file's SHA-256 and path, sorted by path, over the package folder without git's own files and symbolic links. Every build checks it.
-- **Cache.** `~/.vex/pkg/<repository>[/<path>]@<version>`, where the repository has no scheme (`github.com/ann/charts`) and local repositories go under `local/`; `VEX_CACHE` names another folder. The commit sits next to each folder in `<folder>.commit`.
-- **Git.** The system `git` fetches tags with a shallow clone. Besides URLs it takes `file://` URLs and local paths, which are resolved from the project folder, so tests run offline.
+- **Hash.** `sha256:` and the SHA-256 of a list of each file's SHA-256 and path, sorted by path, over the package folder without git's own files and symbolic links. Every build checks it. See [checksum log](checksum-log.md#the-hash).
+- **Cache.** `<repository>[/<path>]@<version>` in the cache folder, where the repository has no scheme (`github.com/ann/charts`) and local repositories go under `local/`; `VEX_CACHE` names another folder. V-607 moved it from `~/.vex/pkg` to the system's cache folder and made it read-only; see [checksum log](checksum-log.md#the-package-cache).
+- **Git.** The system `git` fetches tags with a shallow clone; since V-607 the files are read from git's objects rather than a checkout. Besides URLs it takes `file://` URLs and local paths, which are resolved from the project folder, so tests run offline.
 
-Not done yet: `[dev-dependencies]`, and the `[c]` section of a package, whose C code isn't built into the program.
+- **C code (V-614).** A package's `[c]` section, and the section for the target, are built into every program that imports the package, from git, the cache or a path, with paths relative to the package's folder. Each `.c` and `.m` source is compiled on its own with the package's flags only, into an object in the build cache named after the package and the file and keyed by a hash of the source, every header (`.h`, `.inc`) in the package's folder, the flags, the build mode, the compiler and the target, so two packages' `util.c` never meet and a later build or another project reuses the object. Built `.o` files are linked as they are, and `.a` files after the program's own sources. The package's `-I`, `-D`, `-U` and `-L` flags also reach the program's generated C, which includes the package's `headers`; its `libs` and `frameworks` are linked. A package listed but never imported adds no C.
+- **Bound files of packages.** `bind` entries of every package are checked before each build. A path package's files are written into its folder, as the project's are. A package from the cache is read-only and its hash is checked on every build, so a file it lacks or has out of date (its author didn't commit it, or the flags differ on this system) is generated into the build cache as `bind-<hash>-<name>.vx` and read in place of the package's file; authors should commit bound files so most builds need neither clang's syntax tree nor the cache.
+
+- **`lib/` layout and exports (V-623).** A project whose top folder has no `.vx` files besides `_test.vx` ones and has a `lib/` folder keeps its root module there: `lib/*.vx` is `package:name` and `lib/<dir>` is `package:name/<dir>`, as in Dart; folder imports stay inside `lib/`. Modules under `lib/src/` can only be imported by modules of the same package; `package:name/src/...` from elsewhere is an error naming the package. `export "src/core"` adds the `pub` names of a module to the exporting one, optionally narrowed with `show` or `hide`; the checker copies the entries of its name tables, so a name reached through several paths is one declaration, and clashes are reported at the `export`. See [Package layout and exports](../SYNTAX.md#package-layout-and-exports).
+
+Not done yet: `[dev-dependencies]`.
 
 ## Order
 
@@ -124,4 +127,4 @@ Not done yet: `[dev-dependencies]`, and the `[c]` section of a package, whose C 
 2. V-121 `vex get` and `package.lock`, fetching `package:` dependencies from git. Done; see the notes below.
 3. V-122 `vex doc`, which the website reuses.
 4. V-605 the website, together with the `vex-ui` repo, its first real package.
-5. V-607 cache and checksum log.
+5. V-607 cache and checksum log. Done; see [checksum log](checksum-log.md).

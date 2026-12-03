@@ -1,0 +1,7 @@
+[package]
+name = "cstrings"
+
+# C code taking string arrays, pointers to pointers and callbacks with
+# sized numbers.
+[c]
+sources = ["native/strs.c"]

@@ -1,0 +1,106 @@
+/// Derived field listings: Fields<T> listed directly or through an
+/// interface, carrying state over between two instances, and disposal.
+interface AnyState {
+    fn adopt(from: AnyState)
+    get debug -> string
+}
+
+struct StateBox<T> {
+    value: T
+}
+
+struct State<T>: AnyState {
+    box: StateBox<T>
+
+    static fn of(v: T) -> State<T> => State(box: StateBox(value: v))
+
+    get value -> T => box.value
+    set value(v: T) {
+        box.value = v
+    }
+
+    fn adopt(from: AnyState) {
+        if let old = from as? State<T> {
+            box = old.box
+        }
+    }
+
+    get debug -> string => "State({box.value})"
+}
+
+interface View: Fields<AnyState> {
+    fn body() -> string
+}
+
+struct Counter: View {
+    title: string
+    count = State.of(0)
+    name: State<string> = State.of("a")
+    fn body() -> string => "{title}: {count.value} {name.value}"
+}
+
+struct Label: View {
+    text: string
+    fn body() -> string => text
+}
+
+enum Spacer: View {
+    small
+    fn body() -> string => " "
+}
+
+struct Custom: View {
+    a = State.of(1)
+    b = State.of(2)
+    fn body() -> string => "custom"
+    fn fields() -> [AnyState] => [b]
+}
+
+struct Gen<T>: View {
+    s: State<T>
+    fn body() -> string => "gen"
+}
+
+interface Disposable {
+    fn dispose()
+}
+
+struct File: Disposable {
+    name: string
+    fn dispose() { println("close", name) }
+}
+
+struct Session: Fields<Disposable> {
+    log: File
+    id: int
+    data: File
+}
+
+fn rebuild(old: View, new: View) {
+    if old.runtimeType != new.runtimeType {
+        return
+    }
+    let olds = old.fields()
+    let news = new.fields()
+    for i in 0..news.len {
+        news[i].adopt(olds[i])
+    }
+}
+
+fn main() {
+    let old = Counter(title: "old")
+    old.count.value = 41
+    old.name.value = "kept"
+    let new = Counter(title: "new")
+    println(new.body())
+    rebuild(old, new)
+    new.count.value += 1
+    println(new.body(), old.body())
+    let views: [View] = [old, Label(text: "x"), Spacer.small, Custom(), Gen(s: State.of(true))]
+    for v in views {
+        println(v.body(), v.fields().map { it.debug })
+    }
+    for d in Session(log: File(name: "log"), id: 1, data: File(name: "data")).fields() {
+        d.dispose()
+    }
+}

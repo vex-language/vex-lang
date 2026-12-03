@@ -50,6 +50,7 @@ func (c *checker) instEnum(g *genericEnum, args []Type, at ast.Node) *Enum {
 	e := &Enum{Name: g.decl.Name.Name + "<" + typeList(args) + ">", Module: c.mod, Base: g.decl.Name.Name, Args: args, Decl: g.decl, generic: g, abstract: abstract}
 	if !abstract {
 		e.Decl = ast.Clone(g.decl)
+		c.callerDefaults(e.Decl)
 		c.registerClone(e.Decl, g.decl)
 		c.info.Enums = append(c.info.Enums, e)
 	}
@@ -108,7 +109,7 @@ func (c *checker) genEnumRef(x ast.Expr) *genericEnum {
 		}
 		g := m.genEnums[id.Name]
 		if g != nil {
-			c.private(id, m, g.decl.Pub, "enum '"+id.Name+"'")
+			c.private(id, m, c.reach(g.decl.Pub, g.decl.Internal, m), "enum '"+id.Name+"'")
 		}
 		return g
 	}

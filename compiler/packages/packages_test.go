@@ -24,7 +24,15 @@ func setup(t *testing.T) {
 	}
 	t.Setenv("GIT_CONFIG_GLOBAL", config)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("VEX_CACHE", filepath.Join(t.TempDir(), "cache"))
+	useCache(t, filepath.Join(t.TempDir(), "cache"))
+}
+
+// Points the package cache at [dir] for the rest of the test, and removes
+// its read-only folders afterwards.
+func useCache(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("VEX_CACHE", dir)
+	t.Cleanup(func() { removeTree(dir) })
 }
 
 // A git repository for tests: a working copy and the bare repository it
@@ -288,13 +296,19 @@ func TestTamperedCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := filepath.Join(pkgs["lib"].Dir, "lib.vx")
-	os.WriteFile(file, []byte("pub fn evil() {}\n"), 0o644)
+	if err := os.WriteFile(file, []byte("pub fn evil() {}\n"), 0o644); err == nil {
+		t.Error("a cached file can be written")
+	}
+	os.Chmod(file, 0o644)
+	if err := os.WriteFile(file, []byte("pub fn evil() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Resolve(app, io.Discard); err == nil || !strings.Contains(err.Error(), "lib.git 0.1.0 doesn't match package.lock") {
 		t.Errorf("changed file: %v", err)
 	}
 
 	// The tag now points to other code: downloading it again is rejected too.
-	os.RemoveAll(pkgs["lib"].Dir)
+	removeTree(pkgs["lib"].Dir)
 	lib.release("v0.1.0", map[string]string{"lib.vx": "pub fn other() {}\n"})
 	if _, err := Resolve(app, io.Discard); err == nil || !strings.Contains(err.Error(), "tag v0.1.0 now points to other code") {
 		t.Errorf("moved tag: %v", err)
@@ -373,7 +387,7 @@ func TestDownloadMissing(t *testing.T) {
 	if err := Get(app, nil, "", io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("VEX_CACHE", filepath.Join(t.TempDir(), "fresh"))
+	useCache(t, filepath.Join(t.TempDir(), "fresh"))
 	var log strings.Builder
 	if _, err := Resolve(app, &log); err != nil {
 		t.Fatal(err)
@@ -386,7 +400,8 @@ func TestDownloadMissing(t *testing.T) {
 func TestManifestErrors(t *testing.T) {
 	tests := []struct{ dep, want string }{
 		{`ui = "0.3"`, "the dependency 'ui' must be a table in braces"},
-		{`ui = { version = "0.3" }`, "the dependency 'ui' needs the git repository it comes from"},
+		{`ui = { version = "0.3" }`, "the dependency 'ui' needs a git repository or a local path"},
+		{`ui = { path = "../ui", version = "0.3" }`, "the path dependency 'ui' takes no version"},
 		{`ui = { git = "x", version = "latest" }`, `the dependency 'ui' needs a version such as "1.0" or "0.3.1"`},
 		{`ui = { git = "x", version = "1", branch = "main" }`, "unknown key 'branch' in dependency 'ui'"},
 		{`ui = { git = "x", path = "../y", version = "1" }`, "the path '../y' of 'ui' isn't a folder inside the repository"},
@@ -475,5 +490,84 @@ func TestWindowsDrives(t *testing.T) {
 		if got := s.url(`D:\app`); got != "file:///C:/git/lib.git" && got != git {
 			t.Errorf("%s: url %q", git, got)
 		}
+	}
+}
+
+func TestPathDependencies(t *testing.T) {
+	setup(t)
+	fmtRepo := newRepo(t, "fmt")
+	fmtRepo.release("v0.1.0", map[string]string{"package.toml": manifestFor("fmt"), "fmt.vx": "pub fn f() {}\n"})
+	// ui lives in a folder and uses widgets from a folder next to it,
+	// which uses fmt from git; the app sits inside ui, as an example does.
+	base := t.TempDir()
+	writeFiles(t, base, map[string]string{
+		"ui/package.toml":              manifestFor("ui", `widgets = { path = "../widgets" }`),
+		"ui/ui.vx":                     "pub fn f() {}\n",
+		"widgets/package.toml":         manifestFor("widgets", dep("fmt", fmtRepo, "0.1")),
+		"widgets/widgets.vx":           "pub fn f() {}\n",
+		"ui/examples/app/package.toml": manifestFor("app", `ui = { path = "../.." }`, dep("fmt", fmtRepo, "0.1")),
+	})
+	app := filepath.Join(base, "ui", "examples", "app")
+
+	// Without git dependencies of their own, path dependencies need no
+	// lock file; with them, the lock file must hold those.
+	if _, err := Resolve(app, io.Discard); err == nil || !strings.Contains(err.Error(), "run 'vex get'") {
+		t.Fatalf("no lock file: %v", err)
+	}
+	if err := Get(app, nil, "", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	lock := read(t, filepath.Join(app, LockFile))
+	for _, want := range []string{"name = \"ui\"\npath = \"../..\"\n", "name = \"widgets\"\npath = \"../../../widgets\"\n", "name = \"fmt\"\ngit = "} {
+		if !strings.Contains(lock, want) {
+			t.Errorf("lock file lacks %q:\n%s", want, lock)
+		}
+	}
+	pkgs, err := Resolve(app, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ui := pkgs["ui"]
+	real, _ := filepath.EvalSymlinks(filepath.Join(base, "ui"))
+	if ui == nil || ui.Dir != real || ui.Deps["widgets"] == nil || ui.Deps["widgets"].Deps["fmt"] != pkgs["fmt"] {
+		t.Fatalf("packages %+v", pkgs)
+	}
+
+	// A path dependency's own dependencies are read again on every build.
+	writeFiles(t, base, map[string]string{"ui/package.toml": manifestFor("ui")})
+	if pkgs, err = Resolve(app, io.Discard); err != nil || pkgs["ui"].Deps["widgets"] != nil {
+		t.Errorf("after editing ui: %v %+v", err, pkgs)
+	}
+
+	only := newProject(t, `ui = { path = "`+filepath.ToSlash(filepath.Join(base, "ui"))+`" }`)
+	if pkgs, err := Resolve(only, io.Discard); err != nil || pkgs["ui"] == nil {
+		t.Errorf("absolute path without a lock file: %v %+v", err, pkgs)
+	}
+	missing := newProject(t, `ui = { path = "nowhere" }`)
+	if _, err := Resolve(missing, io.Discard); err == nil || !strings.Contains(err.Error(), "package.toml depends on 'ui' at path nowhere, but") {
+		t.Errorf("missing folder: %v", err)
+	}
+}
+
+func TestPathAndGitTogether(t *testing.T) {
+	setup(t)
+	uiRepo := newRepo(t, "ui")
+	uiRepo.release("v0.1.0", map[string]string{"package.toml": manifestFor("ui"), "ui.vx": "pub fn f() {}\n"})
+	charts := newRepo(t, "charts")
+	charts.release("v0.1.0", map[string]string{"package.toml": manifestFor("charts", dep("ui", uiRepo, "0.1")), "charts.vx": "pub fn f() {}\n"})
+	base := t.TempDir()
+	writeFiles(t, base, map[string]string{"ui/package.toml": manifestFor("ui"), "ui/ui.vx": "pub fn f() {}\n"})
+	app := newProject(t, `ui = { path = "`+filepath.ToSlash(filepath.Join(base, "ui"))+`" }`, dep("charts", charts, "0.1"))
+	err := Get(app, nil, "", io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "package 'ui' comes both from the folder") || !strings.Contains(err.Error(), "and from the git repository "+uiRepo.url()) {
+		t.Errorf("get: %v", err)
+	}
+
+	// A package from git can't use path dependencies.
+	bad := newRepo(t, "bad")
+	bad.release("v0.1.0", map[string]string{"package.toml": manifestFor("bad", `ui = { path = "../ui" }`)})
+	app2 := newProject(t, dep("bad", bad, "0.1"))
+	if err := Get(app2, nil, "", io.Discard); err == nil || !strings.Contains(err.Error(), "can't have path dependencies") {
+		t.Errorf("git package with a path dependency: %v", err)
 	}
 }

@@ -1,0 +1,186 @@
+/// An HTTP/1.1 client over TCP and TLS, on the event loop.
+///
+/// [get], [post] and the other functions send one request and wait for the
+/// whole response. A [Client] keeps connections open between requests,
+/// follows redirects and applies a timeout; [Client.stream] gives a large
+/// body in pieces as it arrives. Responses come back whatever their
+/// status: only failures to get one throw an [HttpError]. Bodies sent
+/// with gzip are decoded, as browsers do.
+
+import "vex:compress"
+import "vex:json" as jsonlib
+import "vex:net"
+
+/// Why a request failed.
+pub enum HttpError {
+    /// The URL can't be used: not `http` or `https`, or malformed.
+    invalidUrl(url: string, reason: string)
+    /// The request can't be sent, such as a header with a line break.
+    invalidRequest(reason: string)
+    /// The connection failed, with the [net.NetError] behind it.
+    network(error: net.NetError)
+    /// The response didn't come within the time given.
+    timeout
+    /// The server's response breaks HTTP/1.1.
+    protocol(reason: string)
+    /// The server redirected more than [Client.maxRedirects] times.
+    tooManyRedirects(url: string, limit: int)
+    /// A gzipped body can't be decoded, with the
+    /// [compress.CompressError] behind it.
+    decompression(error: compress.CompressError)
+
+    /// Returns a message that describes the failure.
+    fn toString() -> string => match self {
+        invalidUrl(u, r) => "invalid URL {u}: {r}"
+        invalidRequest(r) => "invalid request: {r}"
+        network(e) => "{e}"
+        timeout => "the request timed out"
+        protocol(r) => "HTTP protocol error: {r}"
+        tooManyRedirects(u, n) => "more than {n} redirects, the last to {u}"
+        decompression(e) => "the body can't be decompressed: {e}"
+    }
+}
+
+/// Returns the [HttpError] for a failure of the connection.
+fn wrap(e: net.NetError) -> HttpError => match e {
+    timeout => .timeout
+    _ => .network(error: e)
+}
+
+/// A request for a [Client] to send.
+pub struct Request {
+    /// The method, such as `GET`, `POST` or `PUT`.
+    pub let method: string = "GET"
+    /// The `http` or `https` URL.
+    pub let url: string
+    /// More header fields, besides those the client adds: `Host`,
+    /// `User-Agent`, `Content-Length` and the client's own headers.
+    pub let headers: [string: string] = [:]
+    /// The body; empty sends none.
+    pub let body = Bytes()
+}
+
+/// A response with its whole body.
+pub struct Response {
+    /// The status code, such as 200 or 404.
+    pub let status: int
+    /// The reason phrase after the status code, such as `Not Found`.
+    pub let reason: string = ""
+    /// The header fields, with names matched ignoring case.
+    pub let headers = Headers()
+    /// The body.
+    pub let body = Bytes()
+    /// The URL the response came from, after any redirects.
+    pub let url: string = ""
+    /// Whether the body came gzipped and was decoded, with
+    /// `Content-Encoding` and `Content-Length` left out of [headers].
+    pub let decompressed: bool = false
+
+    /// Whether the status is from 200 to 299.
+    pub get isSuccess -> bool => status >= 200 && status < 300
+
+    /// Returns the body as UTF-8 text, with bytes that aren't UTF-8 shown
+    /// as U+FFFD.
+    pub fn text() -> string => decodeLossy(body)
+
+    /// Returns the body read as JSON of any shape.
+    pub fn json() throws(jsonlib.JsonError) -> jsonlib.Json => try jsonlib.parse(text())
+
+    /// Returns the body read as JSON into a Codable type.
+    pub fn decode<T: Codable>() throws(jsonlib.JsonError) -> T => try jsonlib.decode<T>(text())
+
+    /// Returns the status line, as `200 OK`.
+    fn toString() -> string => if reason.isEmpty { "{status}" } else { "{status} {reason}" }
+}
+
+/// Returns [b] as UTF-8 text, replacing each byte that doesn't start a
+/// valid sequence with U+FFFD.
+fn decodeLossy(b: Bytes) -> string {
+    if let s = b.decodeUtf8() {
+        return s
+    }
+    let out = Bytes()
+    var i = 0
+    while i < b.len {
+        let c = b[i]
+        let n = if c < 0x80 { 1 } else if c >= 0xc2 && c < 0xe0 { 2 } else if c >= 0xe0 && c < 0xf0 { 3 } else if c >= 0xf0 && c < 0xf5 { 4 } else { 0 }
+        if n > 0 && i + n <= b.len {
+            let piece = b[i..i + n]
+            if piece.decodeUtf8() != nil {
+                out.append(piece)
+                i += n
+                continue
+            }
+        }
+        out.append(Bytes([0xef, 0xbf, 0xbd]))
+        i += 1
+    }
+    return out.decodeUtf8() ?? ""
+}
+
+/// Returns a request for [method] with a text [body] or binary [bytes],
+/// adding a `Content-Type` for text unless [headers] has one.
+fn withBody(method: string, url: string, body: string?, bytes: Bytes?, headers: [string: string]) throws(HttpError) -> Request {
+    if body != nil && bytes != nil {
+        throw .invalidRequest(reason: "give either body or bytes, not both")
+    }
+    var fields: [string: string] = [:]
+    var typed = false
+    for name, value in headers {
+        fields[name] = value
+        if name.lower() == "content-type" {
+            typed = true
+        }
+    }
+    var data = bytes ?? Bytes()
+    if let text = body {
+        data = text.toBytes()
+        if !typed {
+            fields["Content-Type"] = "text/plain; charset=utf-8"
+        }
+    }
+    return Request(method: method, url: url, headers: fields, body: data)
+}
+
+/// Sends a GET request with a new [Client] and returns the response.
+pub async fn get(url: string, headers: [string: string] = [:]) throws(HttpError) -> Response {
+    let c = Client()
+    defer { c.close() }
+    return try await c.get(url, headers: headers)
+}
+
+/// Sends a HEAD request, which gets the headers without the body.
+pub async fn head(url: string, headers: [string: string] = [:]) throws(HttpError) -> Response {
+    let c = Client()
+    defer { c.close() }
+    return try await c.head(url, headers: headers)
+}
+
+/// Sends a POST request with a text [body], as `text/plain` unless
+/// [headers] sets a `Content-Type`, or binary [bytes].
+pub async fn post(url: string, body: string? = nil, bytes: Bytes? = nil, headers: [string: string] = [:]) throws(HttpError) -> Response {
+    let c = Client()
+    defer { c.close() }
+    return try await c.post(url, body: body, bytes: bytes, headers: headers)
+}
+
+/// Sends a PUT request, with a body as [post] takes one.
+pub async fn put(url: string, body: string? = nil, bytes: Bytes? = nil, headers: [string: string] = [:]) throws(HttpError) -> Response {
+    let c = Client()
+    defer { c.close() }
+    return try await c.put(url, body: body, bytes: bytes, headers: headers)
+}
+
+/// Sends a PATCH request, with a body as [post] takes one.
+pub async fn patch(url: string, body: string? = nil, bytes: Bytes? = nil, headers: [string: string] = [:]) throws(HttpError) -> Response {
+    let c = Client()
+    defer { c.close() }
+    return try await c.patch(url, body: body, bytes: bytes, headers: headers)
+}
+
+/// Sends a DELETE request.
+pub async fn delete(url: string, headers: [string: string] = [:]) throws(HttpError) -> Response {
+    let c = Client()
+    defer { c.close() }
+    return try await c.delete(url, headers: headers)
+}

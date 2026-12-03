@@ -1,0 +1,52 @@
+// UDP on loopback: datagrams to an echo socket and back.
+import "vex:net"
+import "vex:time"
+
+async fn echo(s: net.UdpSocket, count: int) throws(net.NetError) {
+    for _ in 0..count {
+        let d = try await s.receive()
+        try await s.send(d.data, to: d.from)
+    }
+}
+
+async fn main() throws {
+    let server = try await net.bind("127.0.0.1", 0)
+    let client = try await net.bind("127.0.0.1", 0)
+    println(server.localAddress.host, server.localAddress.port > 0)
+    let echoing = echo(server, 3)
+
+    try await client.send("ping".toBytes(), to: server.localAddress)
+    let reply = try await client.receive()
+    println(reply.data.decodeUtf8() ?? "", reply.from == server.localAddress)
+
+    // An empty datagram is a datagram too.
+    try await client.send(Bytes(), to: server.localAddress)
+    println("empty: {(try await client.receive()).data.len}")
+
+    // A datagram longer than max is cut short.
+    try await client.send(Bytes(count: 1000), to: server.localAddress)
+    println("cut to {(try await client.receive(max: 100)).data.len}")
+    try await echoing
+
+    // Nothing more comes.
+    let late = try await time.timeout(client.receive(), 50)
+    println("nothing more: {late == nil}")
+
+    // IPv6, sent by name.
+    if let six = try? await net.bind("::1", 0) {
+        try await client.send("v4".toBytes(), to: server.localAddress)
+        try await six.send("v6".toBytes(), to: net.Address(host: "::1", port: six.localAddress.port))
+        println("v6: {(try await six.receive()).data.decodeUtf8() ?? ""}")
+        six.close()
+    } else {
+        println("v6: v6")
+    }
+    let d = try await server.receive()
+    println("from the client: {d.data.decodeUtf8() ?? ""}")
+
+    client.close()
+    server.close()
+    try await client.receive() catch e {
+        println(e)
+    }
+}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
@@ -64,8 +65,13 @@ type Decl struct {
 	// `fn add(a: int, b: int) -> int`.
 	Signature string
 
-	// The `///` comment, without the slashes.
+	// The `///` comment, without the slashes. For a deprecated
+	// declaration it starts with a line that says so.
 	Doc string
+
+	// Set for a `@deprecated` declaration: its message, or "" when it has
+	// none.
+	Deprecated *string
 
 	// The cases, fields, properties, methods and constants of a type or
 	// extension.
@@ -233,16 +239,91 @@ func FromProgram(prog *modules.Program) []*Module { return FromProgramWith(prog,
 func FromProgramWith(prog *modules.Program, info *types.Info) []*Module {
 	var out []*Module
 	for _, m := range prog.Modules {
-		if m.Std() {
+		if m.Std() || m.Private() {
 			continue
 		}
 		dm := FromModuleWith(m, m.Root && !hasPub(m), info)
 		if m.Root {
 			dm.Name = rootName(prog)
 		}
+		var added []*Decl
+		for _, d := range exported(m, info, map[*modules.Module]bool{m: true}) {
+			if !hasDecl(dm, d) {
+				setModule(d, dm)
+				dm.Decls = append(dm.Decls, d)
+				added = append(added, d)
+			}
+		}
+		names := map[string]bool{}
+		for _, d := range dm.Decls {
+			names[d.Name] = true
+		}
+		for _, d := range added {
+			unqualify(d, names)
+		}
 		out = append(out, dm)
 	}
 	return out
+}
+
+// Returns the documented declarations that [m] exports from other
+// modules, through chains of exports, as `show` and `hide` allow. An
+// extension comes with its module whatever the lists name.
+func exported(m *modules.Module, info *types.Info, seen map[*modules.Module]bool) []*Decl {
+	var out []*Decl
+	for _, ex := range m.Exports {
+		if ex.Module.Std() || seen[ex.Module] {
+			continue
+		}
+		seen[ex.Module] = true
+		all := append(FromModuleWith(ex.Module, false, info).Decls, exported(ex.Module, info, seen)...)
+		for _, d := range all {
+			if d.Kind == Extension || passes(ex.Decl, d.Name) {
+				out = append(out, d)
+			}
+		}
+	}
+	return out
+}
+
+// Reports whether the export [ex] passes on [name], given its `show` or
+// `hide` list.
+func passes(ex *ast.Import, name string) bool {
+	if len(ex.Show) > 0 {
+		return slices.ContainsFunc(ex.Show, func(id *ast.Ident) bool { return id.Name == name })
+	}
+	return !slices.ContainsFunc(ex.Hide, func(id *ast.Ident) bool { return id.Name == name })
+}
+
+// Reports whether [m] already documents a declaration like [d].
+func hasDecl(m *Module, d *Decl) bool {
+	return slices.ContainsFunc(m.Decls, func(x *Decl) bool { return x.Kind == d.Kind && x.Name == d.Name && x.Signature == d.Signature })
+}
+
+// A name written through a module, such as `core.View`.
+var moduleQualified = regexp.MustCompile(`\b[a-z_][A-Za-z0-9_]*\.([A-Z][A-Za-z0-9_]*)`)
+
+// Writes the names in the signatures of [d] and its members that [names]
+// holds without their module, as the exporting module shows them:
+// `Fields<AnyState>` for `core.Fields<reactive.AnyState>`.
+func unqualify(d *Decl, names map[string]bool) {
+	d.Signature = moduleQualified.ReplaceAllStringFunc(d.Signature, func(q string) string {
+		if n := q[strings.IndexByte(q, '.')+1:]; names[n] {
+			return n
+		}
+		return q
+	})
+	for _, x := range d.Members {
+		unqualify(x, names)
+	}
+}
+
+// Moves [d] and its members to module [m].
+func setModule(d *Decl, m *Module) {
+	d.Module = m
+	for _, x := range d.Members {
+		setModule(x, m)
+	}
 }
 
 // Returns the name shown for the root module of [prog]: the project's
@@ -308,12 +389,13 @@ func FromModule(m *modules.Module, all bool) *Module { return FromModuleWith(m, 
 // [info], which may be nil.
 func FromModuleWith(m *modules.Module, all bool, info *types.Info) *Module {
 	dm := &Module{Name: m.Name, Path: m.Path}
-	b := &builder{mod: dm, all: all, info: info}
+	b := &builder{mod: dm, all: all, info: info, src: m}
 	for i, tree := range m.Trees {
 		if dm.Doc == "" {
 			dm.Doc = tree.Doc
 		}
 		b.file = m.Files[i].Name
+		b.imports = m.Imports[m.Files[i]]
 		for _, d := range tree.Decls {
 			if x := b.decl(d); x != nil {
 				dm.Decls = append(dm.Decls, x)
@@ -329,6 +411,51 @@ type builder struct {
 	file string
 	all  bool
 	info *types.Info
+
+	// The module being documented, and the imports of the file being
+	// read, to tell which interfaces a type lists are public.
+	src     *modules.Module
+	imports map[string]*modules.Import
+}
+
+// Returns the interfaces of [list] that readers of the documentation can
+// see: all of them when documenting everything, and otherwise those not
+// declared private or internal.
+func (b *builder) shown(list []*ast.NamedType) []*ast.NamedType {
+	if b.all {
+		return list
+	}
+	var out []*ast.NamedType
+	for _, t := range list {
+		m := b.src
+		if t.Module != "" {
+			if imp := b.imports[t.Module]; imp != nil {
+				m = imp.Module
+			} else {
+				m = nil
+			}
+		}
+		if d := interfaceDecl(m, t.Name); d != nil && (!d.Pub || d.Internal) {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// Returns the declaration of the interface called [name] in [m], or nil.
+func interfaceDecl(m *modules.Module, name string) *ast.InterfaceDecl {
+	if m == nil {
+		return nil
+	}
+	for _, tree := range m.Trees {
+		for _, d := range tree.Decls {
+			if i, ok := d.(*ast.InterfaceDecl); ok && i.Name.Name == name {
+				return i
+			}
+		}
+	}
+	return nil
 }
 
 // Returns the type the checker found for [e], or "" when it is unknown.
@@ -346,22 +473,32 @@ func (b *builder) typeOf(e ast.Expr) string {
 }
 
 func (b *builder) new(kind Kind, name string, n ast.Node, doc string) *Decl {
-	return &Decl{Kind: kind, Name: name, Doc: doc, Module: b.mod, File: b.file, Line: n.Pos().Line}
+	d := &Decl{Kind: kind, Name: name, Doc: doc, Module: b.mod, File: b.file, Line: n.Pos().Line}
+	if dep := ast.DeprecationOf(n); dep != nil {
+		msg := dep.Message
+		d.Deprecated = &msg
+		note := "Deprecated."
+		if msg != "" {
+			note = "Deprecated: " + msg
+		}
+		d.Doc = strings.TrimSpace(note + "\n\n" + doc)
+	}
+	return d
 }
 
 func (b *builder) decl(d ast.Decl) *Decl {
 	switch d := d.(type) {
 	case *ast.FuncDecl:
-		if !b.all && !d.Pub || d.Test != "" {
+		if !b.all && (!d.Pub || d.Internal) || d.Test != "" {
 			return nil
 		}
 		return b.fn(d, nil)
 	case *ast.StructDecl:
-		if !b.all && !d.Pub {
+		if !b.all && (!d.Pub || d.Internal) {
 			return nil
 		}
 		x := b.new(Struct, d.Name.Name, d, d.Doc)
-		x.Signature = "struct " + d.Name.Name + typeParamsString(d.TypeParams) + interfacesString(d.Interfaces)
+		x.Signature = "struct " + d.Name.Name + typeParamsString(d.TypeParams) + interfacesString(b.shown(d.Interfaces))
 		if d.Union {
 			x.Signature = "union" + strings.TrimPrefix(x.Signature, "struct")
 		}
@@ -372,12 +509,12 @@ func (b *builder) decl(d ast.Decl) *Decl {
 		if d.Extension && len(d.Fields) == 1 {
 			f := d.Fields[0]
 			x.Signature = "extension type " + d.Name.Name + typeParamsString(d.TypeParams) +
-				"(" + f.Name.Name + ": " + ast.TypeString(f.Type) + ")" + interfacesString(d.Interfaces)
+				"(" + f.Name.Name + ": " + ast.TypeString(f.Type) + ")" + interfacesString(b.shown(d.Interfaces))
 			b.members(x, d.Methods, d.Consts)
 			return x
 		}
 		for _, f := range d.Fields {
-			if b.all || f.Pub {
+			if b.all || f.Pub && !f.Internal {
 				m := b.new(Field, f.Name.Name, f, f.Doc)
 				m.Signature = fieldString(f)
 				b.add(x, m)
@@ -386,7 +523,7 @@ func (b *builder) decl(d ast.Decl) *Decl {
 		b.members(x, d.Methods, d.Consts)
 		return x
 	case *ast.EnumDecl:
-		if !b.all && !d.Pub {
+		if !b.all && (!d.Pub || d.Internal) {
 			return nil
 		}
 		x := b.new(Enum, d.Name.Name, d, d.Doc)
@@ -394,7 +531,7 @@ func (b *builder) decl(d ast.Decl) *Decl {
 		if d.RawType != nil {
 			header = append([]*ast.NamedType{d.RawType}, header...)
 		}
-		x.Signature = "enum " + d.Name.Name + typeParamsString(d.TypeParams) + interfacesString(header)
+		x.Signature = "enum " + d.Name.Name + typeParamsString(d.TypeParams) + interfacesString(b.shown(header))
 		if d.Extern {
 			x.Signature = "extern " + x.Signature
 		}
@@ -410,11 +547,11 @@ func (b *builder) decl(d ast.Decl) *Decl {
 		b.members(x, d.Methods, d.Consts)
 		return x
 	case *ast.InterfaceDecl:
-		if !b.all && !d.Pub {
+		if !b.all && (!d.Pub || d.Internal) {
 			return nil
 		}
 		x := b.new(Interface, d.Name.Name, d, d.Doc)
-		x.Signature = "interface " + d.Name.Name + typeParamsString(d.TypeParams) + interfacesString(d.Supers)
+		x.Signature = "interface " + d.Name.Name + typeParamsString(d.TypeParams) + interfacesString(b.shown(d.Supers))
 		if d.Sealed {
 			x.Signature = "sealed " + x.Signature
 		}
@@ -433,12 +570,12 @@ func (b *builder) decl(d ast.Decl) *Decl {
 		}
 		return x
 	case *ast.ConstDecl:
-		if !b.all && !d.Pub {
+		if !b.all && (!d.Pub || d.Internal) {
 			return nil
 		}
 		return b.constant(d, false)
 	case *ast.TypeAliasDecl:
-		if !b.all && !d.Pub {
+		if !b.all && (!d.Pub || d.Internal) {
 			return nil
 		}
 		x := b.new(TypeAlias, d.Name.Name, d, d.Doc)
@@ -446,7 +583,7 @@ func (b *builder) decl(d ast.Decl) *Decl {
 		x.Params = typeParamNames(d.TypeParams)
 		return x
 	case *ast.ExternTypeDecl:
-		if !b.all && !d.Pub {
+		if !b.all && (!d.Pub || d.Internal) {
 			return nil
 		}
 		x := b.new(ExternType, d.Name.Name, d, d.Doc)
@@ -468,12 +605,12 @@ func (b *builder) add(parent, m *Decl) {
 // Adds the visible methods and constants of a type or extension to [x].
 func (b *builder) members(x *Decl, fns []*ast.FuncDecl, consts []*ast.ConstDecl) {
 	for _, k := range consts {
-		if b.all || k.Pub {
+		if b.all || k.Pub && !k.Internal {
 			b.add(x, b.constant(k, true))
 		}
 	}
 	for _, f := range fns {
-		if f.Accessor == ast.Observer || !b.all && !f.Pub {
+		if f.Accessor == ast.Observer || !b.all && (!f.Pub || f.Internal) {
 			continue
 		}
 		b.add(x, b.fn(f, x))
@@ -495,10 +632,12 @@ func (b *builder) fn(f *ast.FuncDecl, parent *Decl) *Decl {
 		name = strings.TrimPrefix(name, "unary ")
 	}
 	x := b.new(kind, name, f, f.Doc)
-	x.Signature = funcString(f)
+	x.Signature = funcString(f, b.all)
 	x.Params = typeParamNames(f.TypeParams)
 	for _, p := range f.Params {
-		x.Params = append(x.Params, p.Name.Name)
+		if b.all || !p.Internal {
+			x.Params = append(x.Params, p.Name.Name)
+		}
 	}
 	return x
 }

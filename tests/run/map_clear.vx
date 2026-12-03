@@ -1,0 +1,37 @@
+/// Clearing maps and sets.
+const fixed = ["a": 1]
+fn main() {
+    var m = ["a": 1, "b": 2, "c": 3]
+    m.clear()
+    println(m, m.len, m.isEmpty, m["a"] == nil)
+    m["d"] = 4
+    m["a"] = 5
+    println(m, m.len)
+    var seen = 0
+    for k, v in m {
+        seen += 1
+        m.clear()
+        m["x"] = v
+    }
+    println(seen, m)
+    let big: [int: string] = [:]
+    for i in 0..100 {
+        big[i] = "v{i}"
+    }
+    big.clear()
+    for i in 0..20 {
+        big[i * 7] = "w{i}"
+    }
+    println(big.len, big[14] ?? "-", big[1] ?? "-")
+    var s: Set<string> = ["x", "y"]
+    s.clear()
+    println(s, s.len, s.contains("x"))
+    s.insert("z")
+    println(s)
+    let empty: [string: int] = [:]
+    empty.clear()
+    println(empty)
+    let c = fixed.copy()
+    c.clear()
+    println(c, fixed)
+}

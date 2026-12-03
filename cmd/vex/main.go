@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
 	"github.com/vex-language/vex-lang/compiler/diag"
 	"github.com/vex-language/vex-lang/compiler/lexer"
+	"github.com/vex-language/vex-lang/compiler/modules"
 	"github.com/vex-language/vex-lang/compiler/parser"
 )
 
@@ -50,6 +52,17 @@ Environment:
                     can override them, e.g. VEX_CFLAGS="-march=native"
 `
 
+// More about the programs in a package's bench folder, for `vex help run`.
+const benchHelp = `
+Bench programs: a file bench/<name>.vx, or a folder bench/<name>/, beside a
+package's package.toml is a program that belongs to the package as its tests
+do: it sees internal names, can implement the package's sealed interfaces,
+and can import "package:<name>" and "test/support". vex run bench/<name>.vx
+builds it as vex build does, so os.isDebug is false and stack traces are left
+out; --debug builds it for debugging. vex build bench/<name>.vx -o out
+writes it. Nothing else compiles bench/, and vex test skips it.
+`
+
 // More about `vex build --target`.
 const targetHelp = `
 Cross builds: os.target, os.arch and the [c.<target>] sections of
@@ -60,11 +73,31 @@ package.toml follow --target.
                     libclang_rt.builtins.a (or GCC's libgcc.a), and OpenSSL's
                     libcrypto.a for vex:crypto. Alpine's musl-dev, compiler-rt,
                     openssl-dev and openssl-libs-static packages for the
-                    target, unpacked into one folder, make one. On a Mac, get
-                    lld with brew install lld.
+                    target, unpacked into one folder, make one. The Linux
+                    SDKs bundle one for the other 64-bit processor in
+                    toolchain/sysroots. On a Mac, get lld with brew install
+                    lld.
   linux-armv7       32-bit ARM with hardware floating point (ARMv7-A, VFPv3),
                     such as a Raspberry Pi 2 or later running a 32-bit system
   windows-x64       on another system, set CC to the clang of LLVM-MinGW
+  ios-arm64         an iPhone or iPad, built on a Mac with Xcode's iOS SDK;
+                    only --archive and --shared, since Xcode builds the app
+  ios-sim-arm64     the iOS Simulator on Apple silicon, or on an Intel Mac
+  ios-sim-x64       (x64), with the simulator SDK. os.target is ios and
+                    os.isSimulator is true. vex:process and os.run throw,
+                    since iOS apps can't start programs
+  rp2040            experimental: a Raspberry Pi Pico's RP2040, with no
+                    operating system, as <out>.elf, or with -o <name>.uf2
+                    as a UF2 file for its USB boot loader (see vex help
+                    flash). Needs clang, lld and
+                    compiler-rt's builtins for ARMv6-M, which
+                    tools/mcu-sysroot.sh <dir> builds; name the folder with
+                    --sysroot or VEX_SYSROOT_ARMV6M. The console is UART0
+                    (GP0, 115200 baud). Files, isolates and running programs
+                    aren't available; vex:mmio (registers and interrupts) and
+                    vex:rp2040 (pins and alarms) are only available here.
+  mps2-an385        the same runtime on the board QEMU emulates
+                    (qemu-system-arm -M mps2-an385 -semihosting), for tests
 `
 
 var commands []command
@@ -73,26 +106,57 @@ func init() {
 	commands = []command{
 		{"new", "[--lib] <name>", "Create a project", runNew, newHelp},
 		{"run", "[flags] [file or folder] [-- args]", "Compile and run a program", runRun,
-			"Flags, before the program:\n" + modeHelp},
-		{"build", "[file or folder] [-o out] [flags]", "Build a native executable", runBuild,
+			"Flags, before the program:\n" + modeHelp + benchHelp},
+		{"build", "[file or folder] [-o out] [flags]", "Build a native executable or library", runBuild,
 			"Flags:\n  -o out            where to write the program (default: its name)\n" +
+				"  --archive         build a static library, lib<name>.a, and its C header\n" +
+				"                    <name>.h, for a host app such as an iOS or Android one\n" +
+				"  --shared          build a shared library, lib<name>.dylib, lib<name>.so or\n" +
+				"                    <name>.dll, and its C header\n" +
 				"  --traces          list the calls that led to a runtime error; on with --debug\n" +
 				"  --target os-arch  the system to build for: linux-x64, linux-arm64,\n" +
-				"                    linux-armv7, macos-arm64, macos-x64 or windows-x64\n" +
-				"                    (default: this one)\n" +
-				"  --sysroot dir     the C library of a Linux target (see below)\n" + modeHelp +
+				"                    linux-armv7, macos-arm64, macos-x64, windows-x64,\n" +
+				"                    ios-arm64, ios-sim-arm64, ios-sim-x64, or the boards\n" +
+				"                    rp2040 and mps2-an385 (default: this one)\n" +
+				"  --min-os version  the oldest iOS or macOS version the code runs on, such\n" +
+				"                    as 17.0 (default: 18.0 for iOS, clang's for macOS)\n" +
+				"  --sysroot dir     the C library of a Linux target (see below)\n" +
+				"  --heap size       the heap of a board, such as 128k (default 64k)\n" + modeHelp +
 				"  VEX_SYSROOT_LINUX_ARM64, VEX_SYSROOT_LINUX_ARMV7, VEX_SYSROOT_LINUX_X64\n" +
 				"                    the sysroot of a Linux target when --sysroot isn't given\n" +
+				"                    (default: the SDK's, in toolchain/sysroots)\n" +
 				"\nWith --debug, a debugger such as lldb or gdb shows the Vex source: set\nbreakpoints by .vx line (breakpoint set --file app.vx --line 12) and step from\nstatement to statement. The generated C is kept next to the program as\n<out>.c, for the code that comes from no statement, such as the runtime.\n" +
-				"\nRuntime errors show their source line. Stack traces, on for vex run and vex\ntest, cost time in programs made of many small calls, so a build leaves them\nout unless --traces or --debug is given.\n" + targetHelp},
+				"\nRuntime errors show their source line. Stack traces, on for vex run and vex\ntest, cost time in programs made of many small calls, so a build leaves them\nout unless --traces or --debug is given.\n" +
+				"\nos.isDebug is true with --debug, as in vex run and vex test, and false\notherwise, so code in if os.isDebug { ... } is left out of the program.\n" +
+				"\nA library has no C main. Its host calls vex_start() once, which runs main on\nthe calling thread and returns, then vex_poll() from its run loop, which runs\nthe tasks and timers that are ready. The header declares them and the\nprogram's export fn functions, and vex_wake_fd(), a descriptor the host can\nsleep on until vex_poll has work. For a static library, vex build prints the\nlibraries the host links with it, such as -lm.\n" + targetHelp},
 		{"deploy", "[file or folder] [user@host[:dir]] [flags] [-- args]", "Run a program on a board over SSH", runDeploy, deployHelp},
+		{"flash", "[file or folder] [flags]", "Copy a program to a microcontroller over USB", runFlash, flashHelp},
+		{"monitor", "[--port path] [--baud n]", "Show a board's serial console", runMonitor, monitorHelp},
 		{"emit-c", "[file or folder]", "Print the generated C code", runEmitC, ""},
-		{"check", "[file or folder]", "Check a program for errors", runCheck, ""},
-		{"test", "[file or folder] [flags]", "Run the program's tests", runTest,
-			"Flags:\n  -filter text      run only the tests whose names contain text\n" +
-				"  -timeout seconds  fail a test that runs longer (default 30)\n" + modeHelp},
+		{"check", "[file or folder]", "Check a program for errors", runCheck,
+			"A package checks without main. Checking a package folder also checks the\nprograms in its bench/ folder.\n"},
+		{"test", "[file or folder | dir/...] [flags]", "Run the program's tests", runTests,
+			"Each module folder with tests runs on its own, seeing that module's private\nnames: a project's root module, its module folders, and tests in test/ that\nmirror them (test/src/state/x_test.vx tests lib/src/state). vex test <module\nfolder> runs one module's tests; vex test <project> runs them all. A package's bench/\nfolder holds no tests and is skipped.\n\n" +
+				"A target ending in /... runs the tests of every project folder under it, as\nGo does for packages: vex test ./... tests each folder with a package.toml,\none at a time, as vex test <folder> would, then prints ok or FAIL for each\nmodule, or - for a project without tests. Folders starting with . or _ and\ntestdata folders are skipped. The exit status is 1 when any folder fails.\n\n" +
+				"Flags:\n  -filter text      run only the tests whose names contain text\n" +
+				"  -timeout seconds  fail a test that runs longer (default 30)\n" +
+				"  --update-snapshots\n" +
+				"                    set testing.updateSnapshots in vex:testing, so snapshot\n" +
+				"                    tests write what they see instead of comparing it\n" +
+				"  --release         build the tests as vex build builds a program: os.isDebug\n" +
+				"                    is false and stack traces are left out; can't be combined\n" +
+				"                    with --debug\n" +
+				"  --archive         build the tests into a static library and header for a\n" +
+				"                    host app instead of running them\n" +
+				"  --target os-arch  the system to build the library for, such as\n" +
+				"                    ios-sim-arm64 (default: this one); needs --archive\n" +
+				"  --min-os version  the oldest iOS or macOS version the library runs on\n" +
+				"  -o output         the library to write, or the folder for several\n" + modeHelp +
+				"\nWithout --release, os.isDebug is true and runtime errors list the calls that\nled to them. A failing expect shows its own file and line and the compared\nvalues in both modes; with --release, a runtime error in a test shows the\nline it happened on but not the calls that led there.\n" +
+				"\nWith --archive, the library's int vex_test_main(int argc, char **argv) starts\nthe runtime, runs the tests, prints what vex test prints and returns its exit\nstatus, so a host's main is return vex_test_main(argc, argv);. It reads\n-filter, -timeout and --update-snapshots from argv; vex test --archive takes\nnone of them. iOS can't fork, so the tests run one after another in the\nhost's process: a runtime error, crash or timeout ends the run after naming\nthe test. testing.testFile is the path the file had at build time. A project\nwith tests in several modules builds a library for each.\n"},
 		{"bind", "c <header> [flags]", "Write Vex declarations for a C header", runBind, bindHelp},
 		{"get", "[flags] [repo[@version]]...", "Add dependencies and lock their versions", runGet, getHelp},
+		{"clean", "[--build] [--packages]", "Remove the build cache and downloaded packages", runClean, cleanHelp},
 		{"repl", "", "Type lines of Vex and see their results", runRepl, replHelp},
 		{"fmt", "[--check] [paths | -]", "Format source files", runFmt, fmtHelp},
 		{"doc", "[path] [name]", "Show or write the API documentation", runDoc, docHelp},
@@ -168,8 +232,17 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Usage: vex check [file or folder]")
 		return exitUsage
 	}
-	if _, _, code := load(target(args), stderr); code != exitOK {
+	// A package checks without main; vex run and vex build still need it.
+	if _, _, code := loadWith(modules.Options{Library: true}, target(args), stderr); code != exitOK {
 		return code
+	}
+	// So do the programs in its bench folder, which nothing else builds.
+	if info, err := os.Stat(filepath.Join(target(args), modules.ProjectFile)); err == nil && !info.IsDir() {
+		for _, p := range modules.BenchPrograms(target(args)) {
+			if _, _, code := loadWith(modules.Options{Library: true}, p, stderr); code != exitOK {
+				return code
+			}
+		}
 	}
 	fmt.Fprintf(stdout, "%s: no errors\n", target(args))
 	return exitOK

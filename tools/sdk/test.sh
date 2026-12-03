@@ -1,8 +1,8 @@
 #!/bin/sh
 # Unpacks an SDK archive into a folder with spaces and checks that it
 # builds programs on its own: vex doctor, hello world, a vex:crypto
-# program and vex test, with nothing but the SDK and the system's own
-# folders on PATH.
+# program, vex test and cross builds for its bundled sysroots, with
+# nothing but the SDK and the system's own folders on PATH.
 #
 #   tools/sdk/test.sh <archive> <workdir>
 set -eu
@@ -72,5 +72,20 @@ fi
 
 vex test project | tr -d '\r' | tee test.txt
 grep -q "1 test: 1 passed, 0 failed" test.txt
+
+# Cross builds with the sysroots the SDK bundles for other processors.
+for sysroot in "$sdk"/toolchain/sysroots/*/; do
+	[ -d "$sysroot" ] || continue
+	target=$(basename "$sysroot")
+	case $target in
+	linux-x64) machine=3e00 ;;
+	linux-arm64) machine=b700 ;;
+	*) echo "error: unknown sysroot $target" >&2; exit 1 ;;
+	esac
+	for prog in hello crypto; do
+		vex build --target "$target" "$prog.vx" -o "$prog-$target"
+		same "$(od -An -tx1 -j18 -N2 "$prog-$target" | tr -d ' \n')" "$machine" "the processor of $prog built for $target"
+	done
+done
 
 echo "SDK works: $(basename "$archive")"

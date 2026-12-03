@@ -1,0 +1,58 @@
+import "vex:json"
+
+/// A failure of SQLite, by its kind, with SQLite's message.
+pub enum SqliteError {
+    /// The database file can't be opened or created.
+    cantOpen(message: string)
+    /// Another connection held a lock for longer than the busy timeout.
+    busy(message: string)
+    /// A constraint failed, such as `UNIQUE`, `NOT NULL` or a foreign key.
+    constraint(message: string)
+    /// The database or its file can only be read.
+    readOnly(message: string)
+    /// SQLite was used wrongly, such as a statement run after it closed.
+    misuse(message: string)
+    /// The database or statement was closed by this program.
+    closed
+    /// A row didn't fit the type it was decoded into.
+    decoding(error: json.JsonError)
+    /// A transaction's body rolled it back for a reason of its own.
+    aborted(reason: string)
+    /// Any other failure, with SQLite's extended result code.
+    failed(code: int, message: string)
+
+    /// Returns a message that describes the failure.
+    fn toString() -> string => match self {
+        cantOpen(m) => "can't open the database: {m}"
+        busy(m) => m
+        constraint(m) => m
+        readOnly(m) => m
+        misuse(m) => m
+        closed => "the database is closed"
+        decoding(e) => "can't decode the row: {e}"
+        aborted(r) => "the transaction was rolled back: {r}"
+        failed(c, m) => "{m} (code {c})"
+    }
+}
+
+/// Returns the [SqliteError] for the result [code] with [message].
+fn errorFor(code: int, message: string) -> SqliteError {
+    // Extended codes keep the primary code in their low byte.
+    return match code & 0xff {
+        14 => .cantOpen(message: message)
+        5 || 6 => .busy(message: message)
+        19 => .constraint(message: message)
+        8 => .readOnly(message: message)
+        21 => .misuse(message: message)
+        _ => .failed(code: code, message: message)
+    }
+}
+
+/// Throws the [SqliteError] for the result [code] of a call on [db] unless
+/// it is a success.
+fn check(code: int, db: Handle) throws(SqliteError) {
+    if code == ok || code == row || code == done {
+        return
+    }
+    throw errorFor(code, cErrmsg(db))
+}

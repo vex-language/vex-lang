@@ -59,4 +59,12 @@ fn main() {
         println("visit", i, area)
     })
     println(total)
+
+    // String arrays, string out-parameters and more callbacks.
+    let (count, out: joined) = geom_join(["a", "b", "c"], "+")
+    println(count, joined ?? "nil", geom_chars(["four", "five5"]))
+    println(geom_label(0) ?? "nil", geom_label(1) ?? "nil", geom_label(2) ?? "nil")
+    geom_steps(3, fn(i: int, kind: GeomKind) { println("step", i, kind) })
+    geom_data(fn(data: Bytes) { println(data.len, data[2]) })
+    geom_later(fn(n: int) { println("later", n) })
 }

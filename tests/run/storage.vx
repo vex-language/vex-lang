@@ -1,0 +1,198 @@
+// vex:storage: typed and Codable values, keys, transactions, the data
+// folder, reopening, and stores shared by tasks and isolates.
+// stress: 500
+import "vex:fs"
+import "vex:isolate"
+import "vex:os"
+import "vex:storage"
+import "vex:time"
+
+enum Theme: Codable { light, dark }
+
+struct Profile: Codable {
+    name: string
+    langs: [string]
+    theme = Theme.light
+    avatar: Bytes? = nil
+}
+
+// Returns a new, empty folder.
+fn tempDir() throws -> string {
+    if os.target == .windows {
+        let dir = (os.env("TEMP") ?? ".") + "\\vex-storage-{time.nanos()}"
+        try fs.makeDir(dir)
+        return dir
+    }
+    return (try os.output("mktemp -d")).split("\n")[0]
+}
+
+fn typed(prefs: storage.Storage) throws {
+    println("-- typed")
+    try prefs.setString("name", "Ann ☕")
+    try prefs.setString("empty", "")
+    try prefs.setInt("count", -42)
+    try prefs.setFloat("ratio", 0.25)
+    try prefs.setBool("dark", true)
+    try prefs.setBytes("key", Bytes([0, 128, 255]))
+    try prefs.setBytes("none", Bytes())
+    println(try prefs.getString("name"), try prefs.getString("empty") == "", try prefs.getInt("count"), try prefs.getFloat("ratio"), try prefs.getBool("dark"))
+    println(try prefs.getBytes("key"), try prefs.getBytes("none"))
+    // Asking for another type gives nil; ints read as floats.
+    println(try prefs.getInt("name"), try prefs.getString("count"), try prefs.getFloat("count"), try prefs.getBool("count"), try prefs.getBytes("name"))
+    println(try prefs.getString("missing") ?? "default", try prefs.contains("name"), try prefs.contains("missing"))
+    try prefs.setInt("count", 7)
+    try prefs.setString("ratio", "half")
+    println(try prefs.getInt("count"), try prefs.getFloat("ratio"), try prefs.getString("ratio"))
+}
+
+fn codable(prefs: storage.Storage) throws {
+    println("-- codable")
+    try prefs.setValue("profile", Profile(name: "Ann", langs: ["vex", "go"], theme: .dark, avatar: Bytes([1, 2])))
+    let p: Profile? = try prefs.getValue("profile")
+    println(p)
+    try prefs.setValue("langs", ["a", "b"])
+    try prefs.setValue("scores", ["ann": 3])
+    try prefs.setValue("level", 5)
+    try prefs.setValue("title", "boss")
+    let nothing: int? = nil
+    try prefs.setValue("nothing", nothing)
+    println(try prefs.getValue<[string]>("langs"), try prefs.getValue<[string: int]>("scores"))
+    // Scalars set through setValue are kept as the typed setters keep them.
+    println(try prefs.getInt("level"), try prefs.getString("title"), try prefs.getValue<int?>("nothing"))
+    println(try prefs.getValue<int>("count"), try prefs.getValue<bool>("dark"), try prefs.getValue<Bytes>("key"), try prefs.getValue<float>("missing"))
+    let wrong = try prefs.getValue<Profile>("langs") catch e {
+        println(e)
+        nil
+    }
+    println(wrong)
+}
+
+fn keys(prefs: storage.Storage) throws {
+    println("-- keys")
+    println(try prefs.keys())
+    try prefs.remove("empty")
+    try prefs.remove("never set")
+    println(try prefs.keys().len, try prefs.contains("empty"))
+    try prefs.transaction {
+        try prefs.setInt("a", 1)
+        try prefs.setInt("b", 2)
+    }
+    try prefs.transaction {
+        try prefs.setInt("a", 100)
+        try prefs.remove("b")
+        throw .invalidName(name: "rolled back")
+    } catch e {
+        println(e)
+    }
+    println(try prefs.getInt("a"), try prefs.getInt("b"))
+}
+
+fn names(dir: string) throws {
+    println("-- names")
+    for name in ["", ".hidden", "a/b", "a\\b", "con:x", "NUL.cfg", "ok-name_1.v2"] {
+        let s = try storage.Storage.open(name, directory: dir) catch e {
+            println(e)
+            continue
+        }
+        println(s.name, fs.exists(s.path))
+        s.close()
+    }
+}
+
+fn folders(dir: string) throws {
+    println("-- folders")
+    println(storage.appName())
+    os.setEnv("VEX_DATA_DIR", "")
+    let base = storage.dataDirectory()
+    println(base.endsWith("storage"), base.contains(if os.target == .macos { "Application Support" } else if os.target == .windows { "AppData" } else { ".local/share" }) || os.env("XDG_DATA_HOME") != nil)
+    let data = dir + "/data/nested"
+    os.setEnv("VEX_DATA_DIR", data)
+    println(storage.dataDirectory() == data)
+    let s = try storage.Storage.open("app")
+    try s.setBool("ready", true)
+    println(s.path.startsWith(data), fs.exists(data))
+    s.close()
+}
+
+// Several tasks share one store, each waiting between its writes.
+async fn counter(prefs: storage.Storage, name: string, times: int) throws(storage.StorageError) {
+    for _ in 0..times {
+        try prefs.transaction {
+            let n = try prefs.getInt("total") ?? 0
+            try prefs.setInt("total", n + 1)
+            try prefs.setInt(name, (try prefs.getInt(name) ?? 0) + 1)
+        }
+        await time.sleep(1)
+    }
+}
+
+// Opens the store in [dir] and writes [count] keys of its own.
+fn worker(dir: string, name: string, count: int, done: Channel<string>) {
+    let prefs = try storage.Storage.open("shared", directory: dir) catch e {
+        done.send("{name}: {e}")
+        return
+    }
+    for i in 0..count {
+        try prefs.setInt("{name} {i}", i) catch e {
+            done.send("{name}: {e}")
+            return
+        }
+    }
+    prefs.close()
+    done.send("{name}: ok")
+}
+
+async fn shared(dir: string) throws {
+    println("-- shared")
+    let prefs = try storage.Storage.open("shared", directory: dir)
+    try await all([counter(prefs, "x", 15), counter(prefs, "y", 15), counter(prefs, "z", 15)])
+    println(try prefs.getInt("total"), try prefs.getInt("x"), try prefs.getInt("y"), try prefs.getInt("z"))
+    let done = Channel<string>()
+    for w in 0..3 {
+        let name = "w{w}"
+        isolate.spawn(fn() { worker(dir, name, 20, done) })
+    }
+    var replies: [string] = []
+    for _ in 0..3 {
+        replies.push(await done.receive() ?? "closed")
+    }
+    replies.sort()
+    println(replies, try prefs.keys().len)
+    prefs.close()
+}
+
+fn reopen(dir: string) throws {
+    println("-- reopen")
+    let prefs = try storage.Storage.open("settings", directory: dir)
+    println(try prefs.getString("name"), try prefs.getInt("count"), try prefs.keys().len)
+    try prefs.clear()
+    println(try prefs.keys())
+    prefs.close()
+    // Stores left for the collector close themselves.
+    for i in 0..50 {
+        let s = try storage.Storage.open("settings", directory: dir)
+        try s.setInt("n", i)
+    }
+    let last = try storage.Storage.open("settings", directory: dir)
+    println(try last.getInt("n"))
+    last.close()
+}
+
+async fn main() throws {
+    let dir = try tempDir()
+    let prefs = try storage.Storage.open("settings", directory: dir)
+    println(prefs.name, prefs.path.endsWith("settings.db"), fs.exists(prefs.path))
+    try typed(prefs)
+    try codable(prefs)
+    try keys(prefs)
+    prefs.close()
+    try names(dir)
+    try folders(dir)
+    try await shared(dir)
+    try reopen(dir)
+    if os.target == .windows {
+        try os.run("rmdir /s /q \"{dir}\"")
+    } else {
+        try os.run("rm -rf '{dir}'")
+    }
+}

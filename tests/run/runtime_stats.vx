@@ -1,0 +1,65 @@
+// stress: 500
+import "vex:runtime"
+
+struct Node {
+    value: int
+    next: Node?
+}
+
+/// Returns a chain of [n] new nodes; it allocates exactly [n] objects.
+fn link(n: int) -> Node? {
+    var head: Node? = nil
+    for i in 0..n {
+        head = Node(value: i, next: head)
+    }
+    return head
+}
+
+/// Returns a list of [n] new strings.
+fn strings(n: int) -> [string] {
+    var items: [string] = []
+    for i in 0..n {
+        items.push("item {i}")
+    }
+    return items
+}
+
+/// Builds four large lists on a task of its own, so that the stack and
+/// registers of main never point to them, and returns the live bytes while
+/// they are held.
+async fn hold() -> int {
+    let a = strings(20_000)
+    let b = strings(20_000)
+    let c = strings(20_000)
+    let d = strings(20_000)
+    runtime.collect()
+    let live = runtime.stats().liveBytes
+    println("held: {a.len + b.len + c.len + d.len} items")
+    return live
+}
+
+async fn main() {
+    let before = runtime.stats()
+    let head = link(1000)
+    let used = runtime.stats().since(before)
+    println("allocations: {used.allocations}")
+    println("bytes: {used.allocatedBytes >= 1000 * 16}")
+    println("head: {head?.value ?? -1}")
+
+    let first = runtime.stats()
+    println("snapshots alone: {runtime.stats().since(first).allocations}")
+
+    let start = runtime.stats()
+    let task = hold()
+    let live = await task
+    runtime.collect()
+    let end = runtime.stats()
+    println("live while held: {live > 2_000_000}")
+    println("live after collect: {end.liveBytes < live / 2}")
+    let counts = end.since(start)
+    println("major collections: {counts.majorCollections >= 2}")
+    println("collections: {counts.collections >= counts.majorCollections}")
+    println("allocated: {counts.allocatedBytes > 2_000_000}")
+    println("heap held: {end.heapBytes >= end.liveBytes}")
+    println("since keeps live bytes: {counts.liveBytes == end.liveBytes}")
+}

@@ -70,12 +70,61 @@ func TestLoad(t *testing.T) {
 	}
 	// The root comes first, then modules in the order they are imported;
 	// util and models import each other. The core module comes last.
-	if want := "=main(2) models=models(1) vex:math=math(1) ../util=util(1) vex:core=core(1)"; strings.Join(got, " ") != want {
+	if want := "=main(2) models=models(1) vex:math=math(1) ../util=util(1) vex:core=core(3)"; strings.Join(got, " ") != want {
 		t.Errorf("modules\n got %s\nwant %s", strings.Join(got, " "), want)
 	}
 	models := prog.Modules[1]
 	if imp := models.Imports[models.Files[0]]["u"]; imp == nil || imp.Module != prog.Modules[3] {
 		t.Errorf("models doesn't import util as u")
+	}
+}
+
+func TestLoadLibLayout(t *testing.T) {
+	fsys := fstest.MapFS{
+		"app/package.toml":         {Data: []byte(project)},
+		"app/README.md":            {Data: []byte("# app")},
+		"app/lib/main.vx":          {Data: []byte("import \"kit\"\nexport \"src/core\" show Point\nfn main() {}\n")},
+		"app/lib/kit/kit.vx":       {Data: []byte("export \"../src/core\"\n")},
+		"app/lib/src/core/core.vx": {Data: []byte("import \"../draw\"\npub struct Point {}\n")},
+		"app/lib/src/draw/draw.vx": {Data: []byte("pub fn line() {}\n")},
+		"app/tools/tool.vx":        {Data: []byte("not loaded")},
+		"plain/package.toml":       {Data: []byte(project)},
+		"plain/main.vx":            {Data: []byte("import \"lib\"\nfn main() {}\n")},
+		"plain/lib/lib.vx":         {Data: []byte("pub fn f() {}\n")},
+		"outside/package.toml":     {Data: []byte(project)},
+		"outside/lib/main.vx":      {Data: []byte("import \"../tools\"\nfn main() {}\n")},
+		"outside/tools/tool.vx":    {Data: []byte("pub fn f() {}\n")},
+	}
+	prog, err := LoadFS(fsys, "app", "app", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range prog.Modules {
+		got = append(got, fmt.Sprintf("%s=%s(%d,%v)", m.Path, m.Name, len(m.Exports), m.Private()))
+	}
+	if want := "=main(1,false) kit=kit(1,false) src/core=core(0,true) ../draw=draw(0,true) vex:core=core(0,false)"; strings.Join(got, " ") != want {
+		t.Errorf("modules\n got %s\nwant %s", strings.Join(got, " "), want)
+	}
+	if name := prog.Root.Files[0].Name; filepath.ToSlash(name) != "app/lib/main.vx" {
+		t.Errorf("root file %s", name)
+	}
+	if ex := prog.Modules[1].Exports[0]; ex.Module != prog.Modules[2] {
+		t.Errorf("kit exports %v", ex.Module.Path)
+	}
+
+	// With .vx files beside package.toml, lib is an ordinary module.
+	prog, err = LoadFS(fsys, "plain", "plain", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prog.Modules) != 3 || prog.Modules[1].Path != "lib" || prog.Modules[1].Private() {
+		t.Errorf("plain layout: %d modules", len(prog.Modules))
+	}
+
+	// Imports from lib stay inside lib.
+	if _, err := LoadFS(fsys, "outside", "outside", true); err == nil || !strings.Contains(err.Error(), "'../tools' is outside the project") {
+		t.Errorf("outside lib: %v", err)
 	}
 }
 
@@ -240,6 +289,9 @@ flags = ["-DNAME=\"x, y\"", "-Inative", "-O3", "-Wall", "-Wno-unused", "-fvisibi
 		{"[c]\ncolour = []\n", "2:1: unknown key 'colour' in [c]"},
 		{"[c.linux]\ncolour = []\n", "2:1: unknown key 'colour' in [c.linux]"},
 		{"[c.bsd]\nlibs = []\n", "1:1: unknown target 'bsd'"},
+		{"[c.ios-sim]\nlibs = []\n", "1:1: unknown target 'ios-sim'"},
+		{"[c.rp2040]\nlibs = []\n", "1:1: unknown target 'rp2040'"},
+		{"[c.ios]\nlibs = [\"z\"]\n\n[c.ios-sim-arm64]\nlibs = [\"m\"]\n\n[c.linux-arm64]\nlibs = []\n", ""},
 		{"[c]\nlibs = [\"z\"]\nlibs = []\n", "3:1: 'libs' is already set on line 4"},
 		{"[c]\nlibs = [\"z\"\n", "2:8: the value of 'libs' must be a list of strings"},
 	}
@@ -264,7 +316,7 @@ name = "app"
 bind = [
     { header = "native/geom.h", prefix = "geom_", out = "geom.vx" },
     { header = "sqlite3.h", prefix = ["sqlite3_", "SQLITE_"], out = "db/sqlite.vx" }, # system header
-    { header = "z.h", prefix = "z_, Z_", out = "z.vx", release = { z_stream = "z_end", "z_file" = "z_close" } },
+    { header = "z.h", prefix = "z_, Z_", out = "z.vx", release = { z_stream = "z_end", "z_file" = "z_close" }, async = ["z_watch", "z_read.onData"] },
 ]
 headers = ["native/geom.h"]
 `
@@ -272,7 +324,7 @@ headers = ["native/geom.h"]
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}
-	if got := fmt.Sprintf("%q %q", p.CBinds, p.CHeaders); got != `[{"native/geom.h" ["geom_"] "geom.vx" map[]} {"sqlite3.h" ["sqlite3_" "SQLITE_"] "db/sqlite.vx" map[]} {"z.h" ["z_" "Z_"] "z.vx" map["z_file":"z_close" "z_stream":"z_end"]}] ["native/geom.h"]` {
+	if got := fmt.Sprintf("%q %q", p.CBinds, p.CHeaders); got != `[{"native/geom.h" ["geom_"] "geom.vx" map[] []} {"sqlite3.h" ["sqlite3_" "SQLITE_"] "db/sqlite.vx" map[] []} {"z.h" ["z_" "Z_"] "z.vx" map["z_file":"z_close" "z_stream":"z_end"] ["z_watch" "z_read.onData"]}] ["native/geom.h"]` {
 		t.Errorf("got %s", got)
 	}
 	fsys := fstest.MapFS{
@@ -293,7 +345,8 @@ headers = ["native/geom.h"]
 		{"[c]\nbind = [{ header = \"x.c\", out = \"x.vx\" }]\n", "2:8: the header of a bind entry must name a header such as \"native/lib.h\""},
 		{"[c]\nbind = [{ header = \"x.h\", out = \"../x.vx\" }]\n", "2:8: the out of a bind entry must be a .vx file inside the project, such as \"lib.vx\""},
 		{"[c]\nbind = [{ header = \"x.h\", out = \"x.go\" }]\n", "2:8: the out of a bind entry must be a .vx file inside the project, such as \"lib.vx\""},
-		{"[c]\nbind = [{ header = \"x.h\", out = \"x.vx\", colour = \"red\" }]\n", "2:8: unknown key 'colour' in a bind entry; use header, prefix, out and release"},
+		{"[c]\nbind = [{ header = \"x.h\", out = \"x.vx\", colour = \"red\" }]\n", "2:8: unknown key 'colour' in a bind entry; use header, prefix, out, release and async"},
+		{"[c]\nbind = [{ header = \"x.h\", out = \"x.vx\", async = [\"a.b.c\"] }]\n", "2:8: async must list C functions or function.param names, such as [\"download\", \"watch.onChange\"]"},
 		{"[c]\nbind = [{ header = \"x.h\" out = \"x.vx\" }]\n", "2:8: separate the keys of a bind entry with commas"},
 		{"[c]\nbind = [{ header = \"x.h\", out = \"x.vx\", release = \"x_free\" }]\n", "2:8: release must be a table of C type names and their release functions, such as { sqlite3 = \"sqlite3_close\" }"},
 		{"[c]\nbind = [{ header = \"x.h\", out = \"x.vx\", release = { x = \"not a name\" } }]\n", "2:8: release must be a table of C type names and their release functions, such as { sqlite3 = \"sqlite3_close\" }"},
@@ -405,6 +458,42 @@ func TestLoadTests(t *testing.T) {
 	}
 }
 
+// File paths for #callerLocation are relative to the project folder,
+// with the package's name in front for a package's files.
+func TestSourcePath(t *testing.T) {
+	fsys := fstest.MapFS{
+		"app/package.toml":         {Data: []byte(project)},
+		"app/main.vx":              {Data: []byte("import \"models\"\nimport \"package:charts/line\"\nfn main() {}\n")},
+		"app/models/user.vx":       {Data: []byte("pub fn f() {}\n")},
+		"cache/charts/a.vx":        {Data: []byte("pub fn g() {}\n")},
+		"cache/charts/line/lin.vx": {Data: []byte("pub fn h() {}\n")},
+	}
+	charts := &Package{Name: "charts", Dir: "cache/charts"}
+	prog, err := loadFS(fsys, "app", "app", true, Options{Packages: map[string]*Package{"charts": charts}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range prog.Modules {
+		if m.Std() {
+			continue
+		}
+		for _, f := range m.Files {
+			got = append(got, m.SourcePath(f))
+		}
+	}
+	if want := "main.vx models/user.vx package:charts/line/lin.vx"; strings.Join(got, " ") != want {
+		t.Errorf("got %s, want %s", strings.Join(got, " "), want)
+	}
+	single, err := LoadFS(fstest.MapFS{"dir/app.vx": {Data: []byte("fn main() {}\n")}}, "dir/app.vx", "dir/app.vx", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := single.Root.SourcePath(single.Root.Files[0]); got != "app.vx" {
+		t.Errorf("single file: got %s, want app.vx", got)
+	}
+}
+
 func TestLoadPackages(t *testing.T) {
 	fsys := fstest.MapFS{
 		"app/package.toml":       {Data: []byte(project)},
@@ -428,7 +517,7 @@ func TestLoadPackages(t *testing.T) {
 	for _, m := range prog.Modules {
 		got = append(got, fmt.Sprintf("%s=%s(%d)", m.Path, m.Name, len(m.Files)))
 	}
-	if want := "=main(1) package:charts=charts(1) package:charts/line=line(1) package:fmt=fmt(1) vex:core=core(1)"; strings.Join(got, " ") != want {
+	if want := "=main(1) package:charts=charts(1) package:charts/line=line(1) package:fmt=fmt(1) vex:core=core(3)"; strings.Join(got, " ") != want {
 		t.Errorf("modules\n got %s\nwant %s", strings.Join(got, " "), want)
 	}
 
@@ -476,6 +565,53 @@ func TestCryptoCOptions(t *testing.T) {
 		if got := strings.Join(prog.CCOptions().LinkArgs, " "); got != want {
 			t.Errorf("%s: links %q, want %q", os, got, want)
 		}
+	}
+}
+
+// A program that imports vex:process gets its C file, which needs no
+// libraries, on every system.
+func TestProcessCOptions(t *testing.T) {
+	prog, err := LoadFS(fstest.MapFS{"app.vx": {Data: []byte("import \"vex:process\"\nfn main() {}\n")}}, "app.vx", "app.vx", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, os := range []string{"macos", "linux", "windows"} {
+		prog.Target.OS = os
+		opts := prog.CCOptions()
+		var names []string
+		for _, f := range opts.Files {
+			names = append(names, f.Name)
+		}
+		if got := strings.Join(names, " "); got != "process.c" || len(opts.LinkArgs) > 0 {
+			t.Errorf("%s: files %q, links %v", os, got, opts.LinkArgs)
+		}
+	}
+}
+
+func TestProjectForIOS(t *testing.T) {
+	fsys := fstest.MapFS{
+		"app/package.toml": {Data: []byte("[package]\nname = \"app\"\n\n[c]\nsources = [\"all.c\"]\n\n[c.ios]\nsources = [\"glue.m\"]\nframeworks = [\"UIKit\"]\n\n" +
+			"[c.ios-sim-arm64]\nflags = [\"-DSIM\"]\n\n[c.ios-arm64]\nsources = [\"missing.c\"]\n\n[c.macos]\nsources = [\"missing.c\"]\n")},
+		"app/main.vx": {Data: []byte("import \"vex:os\"\n\nfn main() {}\n")},
+		"app/all.c":   {Data: []byte("")},
+		"app/glue.m":  {Data: []byte("")},
+	}
+	sim := Target{OS: "ios", Arch: "arm64", Simulator: true}
+	prog, err := loadFS(fsys, "app", "app", true, Options{Target: sim})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprintf("%q %q %q", prog.CSources, prog.CFrameworks, prog.CFlags); got != `["all.c" "glue.m"] ["UIKit"] ["-DSIM"]` {
+		t.Errorf("C code: %s", got)
+	}
+	src := targetSource(sim, false)
+	for _, want := range []string{"macos, linux, windows, ios\n", "target = Target.ios\n", "arch = Arch.arm64\n", "isSimulator = true\n"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("target.vx has no %q:\n%s", want, src)
+		}
+	}
+	if src := targetSource(Host(), false); strings.Contains(src, "ios") || !strings.Contains(src, "isSimulator = false\n") {
+		t.Errorf("host target.vx:\n%s", src)
 	}
 }
 
@@ -533,5 +669,84 @@ func TestProjectDeploy(t *testing.T) {
 		if strings.Join(got, "\n") != tt.want {
 			t.Errorf("%q:\n got %q\nwant %q", tt.src, strings.Join(got, "\n"), tt.want)
 		}
+	}
+}
+
+// A package's [c] section and the section for the target join the
+// program's C code with paths inside the package, and only its include,
+// define and library flags reach the program's own C.
+func TestLoadPackageC(t *testing.T) {
+	fsys := fstest.MapFS{
+		"app/package.toml": {Data: []byte("[package]\nname = \"app\"\n\n[c]\nlibs = [\"z\"]\n")},
+		"app/main.vx":      {Data: []byte("import \"package:ui\"\nfn main() {}\n")},
+		"cache/ui/package.toml": {Data: []byte("[package]\nname = \"ui\"\n\n[c]\nsources = [\"native/ui.c\"]\nlibs = [\"z\", \"m\"]\n" +
+			"flags = [\"-Inative\", \"-DUI=1\", \"-O1\", \"-Llib\"]\nheaders = [\"native/ui.h\", \"stdio.h\"]\n\n[c.linux]\nsources = [\"native/x11.c\"]\nlibs = [\"X11\"]\n")},
+		"cache/ui/native/ui.c":  {Data: []byte("")},
+		"cache/ui/native/x11.c": {Data: []byte("")},
+		"cache/ui/ui.vx":        {Data: []byte("import \"package:plain\"\npub fn f() {}\n")},
+		"cache/plain/plain.vx":  {Data: []byte("pub fn g() {}\n")},
+	}
+	plain := &Package{Name: "plain", Dir: "cache/plain"}
+	ui := &Package{Name: "ui", Dir: "cache/ui", Deps: map[string]*Package{"plain": plain}}
+	linux := Target{OS: "linux", Arch: "x64"}
+	prog, err := loadFS(fsys, "app", "app", true, Options{Target: linux, Packages: map[string]*Package{"ui": ui}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prog.CPackages) != 1 {
+		t.Fatalf("C packages %v", prog.CPackages)
+	}
+	c := prog.CPackages[0]
+	if got := fmt.Sprintf("%s %q %q", c.Name, c.Sources, c.Libs); got != `ui ["native/ui.c" "native/x11.c"] ["z" "m" "X11"]` {
+		t.Errorf("package C: %s", got)
+	}
+	prog.Dir, c.Dir = "/app", "/cache/ui"
+	opts := prog.CCOptions()
+	slash := func(list []string) []string {
+		for i := range list {
+			list[i] = filepath.ToSlash(list[i])
+		}
+		return list
+	}
+	got := fmt.Sprintf("%q %q %q %q", opts.Libs, slash(opts.Flags), slash(opts.Packages[0].Sources), slash(opts.Packages[0].Flags))
+	want := `["z" "m" "X11"] ["-I/cache/ui/native" "-DUI=1" "-L/cache/ui/lib"] ["/cache/ui/native/ui.c" "/cache/ui/native/x11.c"] ["-I/cache/ui/native" "-DUI=1" "-O1" "-L/cache/ui/lib"]`
+	if got != want {
+		t.Errorf("C options\n got %s\nwant %s", got, want)
+	}
+
+	delete(fsys, "cache/ui/native/x11.c")
+	_, err = loadFS(fsys, "app", "app", true, Options{Target: linux, Packages: map[string]*Package{"ui": ui}})
+	if got := formatErrors(err); !strings.Contains(got, "C source 'native/x11.c' of package 'ui' not found") {
+		t.Errorf("missing source: %q", got)
+	}
+	if _, err := loadFS(fsys, "app", "app", true, Options{Target: Target{OS: "macos", Arch: "arm64"}, Packages: map[string]*Package{"ui": ui}}); err != nil {
+		t.Errorf("macos: %v", err)
+	}
+}
+
+func TestTestFiles(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"package.toml":      "[package]\nname = \"app\"\n",
+		"main.vx":           "import \"vex:testing\"\n\nfn main() {}\n\ntest \"in main\" {\n}\n",
+		"test/main_test.vx": "test \"mirrored\" {\n}\n",
+	}
+	for name, src := range files {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prog, err := LoadTests(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(dir, "main.vx"), filepath.Join(dir, "test", "main_test.vx")}
+	if !slices.Equal(prog.TestFiles, want) {
+		t.Errorf("test files: got %q, want %q", prog.TestFiles, want)
+	}
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "vex:testing is only for tests") {
+		t.Errorf("build: got %v", err)
 	}
 }

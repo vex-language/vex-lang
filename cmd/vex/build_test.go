@@ -2,12 +2,15 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/vex-language/vex-lang/compiler/cc"
+	"github.com/vex-language/vex-lang/compiler/codegen"
+	"github.com/vex-language/vex-lang/compiler/modules"
 )
 
 // Fails unless the file at [path] still holds [src].
@@ -143,6 +146,15 @@ func TestRunFileWithoutExtension(t *testing.T) {
 	}
 }
 
+func TestExpectComparesConvertedSides(t *testing.T) {
+	needCC(t)
+	path := writeFile(t, "fn main() {}\ntest \"converts\" {\n    let k: AnyHashable = 7\n    let o: AnyHashable? = 7\n    expect(k == 7)\n    expect(o == 7)\n    assert(k == 7)\n    expect(k == 8)\n}\n")
+	_, out, errOut := runCLI("test", path)
+	if !strings.Contains(out, "left:  7\n    right: 8\n") {
+		t.Errorf("stdout %q, stderr %q", out, errOut)
+	}
+}
+
 func TestTestEndsOpenLines(t *testing.T) {
 	needCC(t)
 	path := writeFile(t, "fn main() {}\ntest \"prints\" {\n    print(\"no newline\")\n}\ntest \"fails\" {\n    print(\"partial\")\n    expect(false)\n}\n")
@@ -151,5 +163,144 @@ func TestTestEndsOpenLines(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+// A program whose output and C depend on `os.isDebug`, through `if`,
+// `!`, `&&`, `||` and `guard`. Only debug builds can print the markers.
+const isDebugProgram = `import "vex:os"
+
+fn twice(n: int) -> int {
+    guard !os.isDebug else {
+        println("debug marker guard")
+        return n * 2
+    }
+    return n
+}
+
+fn main() {
+    var verbose = false
+    if os.isDebug {
+        println("debug marker if")
+    } else {
+        println("release")
+    }
+    if !os.isDebug && !verbose {
+        println("release and quiet")
+    }
+    if os.isDebug && verbose {
+        println("debug marker and")
+    }
+    if os.isDebug || verbose {
+        println("debug or verbose")
+    }
+    println(twice(21))
+}
+
+test "is debug" {
+    expect(os.isDebug)
+}
+`
+
+func TestIsDebug(t *testing.T) {
+	path := writeFile(t, isDebugProgram)
+	debugOut := "debug marker if\ndebug or verbose\ndebug marker guard\n42\n"
+	releaseOut := "release\nrelease and quiet\n21\n"
+
+	// The release C leaves out the debug branches entirely.
+	for _, release := range []bool{false, true} {
+		var errOut strings.Builder
+		prog, info, code := loadWith(modules.Options{Release: release}, path, &errOut)
+		if code != exitOK {
+			t.Fatalf("release %v: code %d, stderr %q", release, code, errOut.String())
+		}
+		src := generate(prog, info, codegen.Options{})
+		if got := strings.Count(src, "debug marker"); release && got != 0 || !release && got != 3 {
+			t.Errorf("release %v: the C has %d debug markers", release, got)
+		}
+	}
+
+	needCC(t)
+	if code, out, errOut := runCLI("run", path); code != exitOK || out != debugOut {
+		t.Errorf("run: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, errOut := runCLI("test", path); code != exitOK || !strings.Contains(out, "✓ is debug") {
+		t.Errorf("test: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	dir := t.TempDir()
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{nil, releaseOut},
+		{[]string{"--traces"}, releaseOut},
+		{[]string{"--debug"}, debugOut},
+	} {
+		out := filepath.Join(dir, "app")
+		args := append([]string{"build", path, "-o", out}, tt.args...)
+		if code, _, errOut := runCLI(args...); code != exitOK {
+			t.Fatalf("%v: code %d, stderr %q", tt.args, code, errOut)
+		}
+		got, err := exec.Command(cc.Executable(out)).Output()
+		if err != nil || string(got) != tt.want {
+			t.Errorf("%v: output %q, %v", tt.args, got, err)
+		}
+		os.Remove(out + ".c")
+	}
+}
+
+// Tests built with `vex test --release` see `os.isDebug` false, with or
+// without sanitizers, and still report a failing test.
+func TestTestRelease(t *testing.T) {
+	needCC(t)
+	path := writeFile(t, "import \"vex:os\"\n\nfn main() {}\n\ntest \"mode\" {\n    println(\"isDebug:\", os.isDebug)\n}\n\nfn check(n: int) {\n    expect(n == 2)\n}\n\ntest \"fails\" {\n    check(3)\n}\n")
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "isDebug: true\n"},
+		{[]string{"--release"}, "isDebug: false\n"},
+		{[]string{"--sanitize=address,undefined", "--release"}, "isDebug: false\n"},
+	} {
+		args := append(append([]string{"test"}, tt.args...), path)
+		code, out, errOut := runCLI(args...)
+		if code != exitError || !strings.HasPrefix(out, tt.want+"✓ mode\n") {
+			t.Errorf("%v: code %d, stdout %q, stderr %q", tt.args, code, out, errOut)
+		}
+		for _, want := range []string{"✗ fails\n", ".vx:10: expect(n == 2)\n    left:  3\n", "2 tests: 1 passed, 1 failed"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%v: output lacks %q:\n%s", tt.args, want, out)
+			}
+		}
+	}
+	if code, out, _ := runCLI("test", "--release", "-filter", "mode", path); code != exitOK || out != "isDebug: false\n✓ mode\n\n1 test: 1 passed, 0 failed\n" {
+		t.Errorf("filtered: code %d, stdout %q", code, out)
+	}
+	if code, _, errOut := runCLI("test", "--release", "--debug", path); code != exitUsage || !strings.Contains(errOut, "--release and --debug") {
+		t.Errorf("--release --debug: code %d, stderr %q", code, errOut)
+	}
+
+	root := t.TempDir()
+	writeProject(t, root, map[string]string{
+		"package.toml":          "[package]\nname = \"app\"\n",
+		"main.vx":               "fn main() {}\n",
+		"app_test.vx":           "import \"vex:os\"\n\ntest \"root\" {\n    expect(!os.isDebug)\n}\n",
+		"util/package.toml":     "[package]\nname = \"util\"\n",
+		"util/util.vx":          "import \"vex:os\"\n\ntest \"nested\" {\n    expect(!os.isDebug)\n}\n",
+		"models/models.vx":      "pub fn one() -> int => 1\n",
+		"test/models/m_test.vx": "import \"vex:os\"\n\ntest \"module\" {\n    expect(!os.isDebug)\n}\n",
+	})
+	if code, out, errOut := runCLI("test", "--release", filepath.Join(root, "...")); code != exitOK || !strings.Contains(out, "3 folders: 3 passed, 0 failed") {
+		t.Errorf("./...: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, errOut := runCLI("test", "--release", filepath.Join(root, "models")); code != exitOK || !strings.Contains(out, "✓ module") {
+		t.Errorf("module: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, _ := runCLI("test", filepath.Join(root, "...")); code != exitError || !strings.Contains(out, "✗ root") {
+		t.Errorf("debug ./...: code %d, stdout %q", code, out)
+	}
+	code, out, _ := runCLI("help", "test")
+	if code != exitOK || !strings.Contains(out, "--release") {
+		t.Errorf("help test lacks --release:\n%s", out)
 	}
 }

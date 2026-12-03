@@ -128,7 +128,8 @@ Or download the archive for your system from the [releases](https://github.com/v
 | System | Archive | Notes |
 |---|---|---|
 | Windows (x64) | `vex-sdk-<version>-windows-x64.zip` | Includes [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw); no Visual Studio is needed. |
-| Linux (x64) | `vex-sdk-<version>-linux-x64.tar.xz` | Includes clang with a musl sysroot and OpenSSL: programs are static executables that run on any x86-64 Linux |
+| Linux (x64) | `vex-sdk-<version>-linux-x64.tar.xz` | Includes clang with a musl sysroot and OpenSSL: programs are static executables that run on any x86-64 Linux, and `--target linux-arm64` works out of the box |
+| Linux (arm64) | `vex-sdk-<version>-linux-arm64.tar.xz` | The same for 64-bit ARM, such as a Raspberry Pi 4 or 5 with a 64-bit OS or a Graviton server; builds for linux-x64 too |
 | macOS (Apple silicon) | `vex-sdk-<version>-macos-arm64.tar.xz` | Needs the Xcode Command Line Tools: `xcode-select --install` |
 | macOS (Intel) | `vex-sdk-<version>-macos-x64.tar.xz` | The same |
 
@@ -176,6 +177,10 @@ vex new myapp               # create a project: package.toml, main.vx, a test, R
 vex new --lib mylib         # create a package for other projects to import
 vex check hello.vx          # check for errors without building
 vex test                    # run the tests of the project in this folder
+vex test ./...              # run the tests of every project folder under this one
+vex test --update-snapshots # rewrite the snapshot files tests compare with
+vex test --release          # run them as vex build compiles: os.isDebug false, no traces
+vex test --target ios-sim-arm64 --archive  # build the tests into a library; the host returns vex_test_main(argc, argv)
 vex run hello.vx            # compile and run
 vex build hello.vx -o hello # build a standalone native binary
 vex emit-c hello.vx         # print the generated C
@@ -186,12 +191,18 @@ vex doc                     # write HTML API docs from /// comments to doc/
 vex doc vex:json Json       # print one declaration's signature and docs
 vex run                     # run the project in this folder (with a package.toml)
 vex run app.vx one two      # arguments after the program go to it (os.args())
-vex build --debug app.vx    # -O0 -g for lldb or gdb, which show and stop at .vx lines
+vex build --debug app.vx    # -O0 -g for lldb or gdb, which show and stop at .vx lines; os.isDebug is true
 vex build --traces app.vx   # runtime errors list the calls that led to them
 vex build --target linux-arm64 --sysroot ~/sysroots/linux-arm64 app.vx  # build for another system
+vex build --archive app.vx  # libapp.a and app.h for an iOS, Android or C host; --shared for libapp.dylib or .so
+vex build --target ios-arm64 --archive app.vx  # libapp.a for iPhones; ios-sim-arm64 for the simulator
 vex deploy app.vx pi@raspberrypi.local -- --verbose  # build for a board, copy it there with scp, run it with ssh
+vex flash blink.vx --monitor  # build for a Pico, copy it to the board in BOOTSEL mode, show its console
+vex monitor --port /dev/ttyUSB0  # a serial console at 115200 baud; Ctrl-C or Ctrl-] quits
 vex run --sanitize=address,undefined app.vx  # stop at memory errors and undefined behaviour
 vex get https://github.com/ann/charts  # add a package from git and lock it in package.lock
+# a package in a folder needs no git: ui = { path = "../ui" } in package.toml
+vex clean                   # empty the build cache and the package cache
 vex bind c sqlite3.h --prefix sqlite3_,SQLITE_ -o sqlite.vx  # Vex declarations for a C header
 vex repl                    # type lines of Vex and see their results
 vex doctor                  # check the C compiler, git, Xcode and Android tools
@@ -199,7 +210,7 @@ vex lsp                     # the language server that editors start
 vex version
 ```
 
-**Cross builds.** `--target` builds for another system: `linux-x64`, `linux-arm64`, `linux-armv7`, `macos-arm64`, `macos-x64` or `windows-x64`, and `os.target` and `os.arch` follow it. A Mac builds for either Mac processor with nothing more. A Linux target from any other system gives a static musl program and needs clang, lld and a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_ARMV7`, `VEX_SYSROOT_LINUX_X64`): musl's headers and static libraries, compiler-rt's builtins and, for `vex:crypto`, OpenSSL's static libcrypto. `tools/sysroot.sh linux-arm64 <dir>` makes one from Alpine's packages. A Windows program from another system needs `CC` set to the clang of [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw). `linux-armv7` is 32-bit ARM with hardware floating point, such as a Raspberry Pi 2 or later on a 32-bit system; `int` stays 64 bits there and async code, generators and isolates all work, though `int` arithmetic is slower and a program has about 3 GB of memory to use. `vex help build` has the details.
+**Cross builds.** `--target` builds for another system: `linux-x64`, `linux-arm64`, `linux-armv7`, `macos-arm64`, `macos-x64` or `windows-x64`, and `os.target` and `os.arch` follow it. A Mac builds for either Mac processor with nothing more. A Linux target from any other system gives a static musl program and needs clang, lld and a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_ARMV7`, `VEX_SYSROOT_LINUX_X64`): musl's headers and static libraries, compiler-rt's builtins and, for `vex:crypto` and `vex:net`, OpenSSL's static libcrypto and libssl. The Linux SDKs bundle the sysroot for the other 64-bit Linux processor, so they need neither for it; `tools/sysroot.sh linux-arm64 <dir>` makes one from Alpine's packages for other compilers and for linux-armv7. A Windows program from another system needs `CC` set to the clang of [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw). On a Mac with Xcode, `ios-arm64`, `ios-sim-arm64` and `ios-sim-x64` build a library (`--archive` or `--shared`) for an iPhone or the iOS Simulator, for iOS 18 and later unless `--min-os` names an older version; `os.target` is then `.ios` and `os.isSimulator` tells the simulator apart. `linux-armv7` is 32-bit ARM with hardware floating point, such as a Raspberry Pi 2 or later on a 32-bit system; `int` stays 64 bits there and async code, generators and isolates all work, though `int` arithmetic is slower and a program has about 3 GB of memory to use. `--target rp2040` is an experimental build for the Raspberry Pi Pico's microcontroller, with no operating system, where `vex:mmio` reads and writes registers and awaits interrupts and `vex:rp2040` drives pins, timer alarms, the ADC and PWM and reads console input (see [Microcontrollers](docs/SYNTAX.md#microcontrollers-experimental)). `vex help build` has the details.
 
 **Deploying to a board.** `vex deploy [file or folder] user@host[:dir]` builds the program for the board (`linux-arm64` unless `--target` names another), copies it into `dir` (default `/tmp`) with the system's `scp`, and runs it there with `ssh`, so `~/.ssh/config`, keys and agents work as they do for ssh. The program's output and exit status come back, arguments after `--` go to it, an interactive terminal gives it a terminal on the board too, and Ctrl+C stops it there. It is removed afterwards unless `--keep` is given; `--no-run` only copies it. A project can name the board in `package.toml`, so `vex deploy` alone deploys it:
 
@@ -212,9 +223,13 @@ dir = "/home/pi/apps"
 
 On Windows it uses the OpenSSH client that comes with Windows. `vex help deploy` has the details.
 
+**Flashing a microcontroller.** `vex flash [file or folder]` builds the program for a Raspberry Pi Pico (`--target rp2040`) as a UF2 file and copies it to the board in BOOTSEL mode, which then restarts and runs it: hold the BOOTSEL button while plugging the board in, and it shows up as a drive named `RPI-RP2` that vex finds on macOS, Linux and Windows. No driver or probe is needed. `vex build --target rp2040 -o app.uf2` writes the UF2 file without copying it, and `vex flash app.uf2` copies one built before. `vex monitor` shows the board's console, UART0 at 115200 baud on GP0 and GP1, through a USB-to-serial adapter or a Raspberry Pi Debug Probe, finding the adapter by itself when only one is plugged in; `vex flash --monitor` opens it after flashing. `vex help flash` and `vex help monitor` have the details.
+
 **Editors**
 
 [Vex for VS Code](editors/vscode) highlights `.vx` files, starts the language server, formats on save, runs, debugs and builds from the editor, lists tests in the Testing view and adds snippets. The snippets, in [editors/snippets](editors/snippets), are shared with other editors.
+
+The [JetBrains plugin](editors/jetbrains) does the same in IntelliJ IDEA, Android Studio, CLion, GoLand and the other JetBrains IDEs from 2025.2 on: highlighting, the language server and the debugger (through the LSP4IJ plugin), run configurations for `vex run` and `vex test` with results in the test runner, and the shared snippets as live templates. Its [README](editors/jetbrains/README.md) explains how to build it and install it from disk.
 
 `vex lsp` is a language server: any editor that speaks the Language Server Protocol starts it and talks to it over standard input and output. It shows errors and warnings as you type, the type and `///` doc comment of a name on hover, goes to definitions (including the standard library's), finds references, renames across the project, completes locals, members after `.`, module names and `vex:` imports, shows a call's parameters, offers quick fixes for compiler hints such as `did you mean 'count'?`, and formats documents as `vex fmt` does, so the editor can format on save. A file in a folder with a `package.toml` is checked with its whole project; any other file on its own. Point the editor at the command `vex lsp` for `.vx` files, e.g. in Neovim:
 
@@ -323,7 +338,7 @@ struct Router { static var stack: [string] = [] }
 
 **Types.** `int` and `float` are 64-bit; `bool`, `string`, lists `[T]`, structs and function types `fn(T) -> R` complete the set. Numbers never convert silently: write `float(count)` or `int(price)`. Text joins with interpolation: `"{count} items"`.
 
-**Functions.** Parameters have types, `-> T` gives the result, and `=>` makes a one-liner. Arguments can be named and have defaults.
+**Functions.** Parameters have types, `-> T` gives the result, and `=>` makes a one-liner. Arguments can be named and have defaults. A parameter defaulting to `#callerLocation` gets the file, line and column of each call, for logging and test helpers.
 
 ```swift
 fn add(a: int, b: int) -> int {
@@ -471,10 +486,15 @@ for s in shapes {
     if s is Circle { println(s.radius) }    // s is a Circle here
 }
 let rect = shapes[1] as? Rect                // Rect?
+println(shapes[0].runtimeType == shapes[1].runtimeType)   // false: a Type compares and hashes
 
 struct Point: Hashable { x: int; y: int }   // == compares fields; usable as a map key
 let seen = [Point(x: 1, y: 2): "home"]
 println(Point(x: 1, y: 2) == Point(x: 1, y: 2), seen[Point(x: 1, y: 2)] ?? "?")
+let key: AnyHashable = Point(x: 1, y: 2)    // any hashable value, type erased
+
+struct Session: Fields<Disposable> { log: File; id: int; cache: File }
+for d in session.fields() { d.dispose() }   // generated: log, then cache
 
 interface Ordered<T> { fn compare(other: T) -> int }
 interface Sized { get size -> int }
@@ -500,7 +520,9 @@ fn main() {
 }
 ```
 
-**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, functions such as `printf` take `...`, C pointers get their own types, which can name the C function that releases them once unreachable or closed, `Pointer<int32>` reads and writes C buffers, `Bytes` reach C without a copy, C structs and unions pass by value, C enums, bitfields and `#define` constants have their own declarations, closures can be passed as callbacks, which C may call from its own threads as `async fn`, and C can call `export fn` functions. A project can build its own C and Objective-C files.
+A package can keep its code in `lib/`, with internals in `lib/src/` that other packages can't import, and pass them on with `export "src/core"` (or `show` / `hide` lists), as in Dart.
+
+**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, functions such as `printf` take `...`, C pointers get their own types, which can name the C function that releases them once unreachable or closed, `Pointer<int32>` reads and writes C buffers, `Bytes` reach C without a copy, C structs and unions pass by value, C enums, bitfields and `#define` constants have their own declarations, closures can be passed as callbacks, which C may call from its own threads as `async fn`, and C can call `export fn` functions. A project can build its own C and Objective-C files, and `vex build --archive` or `--shared` turns a program into a library with a C header, which a host app starts with `vex_start()` and drives from its run loop with `vex_poll()`, sleeping on `vex_wake_fd()` until there is work.
 
 ```swift
 extern fn getenv(name: string) -> string?
@@ -532,13 +554,17 @@ on_tap(button, fn() => println("tapped"))
 export fn vex_frame(t: float) -> int => render(t)
 ```
 
-`vex bind c` writes these declarations from a C header, read through clang's syntax tree: functions, opaque and plain structs, unions, enums, bitfields, `#define` constants and callbacks, keeping C's names, with a comment listing whatever it can't express. A `bind` entry in `package.toml` writes the file again on build whenever the header changes:
+`vex bind c` writes these declarations from a C header, read through clang's syntax tree: functions, opaque and plain structs, unions, enums, bitfields, `#define` constants, callbacks (`async fn` ones too), string arrays and string out-parameters, keeping C's names, with a comment listing whatever it can't express. A `bind` entry in `package.toml` writes the file again on build whenever the header changes:
 
 ```toml
 [c]
 sources = ["native/geom.c"]
 bind = [{ header = "native/geom.h", prefix = "geom_", out = "geom.vx" }]
 ```
+
+A package's `[c]` section is built into every program that imports it, from git or a path, each source compiled with the package's own flags and kept in the build cache. When `os.isDebug` is true, its C sees `VEX_DEBUG` defined to `1`.
+
+[Wrapping a C library](docs/guides/c-interop.md) walks from one `extern fn` to a complete wrapper, with worked SQLite and libcurl examples in [examples/c](examples/c).
 
 **Closures.** Functions without a name, written like `fn` declarations. They capture variables by reference, and a trailing block passes one as the last argument.
 
@@ -579,10 +605,13 @@ enum Shape {
         rect(w, h) => w * h
         empty => 0.0
     }
+
+    static fn square(side: float) -> Shape => .rect(width: side, height: side)
 }
 
 let s: Shape = .rect(width: 2, height: 3)
 println(s.area())                              // 6.0
+let q: Shape = .square(side: 2)                // static members work with . too
 ```
 
 **Optionals.** `T?` holds a value or `nil`, and must be checked before use, so there are no null crashes.
@@ -665,7 +694,7 @@ let usage = """
 let number = r"\d+\.\d+"
 ```
 
-**Devices.** `vex:gpio` drives the pins of Linux boards such as the Raspberry Pi through the kernel's GPIO character device: inputs and outputs with pull resistors and active-low wiring, button presses as a stream that waits without polling, and hardware PWM. On macOS and Windows the same programs build, and opening a pin throws `GPIO needs Linux`.
+**Devices.** `vex:gpio` drives the pins of Linux boards such as the Raspberry Pi through the kernel's GPIO character device: inputs and outputs with pull resistors and active-low wiring, button presses as a stream that waits without polling, and hardware PWM. `vex:i2c` and `vex:spi` reach chips on I²C and SPI buses, and `vex:serial` reads serial ports on Linux and macOS as they deliver bytes, without blocking. On macOS and Windows the same programs build, and opening a pin, bus or device throws `GPIO needs Linux` (or its I2C and SPI counterparts). On a Raspberry Pi Pico, built with `--target rp2040`, `vex:rp2040` has pins whose edges are awaited the same way, through the chip's interrupts, analog inputs and the temperature sensor, PWM, and lines typed into `vex monitor`, and `vex:mmio` reaches any register and interrupt.
 
 ```swift
 let led = try gpio.outputPin(17)
@@ -675,7 +704,59 @@ for await press in try button.edges(.rising, debounceMs: 10) {
 }
 ```
 
+**Networking.** `vex:net` opens TCP connections and listeners, UDP sockets, and TLS clients and servers, all waiting on the event loop, so one program serves many clients without threads. TLS checks certificates and names against the system's trust store, through each system's own stack: OpenSSL on Linux, Secure Transport on macOS and SChannel on Windows. Failures are a `NetError` enum.
+
+```swift
+let listener = try await net.listen("127.0.0.1", 0)
+let secure = try await net.listenTls("", 8443, certificateFile: "cert.pem", keyFile: "key.pem")
+let s = try await net.connectTls("example.com", 443, timeoutMs: 5000)
+try await s.writeString("HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n")
+println(try await s.readLine() ?? "")
+```
+
+**Running programs.** `vex:process` starts programs from a list of arguments, without a shell, in a folder and environment of your choice, with each standard stream piped, inherited or discarded. Output is read as bytes or lines as it comes, input is written as the program reads it, and `wait`, `kill` and timeouts work on the event loop. `process.output` runs a program to its end and gives its output and exit status. Linux and macOS for now.
+
+```swift
+let r = try await process.output(["git", "status", "--short"])
+println(r.stdout, r.status)
+```
+
+**HTTP.** `vex:http` is an HTTP/1.1 client written in Vex on `vex:net`: `http.get` and `http.post` for one request, and an `http.Client` that keeps connections open per host, follows redirects, applies a timeout and streams large downloads. Responses carry the status, case-insensitive headers and the body as bytes, text or JSON, and gzip bodies are decoded on the way in. `vex:compress` is the gzip, zlib and deflate codec behind it, for files and data of your own, with an optional limit on the decoded size for untrusted input.
+
+```swift
+let r = try await http.get("https://api.example.com/todos/1")
+println(r.status, r.headers["content-type"], r.text())
+let api = http.Client(timeoutMs: 10000, headers: ["Authorization": "Bearer {token}"])
+let created = try await api.post("https://api.example.com/todos", body: json.encode(todo), headers: ["Content-Type": "application/json"])
+```
+
+**MQTT.** `vex:mqtt` is an MQTT 3.1.1 client over TCP or TLS: QoS 0, 1 and 2, retained messages, wills, keep-alive pings and reconnects that subscribe again and resend what the broker hadn't acknowledged. Messages arrive as a stream.
+
+```swift
+let client = mqtt.Client(host: "broker.local", tls: true, clientId: "kitchen", keepAlive: 30)
+try await client.connect()
+try await client.subscribe("kitchen/commands/#", qos: 1)
+try await client.publish("kitchen/temp", "21.5".toBytes(), qos: 1, retain: true)
+for await m in client.messages {
+    println("{m.topic}: {m.payload.decodeUtf8() ?? ""}")
+}
+```
+
+**Local storage.** `vex:storage` keeps settings and small values by key in the app's data folder, like `UserDefaults` or `shared_preferences`, each write saved whole before it returns. `vex:sqlite` is SQLite built into the program, with nothing to install: bound parameters, prepared statements, typed columns, rows decoded into Codable structs and transactions that roll back on a throw.
+
+```swift
+let prefs = try storage.Storage.open("settings")
+try prefs.setBool("darkMode", true)
+let name = try prefs.getString("name") ?? "guest"
+
+let db = try sqlite.Database.open("todos.db")
+try db.execute("INSERT INTO todos (title) VALUES (?)", [.text("write docs")])
+let todos: [Todo] = try db.fetchAll("SELECT * FROM todos WHERE done = 0")
+```
+
 **Built-ins.** `print`, `println`, `input`, `int`, `float`, `str`, `panic` and `assert`.
+
+**Fatal error hook.** `os.onFatalError { e in ... }` adds a hook that runs once when a runtime error is about to stop the program, with the message, the `.vx` file and line, and the calls that led there, so the program can log it before it exits with the usual status. Every hook registered runs, newest first, so a library's and an app's both do.
 
 **Error messages.** The compiler explains mistakes and suggests a fix:
 
@@ -701,6 +782,8 @@ go test ./...
 ```
 
 This includes golden tests: every program in [examples](examples) and [tests/run](tests/run) is compiled and run, and its output must match its `.out` file (with `.in` as keyboard input, if present, and `.windows.out` instead on Windows for a program whose output names the system). Each program also runs with the garbage collector forced to collect far more often than usual, to catch memory freed too early. Each program in [tests/errors](tests/errors) must fail with exactly the errors listed in its `// error:` comments. After an intended change to an example's output, refresh the `.out` files with `go test ./tests -update`.
+
+The C library wrappers in [examples/c](examples/c) run too when SQLite and libcurl are installed (`apt install libsqlite3-dev libcurl4-openssl-dev` on Linux; macOS has both), the curl one against a local HTTP server; they are skipped otherwise, and on Windows. CI sets `VEX_C_LIBS_REQUIRED=1`, which makes a missing library fail instead.
 
 Deeper checks, which CI runs on every pull request on Linux with clang and gcc (run them locally on macOS before merging). On Windows, CI builds `vex` and runs the suite, the random programs and the random map programs with clang from a pinned [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw) release; the sanitizer and fuzzing runs stay on Linux:
 
@@ -729,14 +812,14 @@ To compare speed with Go, `bench/run.sh` builds the programs in [bench](bench) i
 | Phase | Version | Goal | State |
 |---|---|---|---|
 | 1 | v0.1 | Core language: lexer, parser, type checker, C backend, CLI | Done |
-| 2 | v0.2 | Enums and `match`, optionals, errors, closures, generics, interfaces, maps, modules, C interop, async/await and streams, isolates, records, patterns, constants, type aliases, multi-line and raw strings, extensions, tear-offs, operator overloading, builder blocks, properties, standard library | In progress: 93 of 97 tasks; next are the remaining C interop steps |
+| 2 | v0.2 | Enums and `match`, optionals, errors, closures, generics, interfaces, maps, modules, C interop, async/await and streams, isolates, records, patterns, constants, type aliases, multi-line and raw strings, extensions, tear-offs, operator overloading, builder blocks, properties, standard library | Done |
 | 3 | v0.3 | UI core in the `vex-ui` repo: components, state, view diffing | Planned |
-| 4 | v0.4 | iOS backend with UIKit widgets | Planned |
-| 5 | v0.5 | Android backend with native views | Planned |
-| 6 | v0.6 | Hot reload, language server, VS Code and JetBrains plugins, debugger, formatter | In progress: 5 of 12 tasks (language server, formatter, `vex new`, line info, REPL) |
-| 7 | v0.7+ | Navigation, HTTP, storage, packages | Planned |
-| 8 | v0.8 | Animation, custom drawing, shaders and 3D | Planned |
-| 9 | v0.9 | Devices and IoT: Raspberry Pi-class boards, GPIO, I²C, SPI, MQTT, then a microcontroller spike | In progress: 1 of 10 tasks (cross builds) |
+| 4 | v0.4 | iOS cross-compilation and bindings (the UIKit layer is in `vex-ui`) | Planned |
+| 5 | v0.5 | Android cross-compilation and bindings (the Android views layer is in `vex-ui`) | Planned |
+| 6 | v0.6 | Hot reload, language server, VS Code and JetBrains plugins, debugger, formatter | In progress: 10 of 16 tasks (language server, formatter, `vex new`, line info, REPL, debug adapter, VS Code extension, snippets, JetBrains plugin, test clock) |
+| 7 | v0.7+ | Sockets and TLS, HTTP, storage, packages, images and theming | In progress: 11 of 21 tasks (sockets and TLS, TLS servers, HTTP client, SQLite and storage, package cache and checksums, compression, build cache cleanup, path dependencies, `vex test ./...`, C code in packages, `os.isDebug`) |
+| 8 | v0.8 | Custom drawing, shaders and 3D (animation is in `vex-ui`) | Planned |
+| 9 | v0.9 | Devices and IoT: Raspberry Pi-class boards, GPIO, I²C, SPI, MQTT, microcontrollers | Done |
 
 The detailed task list lives in [BACKLOG.md](BACKLOG.md).
 

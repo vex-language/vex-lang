@@ -1,0 +1,257 @@
+/// SQLite databases, built into the program.
+///
+/// [Database.open] opens a database file, [Database.execute] runs SQL with
+/// bound parameters, [Database.query] returns [Row]s and
+/// [Database.fetchAll] decodes them into Codable structs. A database
+/// belongs to the isolate that opened it; other isolates open their own.
+
+import "vex:json"
+
+extern type Handle as "sqlite3" release "vxsql_close"
+extern type Stmt as "sqlite3_stmt" release "vxsql_finalize"
+
+extern fn cVersion() -> string as "vxsql_version"
+extern fn cOpen(path: string, flags: int, out: Pointer<Handle>) -> int as "vxsql_open"
+extern fn cErrmsg(db: Handle) -> string as "vxsql_errmsg"
+extern fn cErrstr(code: int) -> string as "vxsql_errstr"
+extern fn cBusyTimeout(db: Handle, ms: int) -> int as "vxsql_busy_timeout"
+extern fn cChanges(db: Handle) -> int as "vxsql_changes"
+extern fn cTotalChanges(db: Handle) -> int as "vxsql_total_changes"
+extern fn cLastInsertId(db: Handle) -> int as "vxsql_last_insert_rowid"
+extern fn cAutocommit(db: Handle) -> bool as "vxsql_autocommit"
+extern fn cPrepare(db: Handle, sql: string, offset: int, out: Pointer<Stmt>, tail: Pointer<int>) -> int as "vxsql_prepare"
+
+// SQLite's result codes and flags, which never change.
+const ok = 0
+const row = 100
+const done = 101
+const openReadOnly = 0x1
+const openReadWrite = 0x2
+const openCreate = 0x4
+const openUri = 0x40
+const openMemory = 0x80
+const openNoMutex = 0x8000
+
+/// Returns the version of SQLite built into the program, such as 3.54.1.
+pub fn version() -> string => cVersion()
+
+/// A connection to an SQLite database.
+///
+/// It belongs to the isolate that opened it and can't be sent to another;
+/// each isolate opens its own connection to the same file, and SQLite
+/// locks the file between them. Calls run on the calling thread and
+/// return when SQLite is done, as SQLite is fast for the small queries
+/// apps make; run long ones on another isolate with `isolate.run`.
+pub struct Database {
+    h: Handle?
+    /// The path the database was opened with, or `":memory:"`.
+    pub let path: string
+    savepoints = 0
+
+    /// Opens the database file at [path], creating it unless [readOnly] is
+    /// set. A connection waits up to [busyTimeoutMs] milliseconds for
+    /// another connection that holds a lock before throwing
+    /// [SqliteError.busy].
+    pub static fn open(path: string, readOnly: bool = false, busyTimeoutMs: int = 5000) throws(SqliteError) -> Database {
+        let flags = if readOnly { openReadOnly } else { openReadWrite | openCreate }
+        return try connect(path, flags | openUri, busyTimeoutMs)
+    }
+
+    /// Opens a new, empty database that lives in memory until it is closed.
+    pub static fn inMemory() throws(SqliteError) -> Database => try connect(":memory:", openReadWrite | openCreate | openMemory, 0)
+
+    static fn connect(path: string, flags: int, busyTimeoutMs: int) throws(SqliteError) -> Database {
+        if path.contains("\u{0}") {
+            throw .cantOpen(message: "the path holds a NUL character")
+        }
+        let out = Pointer<Handle>(count: 1)
+        defer { out.free() }
+        let code = cOpen(path, flags | openNoMutex, out)
+        // SQLite gives a handle even when opening fails; it is released on
+        // the error path too.
+        guard let h = out[0] else {
+            throw .failed(code: code, message: cErrstr(code))
+        }
+        if code != ok {
+            let e = errorFor(code, cErrmsg(h))
+            h.close()
+            throw e
+        }
+        if busyTimeoutMs > 0 {
+            cBusyTimeout(h, busyTimeoutMs)
+        }
+        return Database(h: h, path: path)
+    }
+
+    /// Whether [close] hasn't been called yet.
+    pub get isOpen -> bool => h != nil
+
+    fn handle() throws(SqliteError) -> Handle {
+        guard let db = h else {
+            throw .closed
+        }
+        return db
+    }
+
+    /// Compiles the single SQL statement [sql] into a [Statement], to run
+    /// many times with different parameters.
+    pub fn prepare(sql: string) throws(SqliteError) -> Statement {
+        let db = try handle()
+        let (stmt, tail) = try compile(db, sql, 0)
+        guard let s = stmt else {
+            throw .misuse(message: "no SQL statement in \"{sql}\"")
+        }
+        let (more, _) = try compile(db, sql, tail) catch e {
+            s.close()
+            throw e
+        }
+        if let extra = more {
+            extra.close()
+            s.close()
+            throw .misuse(message: "prepare takes one statement; use execute for several")
+        }
+        return Statement.wrap(s, self)
+    }
+
+    /// Runs [sql] with [params] bound to its `?` placeholders in order, and
+    /// returns the number of rows it inserted, changed or deleted. Without
+    /// parameters, [sql] may hold several statements separated by `;`,
+    /// such as a schema, run one after another.
+    pub fn execute(sql: string, params: [Value] = []) throws(SqliteError) -> int {
+        let db = try handle()
+        var offset = 0
+        var first = true
+        while true {
+            let (stmt, tail) = try compile(db, sql, offset)
+            guard let s = stmt else {
+                break
+            }
+            defer { s.close() }
+            if !first && params.len > 0 {
+                throw .misuse(message: "execute with parameters takes one statement")
+            }
+            let st = Statement.wrap(s, self)
+            try st.bind(params)
+            while let _ = try st.step() {}
+            first = false
+            offset = tail
+        }
+        return cChanges(db)
+    }
+
+    /// Runs the query [sql] with [params] and returns every row.
+    pub fn query(sql: string, params: [Value] = []) throws(SqliteError) -> [Row] {
+        let st = try prepare(sql)
+        defer { st.close() }
+        return try st.query(params)
+    }
+
+    /// Runs the query [sql] with [params] and returns its first row, or
+    /// nil when it has none.
+    pub fn queryOne(sql: string, params: [Value] = []) throws(SqliteError) -> Row? {
+        let st = try prepare(sql)
+        defer { st.close() }
+        try st.bind(params)
+        return try st.step()
+    }
+
+    /// Runs the query [sql] with [params] and decodes every row into a
+    /// [T], matching columns to fields by name (see [Row.decode]).
+    pub fn fetchAll<T: Codable>(sql: string, params: [Value] = []) throws(SqliteError) -> [T] {
+        var out: [T] = []
+        for r in try query(sql, params) {
+            out.push(try r.decode<T>())
+        }
+        return out
+    }
+
+    /// Runs the query [sql] with [params] and decodes its first row into a
+    /// [T], or returns nil when it has none.
+    pub fn fetchOne<T: Codable>(sql: string, params: [Value] = []) throws(SqliteError) -> T? {
+        guard let r = try queryOne(sql, params) else {
+            return nil
+        }
+        return try r.decode<T>()
+    }
+
+    /// The rowid of the last row this connection inserted.
+    pub get lastInsertId -> int => if let db = h { cLastInsertId(db) } else { 0 }
+
+    /// The rows the last statement inserted, changed or deleted.
+    pub get changes -> int => if let db = h { cChanges(db) } else { 0 }
+
+    /// The rows inserted, changed or deleted since the database opened.
+    pub get totalChanges -> int => if let db = h { cTotalChanges(db) } else { 0 }
+
+    /// Whether a transaction is open.
+    pub get inTransaction -> bool => if let db = h { !cAutocommit(db) } else { false }
+
+    /// Runs [body] in a transaction, committed when it returns and rolled
+    /// back when it throws, passing the error on. Throw
+    /// [SqliteError.aborted] to roll back for a reason of your own. Inside
+    /// another transaction it runs in a savepoint, so only its own changes
+    /// are rolled back.
+    pub fn transaction(body: fn() throws(SqliteError)) throws(SqliteError) {
+        let db = try handle()
+        if !cAutocommit(db) {
+            savepoints += 1
+            let name = "vex_{savepoints}"
+            try execute("SAVEPOINT {name}")
+            try body() catch e {
+                if !cAutocommit(db) {
+                    try? execute("ROLLBACK TO {name}")
+                    try? execute("RELEASE {name}")
+                }
+                savepoints -= 1
+                throw e
+            }
+            savepoints -= 1
+            try execute("RELEASE {name}")
+            return
+        }
+        // IMMEDIATE takes the write lock now, so two connections never both
+        // read and then wait for each other to write.
+        try execute("BEGIN IMMEDIATE")
+        try body() catch e {
+            if !cAutocommit(db) {
+                try? execute("ROLLBACK")
+            }
+            throw e
+        }
+        try execute("COMMIT") catch e {
+            if !cAutocommit(db) {
+                try? execute("ROLLBACK")
+            }
+            throw e
+        }
+    }
+
+    /// Closes the connection now rather than when it is collected. Its
+    /// statements can't be used after this. Closing again does nothing.
+    pub fn close() {
+        if let db = h {
+            h = nil
+            db.close()
+        }
+    }
+}
+
+/// Compiles the first statement of [sql] from byte [offset] on, returning
+/// it, or nil when only spaces and comments are left, and the offset just
+/// past it.
+fn compile(db: Handle, sql: string, offset: int) throws(SqliteError) -> (Stmt?, int) {
+    if sql.contains("\u{0}") {
+        throw .misuse(message: "the SQL holds a NUL character")
+    }
+    let out = Pointer<Stmt>(count: 1)
+    defer { out.free() }
+    let tail = Pointer<int>(count: 1)
+    defer { tail.free() }
+    let code = cPrepare(db, sql, offset, out, tail)
+    let stmt = out[0]
+    if code != ok {
+        stmt?.close()
+        try check(code, db)
+    }
+    return (stmt, tail[0])
+}

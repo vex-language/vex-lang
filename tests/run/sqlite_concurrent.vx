@@ -1,0 +1,92 @@
+// vex:sqlite from many tasks on one connection, and from isolates, each
+// with a connection of its own to the same file.
+// stress: 500
+import "vex:fs"
+import "vex:isolate"
+import "vex:os"
+import "vex:sqlite"
+import "vex:time"
+
+// Returns a new, empty folder.
+fn tempDir() throws -> string {
+    if os.target == .windows {
+        let dir = (os.env("TEMP") ?? ".") + "\\vex-sqlite-c-{time.nanos()}"
+        try fs.makeDir(dir)
+        return dir
+    }
+    return (try os.output("mktemp -d")).split("\n")[0]
+}
+
+// Writes [count] rows in transactions of two, waiting between them so the
+// other tasks run.
+async fn writer(db: sqlite.Database, name: string, count: int) throws(sqlite.SqliteError) -> int {
+    for i in 0..count / 2 {
+        try db.transaction {
+            try db.execute("INSERT INTO log (who, n) VALUES (?, ?)", [.text(name), .integer(i * 2)])
+            try db.execute("INSERT INTO log (who, n) VALUES (?, ?)", [.text(name), .integer(i * 2 + 1)])
+        }
+        await time.sleep(1)
+    }
+    return count
+}
+
+// Opens its own connection and adds [count] rows, one transaction each.
+fn worker(path: string, name: string, count: int, done: Channel<string>) {
+    let db = try sqlite.Database.open(path, busyTimeoutMs: 30000) catch e {
+        done.send("{name}: {e}")
+        return
+    }
+    for i in 0..count {
+        try db.transaction {
+            let next = (try db.queryOne("SELECT count(*) AS n FROM log WHERE who = ?", [.text(name)]))?.getInt("n") ?? 0
+            try db.execute("INSERT INTO log (who, n) VALUES (?, ?)", [.text(name), .integer(next)])
+        } catch e {
+            done.send("{name}: {e}")
+            return
+        }
+    }
+    db.close()
+    done.send("{name}: ok")
+}
+
+async fn main() throws {
+    let dir = try tempDir()
+    let path = dir + "/shared.db"
+    let db = try sqlite.Database.open(path)
+    try db.execute("""
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE log (id INTEGER PRIMARY KEY, who TEXT NOT NULL, n INTEGER NOT NULL);
+        """)
+
+    let tasks = [writer(db, "a", 20), writer(db, "b", 20), writer(db, "c", 20)]
+    println(try await all(tasks))
+    for r in try db.query("SELECT who, count(*) AS rows, sum(n) AS total FROM log GROUP BY who ORDER BY who") {
+        println(r)
+    }
+
+    let done = Channel<string>()
+    let workers = 4
+    for w in 0..workers {
+        let name = "isolate {w}"
+        isolate.spawn(fn() { worker(path, name, 25, done) })
+    }
+    var replies: [string] = []
+    for _ in 0..workers {
+        replies.push(await done.receive() ?? "closed")
+    }
+    replies.sort()
+    println(replies)
+    for r in try db.query("SELECT who, count(*) AS rows, count(DISTINCT n) AS distinct_n, max(n) AS top FROM log WHERE who LIKE 'isolate%' GROUP BY who ORDER BY who") {
+        println(r)
+    }
+    db.close()
+
+    let again = try sqlite.Database.open(path, readOnly: true)
+    println(try again.queryOne("SELECT count(*) AS n FROM log")?.getInt("n"))
+    again.close()
+    if os.target == .windows {
+        try os.run("rmdir /s /q \"{dir}\"")
+    } else {
+        try os.run("rm -rf '{dir}'")
+    }
+}

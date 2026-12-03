@@ -25,12 +25,12 @@ async fn main() throws {
         println("no pipe")
         return
     }
+    // The ticks run while the reader waits; the pipe gets its data only
+    // after them, however slowly the timers fire.
     let got = reader(fds[0])
-    let ticks = ticker()
-    await time.sleep(45)
+    await ticker()
     try fs.write("/dev/fd/{fds[1]}", "hello")
     println("read {await got}")
-    await ticks
 
     // A cancelled reader stops waiting, and the program still ends.
     let late = reader(fds[2])

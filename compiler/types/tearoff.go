@@ -25,6 +25,9 @@ func (c *checker) funcSig(at ast.Node, f *Func) *tearSig {
 		c.errorAt(at, fmt.Sprintf("call it in a closure: fn(...) => %s(...)", f.Name), "generic method '%s' can't be used as a value", f.Name)
 		return nil
 	}
+	if c.internalValue(at, f) {
+		return nil
+	}
 	s := &tearSig{result: f.Result, throws: f.Throws, async: f.Async}
 	for _, p := range f.Params {
 		s.names = append(s.names, p.Name)
@@ -135,7 +138,7 @@ func (c *checker) genStructRef(x ast.Expr) *genericStruct {
 		}
 		g := m.genStructs[id.Name]
 		if g != nil {
-			c.private(id, m, g.decl.Pub, kindName(g.decl)+" '"+id.Name+"'")
+			c.private(id, m, c.reach(g.decl.Pub, g.decl.Internal, m), kindName(g.decl)+" '"+id.Name+"'")
 		}
 		return g
 	}
@@ -199,6 +202,27 @@ func (c *checker) extTearOff(e *ast.MemberExpr, t Type, name string, called func
 	}
 	if c.methodPrivate(e.Name, f) {
 		return Invalid, true
+	}
+	if f.PerType {
+		f = c.perTypeCopy(t, f)
+	}
+	if f.gen != nil {
+		// The expected function type gives the type arguments, which the
+		// call inside the closure infers.
+		c.methodSignature(f)
+		ft, ok := want.(*FuncType)
+		if o, isOpt := want.(*Optional); isOpt {
+			ft, ok = o.Elem.(*FuncType)
+		}
+		if !ok || len(ft.Params) != len(f.Params) {
+			c.errorAt(e.Name, fmt.Sprintf("give the type it is used as, e.g. let f: fn(...) -> ... = x.%s", name), "can't tell the type arguments of generic method '%s'", name)
+			return Invalid, true
+		}
+		sig := &tearSig{types: ft.Params, result: ft.Result, throws: ft.Throws, async: ft.Async}
+		for _, p := range f.Params {
+			sig.names = append(sig.names, p.Name)
+		}
+		return c.tearOff(e, sig, t, called, want), true
 	}
 	if sig := c.funcSig(e.Name, f); sig != nil {
 		return c.tearOff(e, sig, t, called, want), true

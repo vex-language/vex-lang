@@ -28,7 +28,7 @@ func pointerMember(c *types.Call, p *types.Pointer, cs []string, line int) strin
 // Returns C code giving element [i] of pointer [p], whose C code is [x],
 // as Vex reads it.
 func pointerAt(p *types.Pointer, x, i string) string {
-	if p.Handle != nil {
+	if p.Indirect() {
 		return fromC(p.Elem, x+"["+i+"]")
 	}
 	return fmt.Sprintf("((%s)%s[%s])", ctype(p.Elem), x, i)

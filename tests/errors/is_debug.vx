@@ -1,0 +1,19 @@
+import "vex:os"
+
+fn main() {
+    if os.isDebug {
+        let n: int = "checked in every build"
+    }
+    guard !os.isDebug else {
+        println("debug")
+    }
+    if os.isDebug == 1 {
+        println("x")
+    }
+    os.isDebug = false
+}
+
+// error: 5:22: expected int, found string
+// error: 7:28: the else block of guard must leave, so the condition holds after it
+// error: 10:8: can't compare bool with int
+// error: 13:5: can't change constant 'isDebug'

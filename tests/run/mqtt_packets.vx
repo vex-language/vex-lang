@@ -1,0 +1,113 @@
+// MQTT packets: encoding against the specification's layouts, decoding,
+// malformed input, remaining-length varints and topic matching.
+import "vex:mqtt"
+
+fn hex(p: mqtt.Packet) -> string => p.encode().toHex()
+
+/// Prints [data] decoded, or why it can't be.
+fn show(data: Bytes) {
+    let r = try mqtt.Packet.decode(data) catch e {
+        println("  {data.toHex()}: {e}")
+        return
+    }
+    if let got = r {
+        println("  {data.toHex()}: {got.$1} in {got.$2} bytes")
+    } else {
+        println("  {data.toHex()}: incomplete")
+    }
+}
+
+fn main() throws {
+    println("encode:")
+    println("  {hex(.connect(clientId: "id", username: nil, password: nil, keepAlive: 60, cleanSession: true, will: nil))}")
+    let will = mqtt.Message(topic: "w", payload: "x".toBytes(), qos: 1, retain: true)
+    println("  {hex(.connect(clientId: "c", username: "u", password: "p".toBytes(), keepAlive: 10, cleanSession: false, will: will))}")
+    println("  {hex(.connack(sessionPresent: true, code: 0))}")
+    println("  {hex(.publish(message: mqtt.Message(topic: "a/b", payload: "hi".toBytes(), qos: 1, retain: true), id: 10))}")
+    println("  {hex(.publish(message: mqtt.Message(topic: "a/b", payload: Bytes(), qos: 2, duplicate: true), id: 258))}")
+    println("  {hex(.publish(message: mqtt.Message(topic: "t", payload: "0".toBytes()), id: 0))}")
+    println("  {hex(.puback(id: 1))} {hex(.pubrec(id: 2))} {hex(.pubrel(id: 5))} {hex(.pubcomp(id: 65535))}")
+    println("  {hex(.subscribe(id: 1, filters: [("a/#", 1), ("+/b", 2)]))}")
+    println("  {hex(.suback(id: 1, codes: [1, 0x80]))}")
+    println("  {hex(.unsubscribe(id: 3, filters: ["a/#"]))} {hex(.unsuback(id: 3))}")
+    println("  {hex(.pingreq)} {hex(.pingresp)} {hex(.disconnect)}")
+
+    println("remaining length:")
+    for size in [124, 125, 16380, 16381, 2097148, 2097149] {
+        let data = mqtt.Packet.publish(message: mqtt.Message(topic: "t", payload: Bytes(count: size)), id: 0).encode()
+        let header = data[1..6].toHex()
+        let back = try mqtt.Packet.decode(data)
+        println("  {size + 3}: {data.len - size - 3 - 1} bytes, starting {header}, decodes: {back?.$2 == data.len}")
+    }
+    show(Bytes([0x30, 0xff, 0xff, 0xff, 0x7f]))
+    show(Bytes([0x30, 0xff, 0xff, 0xff, 0xff, 0x01]))
+    show(Bytes([0x30, 0x80]))
+
+    println("round trips:")
+    let packets: [mqtt.Packet] = [
+        .connect(clientId: "kitchen", username: "sensor", password: Bytes([0, 255]), keepAlive: 65535, cleanSession: true, will: will),
+        .connect(clientId: "", username: nil, password: nil, keepAlive: 0, cleanSession: true, will: nil),
+        .connack(sessionPresent: false, code: 5),
+        .publish(message: mqtt.Message(topic: "ü/€", payload: Bytes([1, 2, 3]), qos: 2, retain: true, duplicate: true), id: 7),
+        .subscribe(id: 9, filters: [("#", 0), ("$SYS/+", 1)]),
+        .suback(id: 9, codes: [0, 1, 2, 0x80]),
+        .unsubscribe(id: 4, filters: ["a", "b/+"]),
+        .pubrel(id: 300),
+        .pingresp,
+    ]
+    for p in packets {
+        let data = p.encode()
+        if let back = try mqtt.Packet.decode(data) {
+            println("  {p.name}: same {back.$1 == p}, length {back.$2 == data.len}")
+        }
+    }
+
+    println("two packets and a part:")
+    let stream = mqtt.Packet.puback(id: 1).encode()
+    stream.append(mqtt.Packet.pingresp.encode())
+    stream.append(mqtt.Packet.pubcomp(id: 2).encode()[0..3])
+    var rest = stream
+    while let got = try mqtt.Packet.decode(rest) {
+        println("  {got.$1}")
+        rest = rest[got.$2..]
+    }
+    println("  left: {rest.toHex()}")
+
+    println("malformed:")
+    show(Bytes([0x00, 0x00]))
+    show(Bytes([0xf0, 0x00]))
+    show(Bytes([0x80, 0x06, 0x00, 0x01, 0x00, 0x01, 0x61, 0x00]))
+    show(Bytes([0x82, 0x06, 0x00, 0x01, 0x00, 0x01, 0x61, 0x03]))
+    show(Bytes([0x82, 0x06, 0x00, 0x01, 0x00, 0x01, 0x23, 0x00]))
+    show(Bytes([0x82, 0x07, 0x00, 0x01, 0x00, 0x02, 0x61, 0x23, 0x00]))
+    show(Bytes([0x82, 0x02, 0x00, 0x01]))
+    show(Bytes([0x36, 0x03, 0x00, 0x01, 0x61]))
+    show(Bytes([0x30, 0x03, 0x00, 0x01, 0x2b]))
+    show(Bytes([0x30, 0x04, 0x00, 0x02, 0xc3, 0x28]))
+    show(Bytes([0x30, 0x03, 0x00, 0x01, 0x00]))
+    show(Bytes([0x30, 0x03, 0x00, 0x05, 0x61]))
+    show(Bytes([0x32, 0x03, 0x00, 0x01, 0x61]))
+    show(Bytes([0x32, 0x05, 0x00, 0x01, 0x61, 0x00, 0x00]))
+    show(Bytes([0x20, 0x02, 0x02, 0x00]))
+    show(Bytes([0x40, 0x02, 0x00, 0x00]))
+    show(Bytes([0x40, 0x03, 0x00, 0x01, 0x00]))
+    show(Bytes([0x60, 0x02, 0x00, 0x01]))
+    show(Bytes([0xc0, 0x01, 0x00]))
+    show(Bytes([0x90, 0x03, 0x00, 0x01, 0x03]))
+    show(Bytes([0xa2, 0x02, 0x00, 0x01]))
+    show(Bytes([0x10, 0x0c, 0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x05, 0x02, 0x00, 0x3c, 0x00, 0x00]))
+    show(Bytes([0x10, 0x0c, 0x00, 0x04, 0x4d, 0x51, 0x49, 0x73, 0x04, 0x02, 0x00, 0x3c, 0x00, 0x00]))
+    show(Bytes([0x10, 0x0c, 0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, 0x42, 0x00, 0x3c, 0x00, 0x00]))
+    show(Bytes([0x10, 0x0c, 0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, 0x03, 0x00, 0x3c, 0x00, 0x00]))
+    show(Bytes([0x10, 0x0c, 0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, 0x22, 0x00, 0x3c, 0x00, 0x00]))
+
+    println("topics:")
+    let cases = [
+        ("a/b", "a/b"), ("a/b", "a/c"), ("a/+", "a/b"), ("a/+", "a/b/c"), ("a/#", "a"),
+        ("a/#", "a/b/c"), ("#", "a/b"), ("+/+", "/b"), ("+", "/b"), ("a/+/c", "a//c"),
+        ("#", "$SYS/load"), ("+/load", "$SYS/load"), ("$SYS/#", "$SYS/load"), ("a/b/#", "a/b/"),
+    ]
+    for (filter, topic) in cases {
+        println("  {filter} ~ {topic}: {mqtt.topicMatches(filter, topic)}")
+    }
+}

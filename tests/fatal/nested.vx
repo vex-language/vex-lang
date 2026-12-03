@@ -1,0 +1,14 @@
+// A runtime error inside the hook cuts it short, and the first error is
+// the one reported.
+import "vex:os"
+
+fn main() {
+    os.onFatalError { e in
+        println("hook: {e.message}")
+        let empty: [string] = []
+        println(empty[e.line])
+        println("not reached")
+    }
+    let d = os.args().len
+    println(10 / d)
+}

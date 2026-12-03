@@ -14,11 +14,11 @@ import (
 func (g *gen) patCond(p ast.Pattern, x string) string {
 	t := g.info.PatternTypes[p]
 	if target := g.info.PatternTests[p]; target != nil {
-		cast := fmt.Sprintf("((%s)%s)", ctype(target), x)
+		cast := castTo(x, t, target)
 		if tp, ok := p.(*ast.TypedPattern); ok {
-			return joinConds([]string{typeCheck(x, target), g.patBind(g.info.Defs[tp.Name], cast)})
+			return joinConds([]string{g.typeCheck(x, t, target), g.patBind(g.info.Defs[tp.Name], cast)})
 		}
-		conds := []string{typeCheck(x, target)}
+		conds := []string{g.typeCheck(x, t, target)}
 		for _, a := range p.(*ast.CasePattern).Args {
 			conds = append(conds, g.patCond(a.Pattern, fmt.Sprintf("%s->f_%s", cast, a.Name.Name)))
 		}
@@ -55,7 +55,7 @@ func (g *gen) patCond(p ast.Pattern, x string) string {
 				conds = append(conds, g.patCond(a.Pattern, x))
 				continue
 			}
-			conds = append(conds, g.patCond(a.Pattern, fmt.Sprintf("%s->f_%s", x, a.Name.Name)))
+			conds = append(conds, g.patCond(a.Pattern, fieldRef(g.info.PatternStructs[p], x, a.Name.Name)))
 		}
 		return joinConds(conds)
 	case *ast.RecordPattern:

@@ -1,0 +1,21 @@
+listening on 127.0.0.1, port chosen: true
+true 127.0.0.1 true
+hello
+Bytes(3 bytes: 01 02 03)
+false
+after close: the socket is closed
+client 1 line 0, client 1 line 1, client 1 line 2
+client 2 line 0, client 2 line 1, client 2 line 2
+client 3 line 0, client 3 line 1, client 3 line 2
+bulk: 8388608 bytes, same: true
+read timed out: true
+still here
+end of stream: true
+the connection ended early
+refused by true
+address in use
+["127.0.0.1"]
+["::1"]
+[::1]:80 10.0.0.1:8080
+the port must be 0 to 65535, not 70000
+done

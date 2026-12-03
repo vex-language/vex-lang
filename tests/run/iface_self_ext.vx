@@ -1,0 +1,88 @@
+// Self in methods that interface extensions add, and interfaces that
+// extend Equatable and Hashable.
+interface View {
+    fn body() -> View
+}
+
+interface Pure: View, Equatable {}
+
+interface Key: Hashable {
+    fn label() -> string
+}
+
+extension View {
+    fn sameType(other: View) -> bool => other is Self
+}
+
+extension Pure {
+    /// Reports whether [other] is a view of the same type that equals this one.
+    fn same(other: View) -> bool => if let o = other as? Self { o == self } else { false }
+
+    fn unchanged(from: View?) -> bool {
+        guard let f = from else { return false }
+        return same(f)
+    }
+}
+
+struct Text: Pure {
+    content: string
+    fn body() -> View => self
+}
+
+struct Count: Pure {
+    n: int
+    fn body() -> View => self
+}
+
+enum Icon: Pure {
+    star
+    heart
+    fn body() -> View => self
+}
+
+struct Plain: View {
+    fn body() -> View => self
+}
+
+struct Box<T: Equatable>: Pure {
+    value: T
+    fn body() -> View => self
+}
+
+struct Id: Key {
+    raw: int
+    fn label() -> string => "id{raw}"
+}
+
+fn check<T: Pure>(a: T, b: View) -> bool => a.same(b)
+
+fn tally<K: Key>(keys: [K]) -> [K: int] {
+    var out: [K: int] = [:]
+    for k in keys {
+        out[k] = (out[k] ?? 0) + 1
+    }
+    return out
+}
+
+/// Skips a rebuild when the new view equals the old one.
+fn skip(new: View, old: View?) -> bool {
+    if let p = new as? Pure {
+        return p.unchanged(from: old)
+    }
+    return false
+}
+
+fn main() {
+    let a: Pure = Text(content: "a")
+    println(a.same(Text(content: "a")), a.same(Text(content: "b")), a.same(Count(n: 1)))
+    println(Count(n: 2).same(Count(n: 2)), check(Count(n: 3), Count(n: 4)))
+    println(Icon.star.same(Icon.star), Icon.star.same(Icon.heart))
+    println(Box(value: 1).same(Box(value: 1)), Box(value: "x").same(Box(value: 1)))
+    println(Text(content: "x") == Text(content: "x"), Icon.star == Icon.heart)
+    let views: [View] = [Text(content: "t"), Plain(), Count(n: 9)]
+    for v in views {
+        println(skip(v, Text(content: "t")), skip(v, nil), v.sameType(Plain()))
+    }
+    let counts = tally([Id(raw: 1), Id(raw: 2), Id(raw: 1)])
+    println(counts[Id(raw: 1)] ?? 0, counts.len)
+}

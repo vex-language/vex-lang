@@ -176,6 +176,28 @@ greet("Sam")                       // Hi, Sam!
 greet("Sam", greeting: "Welcome")  // Welcome, Sam!
 ```
 
+A default value is worked out at each call that leaves the argument out.
+
+**Caller location.** A parameter that defaults to `#callerLocation` gets the place of each call that leaves it out, as a `SourceLocation`, as Swift's `#fileID` and `#line` defaults do. Logging, assertion and test helpers use it to report the line that called them:
+
+```swift
+fn check(ok: bool, at: SourceLocation = #callerLocation) {
+    if !ok {
+        println("check failed at {at}")   // check failed at lib/cart.vx:12:5
+    }
+}
+
+check(total > 0)                           // at gets this line
+```
+
+- `SourceLocation` is a built-in struct with `file`, `line` and `column`, which prints as `file:line:column`. It is `Hashable` and `Codable`, and can be created like any struct: `SourceLocation(file: "a.vx", line: 1, column: 1)`.
+- `file` is relative to the project folder, with forward slashes on every system: `main.vx`, `lib/cart.vx`, `test/cart_test.vx`. A program of one file gives its file name. A package's files start with `package:` and the package's name, as in `package:charts/lib/line.vx`.
+- `line` and `column` are where the call starts, counted from 1; for `cart.add(item)` that is the `c` of `cart`.
+- Each call site's `SourceLocation` is made once, when compiling: a read-only object outside the heap that the collector never scans or frees, so a call or struct creation that fills it in allocates nothing, in every build. The same call site always gives the same object, so two of its locations are `===` as well as `==`.
+- It works for functions, methods, static methods, extension methods, interface methods, generic functions and closures' calls of them. A function only sees its own caller: to report its caller's caller, take a `SourceLocation` parameter of its own and pass it on, as in `log(msg, at: at)`.
+- A struct field defaulting to `#callerLocation` gets the place where the struct is created, since fields are the parameters of its constructor: `Event(name: "start")` records that line in `struct Event { name: string; origin: SourceLocation = #callerLocation }`. JSON decoding that leaves the field out gives the location of the `#callerLocation` in the struct.
+- `#callerLocation` must be the whole default value: `= #callerLocation` and nothing else. Anywhere else, such as `let here = #callerLocation`, is an error, `#callerLocation can only be the default value of a parameter or field`.
+
 ## Control flow
 
 ```swift
@@ -355,6 +377,7 @@ let a = ages["ann"]            // int?, nil when the key is missing
 let z = ages["zoe"] ?? 0
 if let b = ages["bob"] { println(b) }
 ages.remove("bob")             // returns the removed value, an int?
+ages.clear()                   // removes every entry
 let backup = ages.copy()       // a separate map with the same entries
 println(ages.len, ages.contains("cat"), ages.keys, ages.values)
 
@@ -396,7 +419,7 @@ for e in stock.entries { println(e.key, e.value) }
 | `.mapValues { v in ... }` | A new map with the same keys, in the same order, and what the function returns as values. The function can't return an optional |
 | `.entries` | The entries as a list of `({K key, V value})` records, in order |
 
-- `getOrPut` and `update` change the map, so they can't be used on a constant map. `filter`, `mapValues` and `entries` leave it as it is.
+- `getOrPut`, `update`, `remove` and `clear` change the map, so they can't be used on a constant map. `filter`, `mapValues` and `entries` leave it as it is.
 - `filter` and `mapValues` visit the entries there were at the start, as a `for` loop does.
 - `update` never adds a key. To count with it, add the key when the result is `nil`: `if m.update(k, fn(n) => n + 1) == nil { m[k] = 1 }`. In an `if` condition the function goes in the parentheses, since a `{` there starts the body.
 
@@ -426,6 +449,7 @@ let list = primes.toList()
 | `.len`, `.isEmpty` | Properties |
 | `.contains(x)` | Whether `x` is in the set |
 | `.insert(x)`, `.remove(x)` | Change the set in place; they give whether it changed |
+| `.clear()` | Removes every item |
 | `.union(other)`, `.intersection(other)`, `.subtracting(other)` | New sets; `other` is a set or a list of the same items |
 | `.isSubset(of: other)` | Whether every item is in `other`, a set or a list |
 | `.toList()`, `.copy()` | A new list or set with the same items |
@@ -640,6 +664,7 @@ u.tags.push("admin")             // ok: the list itself can still change
 - `let` stops the field from being assigned, not the value inside it from changing: a `let` list can still be pushed to.
 - A default that is `nil` or an empty `[]` or `[:]` needs a type: `parent: Node? = nil`.
 - Fields of generic structs always need a type.
+- A small struct whose fields are all `let` and hold only `int`, `float`, `bool`, optionals of those, or other such structs (at most 64 bytes in all), that lists no interfaces besides `Equatable` and has no `init`, and that no code compares with `===` or `!==`, is stored inline and passed by value instead of being allocated: `struct Size: Equatable { let width: float; let height: float }` costs no more than two floats, in a list, a field or a return value. Nothing can change such a struct or tell two copies apart, so this is invisible apart from the speed; it is how small geometry types such as sizes, points and rectangles avoid the collector.
 
 **Fields only the struct changes.** `private(set)` lets a field be read wherever it is visible but only assigned inside the struct's own methods, as in Swift:
 
@@ -654,7 +679,7 @@ println(c.count)                 // ok anywhere
 c.count = 5                      // error: count can only be set inside Counter
 ```
 
-Creating the struct or a copy of it can still give the field a value. Extensions of the struct in its own module count as inside it.
+Creating the struct or a copy of it can still give the field a value, wherever the field can be read: `private(set)` and `internal(set)` limit assignment only, not the constructor's parameters. Extensions of the struct in its own module count as inside it.
 
 **`init`.** An `init` block runs each time the struct is created, after its fields are set, as in Kotlin. It can check them, adjust them, and set `let` fields that have no default.
 
@@ -832,8 +857,47 @@ let grid: [(int, int): string] = [(0, 0): "origin"]
 - A struct that writes its own `operator ==` and lists `Hashable` must also write `fn hash() -> int`, so that equal values hash the same. `hash` takes no parameters.
 - `hash(a, b, ...)` combines the hashes of its arguments into an `int`. Inside a type whose `hash` method takes parameters, `hash(x)` calls that method.
 - Lists compare element by element, maps entry by entry and sets item by item whatever their order, optionals by their value or both `nil`, and records field by field. Each works when its elements have `==`.
-- `===` and `!==` tell whether two references are the same object: structs, lists, maps, sets, `Bytes`, interface values, C handles and enums whose cases carry values. They don't apply to ints, strings and other values.
+- `===` and `!==` tell whether two references are the same object: structs, lists, maps, sets, `Bytes`, interface values, C handles, enums whose cases carry values, and functions. They don't apply to ints, strings and other values.
+- They work on optionals of these too, as in Swift: two `nil`s are identical and `nil` is never identical to an object, so `old === new` with `old: Element?` and `new: Element` tells whether `old` holds that same element, and `child === nil` whether there is none.
+- Function values are identical when they are copies of one value: `let g = f` gives `f === g`. Two closures made separately are different, even from the same code, since each has its own captured variables; closures that capture nothing and tear-offs of the same function are one value wherever they are made.
+- A field holding a function, or an optional one, compares by identity in a derived `==`, so `struct Button: Equatable { label: string; action: fn() }` works. A closure made anew each time makes the struct unequal to the old one, which errs on the side of "changed". Such a struct can't be `Hashable`.
 - Records of key types are hashable, so they can be map keys without declaring anything.
+- Optionals of hashable types are hashable: `[int?: string]` and a `Hashable` struct with a `width: float?` field work, and `nil` hashes apart from every value. `hash(x)` takes them too.
+
+## Field listings
+
+`Fields<T>` lists a struct's fields of type `T`, in the order they are declared. As with `Equatable` and `Hashable`, the compiler writes it: a struct that lists `Fields<Disposable>` gets `fn fields() -> [Disposable]`. An interface that extends `Fields<T>` gives the listing to every struct that implements it, without opting in:
+
+```swift
+interface AnyState { fn adopt(from: AnyState) }
+struct State<T>: AnyState { ... }
+
+interface View: Fields<AnyState> {
+    fn body() -> View
+}
+
+struct Counter: View {
+    title: string
+    count = State.of(0)
+    fn body() -> View => Text("{title}: {count.value}")
+}
+
+let views: [View] = [Counter(title: "a")]
+println(views[0].fields().len)               // 1: count, read through View
+
+struct Session: Fields<Disposable> {
+    log: File
+    id: int
+    cache: File
+}
+for d in session.fields() { d.dispose() }    // log, then cache
+```
+
+- A field is listed when its declared type is a `T`: `T` itself, a struct or enum that implements it, or an interface that extends it. Fields of other types are left out.
+- A field that holds a `T` inside an optional, list, set or map, such as `State<int>?` or `[File]`, is an error, since leaving it out would go unnoticed and would shift the positions of the fields after it. Keep each in a field of its own, or write `fields()` yourself.
+- A type's own `fn fields()` replaces the generated one, as a hand-written `hash()` does. Enums list no fields.
+- A type has one `fields()`, so it can't get two `Fields<...>` with different element types; give both kinds of field one interface to implement.
+- Structs are shared references, so the list holds the field values themselves. Two instances of the same struct list their fields at the same positions, which lets a framework pair the old and new values of each field, for example to make the new `State` share the old one's storage ([design](design/derived-fields.md)).
 
 ## Generics
 
@@ -960,6 +1024,22 @@ struct Square: Shape { ... }                 // needs draw() and area()
 let d: Drawable = Square(side: 2)            // a Shape is a Drawable
 ```
 
+An interface can give a default for a member an interface it extends requires, as Swift protocol extensions and Kotlin interfaces do. A type that implements it gets that default unless it writes its own, and calls through either interface reach the same method:
+
+```swift
+interface View { fn body() -> View }
+interface Leaf: View { fn body() -> View => self }
+
+struct Text: Leaf { content: string }        // body() comes from Leaf
+let v: View = Text(content: "hi")
+v.body()                                     // Leaf's default
+```
+
+- The default's signature must match the requirement. Static, generic and `Self` requirements can't get one, as in their own interface.
+- The most specific default wins: one from `Leaf` replaces one from `View`. A type that gets defaults from two interfaces where neither extends the other must write its own.
+
+An interface can also list `Equatable` or `Hashable` among those it extends. Each type that implements it gets `==`, and hashing for `Hashable`, as if it listed them itself, and a type parameter it constrains can be compared or used as a map key: `fn tally<K: Key>(keys: [K]) -> [K: int]` with `interface Key: Hashable { ... }`. Values of the interface itself still can't be compared with `==`; compare them through `Self` in an extension, as below.
+
 **Properties.** `get name -> T` requires a getter and `set name(value: T)` a setter. A struct can provide either with a getter or setter, or with a stored field of that type.
 
 ```swift
@@ -1062,6 +1142,33 @@ fn bigOnes<T: Shape>(xs: [T]) -> [T] => xs.filter { it.isBig() }
 
 - Unlike a default, an added method can't be replaced: a type that implements the interface can't have a method of the same name.
 - An extension can add methods, not getters, setters or static members.
+- An added method's body can use `Self` for the type of the value it is called on, as in Swift. Each implementing type gets its own copy, where `Self` is that type, and a call on an interface value runs the copy for the value's type. `Self` can't appear in the method's signature, so it stays callable on interface values, and such a method can't be generic or `async`:
+
+```swift
+interface Pure: View, Equatable {}
+
+extension Pure {
+    fn same(other: View) -> bool => if let o = other as? Self { o == self } else { false }
+}
+
+let old: View = Text("a")
+if let p = new as? Pure { p.same(old) }      // true when new is an equal Text
+```
+
+- An added method can have its own type parameters and constraints, like a generic function, worked out at each call on an interface value, a type that implements the interface, or a type parameter. Each set of type arguments gets its own copy. Used as a value, the expected function type gives the type arguments:
+
+```swift
+extension View {
+    fn onChange<T: Equatable>(of: T, action: fn(T)) -> View {
+        action(of)
+        return self
+    }
+}
+
+Text("x").padding(8).onChange(of: count) { println("now {it}") }
+let f: fn(int, fn(int)) -> View = text.onChange
+```
+
 - A generic interface is extended without type arguments, `extension Iterable { ... }`, and its methods use the interface's own parameters. They may also have their own, as `map<U>` does. A type's own method of the same name is used before the added one.
 - In other modules, an added method needs `pub` (or `pub extension`), and the file needs to import the extension's module.
 
@@ -1084,12 +1191,50 @@ fn render(view: View) -> string {
 ```
 
 - After `x is T`, `x` has type `T` in the `if` block, the rest of an `&&` chain, an `if` value's branch and a `while` body. This needs a name that can't change: a `let`, a parameter, a loop variable or a pattern name. A `var` keeps its type; bind it with `if let t = x as? T`.
-- The value tested must be an interface (unwrap an optional first), and the type must be able to hold it: a struct or enum that implements the interface, or another interface.
+- The value tested must be an interface, and the type must be able to hold it: a struct or enum that implements the interface, or another interface.
+- An optional interface value is unwrapped, as in Swift: with `view: View?`, `view as? Text` is `nil` when `view` is, `view is Text` is false for `nil`, and after `if view is Text` it is a `Text`. The same goes for `AnyHashable?`.
 - Interfaces are open, so a `match` on one needs a `_` arm, unless it is sealed.
 - Vex has no `as` without `?`, as it has no force unwrap.
 - A test is one comparison: each struct and enum value carries a pointer to its type's method tables.
+- A generic struct or enum without type arguments tests for any of its instances: `view is ForEach` holds for a `ForEach<int, int>` and a `ForEach<string, User>`. Only `is` takes one, since `as?` needs a type to give and a typed pattern a type to bind, so `as? ForEach` is an error; write `as? ForEach<int, int>`. It doesn't narrow `view`.
 
-**Sealed interfaces.** `sealed interface` closes an interface: only structs and enums of the same module can implement it, so the compiler knows every type a value can be, as with Kotlin's and Dart's sealed types. A `match` on it needs no `_` once every type has an arm:
+**Dynamic types.** `x.runtimeType` gives the type of the value an interface value holds, as a `Type`, as in Dart. Types compare with `==`, hash, and can be map keys, so a view tree can tell whether two views are the same struct without printing them:
+
+```swift
+let a: View = Text("hi")
+let b: View = Button("ok")
+println(a.runtimeType == b.runtimeType)    // false
+println(a.runtimeType, a.runtimeType.name) // Text Text
+var counts: [Type: int] = [:]
+counts[a.runtimeType] = (counts[a.runtimeType] ?? 0) + 1
+let f: View = ForEach([1, 2], id: fn(x) => x)
+println(f.runtimeType)                     // ForEach<int, int>
+```
+
+- Instances of a generic type are different types: `ForEach<int, int>` and `ForEach<string, int>` aren't equal.
+- `.name` is the type as written, with its type arguments; printing a `Type` prints its name. A `toString` on the value doesn't change it.
+- On a value whose type is known, such as an `int` or a `Text`, `runtimeType` is that type. A member of the type's own called `runtimeType` takes precedence.
+- A type's identity is a hash of its fully qualified name with its type arguments, such as `ui.ForEach<main.Item, int>`, not an address, so it is the same in every build of the program and when a library is loaded again.
+
+**AnyHashable.** `AnyHashable` holds any hashable value with its type erased, as Swift's does: a non-generic tree can keep keys of any type `K: Hashable`. Values convert to it where it is expected, or with `AnyHashable(x)`, and `as?` gives them back:
+
+```swift
+fn keyOf<T, K: Hashable>(x: T, id: fn(T) -> K) -> AnyHashable => id(x)
+
+var seen: [AnyHashable: string] = [1: "int", "one": "string"]
+seen[Point(x: 1, y: 2)] = "point"
+let k: AnyHashable = 1
+println(k == 1, k == AnyHashable("1"))   // true false
+if let n = k as? int { println(n + 1) }  // 2
+println(k, k.runtimeType)                // 1 int
+```
+
+- Two AnyHashables are equal when they hold the same type and equal values: `AnyHashable(1)` isn't `AnyHashable("1")`. They hash as their values do.
+- `==` with another value converts that value: `k == 1`.
+- `is`, `as?` and typed patterns test the type held, which must be hashable: `k is int`, `case p: Point`.
+- Printing shows the value held. An AnyHashable is a small heap box, so it can't be sent to an isolate.
+
+**Sealed interfaces.** `sealed interface` closes an interface: only structs and enums of the same package or project can implement it, in any of its modules, so the compiler knows every type a value can be, as with Kotlin's and Dart's sealed types. A `match` on it needs no `_` once every type has an arm:
 
 ```swift
 sealed interface Result {}
@@ -1119,7 +1264,8 @@ fn show(r: Result) -> string => match r {
   }
   ```
 
-- In other modules, a struct, enum or interface can't list a sealed interface, or one that extends it, after `:`. A match there must still name each type; one that is private to its module needs a `_` arm.
+- Types declared in test code (`_test.vx` files and modules under `test/`) may implement a sealed interface of their package, as fakes, but matches don't count them: the package's own `match` stays complete without an arm for them, and the same `_` arm would be unreachable in every build. A value of such a type that reaches a match with no arm for it stops the test with `match has no arm for TestBox, a type declared in tests`. Types declared in a package's bench programs follow the same rule (see Tests).
+- In other packages, a struct, enum or interface can't list a sealed interface, or one that extends it, after `:`. A match there must still name each type; one that is private to its module needs a `_` arm.
 - A generic sealed interface works the same for types that name an instance, `struct Word: Token<string>`. When a generic struct or enum implements a sealed interface, a match on it needs `_`, since it can't list every instance.
 - `sealed` is only a keyword before `interface`, so it can still name a variable.
 
@@ -1242,22 +1388,66 @@ fn helper() {}                          // private to models
 ```
 
 - `pub` goes on functions, structs, enums, interfaces, fields and methods. Enum cases and interface methods are public whenever their enum or interface is, and so is a method a struct writes for one of its interfaces.
-- Another module can only create a struct whose private fields all have defaults. Otherwise give it a `pub static fn` that creates it.
+- A private field isn't a parameter of the constructor in other modules: it always takes its default there, and giving it is an error, `field 'y' of lib.Point is private to lib`. So another module can only create a struct whose private fields all have defaults. Otherwise give it a `pub static fn` that creates it.
 - A `pub` declaration can't name a private type of its own module, since other modules could reach it but never write the type: `pub fn make() -> Secret` with a private `struct Secret` is an error, and so are a `pub` field, method, enum case payload, interface method, `pub typedef` or constraint that names one. Mark the type `pub`, or drop `pub` from the declaration.
+- `internal` in place of `pub`, as in Kotlin, makes a declaration, field, method, getter or setter visible to every module of the same package or project and to no other, so a package can share code between its modules without making it part of its API: `internal fn layout()`, `internal tag: int`. `export` never passes internal names on, and `vex doc` leaves them out. `internal` is a keyword only before a declaration or member on the same line, so it can still name a variable.
+- In the same way, an internal field isn't a parameter of the constructor outside its package, as in Swift, where a memberwise initializer is no more visible than its fields. It takes its default there, so `pub struct ForEach { pub items: [int]; internal origin: SourceLocation = #callerLocation }` is created as `ui.ForEach(items: xs)` in an app, and `ui.ForEach(items: xs, origin: here)` is an error, `field 'origin' of ui.ForEach is internal to its package, so it isn't a parameter of the initializer here`. A struct with an internal field that has no default can't be created outside its package: `ui.Key can't be created outside its package because field 'id' is internal and has no default`. Inside the package, internal fields are parameters as usual.
+- A parameter with a default can be `internal` too, so a library can take a value from its own code that apps can't pass: with `pub fn id(key: string, internal at: SourceLocation = #callerLocation) -> View`, an app calls `ui.id("row")` and `at` records the app's line, while `ui.id("row", at: here)` is an error, `parameter 'at' of ui.id is internal to its package, so it isn't an argument here`. Inside the package it is an ordinary parameter. This works for functions, methods, static and extension methods and generic functions; outside the package a trailing block skips the parameter, so `pub fn each(times: int, body: fn(), internal at: SourceLocation = #callerLocation)` is called as `ui.each(3) { ... }`. `internal` on a parameter without a default is an error, `internal parameter 'at' needs a default value, since calls from other packages always leave it out`, and so is `internal` on a parameter of an interface method or of an extern, export or local function. Outside its package, a function with an internal parameter can only be called, not used as a value (`let g = ui.id` is an error); wrap it in a closure instead. `vex doc` leaves internal parameters out of the package's signatures.
+- `internal(set)` next to `pub` works like `private(set)`: `pub internal(set) count: int` is read wherever the struct is, and set only by code of its own package.
 - An import that the file never uses is a warning; remove the line. Using a module only for the extension methods it adds counts as using it.
+
+**Deprecation.** `@deprecated("message")` on the line before a declaration marks it as on its way out, with a message that names what to use instead, as Dart's `@Deprecated` and Kotlin's `@Deprecated` do:
+
+```swift
+@deprecated("use render() instead")
+pub fn draw() -> string => render()
+
+pub struct Label {
+    @deprecated("use text")
+    pub value: string = ""
+    pub text: string = ""
+}
+
+pub enum Color {
+    @deprecated("use primary")
+    blue
+    primary
+}
+```
+
+```text
+warning: 'draw' is deprecated: use render() instead
+ --> main.vx:4:13
+```
+
+- It goes on functions, structs, enums, interfaces, type aliases, extern types, constants, fields, methods, getters, setters, enum cases and interface requirements. On an extension it marks every member the extension adds. The message is optional: `@deprecated` alone warns without one.
+- Each use from another module is a warning at the use, in `vex build`, `vex run`, `vex check` and the editor. Uses inside the declaring module don't warn, as in Dart, so a library can keep calling its own deprecated code. A type that implements a deprecated interface requirement doesn't warn; calls through the interface do.
+- `vex doc` shows the message above the declaration's doc comment.
+- `@deprecated` is the only attribute.
 - `vex:` modules come with the compiler:
   - `vex:math`: `abs`, `min`, `max`, `clamp`, `pow` and `gcd` for integers and comparable values; `sqrt`, `cbrt`, `powf`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `floor`, `ceil`, `round`, `trunc`, `absf` and `pi()` for floats
   - `vex:strings`: `repeat`, `join`, `padLeft`, `padRight`, which are also the methods `s.repeat(n)`, `parts.join(sep)`, `s.padStart(width, with: fill)` and `s.padEnd(width, with: fill)`
-  - `vex:time`: `nanos()` for measuring, `unix()` for the date, `sleep(ms)`, a future that completes after `ms` milliseconds, and `timeout(future, ms)` (see [Cancellation](#cancellation-and-timeouts))
+  - `vex:time`: `nanos()` for measuring, `unix()` for the date, `sleep(ms)`, a future that completes after `ms` milliseconds, and `timeout(future, ms)` (see [Cancellation](#cancellation-and-timeouts)), and `testClock()` for [tests](#tests)
   - `vex:datetime`: `now()`, `DateTime` and `Duration`, calendar fields in UTC and local time, and ISO 8601 with `toIso()` and `parse` (see [Dates and times](#dates-and-times))
   - `vex:fs`: `read`, `write`, `append`, `exists`, `isDir`, `size`, `remove`, `makeDir`, `list`; files are text, or [`Bytes`](#bytes) with `readBytes`, `writeBytes` and `appendBytes`, and failures throw an `Error` naming the path and the reason
   - `vex:json`: `encode`, `decode`, `parse` and `write`, and the `Json` and `JsonError` enums (see [JSON](#json))
   - `vex:isolate`: `run` and `spawn`, which start work on other cores (see Isolates), and `cores()`
+  - `vex:runtime`: the collector's counters, for tests and benchmarks. `runtime.stats()` gives a `GcStats` with `allocations` and `allocatedBytes` (objects and bytes allocated), `collections` (minor and major) and `majorCollections`, counted from the start of the isolate, `liveBytes`, the objects still live after the last collection, and `heapBytes`, the memory the heap holds from the system. `after.since(before)` gives the counts between two snapshots, and a snapshot doesn't count its own allocation, so `runtime.stats().since(before).allocations` is exactly the objects allocated since `before`. `runtime.collect()` runs a major collection now. Each isolate has its own heap, so both cover the calling isolate (see [Memory management](design/memory.md))
   - `vex:regex`: `compile(pattern)`, which throws for a pattern that isn't valid, giving a `Regex` with `matches`, `hasMatch`, `find`, `findAll`, `replace`, `replaceFirst` and `split`, and `escape(text)` (see [Regular expressions](#regular-expressions))
-  - `vex:random`: `nextInt(range)` (`random.nextInt(1..=6)` rolls a die; stepped and reversed ranges work), `nextFloat()` from 0.0 up to 1.0, `nextBool()`, `pick(items)`, a `T?` that is `nil` for an empty list, and `shuffle(items)` in place and `shuffled(items)`, also written `xs.shuffle()` and `xs.shuffled()`. These use a generator seeded by the system, one per isolate. `random.Random(seed: 42)` has the same methods and gives the same values on every run, for tests. Neither is for passwords or keys; use `vex:crypto`
+  - `vex:random`: `nextInt(range)` (`random.nextInt(1..=6)` rolls a die; stepped and reversed ranges work), `nextFloat()` from 0.0 up to 1.0, `nextBool()`, `pick(items)`, a `T?` that is `nil` for an empty list, and `shuffle(items)` in place and `shuffled(items)`, also written `xs.shuffle()` and `xs.shuffled()`. These use a generator seeded by the system (on a microcontroller, by the board), one per isolate. `random.Random(seed: 42)` has the same methods and gives the same values on every run, for tests. Neither is for passwords or keys; use `vex:crypto`
+  - `vex:compress`: gzip, zlib and raw deflate, with `encode` and `decode` for whole buffers and an `Encoder` and `Decoder` for data in pieces, and the `CompressError` enum (see [Compression](#compression))
   - `vex:crypto`: hashes, HMAC, key derivation, secure random bytes and UUIDs, encryption with `seal` and `open`, and Ed25519, X25519 and P-256 keys (see [Cryptography](#cryptography))
   - `vex:gpio`: digital pins, edge events as a stream and PWM on Linux boards such as the Raspberry Pi (see [Devices](#devices))
-  - `vex:os`: `args()`, `env`, `setEnv`, `exit`, `cwd`, `run` (a shell command, printing to the terminal; returns its exit status) and `output` (returns what it printed; throws on a non-zero status), `stdout` and `stderr`, writers with `write(text)`, `writeln(text)` and `flush()`, and `target` and `arch`, the system the program is built for (see [Platform conditionals](#platform-conditionals))
+  - `vex:i2c`, `vex:spi` and `vex:serial`: I²C buses and SPI devices on Linux, and serial ports on Linux and macOS (see [Devices](#devices))
+  - `vex:mmio` and `vex:rp2040`: memory-mapped registers and awaited interrupts, and the RP2040's pins, edge interrupts, timer alarms, ADC, PWM and console input, in microcontroller builds only (see [Microcontrollers](#microcontrollers-experimental))
+  - `vex:net`: TCP connections and listeners, UDP sockets, and TLS clients and servers on the event loop, and the `NetError` enum (see [Networking](#networking))
+  - `vex:http`: an HTTP/1.1 client with `get`, `post` and a `Client` that keeps connections open, follows redirects and streams large bodies, and the `HttpError` enum (see [HTTP](#http))
+  - `vex:mqtt`: an MQTT 3.1.1 client over TCP or TLS, with messages as a stream, and the `MqttError` enum (see [MQTT](#mqtt))
+  - `vex:process`: `start` and `output`, which run other programs from a list of arguments, without a shell, with their streams piped, inherited or discarded, waited for on the event loop, and the `ProcessError` enum (see [Running programs](#running-programs))
+  - `vex:storage`: a `Storage` of strings, numbers, bools, `Bytes` and Codable values by key in the app's data folder, and the `StorageError` enum (see [Key-value storage](#key-value-storage))
+  - `vex:sqlite`: SQLite built in, with `Database`, prepared `Statement`s, `Row`s with typed columns and Codable decoding, transactions, and the `SqliteError` enum (see [SQLite](#sqlite))
+  - `vex:testing`: `updateSnapshots`, `testFile` and `testName`, what the running test knows about itself, for snapshot tests; only code that `vex test` builds can import it (see [Snapshot tests](#tests))
+  - `vex:os`: `args()`, `env`, `setEnv`, `exit`, `cwd`, `run` (a shell command, printing to the terminal; returns its exit status) and `output` (returns what it printed; throws on a non-zero status), `stdout` and `stderr`, writers with `write(text)`, `writeln(text)` and `flush()`, `onFatalError`, a hook for runtime errors that stop the program (see [Runtime errors](#runtime-errors)), and `target` and `arch`, the system the program is built for (see [Platform conditionals](#platform-conditionals))
 
 On Windows, `os.run` and `os.output` run the command with `cmd` instead of `sh`, and `os.output` gives its lines ending in `\n`. Arguments, environment variables, file names and console output are UTF-8 there too, and files are read and written byte for byte. Setting an environment variable to `""` with `os.setEnv` keeps it, empty, for the program and the commands it runs.
 
@@ -1279,6 +1469,7 @@ fn main() throws {
 - Modules may import each other. A name that is already an import, such as a variable called `math`, is an error, so `math.max` always means the module.
 - Errors in a program of several modules are listed with the root module's first, then module by module in the order they are imported, and by position within each file.
 - `vex run` with no file runs the project in the current folder, and `vex run store` runs the one in `store/`. A single file can import too: `vex run hello.vx`. Outside a project, any file runs, with or without `.vx`: `vex run script`.
+- `vex check` checks a project or file for errors without building it. A package needn't have `main`; only `vex run` and `vex build` ask for it.
 - `vex new myapp` creates a project in `myapp/`: `package.toml`, a `main.vx` with `main`, a test in `main_test.vx`, a README and a `.gitignore` for what `vex build` writes. `vex new --lib mylib` creates a [package](#packages) instead: `mylib.vx` with a `pub` function and `mylib_test.vx` with its test. Either refuses a folder that already holds files.
 
 ### Packages
@@ -1313,9 +1504,90 @@ fn main() {
 - The key in `[dependencies]` is the name used after `package:`. Change it to use two packages with the same name. `version` is the oldest version accepted; a different major version isn't.
 - When packages ask for different versions of the same package, the build uses the oldest one that meets every request, so nothing changes until someone runs `vex get`. A build holds one version of each package: needing `1.x` and `2.x` of one package together is an error.
 - Commit `package.lock`. `vex run`, `vex build`, `vex test` and `vex check` use exactly the versions it lists, download any missing from the cache, and stop when a package's files don't match its hash, whether the cached copy was edited or the tag was moved to other code. A dependency in `package.toml` that the lock file lacks asks for `vex get`.
-- Downloads are kept in `~/.vex/pkg/<repository>@<version>`, shared by all projects; set `VEX_CACHE` to use another folder. A project whose packages are cached builds offline.
+- Downloads are kept once per version in `vex/pkg/<repository>@<version>` in the system's cache folder (`~/Library/Caches` on macOS, `~/.cache` on Linux, `%LocalAppData%` on Windows), shared by all projects; set `VEX_CACHE` to use another folder. Cached packages are read-only, builds running at once share them safely, and a project whose packages are cached builds offline. `vex clean --packages` removes them.
+- `vex get` checks every version new to `package.lock` against the checksum log named by `VEX_SUMDB`, a public record of the hash each version had when it was first fetched, and stops if the download differs. There is no public log yet, so the check is off until one is set. `VEX_PRIVATE=github.com/acme,*.corp.example` keeps private repositories away from it, `VEX_NOSUMCHECK` skips it for some repositories, and `VEX_SUMDB=off` for all. Builds never ask it. See [the checksum log](design/checksum-log.md).
 - Inside a package, `package:` imports name the packages in its own `package.toml`, and folder imports stay within the package. A package's tests and its own `package.lock` aren't used.
 - `git` can be a URL, an address such as `git@github.com:ann/charts`, or a local repository (a `file://` URL or a path relative to the project). `vex get` runs the system `git`.
+
+**Path dependencies.** A package being worked on next to the project is used straight from its folder, with `path` and no `git`:
+
+```toml
+[dependencies]
+ui = { path = "../.." }          # the folder holding ui's package.toml
+```
+
+- The path is relative to the `package.toml` that lists it; absolute paths work too. `import "package:ui"` and `import "package:ui/state"` name that folder and the folders inside it, as for any package.
+- There is no git, tag, version or hash: `vex run`, `vex build`, `vex test` and `vex check` read the folder on every build, so edits to it show up at once, and nothing is copied to the cache. A path package can list path dependencies of its own, relative to its own `package.toml`, and git dependencies, which the project's `package.lock` holds.
+- A project whose only dependencies are path dependencies needs no `package.lock`. `vex get` still records each with a `path` line, relative to the project, in place of a version and hash.
+- One package can't come both from a folder and from git in one build, such as `ui` by path and a git package that uses `ui` from its repository; that is an error naming both.
+- A package used from git can't have path dependencies, since its folders only exist on its author's machine; using one is an error. Path dependencies are for projects, examples inside a package's repository, and packages being developed together.
+
+### Package layout and exports
+
+A package or app can keep its code in a `lib/` folder, as in Dart and Flutter, leaving the top folder for `package.toml`, docs, examples and tests:
+
+```
+ui/
+  package.toml
+  README.md
+  lib/
+    ui.vx              // package:ui, the root module
+    testing/
+      fake.vx          // package:ui/testing
+    src/
+      core/
+        view.vx        // only modules of ui can import it
+      layout/
+        column.vx
+  examples/
+    counter/           // an app using ui by path
+```
+
+- When the top folder holds no `.vx` files (other than `_test.vx` ones) and has a `lib/` folder, `lib/*.vx` is the root module, `package:ui`, and `lib/<folder>/` is `package:ui/<folder>`. Otherwise the top folder is the root module, as before, and a `lib/` folder beside `.vx` files is an ordinary module.
+- Apps work the same way: `lib/main.vx` with `fn main()` is the root module, as in Flutter, or the files stay in the top folder.
+- Folder imports inside `lib/` stay inside it, relative to the importing file as always: `import "src/core"` from `lib/ui.vx`, `import "../core"` from `lib/src/layout`, and `import ".." as ui` for the root module.
+- Modules under `lib/src/`, at any depth, are private to their package: any module of the package can import them, and a `pub` name in them is visible to the whole package. Importing one from another package is an error. Names without `pub` stay private to their module, as everywhere.
+
+```text
+error: module 'src/core' is private to package 'ui'
+ --> main.vx:2:8
+  |
+2 | import "package:ui/src/core"
+  |        ^^^^^^^^^^^^^^^^^^^^^ import "package:ui" and use what it exports
+```
+
+**Exports.** `export` at the top of a file, among the imports, makes every `pub` name of another module a name of this one, as Dart's `export` does. The package's root module usually exports the modules under `lib/src`:
+
+```swift
+// lib/ui.vx
+export "src/core"                        // View, State, ...
+export "src/layout" show Column, Row     // only these names
+export "src/debug" hide Inspector        // all but this one
+
+pub fn version() -> string => "1.0"
+```
+
+```swift
+// an app
+import "package:ui"
+
+struct Label: ui.View {
+    fn build() -> string => "label"
+}
+
+fn main() {
+    let state = ui.State()
+    println(ui.Column(children: [Label()]).build())
+}
+```
+
+- An exported name is the same declaration, not a copy: `ui.State` and the `State` of `src/core` are one type, so values pass between them and compare equal. Error messages name the type by its declaring module, as in `core.State`.
+- Exports pass through: a module can export a module that exports others. Every module that imports the exporting one sees the names; the exporting module itself can use them without a module name, as if it declared them.
+- `show` keeps only the names listed, `hide` leaves the listed ones out; an export has at most one list, and each name in it must be a `pub` name of that module. Extensions come with their module either way: importing `package:ui` makes the extension methods of every module it exports usable.
+- Two exports giving one name, or an export giving a name the module declares itself, is an error at the `export` line; `hide` one of them.
+- An export can name any module the file could import: a folder, `package:` or `vex:`. It doesn't import the module: to write `core.View` in the same file, import it too. `export` is a keyword only at the top of a file, before a quoted path.
+- Sealed interfaces are sealed to the package that declares them: an app sees `ui.Shape` and can `match` over it, but only modules of `ui`, its tests included, can implement it.
+- `vex doc` lists the exported declarations on the exporting module's page and leaves out the modules under `lib/src`.
 
 ## JSON
 
@@ -1458,6 +1730,45 @@ The pattern syntax:
 - `^` and `$` match only at the ends of the whole text, not at each line. Backreferences, lookaround and possessive repeats aren't supported, and a plain `{` must be written `\{`.
 - Matching remembers what it has tried, so its time grows with the pattern's size times the text's length: patterns such as `(a*)*b` that take exponential time in some engines finish at once.
 
+## Compression
+
+`vex:compress` compresses and decompresses DEFLATE data in its three containers: gzip (RFC 1952), as `.gz` files and HTTP bodies hold it; zlib (RFC 1950), as PNG images hold it; and raw deflate (RFC 1951), as zip files hold it. The codec is [zlib](https://zlib.net) 1.3.2, built into the program, so it works the same on every system with nothing to install, and its license asks nothing of the programs that contain it. It is the codec [`vex:http`](#http) decodes gzip bodies with.
+
+```swift
+import "vex:compress"
+
+fn main() throws {
+    let text = "hello hello hello hello".toBytes()
+    let packed = compress.encode(text)                          // gzip, level 6
+    println(packed.len, try compress.decode(packed) == text)    // 28 true
+    let z = compress.encode(text, format: .zlib, level: 9)
+    println(z.toHex())                                          // 78dacb48...
+
+    // Data in pieces, as it comes from a file or a socket.
+    let d = compress.Decoder(format: .gzip)
+    for piece in [packed[0..12], packed[12..]] {
+        println(try d.add(piece).len)                           // 1, then 22
+    }
+    try d.finish()                                              // throws when the data stopped early
+}
+```
+
+| Declaration | What it is for |
+|---|---|
+| `compress.encode(data, format: .gzip, level: 6)` | `data` compressed; `level` goes from 0 (stored, no compression) through 1 (fastest) to 9 (smallest) |
+| `compress.decode(data, format: .gzip, maxBytes: nil)` | The data `data` holds, throwing a `CompressError`; with `maxBytes`, `tooLarge` once it would decode to more |
+| `compress.Format` | `.gzip`, `.zlib` or `.deflate` |
+| `compress.Encoder(format: .gzip, level: 6)` | `e.add(data)` gives the compressed bytes ready so far, often none; `e.finish()` gives the rest |
+| `compress.Decoder(format: .gzip, maxBytes: nil)` | `d.add(data)` gives the data decoded so far, throwing `tooLarge` once the whole stream passes `maxBytes`; `d.finish()` throws `truncated` unless the stream ended; `d.isDone` |
+
+`CompressError` has the cases `corrupt(reason:)`, for data that isn't in the format, a checksum or size that doesn't match, an invalid code or bytes after the end, `truncated`, for data that stops before the end of the stream, and `tooLarge(limit:)`, for data that decodes to more than `maxBytes`.
+
+- Gzip output has no file name or time and marks its system as unknown, so the same input gives the same bytes everywhere. Gzip members joined one after another decode as one stream, as `gunzip` reads them; anything else after the end of a stream, in every format, is `corrupt`. The header checksum of a gzip member is checked when it has one, and so are the CRC-32, the size and zlib's Adler-32.
+- Raw deflate has no checksum, so damage to it is found only when it breaks the code.
+- A `Decoder` that threw throws the same error again; using an `Encoder` or `Decoder` after `finish()` stops the program, and so does a level outside 0 to 9 or a negative `maxBytes`.
+- By default, as in Go and Dart, decoding has no size limit: something small that expands hugely takes the memory it expands to. For untrusted data, pass `maxBytes`: decoding stops within 64 KiB past the limit and throws `tooLarge`, which a `Decoder` then throws again, so a few kilobytes that would inflate to gigabytes never take more memory than the limit.
+- CI tests round trips in every format and level, data in pieces down to single bytes, streams written by Python's `gzip` and `zlib` with every optional header field, damaged and cut-off data, and the size limit.
+
 ## Cryptography
 
 `vex:crypto` hashes, authenticates, encrypts and signs [`Bytes`](#bytes). It never implements a primitive of its own: ChaCha20-Poly1305, BLAKE2b, SHA-512, Argon2id, X25519 and Ed25519 come from [Monocypher](https://monocypher.org) 4.0.3, built into the program, and SHA-256, HKDF with SHA-256, AES-GCM, PBKDF2, P-256, MD5 and SHA-1 from the system: CommonCrypto, CryptoKit and the Security framework on Apple systems, CNG on Windows, and OpenSSL 3's libcrypto on Linux. Text becomes bytes with `s.toBytes()`.
@@ -1566,9 +1877,519 @@ async fn main() throws {
 - On macOS and Windows programs that import `vex:gpio` build and run, and each open throws `GPIO needs Linux` (`PWM needs Linux`), so code for a board can be checked and tested on a laptop. Test whether the board is there with `os.target == .linux`.
 - The kernel's `gpio-sim` module makes simulated chips for tests: `tools/devsim.sh` in the repository sets one up, as CI does.
 
+### I²C, SPI and serial ports
+
+`vex:i2c` talks to chips on an I²C bus (`/dev/i2c-N`), `vex:spi` to chips on an SPI bus (`/dev/spidevB.C`), both on Linux, and `vex:serial` to serial ports on Linux and macOS. Each is its own module, as each kind of device is its own library in Python, Rust and Dart.
+
+```swift
+import "vex:i2c"
+import "vex:serial"
+import "vex:spi"
+
+async fn main() throws {
+    let bus = try i2c.Bus.open(1)                  // /dev/i2c-1
+    let sensor = try bus.device(0x76)
+    let id = try sensor.readRegister(0xd0)
+    let raw = try sensor.writeRead(Bytes([0xf7]), 6)   // register, repeated start, 6 bytes
+
+    let adc = try spi.Device.open(bus: 0, chipSelect: 0, mode: 0, speedHz: 1350000)
+    let reply = try adc.transfer(Bytes([0x01, 0x80, 0x00]))
+
+    let gps = try serial.Port.open("/dev/ttyUSB0", baud: 9600)
+    while let line = try await gps.readLine() {
+        println(line)
+    }
+}
+```
+
+| Declaration | What it is for |
+|---|---|
+| `i2c.Bus.open(number: 1)`, `i2c.Bus.openPath(path)` | Opens an I²C bus; `bus.scan()` lists the addresses that answer, as `i2cdetect` does; `bus.close()` |
+| `bus.device(address)` | The chip at a 7-bit address, 0x03 to 0x77; nothing is sent until it is used |
+| `device.write(data)`, `device.read(count)`, `device.writeRead(data, count)` | Plain I²C transfers (the kernel's `I2C_RDWR`); `writeRead` sends, then reads after a repeated start, as reading most chips' registers needs |
+| `device.readRegister(r)`, `writeRegister(r, value)`, `readRegister16(r)`, `writeRegister16(r, value)`, `readRegisters(r, count)`, `writeRegisters(r, data)` | SMBus transfers of a byte, a 16-bit word (low byte first) or up to 32 bytes at a register; every adapter does these, including those that can't do plain transfers |
+| `spi.Device.open(bus: 0, chipSelect: 0, mode: 0, speedHz: 1000000, bitsPerWord: 8, lsbFirst: false)`, `spi.Device.openPath(path, ...)` | Opens an SPI device in mode 0 to 3 |
+| `device.transfer(data)`, `device.write(data)`, `device.read(count)` | A full-duplex transfer that returns as many bytes as it sends; a write that drops what comes back; a read that sends zeros |
+| `serial.Port.open(path, baud: 9600, dataBits: 8, parity: .none, stopBits: 1, flowControl: .none)` | Opens a port in raw mode, such as `/dev/ttyUSB0`, `/dev/ttyACM0` or on macOS `/dev/cu.usbserial-1410`. `Parity` is `none`, `even` or `odd`; `FlowControl` is `none`, `hardware` (RTS/CTS) or `software` (XON/XOFF) |
+| `await port.read(max: 4096)`, `await port.readLine()` | The bytes that have arrived, waiting for at least one; the next line without its `\n` or `\r\n`, `nil` once the other end has gone |
+| `port.incoming()` | A `Stream<Bytes>` of what arrives, ending when the port closes or the other end goes |
+| `await port.write(data)`, `await port.writeString(text)`, `port.drain()` | Writing, which waits while the port's buffer is full; `drain` blocks until the bytes have left |
+| `serial.ports()`, `serial.openPseudoTerminal()` | The paths of the ports the system shows; a pseudo-terminal whose `port` this program uses and whose `path` another opens as a serial port, for tests and emulators |
+
+- Reading and writing a serial port wait without blocking: other tasks and timers run until bytes arrive or the port takes more.
+- Errors name the device and the reason, with hints such as `No such device (no device answered at this address)` or `Permission denied (add the user to the dialout group, or run as root)`. Argument mistakes, such as a register above 255 or a mode of 4, throw before anything is sent.
+- Linux takes the standard speeds from 50 to 4000000 baud; macOS takes any speed the adapter supports.
+- On macOS and Windows, `vex:i2c` and `vex:spi` build and throw `I2C needs Linux` and `SPI needs Linux` when opened. `vex:serial` works on macOS and throws `serial ports need Linux or macOS` on Windows, which has no termios.
+- CI tests I²C against the kernel's `i2c-stub` module (`tools/devsim.sh`) and serial ports through pseudo-terminals; SPI has encoding tests only.
+
+### Microcontrollers (experimental)
+
+`vex build --target rp2040` builds a program for the RP2040 of a Raspberry Pi Pico, with no operating system, as an ELF file (`app.elf`). This is an experiment: the target, the modules below and what runs there may change. `vex flash` copies the program to a board and `vex monitor` shows its console, as the last points below describe. The [design note](design/microcontrollers.md) has the measurements and what comes next.
+
+`vex:rp2040` drives the chip's pins, timer alarms, ADC and PWM and reads its console, and `vex:mmio`, which it is written on, reads and writes any memory-mapped register and waits for any interrupt. Waiting for a button is an `await`, as with `vex:gpio` on a Raspberry Pi: the interrupt only records the edge and wakes the event loop, and the waiting task runs as usual, so it can allocate, print and await again.
+
+```swift
+import "vex:mmio"
+import "vex:rp2040"
+
+async fn main() {
+    let led = rp2040.outputPin(25)                         // the Pico's LED
+    let button = rp2040.inputPin(15, pull: .up)            // a button to ground
+    for await _ in button.edges(.falling, debounceMs: 20) {
+        led.toggle()
+        println("pressed")                                 // to UART0, GP0 at 115200 baud
+    }
+}
+
+async fn dimmer() {
+    let lamp = rp2040.pwmPin(16, frequency: 1000.0)        // PWM slice 0, channel A
+    let knob = rp2040.analogPin(26)                        // ADC channel 0
+    let console = rp2040.Uart(number: 0)
+    println("{rp2040.temperature():.1} C; type on, off or knob")
+    for await line in console.lines() {                    // typed into `vex monitor`
+        match line {
+            "on" => lamp.setDuty(1.0)
+            "off" => lamp.setDuty(0.0)
+            _ => lamp.setDuty(knob.voltage() / 3.3)        // as the knob on GP26 is set
+        }
+    }
+}
+
+// Registers by address and interrupts by number, as the RP2040 datasheet
+// lists them: alarm 2 of the timer, which rp2040.Alarm also drives.
+async fn alarm(micros: int) {
+    let timer = mmio.Register(address: 0x4005_4000)
+    timer.offset(0x38).atomicSetBits(1 << 2)               // INTE: alarm 2
+    let now = timer.offset(0x28).read()                    // TIMERAWL
+    timer.offset(0x18).write(now + micros)                 // ALARM2, low 32 bits
+    await mmio.Interrupt(number: 2).wait()                 // TIMER_IRQ_2
+}
+```
+
+| Declaration | What it is for |
+|---|---|
+| `mmio.Register(address:)` | A 32-bit register at a fixed address, costing nothing over the `int` it wraps; `offset(bytes)` is the register that many bytes further |
+| `reg.read()`, `reg.write(value)` | One volatile 32-bit load or store; values are 0 to `0xffff_ffff`, and a write keeps the low 32 bits, so `write(~0)` sets all |
+| `reg.setBits(mask)`, `clearBits(mask)`, `toggleBits(mask)`, `hasBits(mask)` | Read, change and write back the bits of `mask`; whether all of them are set |
+| `reg.readField(shift:, width:)`, `reg.writeField(value, shift:, width:)` | A field of `width` bits from bit `shift` |
+| `reg.atomicSetBits(mask)`, `atomicClearBits(mask)`, `atomicToggleBits(mask)` | From `vex:rp2040`: one store to the RP2040's set, clear or xor alias of a peripheral register, as the Pico SDK's `hw_set_bits` |
+| `mmio.Interrupt(number:)` | Peripheral interrupt `number` of the processor's NVIC: `enable()`, `disable()`, `isEnabled`, `clear()` |
+| `await irq.wait()` | Enables the interrupt and waits until it fires, returning at once when it fired since the last wait; every waiting task wakes |
+| `rp2040.outputPin(n)`, `rp2040.inputPin(n, pull: .none)` | GPIO `n`, 0 to 29, through SIO; `Pull` is `none`, `up` or `down` |
+| `pin.read()`, `pin.write(high)`, `pin.toggle()` | The pin's level, and driving an output |
+| `await pin.waitForEdge(.both, debounceMs: 0)`, `pin.edges(...)` | The next `Edge` (`rising` or `falling`), or a `Stream<Edge>` of them, from the pin's interrupt; with `debounceMs` the new level must last that long |
+| `rp2040.Alarm(number:)`, `await alarm.sleep(micros:)` | Timer alarms 1 to 3, which wake a task after a number of microseconds; `rp2040.micros()` reads the timer |
+| `rp2040.analogPin(n)`, `rp2040.AnalogPin(channel:)` | ADC input of pin `n`, 26 to 29 (channels 0 to 3); channel 4 is the temperature sensor |
+| `adc.read()`, `adc.voltage()`, `rp2040.temperature()` | One conversion, 0 to 4095 for 0 to 3.3 V, taking 2 µs; the same in volts; the chip's temperature in degrees Celsius |
+| `adc.samples(perSecond:)` | A `Stream<int>` of conversions at 733 to 500,000 a second, paced by the ADC and woken by its FIFO interrupt |
+| `rp2040.pwmPin(n, frequency: 1000.0, duty: 0.0)` | Pin `n` driven by PWM slice `n / 2 % 8`, channel A or B (`slice()`, `channel()`), started at once |
+| `pwm.setFrequency(hz)`, `pwm.setDuty(fraction)`, `frequency()`, `duty()`, `enable()`, `disable()`, `isEnabled()` | From about 7.5 Hz to 62.5 MHz, shared by both pins of a slice; the part of each cycle the pin is high, 0.0 to 1.0 |
+| `rp2040.Uart(number: 0)` | UART0, the console that `println` writes to and `vex monitor` shows |
+| `await uart.readByte()`, `await uart.read(max: 256)`, `await uart.readLine(echo: true)`, `uart.lines(echo: true)` | The next byte; the bytes that have arrived, at least one; the next line without its `\n`, `\r` or `\r\n`; a `Stream<string>` of lines |
+
+- An interrupt handler is never Vex code: the collector isn't reentrant, so the handler, in C, acknowledges the interrupt, records it and returns. The RP2040's pin and alarm interrupts are acknowledged by the board, which keeps each pin's edges until code takes them. Any other interrupt is masked when it fires and unmasked by the next `wait`, so clear its cause, such as a timer's flag, before waiting again.
+- `wait` remembers one firing: an interrupt that fires twice before the task runs is reported once.
+- Interrupt 0 of the RP2040, TIMER_IRQ_0, belongs to the event loop, and alarm 0 with it; a number the board can't use stops the program with an error, and so does a register address that isn't a multiple of 4.
+- `vex:mmio` and `vex:rp2040` build only for microcontrollers: another target stops with `vex:mmio can only be used on a microcontroller`, and `vex:rp2040` only for `--target rp2040`. `vex check` and the editor work on them anywhere.
+- `read()` on an ADC input doesn't wait, since a conversion takes 2 µs; `samples` suits steady rates, and slower ones are a `read()` after each `await time.sleep`. Reading another input stops a stream of samples, and a reader that falls more than 4 samples behind loses some.
+- The two pins of a PWM slice, such as GP24 and GP25 (slice 4), share its frequency, so setting it on one changes the other, keeping both duties. The slice counts up to the largest wrap that fits, so duties have up to 65,535 steps at low frequencies and fewer at high ones: at 5 MHz there are 25.
+- UART0's interrupt keeps up to 256 received bytes until a task reads them. `readLine` writes back what is typed and handles backspace, since `vex monitor` doesn't show what you type itself; `echo: false` reads quietly, as for a machine at the other end. Only UART0 can be read so far.
+- The heap is fixed when the program is built: `--heap 32k` (default 64k) of the RP2040's 264 KB of RAM, shared by the collector and the C library, with an 8 KB stack for `main` and 4 KB for each task taken from the heap. `vex build` prints the flash and RAM the program takes, and a heap that doesn't fit is a build error.
+- Async functions, `await time.sleep`, generators, channels between tasks, closures, structs, enums, errors, maps, sets, `vex:json` and `vex:regex` work as elsewhere. Waiting tasks sleep the core until the timer's next alarm or an interrupt.
+- There are no files, standard input (`input()`; read the console with `rp2040.Uart` instead), environment variables, other programs, threads or isolates, local time zones (`datetime.now()`), sockets or device modules. A program that uses one fails to build with a message naming the feature, such as `rp2040 has no operating system, so the program can't use files`.
+- `vex:random` seeds from the RP2040's ring oscillator, which runs apart from the system clock, mixed with the timer; on `mps2-an385` from the host's clock.
+- `println` and runtime errors go to UART0. A runtime error or a stack overflow prints its message and halts the core, since there is nothing to return to.
+- Math functions such as `math.sin` and `math.sqrt` may differ from other systems in the last digit.
+- `--target mps2-an385` builds the same runtime for the Cortex-M board QEMU emulates (`qemu-system-arm -M mps2-an385 -semihosting -kernel app.elf`), which tests use; it has `vex:mmio`, so tests drive its CMSDK timer and wait for its interrupt, its pins 0 and 1 are the board's LEDs (through `extern fn pinWrite(pin: int, on: bool) as "vx_board_gpio_write"` and its `_output` and `_read`), and it has no temperature sensor.
+- The build needs clang, lld and compiler-rt's builtins for ARMv6-M, which few clang installations include: `tools/mcu-sysroot.sh <dir>` in the repository builds them, and `--sysroot <dir>` or `VEX_SYSROOT_ARMV6M` names the folder.
+- `vex build --target rp2040 -o app.uf2` writes a UF2 file instead of an ELF file, the format the RP2040's boot loader takes over USB. `vex flash app.vx` builds one and copies it to a Pico in BOOTSEL mode (hold BOOTSEL while plugging it in; it shows up as a drive named `RPI-RP2`), which then restarts and runs the program; it also takes a `.uf2` or `.elf` file built before.
+- `vex monitor` is a serial console for UART0, which a USB-to-serial adapter or a Raspberry Pi Debug Probe wired to GP0, GP1 and ground brings to the computer: it shows what the program prints and sends what you type, with Enter as a newline, until Ctrl-C or Ctrl-]. It finds the adapter when only one is plugged in, or takes `--port` and `--baud` (default 115200). `vex flash --monitor` opens the port before copying the program, so nothing printed at start is lost.
+
+## Networking
+
+`vex:net` opens TCP connections and listeners, UDP sockets, and TLS connections as a client or a server. Every call that waits is async: other tasks and timers keep running until the socket is ready, so one program can serve many clients without threads. Errors are a `net.NetError` enum.
+
+```swift
+import "vex:net"
+
+async fn main() throws {
+    let listener = try await net.listen("127.0.0.1", 8080)      // port 0 lets the system choose
+    serve(listener)
+
+    let s = try await net.connect("127.0.0.1", 8080, timeoutMs: 5000)
+    try await s.writeString("hello\n")
+    println(try await s.readLine() ?? "closed")                 // hello
+    s.close()
+
+    let tls = try await net.connectTls("example.com", 443)       // certificate and name checked
+    try await tls.writeString("HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n")
+    for await chunk in tls.incoming() {
+        print(chunk.decodeUtf8() ?? "")
+    }
+}
+
+async fn serve(listener: net.Listener) {
+    for await client in listener.connections() {
+        echo(client)                                             // each client in a task of its own
+    }
+}
+
+async fn echo(client: net.Socket) {
+    for await data in client.incoming() {
+        try await client.write(data) catch {
+            break
+        }
+    }
+    client.close()
+}
+```
+
+| Declaration | What it is for |
+|---|---|
+| `await net.connect(host, port, timeoutMs: 30000)` | A `Socket` connected to `host`, trying each of its addresses, IPv6 and IPv4, in the order the system prefers. `timeoutMs` covers resolving, connecting and the TLS handshake; 0 waits as long as the system does |
+| `await net.connectTls(host, port, timeoutMs: 30000, serverName: nil, caFile: nil, verifyCertificate: true)` | The same over TLS 1.2 or later, checking that the certificate chains to a trusted root and is for `serverName`, which defaults to `host` |
+| `await s.read(max: 65536)` | The bytes that have arrived, waiting for at least one; empty bytes once the other end has closed |
+| `await s.readExactly(count)`, `await s.readLine()` | Exactly `count` bytes, throwing `endOfStream` when the connection ends first; the next line without its `\n` or `\r\n`, `nil` at the end |
+| `s.incoming()` | A `Stream<Bytes>` of what arrives, ending when either end closes |
+| `await s.write(data)`, `await s.writeString(text)` | Sends everything, waiting while the connection can't take more, so a slow reader slows the writer instead of filling memory |
+| `s.localAddress`, `s.remoteAddress`, `s.isOpen`, `s.close()` | The two ends as `net.Address`; closing, which sends a TLS close notice first |
+| `await net.listen(host, port, backlog: 128)` | A `Listener` on `host`: `"127.0.0.1"` or `"localhost"` for this machine, `""` for every interface, IPv6 and IPv4 |
+| `await net.listenTls(host, port, certificateFile:, keyFile: nil, backlog: 128)` | A `Listener` whose connections are TLS, serving the PEM certificate chain in `certificateFile`, leaf first, with the private key in `keyFile`; one file can hold both |
+| `await l.accept()`, `l.connections()`, `l.address`, `l.close()` | The next connection; a `Stream<Socket>` of them for `for await`; the address, with the port chosen for port 0 |
+| `await net.bind(host, port)` | A `UdpSocket` bound like a listener |
+| `await u.send(data, to: address)`, `await u.receive(max: 65536)` | Sends one datagram; the next one as a `Datagram` with `data` and `from`, cut to `max` bytes |
+| `await net.lookup(host)` | The numeric IPv4 and IPv6 addresses of a name |
+| `net.Address(host:, port:)` | A host and port; prints as `127.0.0.1:80` or `[::1]:80` |
+
+`NetError` has the cases `refused(address:)`, `timeout`, `dnsFailed(host:, reason:)`, `unreachable(address:, reason:)`, `reset`, `addressInUse(address:)`, `closed` (the socket was closed by this program), `endOfStream`, `tls(reason:)`, `certificate(reason:)` and `other(reason:)`; it prints as a sentence, such as `connection refused by 127.0.0.1:8080`.
+
+- A read with its own deadline uses [`time.timeout`](#cancellation-and-timeouts): `try await time.timeout(s.read(), 1000)` is `nil` when nothing came in time, and the connection stays usable. Cancelling a task stops its pending reads and writes; nothing read is lost.
+- Names that aren't numeric addresses resolve with the system's resolver on a thread of its own, so a slow DNS server doesn't stall the program. A connection is set to send small writes at once (`TCP_NODELAY`).
+- A TLS listener's sockets run their handshake on their first read or write, in the task that serves them, so a client that connects and stays silent holds up only its own task, and a failed handshake throws `tls` there. A key may be PKCS #8 (`BEGIN PRIVATE KEY`), EC (`BEGIN EC PRIVATE KEY`) or RSA (`BEGIN RSA PRIVATE KEY`), unencrypted; files that can't be read, or hold no key, throw `tls` from `listenTls`.
+
+```swift
+let secure = try await net.listenTls("", 8443, certificateFile: "cert.pem", keyFile: "key.pem")
+for await client in secure.connections() {
+    echo(client)                                                 // the same code as for plain TCP
+}
+```
+
+- `caFile` names a PEM file of certificates to trust besides the system's, such as a private CA's or a test's self-signed certificate. `verifyCertificate: false` accepts any certificate and any name, which suits tests only: anyone on the path can then read and change the traffic.
+- TLS uses each system's own stack and trust store: OpenSSL 3's libssl on Linux (with the distribution's CA bundle, or `SSL_CERT_FILE`), Secure Transport on Apple systems and SChannel on Windows. Building a program that imports `vex:net` on Linux needs OpenSSL's development files (`apt install libssl-dev` or `dnf install openssl-devel`); the Linux SDKs bundle them.
+- Closing a socket wakes every task waiting to read, write or accept on it, which then throws `closed`, even when the system hands the same descriptor to the next socket opened.
+- **Limits.** Apple's Secure Transport and SChannel as used here negotiate TLS 1.2, OpenSSL up to TLS 1.3. Client certificates, on either side, and certificate pinning aren't offered yet, and a certificate for an IP address is checked on Linux and macOS but may be refused on Windows. A server's key isn't checked against its certificate until a handshake on macOS and Windows, where a wrong key makes every handshake fail; OpenSSL checks it in `listenTls`. On Windows SChannel can only use a key that the system stores, so `listenTls` imports the key into a key container of the user's, named `vex-net-...`, and deletes it once the listener and the connections it accepted are closed or collected; a program killed before then leaves it behind in the user's key store. A socket belongs to the isolate that opened it.
+- On Linux a write to a connection the other end closed throws `reset` instead of ending the program with `SIGPIPE`: `vex:net` ignores that signal unless the program set its own handler.
+- CI tests echo servers and clients, many clients at once, a transfer larger than the socket buffers, timeouts, UDP, closing a socket that another task waits on, TLS against a local server with a certificate made by the test, and a Vex TLS server, with EC and RSA keys, against Vex and Go clients, on Linux, macOS and Windows and under the GC stress mode and ThreadSanitizer.
+
+### HTTP
+
+`vex:http` is an HTTP/1.1 client on top of `vex:net`, for calling web APIs and downloading files. Responses come back whatever their status, as in Dart's `http` package and Go's `net/http`; only failing to get one throws an `http.HttpError`.
+
+```swift
+import "vex:fs"
+import "vex:http"
+import "vex:os"
+
+struct Todo: Codable {
+    id: int
+    title: string
+}
+
+async fn main() throws {
+    let r = try await http.get("https://api.example.com/todos/1")
+    println(r.status, r.headers["content-type"], r.text())      // 200 application/json {...}
+    let todo: Todo = try r.decode()
+    println(todo.title)
+
+    try await http.post("https://api.example.com/todos", body: r"""
+        {"title": "write docs"}
+        """, headers: ["Content-Type": "application/json"])
+
+    let api = http.Client(timeoutMs: 10000, headers: ["Authorization": "Bearer {os.env("TOKEN") ?? ""}"])
+    defer { api.close() }
+    for id in 1..=3 {
+        let t = try await api.get("https://api.example.com/todos/{id}")   // one connection, kept open
+        println(try t.json().get("title")?.asString ?? "?")
+    }
+
+    let download = try await api.stream(http.Request(url: "https://example.com/big.iso"))
+    for await piece in download.body {                         // Stream<Bytes>, as it arrives
+        try fs.appendBytes("big.iso", piece)
+    }
+    if let e = download.error {
+        println("download failed: {e}")
+    }
+}
+```
+
+| Declaration | What it is for |
+|---|---|
+| `await http.get(url, headers: [:])`, `http.head`, `http.delete` | Sends one request with a new client and gives the `Response` with its whole body |
+| `await http.post(url, body: nil, bytes: nil, headers: [:])`, `http.put`, `http.patch` | The same with a body: text in `body`, sent as UTF-8 with `Content-Type: text/plain; charset=utf-8` unless `headers` sets one, or binary in `bytes` |
+| `http.Client(timeoutMs: 30000, followRedirects: true, maxRedirects: 5, headers: [:], caFile: nil, verifyCertificate: true, decompress: true, maxDecompressedBytes: nil)` | A client that keeps connections open between requests. `headers` go with every request; `caFile` and `verifyCertificate` are passed to [`net.connectTls`](#networking); `decompress: false` turns off gzip; `maxDecompressedBytes` limits what a gzip body may decode to |
+| `await c.send(request)`, `c.get(...)`, `c.post(...)` and the rest | Sends a request and gives the `Response` with its whole body, following redirects |
+| `await c.stream(request)` | Gives a `StreamedResponse` once the header has come, with the body still to read |
+| `c.close()`, `c.idleConnections` | Closes the idle connections, and later requests open new ones; how many are open now |
+| `http.Request(method: "GET", url:, headers: [:], body: Bytes())` | A request for `send` and `stream` |
+| `r.status`, `r.reason`, `r.headers`, `r.body`, `r.url`, `r.isSuccess`, `r.decompressed` | The status code and phrase, the header fields, the body as `Bytes`, the URL after redirects, whether the status is 2xx, and whether the body came gzipped and was decoded |
+| `r.text()`, `r.json()`, `r.decode<T>()` | The body as UTF-8 text, bytes that aren't UTF-8 shown as U+FFFD; as a [`json.Json`](#json); as a Codable type, throwing `JsonError` |
+| `h[name]`, `h.all(name)`, `h.contains(name)`, `h.entries`, `h.len` | Header fields, with names matched ignoring case: the value, repeated fields joined with `, `, or `nil`; each value apart, as for `Set-Cookie`; the fields as `(name, value)` in the order they came |
+| `s.body`, `await s.read()`, `await s.toResponse()`, `s.close()`, `s.error` | A streamed body as a `Stream<Bytes>` for `for await`; the next piece, `nil` at the end; the rest as a `Response`; stopping early; why `body` ended early |
+| `http.Url.parse(text)`, `u.resolve(reference)` | A URL's `scheme`, `host`, `port`, `path`, `query` and `fragment`, with `authority`, `target` and `queryParameters`; the URL a relative reference names, as a redirect's `Location` |
+| `http.encodeComponent(s)`, `http.decodeComponent(s)`, `http.encodeQuery(map)` | Percent-encoding for a value in a path or query, `nil` from `decodeComponent` when an escape is broken; a map as `a=1&b=two%20words` |
+
+`HttpError` has the cases `invalidUrl(url:, reason:)`, `invalidRequest(reason:)` for a header with a line break or a method that isn't a token, `network(error:)` with the [`NetError`](#networking), `timeout`, `protocol(reason:)` for a malformed response, `tooManyRedirects(url:, limit:)`, and `decompression(error:)` with the [`CompressError`](#compression) of a gzip body that can't be decoded.
+
+- **URLs.** Only `http` and `https`. Host names are lower-cased and IPv6 addresses go in brackets, `http://[::1]:8080/`. Spaces and other characters a URL can't hold are percent-encoded, escapes already there are kept, and `.` and `..` segments are applied. A user name or password in the URL throws `invalidUrl`; send an `Authorization` header instead. Names outside ASCII need their punycode form.
+- **Connections.** A client keeps up to 4 idle connections for each scheme, host and port until `close`, and doesn't reuse one idle for more than a minute. Requests sent at once from several tasks each get a connection of their own. A kept connection is checked before it is used, and a GET, HEAD, PUT, DELETE or OPTIONS request is sent again on a new connection when the server closed the kept one first; a POST isn't, since the server might have acted on it. Responses that say `Connection: close`, HTTP/1.0 responses and bodies that end when the connection does aren't kept. The client sends `Host`, `User-Agent: vex-http/1` and `Content-Length`; a request's own `Host` and `User-Agent` replace those, and setting `Transfer-Encoding` throws `invalidRequest`.
+- **Bodies.** A response body ends by its `Content-Length`, by chunked transfer encoding, whose trailer fields are read and dropped, or when the server closes the connection. HEAD requests and 204 and 304 responses have none, and interim 1xx responses are skipped. Request bodies are sent whole with a `Content-Length`.
+- **Compression.** As Go's and Dart's clients do, a client sends `Accept-Encoding: gzip` and decodes a body that comes with `Content-Encoding: gzip`, using [`vex:compress`](#compression), whole or as it streams. The decoded response leaves `Content-Encoding` and `Content-Length` out of its headers, since they describe the bytes that came, and has `decompressed` set. A request that sets its own `Accept-Encoding` or a `Range`, a HEAD request, and every request of a client made with `decompress: false` ask for nothing, and get the body as the server sent it. A gzip body that is damaged or stops early throws `decompression(error:)`, or ends a stream with it in `s.error`. A gzip body has no size limit by default, as in Go and Dart; a client made with `maxDecompressedBytes:` throws `decompression(error: .tooLarge(limit:))` once a body would decode to more, so a small response can't inflate past it. Only gzip is asked for: `deflate` is ambiguous in practice, and Brotli and Zstandard would add a codec to every program that sends a request.
+- **Redirects.** 301, 302, 303, 307 and 308 are followed up to `maxRedirects` times, as browsers follow them: 303 turns any method but HEAD into GET, and 301 and 302 turn POST into GET, each dropping the body; 307 and 308 send the same method and body again. `Authorization` and `Cookie` aren't sent to another scheme, host or port. A redirect without a `Location` is returned as it is, and so is every redirect with `followRedirects: false`.
+- **Timeouts.** For `send` and the functions built on it, `timeoutMs` covers the whole request: connecting, TLS, redirects and reading the body. For `stream` it covers the time until the header has come, then each wait for more of the body. 0 waits as long as the system does. [`time.timeout`](#cancellation-and-timeouts) around a request works too, and closes its connection when the time runs out.
+- **Streaming.** Reading a streamed body to its end gives the connection back to the client. Leaving the `for await` loop early, or `s.close()`, closes it instead. A stream function can't throw yet, so a body that fails partway ends `s.body` early and leaves the error in `s.error`; `s.read()` throws it.
+- **Limits.** HTTP/2 and HTTP/3 aren't offered: the client speaks HTTP/1.1, which every server still accepts. Cookies aren't kept between requests, proxies aren't used, request bodies can't be streamed, and status lines and header fields are limited to 1 MB a response.
+- CI tests the client against a server written in Vex in the test program (every method, bodies, Content-Length and chunked responses, interim responses, keep-alive, connections the server drops, redirects of each kind, streaming a 4 MB body, gzip in chunks and members, timeouts and malformed responses) and against Go's `net/http`, with gzip bodies whole, chunked, streamed, damaged and cut short, over HTTP, HTTPS with a certificate made for the test, and IPv6, on Linux, macOS and Windows and under GC stress and ThreadSanitizer.
+
+### MQTT
+
+`vex:mqtt` is an MQTT 3.1.1 client on top of `vex:net`, for boards that publish readings and take commands through a broker such as Mosquitto. It keeps the connection alive with pings and, when it is lost, opens it again, subscribes again and resends what the broker hadn't acknowledged.
+
+```swift
+import "vex:mqtt"
+import "vex:os"
+
+async fn main() throws {
+    let client = mqtt.Client(
+        host: "broker.local",
+        tls: true,                               // port 8883 unless port: is given
+        clientId: "kitchen-sensor",
+        username: "sensor",
+        password: os.env("MQTT_PASSWORD"),
+        keepAlive: 30,
+        cleanSession: false,
+        will: mqtt.Message(topic: "kitchen/online", payload: "false".toBytes(), qos: 1, retain: true),
+    )
+    try await client.connect()
+    try await client.subscribe("kitchen/commands/#", qos: 1)
+    try await client.publish("kitchen/online", "true".toBytes(), qos: 1, retain: true)
+
+    for await m in client.messages {             // Stream<mqtt.Message>
+        println("{m.topic}: {m.payload.decodeUtf8() ?? ""}")
+        if m.topic == "kitchen/commands/stop" {
+            break
+        }
+    }
+    await client.disconnect()
+}
+```
+
+| Declaration | What it is for |
+|---|---|
+| `mqtt.Client(host:, port: nil, tls: false, clientId: "", username: nil, password: nil, keepAlive: 60, cleanSession: true, will: nil, caFile: nil, verifyCertificate: true, timeoutMs: 30000, reconnect: true)` | A client; nothing is sent until `connect`. `port` nil is 1883, or 8883 with `tls`; `caFile` and `verifyCertificate` are passed to [`net.connectTls`](#networking) |
+| `await c.connect()` | Opens the connection and waits for the broker to accept it, within `timeoutMs`; `c.sessionPresent` tells whether the broker kept an earlier session |
+| `await c.publish(topic, payload, qos: 0, retain: false)` | QoS 0 returns once the message is written; QoS 1 and 2 return when the broker has acknowledged it (PUBACK, or PUBREC, PUBREL and PUBCOMP) |
+| `await c.subscribe(filter, qos: 0)`, `await c.unsubscribe(filter)` | Subscribes to a filter with the wildcards `+` (one level) and `#` (the rest), giving the QoS the broker granted; throws `rejected` when it refuses |
+| `c.messages` | A `Stream<Message>` of what arrives, ending at `disconnect` or when the connection is lost for good |
+| `c.status`, `c.isConnected` | A `Stream<Status>` of `connected`, `reconnecting(attempt:, error:)` and `disconnected`, ending at `disconnect`; changes before the first read of `status` aren't kept. `isConnected` tells whether the client is connected now |
+| `await c.disconnect()` | Sends DISCONNECT, so the broker drops the will, and closes the connection |
+| `mqtt.Message(topic:, payload:, qos: 0, retain: false)` | A message; received ones also have `duplicate`, set when the broker sent it before |
+| `mqtt.topicMatches(filter, topic)` | Whether a filter matches a topic, as the broker decides it |
+| `mqtt.Packet`, `p.encode()`, `mqtt.Packet.decode(bytes)` | The packets themselves, for bridges and test brokers: `decode` gives the packet and its length, `nil` while the bytes hold only part of it, and throws `protocol` for a malformed one |
+
+`MqttError` has the cases `refused(code:)` (the CONNACK return code: 4 for a bad user name or password, 5 when not authorized), `rejected(filter:)`, `protocol(message:)` for a malformed packet or one the broker shouldn't send, `invalid(reason:)` for arguments that can't be sent, such as a topic with a wildcard or a QoS of 3, `network(error:)` with the [`NetError`](#networking), `timeout`, `connectionLost(reason:)` and `closed`, for a client that isn't connected.
+
+- **Keep-alive.** When nothing was sent for `keepAlive` seconds the client sends PINGREQ, and counts the connection as lost when no PINGRESP comes within half that time. 0 turns pings off.
+- **Reconnects.** A lost connection is opened again after a delay that starts near 1 second and doubles up to 60, with jitter, until it works or `disconnect` is called; `status` shows each attempt. When the broker kept no session, the client subscribes again to every filter it holds. QoS 1 and 2 publishes the broker hadn't acknowledged are sent again, marked as duplicates, and `publish` and `subscribe` called during an outage wait for the connection. With `reconnect: false` a lost connection ends `messages`, and what waits throws `connectionLost`. The first `connect` doesn't retry: it throws.
+- **Acknowledgements.** A received QoS 1 or 2 message is acknowledged once the reader takes it from `messages`, so a program that stops before gets it again from a broker that keeps its session. QoS 2 messages are given once, even when the broker sends them again. A QoS 0 message being written when the connection drops is lost, as QoS 0 allows.
+- Waiting for an acknowledgement has no limit of its own; use [`time.timeout`](#cancellation-and-timeouts) around `publish` for one.
+- Packet ids are chosen by the client, skipping those still in flight. Packets from the broker are checked as the specification asks, and a malformed one closes the connection, which then reconnects, rather than stopping the program.
+- **Limits.** MQTT 5 (properties, reason codes, shared subscriptions), client certificates and WebSockets aren't built in yet. Messages are kept in memory only, so a program that restarts doesn't resend what it published before.
+- CI tests the client against a small broker written in Vex in the test program (credentials, QoS 0, 1 and 2 both ways, retained messages, wills, keep-alive, reconnects, resends and malformed packets), the packet codec against the specification's layouts, TLS against a test broker with a certificate made for the test, and against Mosquitto where it is installed, as on Linux in CI. These run on Linux, macOS and Windows and under GC stress and ThreadSanitizer.
+
+## Running programs
+
+`vex:process` starts other programs from a list of arguments, never through a shell, so nothing needs quoting and nothing in an argument is run as a command. Reading what a program prints, writing to its input and waiting for it to exit are async: other tasks keep running meanwhile. Failures are a `process.ProcessError` enum.
+
+```swift
+import "vex:process"
+import "vex:time"
+
+async fn main() throws {
+    let r = try await process.output(["git", "status", "--short"])
+    print(r.stdout)                                           // the output as text
+    println(r.status, r.success)                              // exit code 0 true
+
+    let sort = try process.start(["sort"], stdin: .pipe, stdout: .pipe)
+    try await sort.stdin.writeString("pear\napple\n")
+    sort.stdin.close()                                        // sort answers once its input ends
+    for await line in sort.stdout.lines() {
+        println(line)                                         // apple, pear
+    }
+    let status = await sort.wait()
+
+    let server = try process.start(["./server", "--port", "8080"], dir: "build", env: ["LOG": "debug"])
+    if await time.timeout(server.wait(), 5000) == nil {
+        server.kill()                                         // SIGTERM; server.kill(.kill) can't be caught
+    }
+}
+```
+
+| Declaration | What it is for |
+|---|---|
+| `process.start(args, dir: nil, env: [:], clearEnv: false, stdin: .inherit, stdout: .inherit, stderr: .inherit)` | A running `Process`. `args[0]` is the program, looked up in the PATH folders unless it holds a `/`; `env` adds variables to this program's environment, or is the whole of it with `clearEnv: true`; `dir` is the folder it runs in |
+| `process.Stdio` | Where a stream goes: `.inherit` (shared with this program), `.pipe` (read or written through the `Process`) or `.discard` (`/dev/null`) |
+| `await process.output(args, dir:, env:, clearEnv:, stdin: nil, timeoutMs: 0)` | Runs a program to its end with stdout and stderr piped and read at once, and gives an `Output`: `stdout` and `stderr` as text, `stdoutBytes` and `stderrBytes`, `status` and `success`. `stdin` is `Bytes` to write to its input; without it the program reads nothing. A program still running after `timeoutMs` is killed and `timeout` thrown |
+| `p.pid`, `p.hasExited` | The process ID; whether it has exited |
+| `await p.wait()` | How it ended, an `ExitStatus`, waiting for it to exit |
+| `p.kill(signal: .term)` | Sends a `process.Signal`: `term`, `kill`, `interrupt`, `hangup`, `quit`, `user1` or `user2`. Does nothing once it has exited |
+| `await p.stdout.read(max: 65536)`, `readLine()`, `readAll()`, `readText()` | What it printed, as for a [socket](#networking): empty bytes and `nil` at the end; everything up to the end |
+| `p.stdout.incoming()`, `p.stdout.lines()` | A `Stream<Bytes>` of the output as it comes, and a `Stream<string>` of its lines; `p.stderr` has the same |
+| `await p.stdin.write(data)`, `writeString(text)`, `close()` | Writes to its input, waiting while the pipe is full; closing gives it the end of its input |
+| `ExitStatus` | `code`, the exit code, or 128 plus the signal's number for a program a signal stopped, as shells show it; `signal`, that number or `nil`; `success`; it prints as `exit code 1` or `killed by signal 9` |
+
+`ProcessError` has the cases `notFound(program:)`, `permissionDenied(program:)`, `notPiped(stream:)` for a stream started without `.pipe`, `closed(stream:)` for a stream this program closed or a program that stopped reading its input, `timeout` and `other(reason:)`. A missing program or folder throws from `start`, not later.
+
+- Every stream is `.inherit` by default for `start`, so a program prints where this one does. A piped output must be read, or the program stops once the pipe is full: `output` reads both at once for that reason, and code that pipes both streams itself reads them in tasks of their own, such as `let out = p.stdout.readAll()` before `await p.wait()`.
+- A timeout around `wait`, or a read, uses [`time.timeout`](#cancellation-and-timeouts) and leaves the program running: kill it if it must stop. Cancelling a task stops its waits, not the program.
+- When `env` sets `PATH`, the program is looked up in that one. A program still running when this one ends keeps running.
+- Each child is waited for by a small thread of its own that reaps only that child, so `os.run`, other children and other isolates aren't disturbed. Children start with the default action for `SIGPIPE`, which `vex:net` and `vex:process` ignore in this program, so a write to a closed pipe throws `closed` here instead of stopping it.
+- **Limits.** On Windows programs that import `vex:process` build, and `start` throws `other` saying that Windows isn't supported yet. Pseudo-terminals, process groups and stdin from a file aren't offered yet.
+
+## Local storage
+
+Two standard modules keep data on the device: `vex:storage` for settings and small values by key, and `vex:sqlite` for structured data in an SQLite database. Both work in any program today, and apps will use them for their data.
+
+### Key-value storage
+
+`vex:storage` keeps strings, numbers, bools, `Bytes` and Codable values by key, as `UserDefaults` does in Swift, `DataStore` in Kotlin and `shared_preferences` in Dart. A store is a file in the app's data folder, and each write is on disk, whole, before it returns.
+
+```swift
+import "vex:storage"
+
+struct Profile: Codable {
+    name: string
+    langs: [string]
+}
+
+fn main() throws {
+    let prefs = try storage.Storage.open("settings")     // <app data>/settings.db
+    defer { prefs.close() }
+
+    try prefs.setString("name", "Ann")
+    try prefs.setInt("launches", (try prefs.getInt("launches") ?? 0) + 1)
+    try prefs.setBool("darkMode", true)
+    try prefs.setValue("profile", Profile(name: "Ann", langs: ["vex"]))
+
+    let name = try prefs.getString("name") ?? "guest"
+    let profile: Profile? = try prefs.getValue("profile")
+    println(name, profile, try prefs.keys())
+
+    try prefs.transaction {                              // both or neither
+        try prefs.remove("token")
+        try prefs.setBool("signedIn", false)
+    }
+}
+```
+
+| Declaration | What it is for |
+|---|---|
+| `storage.Storage.open(name, directory: nil)` | Opens the store `<name>.db` in `directory`, or in `storage.dataDirectory()`, creating both when missing. A name is letters, digits, `.`, `_` and `-` |
+| `s.getString(key)`, `getInt`, `getFloat`, `getBool`, `getBytes` | The value kept for `key`, or `nil` when there is none or it is another type; `getFloat` also reads ints |
+| `s.setString(key, value)`, `setInt`, `setFloat`, `setBool`, `setBytes` | Keeps `value` for `key`, replacing what was there, whatever its type |
+| `s.getValue<T>(key)`, `s.setValue(key, value)` | Any Codable value, kept as JSON. Strings, numbers and bools are kept as the typed setters keep them, so `getValue<int>` reads what `setInt` wrote, and the reverse |
+| `s.contains(key)`, `s.remove(key)`, `s.keys()`, `s.clear()` | Whether a key has a value; removing one; every key, sorted; removing them all |
+| `s.transaction { ... }` | Keeps the block's writes only if it returns; when it throws, none are kept and the error goes on. Many writes in one transaction are much faster |
+| `s.name`, `s.path`, `s.close()` | The store's name and file; closing it now rather than when it is collected |
+| `storage.dataDirectory()`, `storage.appName()` | The folder stores go in, and the app name that names it |
+
+`StorageError` has the cases `invalidName(name:)`, `database(error:)` with the [`SqliteError`](#sqlite) behind a failure, such as a full disk or a folder that can't be created, and `decoding(key:, error:)` with the `JsonError` of a value that doesn't fit the type asked for. Every call can throw, so reads are written `try prefs.getString("name") ?? "guest"`.
+
+- **The data folder.** Stores go in the app's folder of the system's place for app data: `~/Library/Application Support/<app>` on macOS and iOS (in the app's container), `$XDG_DATA_HOME/<app>` (`~/.local/share/<app>` when it isn't set) on Linux, and `%APPDATA%\<app>` on Windows. `<app>` is the package name of a project, or the file's name without `.vx` for a single file. `VEX_DATA_DIR` names another folder for every store, which tests use to keep to a temporary folder.
+- **Durability.** A store is an SQLite database with one table, in WAL mode with `synchronous = FULL`. Each write, or each transaction, is saved to disk before it returns, so a crash or a power cut keeps either the old value or the new one, never part of one.
+- **Sharing.** A store belongs to the isolate that opened it. Other isolates and programs may open the same store: each write waits for the others in turn, for up to 5 seconds. Tasks of one isolate share a store freely, since a call never waits in the middle.
+- Keys are any strings. Values are read from disk on each call, which takes microseconds, so there is no cache to keep in step with other isolates.
+
+### SQLite
+
+`vex:sqlite` is SQLite 3.54.1 built into the program, so it works the same on every system with nothing to install. It runs SQL with bound parameters, gives rows with typed columns and decodes them into Codable structs, much like GRDB in Swift and sqflite in Dart.
+
+```swift
+import "vex:sqlite"
+
+struct Todo: Codable {
+    id: int
+    title: string
+    done: bool
+    tags: [string] = []
+}
+
+fn main() throws {
+    let db = try sqlite.Database.open("todos.db")       // created when missing
+    defer { db.close() }
+
+    try db.execute("""
+        CREATE TABLE IF NOT EXISTS todos (
+            id INTEGER PRIMARY KEY,
+            title TEXT NOT NULL,
+            done BOOLEAN NOT NULL DEFAULT 0,
+            tags JSON NOT NULL DEFAULT '[]'
+        );
+        """)
+    try db.execute("INSERT INTO todos (title, tags) VALUES (?, ?)", [.text("write docs"), .text("[\"work\"]")])
+    println(db.lastInsertId)
+
+    let insert = try db.prepare("INSERT INTO todos (title) VALUES (?)")
+    defer { insert.close() }
+    try db.transaction {
+        for title in ["buy milk", "call Bo"] {
+            try insert.run([.text(title)])
+        }
+    }
+
+    for row in try db.query("SELECT id, title FROM todos WHERE done = ?", [sqlite.Value.boolean(false)]) {
+        println(row.getInt("id"), row.getString("title"))
+    }
+    let todos: [Todo] = try db.fetchAll("SELECT * FROM todos ORDER BY id")
+    let first: Todo? = try db.fetchOne("SELECT * FROM todos WHERE id = ?", [.integer(1)])
+    println(todos.len, first?.tags)                     // 3 ["work"]
+}
+```
+
+| Declaration | What it is for |
+|---|---|
+| `sqlite.Database.open(path, readOnly: false, busyTimeoutMs: 5000)` | Opens a database file, creating it unless `readOnly`; a `file:` URI works too. `busyTimeoutMs` is how long a call waits for another connection's lock |
+| `sqlite.Database.inMemory()` | A new, empty database in memory, gone when it closes |
+| `db.execute(sql, params)` | Runs SQL and gives the rows it inserted, changed or deleted. Without parameters it may hold several statements separated by `;`, such as a schema |
+| `db.query(sql, params)`, `db.queryOne(sql, params)` | Every row of a query, or the first, `nil` when there is none |
+| `db.fetchAll<T>(sql, params)`, `db.fetchOne<T>(sql, params)` | The rows decoded into a Codable type, through `row.decode<T>()` |
+| `db.prepare(sql)` | A `Statement` for one SQL statement, to run many times |
+| `db.transaction { ... }` | Commits the block's changes when it returns and rolls them back when it throws, passing the error on. Inside another transaction it is a savepoint, so only its own changes roll back |
+| `db.lastInsertId`, `db.changes`, `db.totalChanges`, `db.inTransaction`, `db.isOpen`, `db.path` | The rowid of the last insert; the rows the last statement changed, and all since opening; whether a transaction is open; whether the database is open; the path given to `open` |
+| `db.close()` | Closes the connection now rather than when it is collected; its statements can't be used after it |
+| `st.bind(params)`, `st.bindNamed(["name": value])` | Resets the statement and binds parameters, `?` in order or `:name`, `@name` and `$name` by name; those left out are `NULL` |
+| `st.step()`, `st.run(params)`, `st.query(params)` | The next row, `nil` at the end; binding and running to the end, giving the rows changed; binding and giving every row |
+| `st.reset()`, `st.close()`, `st.columns`, `st.parameterCount` | Resetting a statement read only partly, so it holds no lock; finalizing it now; the names of its columns; how many parameters it takes |
+| `row["name"]`, `row.getInt(name)`, `getFloat`, `getBool`, `getString`, `getBytes` | A column as a `Value` (`.null` when there is no such column), or as a type, `nil` when it is `NULL`, missing or another type. `getFloat` reads integers, `getBool` is true for any integer but 0, and `getBytes` reads text as its UTF-8 |
+| `row.columns`, `row.values`, `row.contains(name)` | The column names and values in the order of the query |
+| `row.decode<T>()` | The row as a Codable type, each field from the column of its name |
+| `sqlite.version()` | The version of SQLite built in |
+
+Parameters and columns are a `Value`, SQLite's five storage classes: `.null`, `.integer(n)`, `.real(x)`, `.text(s)` and `.blob(bytes)`. SQLite keeps bools as 1 and 0, which `sqlite.Value.boolean(b)` gives. Text holding NUL characters and text that isn't UTF-8 come back whole, the latter as a `.blob`.
+
+`SqliteError` has the cases `cantOpen(message:)`, `busy(message:)` when another connection held a lock past the busy timeout, `constraint(message:)` for a failed `UNIQUE`, `NOT NULL`, `CHECK` or foreign key, `readOnly(message:)`, `misuse(message:)`, such as two statements given to `prepare`, `closed` for a database or statement used after `close()`, `decoding(error:)` with the `JsonError` of a row that doesn't fit its type, `aborted(reason:)`, which a transaction's block throws to roll back for a reason of its own, and `failed(code:, message:)` with SQLite's extended result code for the rest, such as a syntax error.
+
+- **Decoding.** A row becomes a JSON object of its columns and decodes as [JSON](#json) does: missing columns take the field's default, and extra columns are ignored. An integer in a column declared `BOOLEAN` decodes as a bool, text in a column declared `JSON` as the JSON it holds, so it can fill a list or struct field, and a blob as `Bytes`.
+- **Isolates and threads.** A `Database` belongs to the isolate that opened it and can't be sent to another, as for every C handle. Each isolate opens its own connection to the file, and SQLite locks the file between them and other programs; `PRAGMA journal_mode = WAL` lets readers go on while one connection writes. Calls run on the isolate's thread and return when SQLite is done; that suits the small queries apps make, while long ones belong on another isolate with `isolate.run`, which opens its own connection.
+- **Tasks.** Tasks of one isolate can share a connection, since no call waits in the middle. A transaction's block can't `await`, so no other task runs inside it.
+- **Releasing.** `close()` releases a database or statement at once; otherwise the collector does after it is unreachable. A database closed while its statements are still open stays open for them until they are released.
+- **Built in.** SQLite's amalgamation is part of the standard library. The first build that imports `vex:sqlite` for a compiler and target compiles it, which takes a few seconds, and keeps the object in the build cache (`vex/build` in `~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or `~/.cache` on Linux, and `%LocalAppData%` on Windows, or `VEX_BUILD_CACHE`); later builds link it at once. Objects no build has used for five days, such as those of an older compiler, go on their own, and `vex clean --build` empties the cache. It is built with FTS5 full-text search, the math functions and JSON, with foreign keys enforced by default and loadable extensions left out. Its functions stay private to the program's SQLite, so a project may link another SQLite of its own, as [examples/c/sqlite](../examples/c/sqlite) does to show C interop.
+- CI tests both modules on Linux, macOS, Windows and 32-bit ARM, under GC stress, AddressSanitizer and ThreadSanitizer: every value type, decoding, statements, savepoints, errors, reopening files after closing them, and tasks and isolates writing to the same file at once.
+
 ## C functions
 
 `extern fn` declares a function written in C. It has no body, and `as "name"` calls it under a different C name. It can be `pub`, so a module can wrap C code behind Vex names, the way `vex:math` does.
+
+[Wrapping a C library](guides/c-interop.md) shows how these pieces fit together, step by step, in complete SQLite and libcurl wrappers.
 
 ```swift
 extern fn strlen(s: string) -> int
@@ -1592,6 +2413,8 @@ println(["a", "bb"].map(strlen))          // a C function is a value like any ot
 | an `extern type`, such as `Db` | a pointer; `Db?` may be `NULL` |
 | `Pointer<int32>` and the like | `int32_t *`; `Pointer<int32>?` may be `NULL` (see C memory below) |
 | `Pointer<Db>`, for an extern type `Db` | a pointer to a pointer, such as `sqlite3 **` |
+| `Pointer<Pointer<uint8>>` and the like | a pointer to pointers, such as `char **` |
+| `[string]`, as a parameter | `const char **`: an array of NUL-terminated strings followed by `NULL`, valid during the call. C must not change them |
 | `Bytes`, `Bytes?` | a pointer to the bytes and their count, `uint8_t *` and `int64_t`: two C parameters, without a copy |
 | an `extern struct` or `extern union`, such as `Point` | the C struct or union, by value |
 | an `extern enum`, such as `Mode` | its raw value, an `int32_t` unless it names another C integer |
@@ -1701,7 +2524,7 @@ println(p.rgba[1])              // 128
 - Values cross into C by copy, as C passes structs: changes C makes come back only in the struct it returns. In Vex code an extern struct is a struct like any other, shared rather than copied, with methods, `copy`, printing and its place in lists and optionals.
 - Extern structs compare their fields with `==`. Listing `Hashable` makes them map keys.
 - A list fills a fixed-size array the way a C initializer does: items past its length are left out, and missing ones are zero. An array read back from C is a new list.
-- `export fn` can take and return extern structs too. Callbacks can't yet, and `Point?` can't cross into C, since a C struct has no `nil`.
+- `export fn` and callbacks can take and return extern structs too. `Point?` can't cross into C, since a C struct has no `nil`.
 
 **C enums, unions and bitfields.** `extern enum` declares a C enum: its cases are raw values that cross into C as integers, `int32` (C's `int`) unless the enum names another C integer type. `extern union` declares a C union, whose fields share their storage, and a field written `: 3` after its type is a C bitfield of that many bits.
 
@@ -1756,7 +2579,7 @@ The C standard headers are always included; others are listed in the project fil
 headers = ["native/config.h", "sqlite3.h"]
 ```
 
-**C memory.** `Pointer<T>` points at memory C owns, such as a buffer a C library returns, holding numbers of one C type: `T` is a sized number such as `int32` or `uint8`, or `int` or `float`. Elements read and write as `int` or `float`, converting as a C cast does, and a NULL pointer comes back as `nil` for a `Pointer<T>?`. `T` can also be an extern type: a `Pointer<Db>` is C's `sqlite3 **`, whose elements read and write as `Db?`, for out-parameters.
+**C memory.** `Pointer<T>` points at memory C owns, such as a buffer a C library returns, holding numbers of one C type: `T` is a sized number such as `int32` or `uint8`, or `int` or `float`. Elements read and write as `int` or `float`, converting as a C cast does, and a NULL pointer comes back as `nil` for a `Pointer<T>?`. `T` can also be an extern type: a `Pointer<Db>` is C's `sqlite3 **`, whose elements read and write as `Db?`, for out-parameters. And `T` can be another pointer type: a `Pointer<Pointer<uint8>>` is C's `char **`, whose elements read and write as `Pointer<uint8>?`, for arrays of strings and string out-parameters.
 
 ```swift
 extern fn squares(n: int32) -> Pointer<int32>      // C: int32_t *squares(int32_t n);
@@ -1772,6 +2595,17 @@ out[0] = 1.5
 out.free()
 
 println(checksum(Bytes([1, 2, 3])))               // Bytes go as a pointer and a length
+
+// C: int join(const char **items, const char *sep, char **out);
+extern fn join(items: [string], sep: string, out: Pointer<Pointer<uint8>>) -> int32
+
+let joined = Pointer<Pointer<uint8>>(count: 1)     // C's char *, for the out-parameter
+join(["a", "b"], "+", joined)                      // [string] goes as a NULL-terminated array
+if let p = joined[0] {
+    println(p.copyString())                         // a+b
+    p.free()
+}
+joined.free()
 ```
 
 | Member | Gives |
@@ -1788,21 +2622,25 @@ println(checksum(Bytes([1, 2, 3])))               // Bytes go as a pointer and a
 - `Bytes` passed to C are the bytes themselves, so C can fill them in place, as `read` does. The collector never moves objects and the call keeps them alive, so nothing is copied; C must not keep the pointer after the call returns, and the `Bytes` must not grow or shrink during it.
 - A string passed to C points at the string's own bytes whenever a NUL follows them, as it does for literals in optimized builds and for most strings the program makes; otherwise it is copied. C must treat it as `const char *`.
 - A string a C function returns as `string` is copied. To adopt a string C allocated with `malloc`, return a `Pointer<uint8>`, take `copyString()` and `free()` the pointer. A Vex string can't hold on to C memory, so even with a release function a C string is copied once. `borrowString()` makes no copy, so C must keep those bytes unchanged for as long as the string is used: use it for constant strings, such as a library's version.
+- A `[string]` argument becomes an array of C strings made for the call, followed by `NULL`, so C functions that read until `NULL` (as `execv` does) and those that take a count beside it both work: pass `items.len` for the count. Each string is passed as a `string` parameter is, without a copy when it can be. C must not keep the array or the strings after the call returns.
 - Pointers can be compared with `==`, kept in fields (of extern structs too), lists and optionals, and passed through `...`. They can't be sent to other isolates.
 
-**Callbacks.** A `fn(...)` parameter passes a Vex closure to C as two C parameters: a function pointer that takes a `void *` context first, then the context. Callback parameters may be `int`, `float`, `bool`, `string`, `string?`, extern types, extern structs and enums, pointers and `Bytes`, using the C types in the table above; `Bytes` and `Bytes?` arrive as a pointer and a count and are copied, so the callback may keep them. The result may be `int`, `float`, `bool`, an extern type, struct or enum, or a pointer.
+**Callbacks.** A `fn(...)` parameter passes a Vex closure to C as two C parameters: a function pointer that takes a `void *` context first, then the context. Callback parameters may be `int`, `float`, `bool`, `string`, `string?`, sized numbers such as `int32`, extern types, extern structs and enums, pointers and `Bytes`, using the C types in the table above; `Bytes` and `Bytes?` arrive as a pointer and a count and are copied, so the callback may keep them. The result may be `int`, `float`, `bool`, a sized number, an extern type, struct or enum, or a pointer. Sized numbers convert as in `extern fn` signatures, so the closure takes and returns `int` and `float`: a `fn(int32) -> int32` parameter takes `fn(n: int) -> int`.
 
 ```swift
 // C: void on_tap(void *view, void (*cb)(void *ctx, int64_t count), void *ctx);
 extern fn on_tap(view: View, handler: fn(int))
 // C: void on_packet(void (*cb)(void *ctx, Header h, const uint8_t *data, int64_t len), void *ctx);
 extern fn on_packet(handler: fn(Header, Bytes))
+// C: int busy_handler(int (*cb)(void *ctx, int tries), void *ctx);
+extern fn busy_handler(cb: fn(int32) -> int32) -> int32
 
 var taps = 0
 on_tap(button, fn(n: int) { taps = taps + n })
+busy_handler(fn(tries: int) -> int { return if tries < 3 { 1 } else { 0 } })
 ```
 
-The function C calls is declared with Vex's own copy of each extern struct and with `void *` for extern types, so clang's `-fsanitize=function` reports calls to callbacks that take them: build that C code without it, or mark the calling function `__attribute__((no_sanitize("function")))`.
+The function C calls is declared with Vex's own copy of each extern struct, `void *` for extern types, the raw type of extern enums (`int32_t` unless declared otherwise) and `uint8_t` where C has `char`, as in `Pointer<Pointer<uint8>>` for `char **`, so clang's `-fsanitize=function` reports calls to callbacks that take them: build that C code without it, or mark the calling function `__attribute__((no_sanitize("function")))`.
 
 C may keep the context and call it later. The closure stays alive until C passes the context to `vex_release`, which it declares as `void vex_release(void *ctx);`. A `fn(...)` callback must be called on the thread that runs the Vex isolate that passed it; a call from another thread stops the program with a message.
 
@@ -1834,7 +2672,23 @@ export fn vex_frame(t: float) -> int {
 }
 ```
 
-Exported functions can't be generic or throw, and can't return strings yet. C can call them while the Vex program runs: from code that Vex called, or from a callback.
+Exported functions can't be generic or throw, and can't return strings yet. C can call them while the Vex program runs: from code that Vex called, or from a callback. A call from a thread that doesn't run Vex stops the program with a message.
+
+**Libraries for a host app.** `vex build --archive` writes a static library (`libapp.a`) and `vex build --shared` a shared one (`libapp.dylib`, `libapp.so` or `app.dll`), each with a C header (`app.h`) declaring the runtime's entry points and the program's `export fn`s, so an iOS or Android app, or any C program, can embed Vex code. A library has no C `main`; its host calls:
+
+```c
+void vex_start(void);    // once, on the thread that runs Vex code from then on
+int64_t vex_poll(void);  // from the host's run loop, as often as it asks
+```
+
+- `vex_start` prepares the runtime on the calling thread, runs the program's `main` and returns. Tasks, timers and callbacks that `main` left pending run in the host's later calls of `vex_poll`, which returns the milliseconds until the next timer, or -1 when nothing is pending.
+- An `async fn main()` runs as the first task until it first waits, and `vex_poll` runs the rest. An error it throws stops the program, from `vex_start` or from the `vex_poll` that finds it.
+- The collector scans the whole stack of the thread that called `vex_start`, so `export fn`s and callbacks may be entered from any depth of the host's frames, deeper or shallower than the call of `vex_start`.
+- Calling an `export fn` or `vex_poll` before `vex_start`, or from another thread, stops the program with a message that names the function. Other threads reach Vex through `async fn` callbacks, as above.
+- A library leaves the host's signal handlers alone, so running out of stack is reported by the host's crash handling rather than by Vex.
+- Instead of calling `vex_poll` on a timer, a host can sleep on `int vex_wake_fd(void)`, a descriptor that becomes readable whenever `vex_poll` has work that didn't come from the host's thread: a timer coming due, an isolate's result, a channel message, a call of an `async fn` callback from a C thread, or a socket or other descriptor a task waits for. iOS registers it with `CFFileDescriptor`, Android with `ALooper_addFd`, other hosts with `poll`; `vex_poll` drains it. Once a host has asked for it, `vex_poll` returns -1 rather than a short wait while only the descriptor can bring work. It is a kqueue on Apple systems and an epoll descriptor on Linux and Android; on Windows it is -1.
+- A static library holds one object with the runtime and the program's C sources; `vex build` prints the libraries and frameworks the host links with it, such as `-lm`. Shared libraries are built for this system, macOS for either processor, iOS, or Windows with LLVM-MinGW; static libraries for any `--target` with an operating system.
+- **iOS.** On a Mac with Xcode, `vex build --target ios-arm64 --archive` builds the library for iPhones and iPads, and `ios-sim-arm64` or `ios-sim-x64` for the iOS Simulator on Apple silicon or Intel Macs, each with Xcode's SDK for it (found with `xcrun`) and its clang target, such as `arm64-apple-ios18.0-simulator`. Add the library, its header and the frameworks `vex build` prints to the Xcode project, call `vex_start` once the app has launched and register `vex_wake_fd` with the main run loop. `--min-os 17.0` sets the deployment target to match the app's; without it the library runs on iOS 18 and later, the current and the previous iOS major release. An iOS app is built and launched by Xcode, so `vex build --target ios-arm64` without `--archive` or `--shared` is an error, as is `vex run --target ios-arm64`. iOS apps can't start other programs: `os.run`, `os.output` and `process.start` throw there.
 
 A project adds its own C code in `package.toml`:
 
@@ -1847,11 +2701,15 @@ flags = ["-DSQLITE_OMIT_LOAD_EXTENSION", "-Inative"]
 headers = ["native/sqlite3.h"]                     # for extern const
 ```
 
-`.m` files are Objective-C, compiled with automatic reference counting (`-fobjc-arc`). Together with `frameworks`, this is how Vex code reaches Apple's APIs. Frameworks can only be linked on macOS.
+`.m` files are Objective-C, compiled with automatic reference counting (`-fobjc-arc`). Together with `frameworks`, this is how Vex code reaches Apple's APIs. Frameworks can only be linked on macOS and iOS.
 
 Paths are relative to the project. Flags may start with `-D`, `-U`, `-I`, `-L`, `-O`, `-f`, `-W`, `-m` or `-std=`.
 
-C code for one system goes in `[c.macos]`, `[c.linux]` or `[c.windows]`, with the same keys. Its lists are added to those of `[c]` when building for that system:
+When `os.isDebug` is true (`vex run`, `vex test` without `--release`, and any build with `--debug`), the project's C and Objective-C sources, those of its packages and the generated C are compiled with `VEX_DEBUG` defined to `1`; a plain `vex build` and `vex test --release` leave it undefined. C code tests it with `#ifdef VEX_DEBUG`, as Vex code tests `os.isDebug`, rather than with `__OPTIMIZE__`, which follows the optimization level instead (tests are optimized in both modes).
+
+A package's `[c]` section works the same way in every program that imports it, whether it comes from git or from a path, with paths relative to the package. Its sources are compiled with its own flags only, once for each build mode (`VEX_DEBUG` included) and target, and kept in the build cache until the source, a header in the package's folder or the flags change. Its `-I`, `-D`, `-U` and `-L` flags also apply to the program's own C, which includes the package's headers, and its libraries and frameworks are linked into the program.
+
+C code for one system goes in `[c.macos]`, `[c.linux]`, `[c.windows]` or `[c.ios]`, and code for one target in a section named after it, such as `[c.ios-sim-arm64]` or `[c.linux-arm64]`, with the same keys. When building for a target, the lists of `[c]` come first, then those of its system's section, then those of its own:
 
 ```toml
 [c]
@@ -1866,7 +2724,7 @@ sources = ["native/clipboard_x11.c"]
 libs = ["X11"]
 ```
 
-**Generating declarations.** `vex bind c` writes the declarations above from a C header, read through the syntax tree clang prints, so a large library is bound without writing its externs by hand. `--prefix` picks the C names to bind (repeat it or separate prefixes with commas); without one, everything the header itself declares is bound, but not what it includes. `--release type=function` gives an extern type its release function, as in `--release sqlite3=sqlite3_close`, and can be repeated. `-o` names the file to write, and `-I` and `-D` are passed to clang.
+**Generating declarations.** `vex bind c` writes the declarations above from a C header, read through the syntax tree clang prints, so a large library is bound without writing its externs by hand. `--prefix` picks the C names to bind (repeat it or separate prefixes with commas); without one, everything the header itself declares is bound, but not what it includes. `--release type=function` gives an extern type its release function, as in `--release sqlite3=sqlite3_close`, and can be repeated; `--release char=function` names the function that frees the strings C hands over through `char **` out-parameters, such as `sqlite3_free`. `--async name` binds the callbacks of C function `name`, or only its parameter `name.param`, as `async fn`, for C that calls them from its own threads; a header can't say which those are. `-o` names the file to write, and `-I` and `-D` are passed to clang.
 
 ```sh
 vex bind c sqlite3.h --prefix sqlite3_,SQLITE_ --release sqlite3=sqlite3_close -o sqlite.vx
@@ -1880,7 +2738,9 @@ vex bind c sqlite3.h --prefix sqlite3_,SQLITE_ --release sqlite3=sqlite3_close -
 //    geom_shape *geom_circle(double radius);
 //    geom_kind geom_kind_of(const geom_shape *s);
 //    bool geom_contains(const geom_shape *s, geom_point p);
-//    void geom_visit(geom_shape *s, void (*cb)(void *ctx, int64_t i), void *ctx);
+//    void geom_visit(geom_shape *s, void (*cb)(void *ctx, int32_t i), void *ctx);
+//    int64_t geom_chars(int32_t argc, const char **argv);
+//    int32_t geom_describe(const geom_shape *s, char **out);
 //    void geom_bounds(const geom_shape *s, geom_point *out);
 pub extern const GEOM_MAX: int
 
@@ -1899,7 +2759,20 @@ pub extern struct GeomPoint {
 pub extern fn geom_circle(radius: float) -> GeomShape?
 pub extern fn geom_kind_of(s: GeomShape) -> GeomKind
 pub extern fn geom_contains(s: GeomShape, p: GeomPoint) -> bool
-pub extern fn geom_visit(s: GeomShape, cb: fn(int))
+pub extern fn geom_visit(s: GeomShape, cb: fn(int32))
+
+extern fn c_geom_chars(argc: int32, argv: [string]) -> int as "geom_chars"
+pub fn geom_chars(argv: [string]) -> int {
+    return c_geom_chars(argv.len, argv)
+}
+
+extern fn c_geom_describe(s: GeomShape, out: Pointer<Pointer<uint8>>) -> int32 as "geom_describe"
+pub fn geom_describe(s: GeomShape) -> (int, {string? out}) {
+    let out = Pointer<Pointer<uint8>>(count: 1)
+    defer { out.free() }
+    let r = c_geom_describe(s, out)
+    return (r, out: out[0]?.copyString())
+}
 
 // Not bound:
 // geom_bounds: parameter 'out': it is a pointer to geom_point, which is bound as an extern struct; pointers to extern structs aren't supported yet
@@ -1918,31 +2791,36 @@ pub extern fn geom_visit(s: GeomShape, cb: fn(int))
 | `T *` of a C number | `Pointer<T>`, such as `Pointer<int32>` |
 | a pointer to a struct bound as an extern type | that type |
 | a pointer to such a pointer, as a parameter, such as `sqlite3 **` | `Pointer<T>` of the extern type, for out-parameters |
-| a function pointer followed by a `void *` context, called with the context first | a `fn(...)` callback |
+| other pointers to pointers, such as `void **` and `char ***` | `Pointer<Pointer<uint8>>` and so on |
+| `const char **` or `char **` parameter that is an array: `char *const *`, one beside a count such as `argc` or `n`, or one named like a list (`argv`, `names`, `azParam`) | `[string]`; a count beside it is passed for you by a wrapper, so `geom_chars(argv)` takes the list alone |
+| any other `const char **` or `char **` parameter | a string out-parameter: a wrapper returns it as `string?`, beside the C result in a record such as `(int, {string? errmsg})` |
+| a function pointer followed by a `void *` context, called with the context first | a `fn(...)` callback, or `async fn(...)` with `--async`; a `const void *` or `const uint8_t *` followed by a `size_t` is `Bytes` |
 
 - Pointers in results and fields are optional, since C may give NULL; parameters aren't.
 - Functions, constants, fields and parameters keep their C names, and types are named in UpperCamelCase (`geom_point` is `GeomPoint`). A name that is a Vex keyword or built-in gets `_` added, and `as "c_name"` keeps the C name.
 - A field holding a pointer to an extern struct, to a pointer, or to an extern type with a release function is a `Pointer<uint8>?` with the C type in a comment beside it.
-- Whatever can't be expressed, such as a pointer to an extern struct, a pointer to a pointer that isn't an out-parameter of an extern type, a callback without a context or one passing a type with a release function, `long double` or a macro with parameters, is listed at the end of the file, one line per C name with the reason. Nothing is left out without a line.
+- A wrapper keeps the C function's name and is a plain `pub fn`, so sized numbers in it are `int` and `float`; the `extern fn` it calls is private, named with `c_` in front. A `char **` out-parameter is copied into the string it returns and, when `--release char=...` names a function, freed with it; `const char **` ones point at memory C keeps, so they are only copied. A function whose name says it frees (`sqlite3_free_table`) takes its `char **` as a `Pointer<Pointer<uint8>>` instead. A variadic function can't be wrapped, so one with string out-parameters is left out.
+- Whatever can't be expressed, such as a pointer to an extern struct, a callback without a context or one passing a type with a release function, `long double` or a macro with parameters, is listed at the end of the file, one line per C name with the reason. Nothing is left out without a line.
 - A release function makes Vex own every value of that type C gives it, through results and out-parameters, so name one only for a type whose functions hand over ownership; a C function that returns a pointer C keeps owning would then be released twice. Don't call the release function by hand: use `close()`.
 - Everything is `pub`, so the file can be a module of its own. Integer types follow the 64-bit system that generates the file: `long` is `int32` on Windows, and `size_t` and `long` are 64 bits elsewhere, so a header for `linux-armv7` should use fixed-size types such as `int64_t`.
 - The C compiler must be clang: the one `CC` names or the SDK's.
 
-A `bind` entry in the `[c]` section writes the file on build, again whenever the header or a header it includes from the project changes. It is checked by a hash in the file's second line, so a build whose headers are unchanged doesn't run clang. The bound header is also included for the values of the extern constants, and the flags of `[c]` and the target's section are passed to clang. `prefix` can be a list, or a string with commas as on the command line, and `release` is a table of C type names and their release functions:
+A `bind` entry in the `[c]` section writes the file on build, again whenever the header or a header it includes from the project changes. It is checked by a hash in the file's second line, so a build whose headers are unchanged doesn't run clang. A package's `bind` entries are updated the same way before each build: in its folder for a path package, and for a package from git, which is read-only, in the build cache, read in place of a file the package lacks or has out of date. The bound header is also included for the values of the extern constants, and the flags of `[c]` and the target's section are passed to clang. `prefix` can be a list, or a string with commas as on the command line, `release` is a table of C type names (or `char`) and their release functions, and `async` lists the callbacks `--async` would name:
 
 ```toml
 [c]
 sources = ["native/geom.c"]
 bind = [
     { header = "native/geom.h", prefix = "geom_", out = "geom.vx" },
-    { header = "sqlite3.h", prefix = "sqlite3_,SQLITE_", out = "db/sqlite.vx", release = { sqlite3 = "sqlite3_close" } },
+    { header = "sqlite3.h", prefix = "sqlite3_,SQLITE_", out = "db/sqlite.vx", release = { sqlite3 = "sqlite3_close", char = "sqlite3_free" } },
+    { header = "native/net.h", prefix = "net_", out = "net.vx", async = ["net_watch", "net_fetch.onDone"] },
 ]
 libs = ["sqlite3"]
 ```
 
 ### Platform conditionals
 
-`os.target` and `os.arch` are constants naming the system the program is built for, as the enums `os.Target` (`macos`, `linux`, `windows`) and `os.Arch` (`arm64`, `x64`, `armv7`). An `if` or `match` that tests them compiles only the branch for that system:
+`os.target` and `os.arch` are constants naming the system the program is built for, as the enums `os.Target` (`macos`, `linux`, `windows`) and `os.Arch` (`arm64`, `x64`, `armv7`). An `if` or `match` that tests them compiles only the branch for that system. A [microcontroller](#microcontrollers-experimental) build adds `none` and `armv6m`, and an iOS build adds `ios`, which other builds don't have, so their `match` needs no case for them. `os.isSimulator` is `true` in a build for the iOS Simulator and `false` in every other:
 
 ```swift
 import "vex:os"
@@ -1964,10 +2842,17 @@ let separator = match os.target {
 ```
 
 - Every branch is still type-checked, so mistakes in code for other systems show up on yours. Only the C for the branch taken is generated, so a branch may call a C function that exists on one system only.
-- This works for any condition made of constants: `const verbose = false` turns `if verbose { ... }` into nothing.
-- The program is built for the system the compiler runs on, unless `vex build --target` names another: `linux-x64`, `linux-arm64`, `linux-armv7`, `macos-arm64`, `macos-x64` or `windows-x64`. The constants, the branches compiled and the `[c.<target>]` sections of `package.toml` all follow the target, so `vex build --target linux-arm64` on a Mac compiles the `.linux` branches and gives `os.arch == .arm64`.
-- A Linux target other than the host is built as a static program with musl, by clang and lld, from a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_ARMV7`, `VEX_SYSROOT_LINUX_X64`): a folder with musl's `usr/include` and `usr/lib` (`crt1.o`, `libc.a`), compiler-rt's builtins (`libclang_rt.builtins.a`, found in `usr/lib`, where Alpine's `compiler-rt` package puts it, or as GCC's `libgcc.a`) and, for `vex:crypto`, OpenSSL's headers and static `libcrypto.a`. Alpine's `musl-dev`, `compiler-rt`, `openssl-dev` and `openssl-libs-static` packages for the target unpacked into one folder make one; `tools/sysroot.sh` in the repository does that. On a Mac, Apple's clang compiles for Linux, and lld comes from `brew install lld`.
-- A Mac builds for either Mac processor with the Command Line Tools alone; Mac programs can't be built on other systems. A Windows program from another system needs `CC` set to the clang of LLVM-MinGW.
+- This works for any condition made of constants: `const verbose = false` turns `if verbose { ... }` into nothing. A constant left side of `&&` or `||` that decides the result is enough, since the right side then never runs.
+- `os.isDebug` is a `bool` constant, as Dart's `kDebugMode`: `true` in `vex run`, `vex test` and `vex build --debug`, `false` in other builds, `--traces` and `--sanitize` included, and in `vex test --release`. Code for development, such as extra checks and logging, goes in `if os.isDebug { ... }`, `if os.isDebug && verbose`, or `guard !os.isDebug else { ... }`, and a release build carries none of it, though it is still type-checked:
+
+  ```swift
+  if os.isDebug {
+      println("loaded {items.len} items in {elapsed} ms")
+  }
+  ```
+- The program is built for the system the compiler runs on, unless `vex build --target` names another: `linux-x64`, `linux-arm64`, `linux-armv7`, `macos-arm64`, `macos-x64`, `windows-x64`, or, as a [library](#c-functions), `ios-arm64`, `ios-sim-arm64` or `ios-sim-x64`. The constants, the branches compiled and the `[c.<target>]` sections of `package.toml` all follow the target, so `vex build --target linux-arm64` on a Mac compiles the `.linux` branches and gives `os.arch == .arm64`.
+- A Linux target other than the host is built as a static program with musl, by clang and lld, from a sysroot named by `--sysroot` or `VEX_SYSROOT_LINUX_ARM64` (`VEX_SYSROOT_LINUX_ARMV7`, `VEX_SYSROOT_LINUX_X64`), else the one the Linux SDK bundles for the other 64-bit Linux processor in `toolchain/sysroots/<target>`: a folder with musl's `usr/include` and `usr/lib` (`crt1.o`, `libc.a`), compiler-rt's builtins (`libclang_rt.builtins.a`, found in `usr/lib`, where Alpine's `compiler-rt` package puts it, or as GCC's `libgcc.a`) and, for `vex:crypto`, OpenSSL's headers and static `libcrypto.a`. Alpine's `musl-dev`, `compiler-rt`, `openssl-dev` and `openssl-libs-static` packages for the target unpacked into one folder make one; `tools/sysroot.sh` in the repository does that. On a Mac, Apple's clang compiles for Linux, and lld comes from `brew install lld`.
+- A Mac builds for either Mac processor with the Command Line Tools alone; Mac programs can't be built on other systems. `--min-os 13.0` sets the oldest macOS a Mac program runs on, which is otherwise clang's default. A Windows program from another system needs `CC` set to the clang of LLVM-MinGW.
 - `linux-armv7` is 32-bit ARM with hardware floating point (ARMv7-A with VFPv3, the hard-float ABI), such as a Raspberry Pi 2 or later running a 32-bit system. Programs behave as on 64-bit systems: `int` is still 64 bits, and async functions, generators, isolates and channels all work. What differs is cost and room. Arithmetic on `int` takes two registers, so it is slower, and division more so. A program has about 3 GB of addresses, so one string or list holds at most 2 GB and a larger one stops with out of memory, and each waiting task keeps 256 KB of them for its stack, which allows thousands of tasks at once rather than hundreds of thousands. The collector reads the stack 4 bytes at a time, so a number that happens to look like an address keeps an object alive more often than on 64-bit systems.
 - `vex deploy app.vx pi@raspberrypi.local` builds for a board (`linux-arm64` unless `--target` names another), copies the program there with the system's `scp` and runs it with `ssh`, streaming its output and returning its exit status. A `[deploy]` section in `package.toml` sets `host`, `target` and `dir` (the folder on the board, default `/tmp`), so `vex deploy` alone deploys the project.
 
@@ -2033,7 +2918,7 @@ let make: fn(int) -> Box<int> = Box.new  // generic types take their type argume
 - A tear-off has the method's parameters and result, and throws what the method throws. Default arguments don't carry over: the function takes every parameter.
 - A method must be torn off a value: `User.greet` is an error. Generic methods, and `map` and `mapValues`, can't be torn off yet; call them in a closure.
 
-**Trailing blocks.** A `{ ... }` block after a call is passed as its last argument, which must be a function or a list (see builder blocks below). A call with only a trailing block can leave out the `()`: `Column { ... }`, `xs.map { ... }`.
+**Trailing blocks.** A `{ ... }` block after a call is passed as its last function or list parameter that only parameters with defaults follow (see builder blocks below); usually that is the last parameter. A call with only a trailing block can leave out the `()`: `Column { ... }`, `xs.map { ... }`, and with type arguments `Keyed<int, string> { id in "x" }` or `Keyed<int, string>.of { ... }`.
 
 ```swift
 fn repeat(times: int, action: fn()) {
@@ -2059,12 +2944,14 @@ let names = people.map { p in
 }
 ```
 
+- Parameters with defaults after the block's parameter are left to their defaults, or given inside the `( )`, as with Swift's trailing closures: with `fn repeat(times: int, action: fn(), at: SourceLocation = #callerLocation)` or `struct ForEach<T> { items: [T]; row: fn(T) -> View; origin: SourceLocation = #callerLocation }`, `repeat(3) { ... }` and `ForEach(items: xs) { item in ... }` fill `action` and `row`. When a parameter after the last function or list one has no default, the block can't be trailing: `a trailing block can't fill 'body' of f, because 'count' after it has no default`.
+- The block fills the last such parameter, even when an earlier one takes a function too: with `fn pair(first: fn(), second: fn() = fn() {})`, `pair { ... }` fills `second`, so `first` must be given inside the `( )`.
 - A block names its parameters before `in`, on the line of the `{`: `{ a, b in ... }`. Their types come from the function the call expects.
 - A block for a function of one parameter can leave it unnamed and call it `it`, as in Kotlin. A variable named `it` that is already in scope wins; name the parameter then.
-- When the function returns a value, the block's last expression is that value. `return` works too.
+- When the function returns a value, the block's last expression is that value. `return` works too. An `if` with an `else`, or a `match`, that ends the block is the value too: `pick { w in if w > 600 { "wide" } else { "narrow" } }`. When the function's result type isn't fixed, as with a generic `T`, it comes from the branches.
 - In the head of `if`, `while`, `for` and `match`, a `{` starts the body, so a call there needs parentheses: `if xs.any(fn(x) => x > 1) { ... }`.
 
-**Builder blocks.** When the last parameter is a list, a trailing block builds that list: each line is one element. `let`, `var`, `if`, `for` and `...` work inside, with braces as in ordinary code:
+**Builder blocks.** When a trailing block fills a list parameter, it builds that list: each line is one element. `let`, `var`, `if`, `for` and `...` work inside, with braces as in ordinary code:
 
 ```swift
 struct Column: View {
@@ -2183,7 +3070,7 @@ if user == nil { ... }
 if id == 3 { ... }                        // true only when id isn't nil and is 3
 ```
 
-**Several conditions.** `if`, `while` and `guard` take conditions and bindings separated by commas, as in Swift. They are checked left to right, each name is visible to the conditions after it, and the block runs only when all hold.
+**Several conditions.** `if`, `while` and `guard` take conditions and bindings separated by commas, as in Swift. A condition is a `bool`, a `let` binding, or `value case pattern` (see [Patterns](#patterns)). They are checked left to right, each name is visible to the conditions after it, and the block runs only when all hold.
 
 ```swift
 if let user, let email = user.email, email.contains("@") {
@@ -2197,6 +3084,13 @@ guard ready else { return }               // guard works with a plain condition 
 
 while let job = queue.next(), !stopped {
     run(job)
+}
+
+if let shape = find(id), shape case circle(radius: r), r > 1 {
+    println("radius {r}")                 // r is bound by the case condition
+}
+guard event case tap(x, y) when x >= 0, inside(x, y) else {
+    return                                // x and y are ints from here on
 }
 ```
 
@@ -2214,7 +3108,9 @@ for line in lines {
 
 - `x ?? fallback` only runs `fallback` when `x` is nil. Chains like `a ?? b ?? 0` try each in turn.
 - A comma condition can follow a line break: `if let a = x,` with the next condition on the next line.
-- `if value case pattern` can't take more conditions after a comma; add them with `when`.
+- A `case` condition can come first, last or in between, in `if`, `else if`, `while`, `guard`, an `if` used as a value and an `if` in a builder block. Its names are visible to the conditions after it and to the block (for `guard`, to the rest of the enclosing block), not to its `else`.
+- `when` after a `case` condition is the same as a comma condition after it: `x case circle(r) when r > 1, ok` and `x case circle(r), r > 1, ok` mean the same thing. `when` keeps the guard beside its pattern; it may use only the names bound so far.
+- A `case` condition doesn't have to cover every value, and leaves a later `match` on the same value checking every case as before.
 - The names a `guard` binds can't be used in its `else` block, which must leave.
 - `user.name` on a `User?` is an error. Use `user?.name`, `if let` or `guard let`.
 - `xs?[i]` is nil when `xs` is nil, and otherwise `xs[i]`: an index out of range still stops the program. On a map, `m?[k]` is nil when the map is nil or the key is missing. Assigning through `?[ ]` is an error, as through `?.`.
@@ -2250,6 +3146,32 @@ println(a.area(), b)                         // 12.56 Shape.rect(width: 2.0, hei
 ```
 
 - `.case` works wherever the enum is expected: a typed `let`, an argument, a `return`, a list of that enum, or a `==` comparison.
+
+**Static members with `.name`.** As in Swift, `.name` and `.name(...)` where a struct or enum `T` (or `T?`) is expected look first for a case of `T`, then for a static method of `T` that returns a `T` (or `T?`), and for a static constant or variable of `T` that holds one. With default parameters, this is how presets read:
+
+```swift
+enum Curve {
+    linear
+    spring(response: float, damping: float)
+
+    static fn gentle(response: float = 0.5) -> Curve => .spring(response: response, damping: 0.8)
+    static let snappy = Curve.spring(response: 0.2, damping: 1)
+}
+
+struct Font {
+    size: float
+    static let title = Font(size: 28)
+}
+
+fn animate(curve: Curve = .gentle()) { ... }
+
+animate(curve: .gentle(response: 0.3))     // Curve.gentle(response: 0.3)
+animate(curve: .snappy)                    // Curve.snappy
+let f: Font = .title                       // Font.title
+```
+
+- A static method is always called: `.gentle()`, not `.gentle`. Instance methods and static members of other types aren't found.
+- Patterns still name only cases.
 - The values a case carries are read with `match`, not with `.`.
 - Enum values never change after they are created.
 - `==` and `!=` work on enums whose cases carry no values, like `Light`, and on enums that list `Equatable` or `Hashable`, which compare the case and then its values. As with structs, an enum whose cases carry values gets `==` only by listing `Equatable` or defining `operator ==`.
@@ -2345,6 +3267,9 @@ match shape {
 
 if shape case circle(r) when r > 1 {       // test one pattern
     println("radius {r}")
+}
+if let s = shape, s case rect(w, h), w == h {  // or as one of several conditions
+    println("square {w}")
 }
 
 let ((a, b), Point(:x, :y)) = (pair, point)
@@ -2471,7 +3396,7 @@ let first = try await any([fetch("x.com"), fetch("y.com")])   // the first to fi
 - `run(future)` waits for a future from code that isn't async, running the other tasks meanwhile: `let page = try run(fetch("a.com"))`. Async functions use `await` instead.
 - Methods, static methods and interface methods can be async; `extern fn` and `export fn` can't be. A struct method that implements an async interface method must be async too.
 - Each task has its own stack, so an `await` deep inside nested calls costs no more than one at the top, and code that doesn't await pays nothing. A task's stack holds 4 MB (1 MB on Windows), less than the main thread's, so very deep recursion fits better in plain `main`.
-- Apps with their own run loop, such as iOS and Android, call the C function `int64_t vex_poll(void)` from it. It runs everything that is ready and returns the milliseconds until the next timer, or -1 when nothing is pending.
+- Apps with their own run loop, such as iOS and Android, call the C function `int64_t vex_poll(void)` from it. It runs everything that is ready and returns the milliseconds until the next timer, or -1 when nothing is pending. Such apps build the program as a library (see Libraries for a host app). It must be called from the run loop, never from C that async code called: that stops the program with `vex_poll called from async code; call it from the platform's run loop`, since a task can't run the loop it is part of.
 - `all`, `any` and `run` are ordinary names: a function of the program with the same name replaces them.
 
 **Async closures and function values.** `async fn(T) -> R` is the type of an async function used as a value. Calling such a value works like calling an async function: `await` gives the result, and a call without `await` gives a future.
@@ -2505,8 +3430,10 @@ let tear = repo.find            // async fn(int) -> User?
 
 ```swift
 let req = fetch(url)
+println(req.isDone)             // false: still running
 req.cancel()                    // fetch stops at its next await
 println(req.isCancelled)        // true
+println(req.isDone)             // true
 
 let page = await time.timeout(fetch(url), 5000) ?? "offline"
 
@@ -2523,6 +3450,7 @@ screen.cancel()                 // cancels a and b too
 - A task waiting for a cancelled future stops too, so cancellation reaches the code that needed the result. In code that isn't async, `run` of a cancelled future stops the program with an error; check `f.isCancelled` first.
 - Cancelling a task also cancels every task it started that is still running, and theirs in turn.
 - `time.timeout(f, ms)` is a future of the value as an optional: the value when `f` finishes in time, otherwise `nil`. Errors from `f` still need `try`. For a `Future<void>` it gives whether `f` finished. A future whose value is already optional can't be timed out, since `nil` would be ambiguous.
+- `f.isDone` is `true` once the future has settled in any way: with its value, with an error or cancelled, as Kotlin's `isCompleted` and Java's `isDone`. Code that isn't async, such as a platform's run loop calling `vex_poll`, uses it to see whether a result is ready without waiting.
 - Cancelling a future that is already done does nothing. A future from `isolate.run` can be cancelled, which drops its result, but the other isolate finishes its work.
 
 **Streams.** A `Stream<T>` gives values over time; it is the async counterpart of a [generator](#iterables-and-generators). An `async fn` that returns a stream gives each value with `yield`, and `for await` reads them.
@@ -2632,12 +3560,113 @@ $ vex test
 2 tests: 1 passed, 1 failed
 ```
 
-- Tests go in any file, or in files ending in `_test.vx`, which only `vex test` reads. Both see the private declarations of their module. Tests of imported modules don't run.
+- Tests go in any file, or in files ending in `_test.vx`, which only `vex test` reads. Both see the private declarations of their module.
+- `vex test` runs the tests of every module of the project, each module on its own, so each sees its own private declarations: the root module, then each module folder with tests, with `=== folder` before each and an `ok` or `FAIL` line for each at the end. `vex test models` (or `vex test lib/src/state`) runs one module folder's tests. A project whose only tests are in the root module prints just those, as before.
+- Tests can also go in a `test/` folder beside `package.toml` that mirrors the modules: `test/x_test.vx` tests the root module and `test/src/state/x_test.vx` tests `lib/src/state` (or `src/state` without the `lib/` layout). Such a file belongs to the module it mirrors, as if it were in its folder: it sees the module's private declarations, and its folder imports are relative to the module's folder. Only `_test.vx` files are read there.
+
+```
+ui/
+  lib/
+    ui.vx
+    src/state/state.vx
+  test/
+    ui_test.vx               // tests package:ui
+    src/state/state_test.vx  // tests lib/src/state, sees its private names
+    support/fakes.vx         // helpers for any test: import "test/support"
+```
+
+- Tests, and modules under `test/`, can import their own package as its users do, `import "package:ui"` and `import "package:ui/testing"`, as in Dart; the package's other code imports its modules by path.
+- Code that several tests share goes in a module under `test/`, such as `test/support`. A test file anywhere in the project imports it as `import "test/support"`, a path from the project's folder whatever the test's own place. It belongs to the package, so it sees `internal` names, and it imports the package's modules relative to its own folder (`import "../../lib/src/state"`). Only tests and bench programs can import it: `vex build`, `vex run` and the package's users never compile it, and importing it from other code is an error.
+- Benchmark programs go in a `bench/` folder beside `lib/` and `test/`. Each `bench/<name>.vx` file, or `bench/<dir>/` folder of files with a `main`, is a program that belongs to the package as test code does: it sees `internal` names, can implement the package's sealed interfaces (its types, like test types, don't count toward the package's matches, and one that reaches a match with no arm for it stops the program), imports the package's modules by path (`import "../lib/src/state"`) or by name (`import "package:ui"`, `import "package:ui/testing"`), and can `import "test/support"`. `vex run bench/layout.vx` (or `vex run bench/layout` for a folder) builds it as `vex build` does, so `os.isDebug` is false and stack traces are left out; `vex run --debug bench/layout.vx` builds it for debugging, and `vex build bench/layout.vx -o layout` writes it. `vex check ui` checks the bench programs with the package; `vex test`, `vex build` of the package and the package's users never compile them, and only bench programs can import modules under `bench/`.
+
+```
+ui/
+  lib/ui.vx
+  test/support/fakes.vx
+  bench/
+    layout.vx                // vex run bench/layout.vx
+    scroll/main.vx           // vex run bench/scroll
+```
+
 - `expect(cond)` reports a failure and lets the test go on, so one run shows every problem. When `cond` compares two values (`==`, `!=`, `<`, `<=`, `>`, `>=`), the failure shows both; an optional second argument adds a message. `expect` only works in tests.
 - A test with `throws` may use `try`; an error passed up out of it fails the test.
-- Each test runs in its own process, so a runtime error or crash fails that test and the others still run. `vex test -filter parse` runs only the tests whose names contain `parse`. A test that runs longer than 30 seconds fails, and the others still run; `vex test -timeout 120` sets another limit.
+- Each test runs in its own process, so a runtime error or crash fails that test and the others still run (a test library run by a host app is the exception; see below). `vex test -filter parse` runs only the tests whose names contain `parse`. A test that runs longer than 30 seconds fails, and the others still run; `vex test -timeout 120` sets another limit.
 - A test can't await; use `run(future)` to wait for async work.
 - The exit status is 1 when a test fails.
+- `vex test --release` builds the tests as a plain `vex build` builds a program: `os.isDebug` is `false`, so `if os.isDebug { ... }` code is left out, and stack traces are left out too (tests are optimized with `-O3` in both modes). It works with every target, a file, a module folder, a project and `./...`, and with `-filter`, `--update-snapshots` and `--sanitize`, which adds the flags the sanitizers need but keeps `os.isDebug` `false`; with `--debug` it is a usage error. A failing test is still reported by name, and a failing `expect` still shows its own file and line and both compared values, since those are built into the test rather than read from a stack trace. A runtime error in a test shows the line it happened on, without the `at` lines of the calls that led there, so an `expect` or error inside a helper names the helper's line, not the test's.
+- `vex test ./...` runs the tests of every project folder under the current one, each with its own `package.toml`, such as a package and the examples inside it, and of every module with tests in each, one at a time, then lists each as `ok`, `FAIL`, or `-` when a project has no tests, with a count. With `-filter`, a module where no test matches is listed with `-` rather than failing. `vex test packages/...` starts from another folder. Folders starting with `.` or `_` and `testdata` folders are skipped, and the exit status is 1 when any folder fails.
+
+**Tests in a host app.** On iOS, where vex can't start programs, tests run inside an app. `vex test --target ios-sim-arm64 --archive` builds them into a static library and a header, as `vex build --archive` builds a program, with `int vex_test_main(int argc, char **argv)` in place of `main`; `vex test --target ios-arm64` without `--archive` is an error suggesting it. Without `--target`, it builds a library for this system, and any `--target` with an operating system works as it does for `vex build`, with `--min-os`, `--release`, `--debug` and `-o`:
+
+```text
+$ vex test --target ios-sim-arm64 --archive calc_test.vx
+Built libcalc_test.a and its header calc_test.h
+Link it with: -lm
+```
+
+```c
+#include "calc_test.h"
+
+int main(int argc, char **argv) { return vex_test_main(argc, argv); }
+```
+
+- `vex_test_main` does everything itself: it starts the runtime, so the host calls neither `vex_start` nor `vex_poll`, runs the tests on the calling thread, prints what `vex test` prints, the summary included, and returns the exit status `vex test` would: 0 when every test passed, 1 when one failed, 2 for bad arguments. A host's `main` is that one line; call it once.
+- It reads `vex test`'s flags from its arguments: `-filter text`, `-timeout seconds` and `--update-snapshots`, with one dash or two and the value after a space or `=`. `vex test --archive` itself takes none of them, since they choose how a run goes, not how the library is built.
+- iOS can't fork, so the tests run one after another in the host's process, not each in its own. A failing `expect` or an error thrown out of a test fails that test and the run goes on, but a runtime error or crash ends the whole run: the failing test is named and the error printed, the tests after it don't run and no summary follows, and the exit status is 1. A test past its timeout ends the run the same way. Tests share the process, so variables outside functions keep what earlier tests set.
+- The library's name comes from the file or project, `libcalc_test.a` for `calc_test.vx`, or from `-o`. A project with tests in several modules, or `./...`, builds a library for each module, each with its own `vex_test_main`, into the current folder or the folder `-o` names, such as `libui_test.a` and `libui_lib_src_state_test.a`; a host links one of them.
+- `testing.testFile` is the path the test file had when the library was built. The iOS Simulator sees the Mac's files, so snapshot helpers compare and, with `--update-snapshots`, write there as on the Mac; on a device that path doesn't exist, and reading or writing it throws as for any missing file.
+
+**Test clock.** Code that sleeps, sets timeouts or reads the time can be tested without waiting. `time.testClock()` gives the test a clock that moves only when told to; `advance(ms)` moves it forward:
+
+```swift
+import "vex:time"
+
+test "retries after a second" {
+    let clock = time.testClock()
+    let job = fetchWithRetry()      // sleeps 1000 ms after a failure
+    clock.advance(999)
+    expect(attempts == 1)
+    clock.advance(1)                // the sleep ends, and the retry runs
+    expect(attempts == 2)
+    expect(run(job) == "ok")
+}
+```
+
+- From then on `time.nanos()`, `time.unix()`, `time.sleep`, `time.timeout` and `datetime.now()` read the test clock. It starts at 2000-01-01 00:00 UTC, so dates are the same on every run; `time.testClock(unix: 1700000000)` starts it elsewhere. The time zone stays the system's.
+- `clock.advance(ms)` completes each timer due by then in order, and runs the tasks it wakes before moving on to the next, all without real waiting.
+- When nothing can run and only timers are left, as in `run(future)` or at the end of the test, the clock jumps to the next timer, as Kotlin's `runTest` does. A test waiting for a file, the network or another isolate keeps its time until that comes.
+- A test starts its clock once. Timers set before it keep the time left until they are due. Async code can't call `advance`, and other isolates keep the real clock.
+- The clock only works in tests run by `vex test`; elsewhere `testClock()` stops the program. Other builds leave its code out, so it costs normal programs nothing.
+
+**Snapshot tests.** `vex:testing` tells the running test about itself, so a helper can keep what code produces in a file beside the test and compare later runs with it, as Flutter's golden files and Jest's snapshots do. `vex test --update-snapshots` asks helpers to write their files instead of comparing:
+
+```swift
+// test/support/snapshots.vx
+import "vex:fs"
+import "vex:testing"
+
+/// Compares [actual] with the running test's snapshot, or writes it.
+pub fn matchSnapshot(actual: string) throws -> bool {
+    let file = testing.testFile
+    let cut = file.lastIndexOf("/") ?? file.lastIndexOf("\\") ?? 0
+    let path = file[..cut] + "/{testing.testName}.snap"
+    if testing.updateSnapshots {
+        try fs.write(path, actual)
+        return true
+    }
+    return try fs.read(path) == actual
+}
+```
+
+```text
+$ vex test --update-snapshots     # writes the snapshots
+$ vex test                        # compares with them
+```
+
+- `testing.updateSnapshots` is `true` when the tests run with `--update-snapshots`, which works with every target: a file, a module folder, a project and `./...`, and with `-filter`.
+- `testing.testFile` is the absolute path of the source file that declares the running test, whether it sits beside the module or under `test/`; in a test library, the path it had when the library was built. It has the system's own separators, `\` on Windows, so it can go straight to `vex:fs`.
+- `testing.testName` is the running test's name, as written after `test`.
+- Only code that `vex test` builds can import `vex:testing`: test files and modules under `test/` such as `test/support`. A public module of a package, such as `package:ui/testing`, may import it too, which makes that module test support: tests and the package's `bench/` programs can import it, `vex check` of the package accepts it, and importing it from other code is an error, `package:ui/testing uses vex:testing, so only tests can import it`. Bench programs may import `vex:testing` directly too; outside a test, `updateSnapshots` is false and `testFile` and `testName` are empty. Anywhere else, such as the root module or `lib/src`, importing it is an error, `vex:testing is only for tests`.
 
 ## Documentation
 
@@ -2704,7 +3733,7 @@ $ vex doc vex:json Json        # the standard library too
 
 ## Types
 
-The types are `int` (64-bit), `float` (64-bit), `bool`, `string`, lists `[T]`, maps `[K: V]`, sets `Set<T>`, structs, enums, function types `fn(T) -> R` and `async fn(T) -> R`, optionals `T?`, records `(int, string)`, ranges `Range`, binary data `Bytes`, iterables `Iterable<T>` and futures `Future<T>`.
+The types are `int` (64-bit), `float` (64-bit), `bool`, `string`, lists `[T]`, maps `[K: V]`, sets `Set<T>`, structs, enums, function types `fn(T) -> R` and `async fn(T) -> R`, optionals `T?`, records `(int, string)`, ranges `Range`, binary data `Bytes`, iterables `Iterable<T>`, futures `Future<T>`, type identities `Type` and type-erased keys `AnyHashable` (see [Dynamic types](#interfaces)).
 
 - `let x = ...` takes its type from the value. An empty list or map needs the type written: `let xs: [int] = []`, `let m: [string: int] = [:]`.
 - Whole-number literals adapt to `float` where one is expected: `let price: float = 10`, `price * 2`.
@@ -2793,6 +3822,39 @@ error: index 5 is out of range for a list of length 3
 - Recursion shows a repeated call once, followed by `... repeated N more times`.
 - Each async task has its own chain, which ends with the call that started it: `in a task started by main (app.vx:20)`. A generator's chain goes on with the code asking it for its next value.
 - An error thrown with `throw` and passed up out of `main` shows where it was thrown and the calls that led there, the same way.
+
+**Fatal error hook.** `os.onFatalError` adds a function the runtime calls once when a runtime error is about to stop the program, as Flutter's `FlutterError.onError` or a crash reporter's handler, to log the error or send it somewhere:
+
+```swift
+import "vex:os"
+
+fn main() {
+    os.onFatalError { e in
+        log.write("{e.message} at {e.file}:{e.line}")
+        for f in e.frames {
+            log.write("  {f.function} ({f.file}:{f.line})")
+        }
+    }
+    run()
+}
+```
+
+- The hook gets an `os.FatalError` with `message` (the text after `error: `), `file` and `line` (where the error happened) and `frames`, the calls that led there, innermost first, each an `os.StackFrame` with `function` (named as in stack traces), `file` and `line`.
+- It runs for every runtime error listed above, for an error thrown out of `main`, for running out of memory and out of stack, and for a crash in C code that the runtime catches (a segmentation fault or bus error, or an access violation on Windows). Vex has no force unwrap, so no other operation can fail.
+- Each call adds a hook, so a library's hook, such as one a UI framework registers, and the app's both run. On a fatal error all of the isolate's hooks run, newest first, each once, all with the first error.
+- They run on the failing thread, before the usual message, which follows once the last returns. The program then exits with the status it would have had without hooks (1, or the crash's signal or exception code), whatever the hooks do: calling `os.exit` in one ends that hook there, the hooks left still run, and the status stays the same.
+- A runtime error or crash inside a hook cuts that hook short: the rest of it doesn't run, the hooks left still run, and the program ends with the first error's message and status. A hook never runs twice. The hooks after a failed one run deeper on the same stack, since the failed one never returns; after a stack overflow inside a hook they run on the small stack the runtime keeps for crashes, so a hook should not recurse deeply.
+- Each isolate has its own hooks, since a closure belongs to the isolate that made it: an error in an isolate runs the hooks that isolate's own code registered, if any, and never main's. When two threads fail at once, the first one's hooks run and the other waits for the program to end.
+- While the hooks run, the collector doesn't, so a hook should do little: write a log line, flush a file, or set a flag for the next start.
+- It works in libraries too (see Libraries for a host app under [C functions](#c-functions)): an error in code that `vex_start`, `vex_poll` or an `export fn` runs calls the hook before the program stops.
+
+What the hook gets depends on the build:
+
+| Build | `file` and `line` | `frames` |
+|---|---|---|
+| `vex run`, `vex test`, `vex build --debug` or `--traces` | Where the error happened | The calls that led there |
+| Plain `vex build` | Where the error happened, except for an error thrown out of `main` | Empty |
+| Any, for a crash, running out of memory or stack | `""` and 0 | As above; the innermost frame shows the line of the last call it made |
 
 ## Debugging
 

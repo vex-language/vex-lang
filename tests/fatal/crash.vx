@@ -1,0 +1,20 @@
+// A crash in C code reaches the hook with no line of its own, and the
+// program still ends with the signal. The signal is raised on purpose, since
+// a real fault such as strlen(NULL) is undefined and may be optimized away.
+import "vex:os"
+
+extern fn raise(sig: int32) -> int32
+
+fn length(s: Pointer<int8>?) -> int {
+    return int(raise(11))
+}
+
+fn main() {
+    os.onFatalError { e in
+        println("hook: {e.message} at '{e.file}':{e.line}")
+        for f in e.frames {
+            println("  {f.function} ({f.file}:{f.line})")
+        }
+    }
+    println(length(nil))
+}

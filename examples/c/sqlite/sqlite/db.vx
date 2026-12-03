@@ -1,0 +1,112 @@
+import "raw"
+
+/// Returns the version of the SQLite library the program runs with.
+pub fn version() -> string => raw.sqlite3_libversion()
+
+/// A connection to an SQLite database.
+pub struct Db {
+    handle: raw.Sqlite3
+
+    /// Opens the database file at [path], creating it if it doesn't exist.
+    /// `":memory:"` opens a database that lives in memory.
+    pub static fn open(path: string, readOnly: bool = false) throws(SqliteError) -> Db {
+        let flags = if readOnly { raw.SQLITE_OPEN_READONLY } else { raw.SQLITE_OPEN_READWRITE | raw.SQLITE_OPEN_CREATE }
+        let out = Pointer<raw.Sqlite3>(count: 1)
+        defer { out.free() }
+        let code = raw.sqlite3_open_v2_default(path, out, flags, nil)
+        // SQLite gives a handle even when opening fails; Vex owns it either
+        // way, so it is released on the error path too.
+        guard let handle = out[0] else {
+            throw .failed(code: code, message: raw.sqlite3_errstr(code))
+        }
+        if code != raw.SQLITE_OK {
+            defer { handle.close() }
+            try check(code, handle)
+        }
+        return Db(handle: handle)
+    }
+
+    /// Compiles [sql] into a [Statement].
+    pub fn prepare(sql: string) throws(SqliteError) -> Statement {
+        let out = Pointer<raw.Sqlite3Stmt>(count: 1)
+        defer { out.free() }
+        let (code, pzTail: _) = raw.sqlite3_prepare_v2(handle, sql, -1, out)
+        try check(code, handle)
+        guard let stmt = out[0] else {
+            throw .misuse(message: "no SQL statement in \"{sql}\"")
+        }
+        var columns: [string] = []
+        for i in 0..raw.sqlite3_column_count(stmt) {
+            columns.push(raw.sqlite3_column_name(stmt, i))
+        }
+        return Statement(stmt: stmt, db: self, columns: columns)
+    }
+
+    /// Runs [sql] with [params], returning the number of rows it changed.
+    pub fn execute(sql: string, params: [Value] = []) throws(SqliteError) -> int {
+        let stmt = try prepare(sql)
+        defer { stmt.close() }
+        try stmt.bind(params)
+        while let _ = try stmt.step() {}
+        return raw.sqlite3_changes(handle)
+    }
+
+    /// Runs the query [sql] with [params], returning every row.
+    pub fn query(sql: string, params: [Value] = []) throws(SqliteError) -> [Row] {
+        let stmt = try prepare(sql)
+        defer { stmt.close() }
+        try stmt.bind(params)
+        return try stmt.all()
+    }
+
+    /// The rowid of the last row inserted.
+    pub get lastInsertId -> int => raw.sqlite3_last_insert_rowid(handle)
+
+    /// Runs the statements of [sql], separated by semicolons, returning
+    /// each row they give as its text values joined by `|`.
+    pub fn script(sql: string) throws(SqliteError) -> [string] {
+        var rows: [string] = []
+        let (code, :errmsg) = raw.sqlite3_exec(handle, sql, fn(n: int, values: Pointer<Pointer<uint8>>, names: Pointer<Pointer<uint8>>) -> int {
+            var row: [string] = []
+            for i in 0..n {
+                row.push(values[i]?.copyString() ?? "NULL")
+            }
+            rows.push(row.join("|"))
+            return 0
+        })
+        if code != raw.SQLITE_OK {
+            throw .failed(code: code, message: errmsg ?? raw.sqlite3_errstr(code))
+        }
+        return rows
+    }
+
+    /// Runs [body] in a transaction, committed when it returns and rolled
+    /// back when it throws, passing the error on.
+    pub fn transaction(body: fn() throws(SqliteError)) throws(SqliteError) {
+        try execute("BEGIN")
+        try body() catch e {
+            try execute("ROLLBACK")
+            throw e
+        }
+        try execute("COMMIT")
+    }
+
+    /// Defines the SQL function [name], taking [argc] arguments, as [body].
+    /// SQLite keeps the closure until the database closes or the function
+    /// is defined again.
+    pub fn function(name: string, argc: int, body: fn([Value]) -> Value) throws(SqliteError) {
+        let code = raw.glue_create_function(handle, name, argc, fn(call: raw.Sqlite3Context, n: int, argv: Pointer<raw.Sqlite3Value>) {
+            var args: [Value] = []
+            for i in 0..n {
+                args.push(if let v = argv[i] { argumentValue(v) } else { .null })
+            }
+            setResult(call, body(args))
+        })
+        try check(code, handle)
+    }
+
+    /// Closes the connection now rather than when it is collected.
+    pub fn close() {
+        handle.close()
+    }
+}

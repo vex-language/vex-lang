@@ -29,9 +29,6 @@ func (c *checker) declareIfaceExt(d *ast.ExtensionDecl, i *Interface) {
 		case md.Accessor != ast.Method:
 			c.errorAt(md.Name, "write a method instead: fn "+md.Name.Name+"() -> ...", "an extension of an interface can only add methods")
 			continue
-		case len(md.TypeParams) > 0:
-			c.errorAt(md.TypeParams[0], "write it as a generic top-level function", "methods added to an interface can't have their own type parameters yet")
-			continue
 		}
 		c.units[md] = c.units[d]
 		c.pendingExts = append(c.pendingExts, &Func{Name: md.Name.Name, Module: c.mod, Decl: md, Iface: i, Ext: c.mod})
@@ -49,6 +46,11 @@ func (c *checker) ifaceExts() {
 		switch {
 		case c.reserved(f.Decl.Name, "a method"):
 		case c.extClash(i, f):
+		case bodyUsesSelf(f.Decl) || usesSelf(f.Decl):
+			c.perTypeMethod(i, f)
+		case c.genericMethod(f, false, true):
+			// Its instances are made at the calls.
+			i.Exts = append(i.Exts, f)
 		default:
 			c.signature(f)
 			i.Exts = append(i.Exts, f)
@@ -109,9 +111,9 @@ func extIfaces(t Type) []*Interface {
 }
 
 // Checks a call of [name] on a value of type [t], [recv] (nil for self),
-// when it is a method an interface extension adds. Reports false when
-// none applies.
-func (c *checker) extCall(e *ast.CallExpr, recv ast.Expr, at ast.Node, t Type, name string) (Type, bool) {
+// when it is a method an interface extension adds; [want] helps infer the
+// type arguments of a generic one. Reports false when none applies.
+func (c *checker) extCall(e *ast.CallExpr, recv ast.Expr, at ast.Node, t Type, name string, want Type) (Type, bool) {
 	var f *Func
 	for _, i := range extIfaces(t) {
 		if f = extOf(i, name); f != nil {
@@ -125,7 +127,13 @@ func (c *checker) extCall(e *ast.CallExpr, recv ast.Expr, at ast.Node, t Type, n
 		c.checkArgs(e)
 		return Invalid, true
 	}
-	c.info.Calls[e] = &Call{Kind: MethodCall, Func: f, Recv: recv, Args: c.bind(e, paramSlots(f), name)}
+	if f.PerType {
+		f = c.perTypeCopy(t, f)
+	}
+	if f = c.methodInst(e, f, want); f == nil {
+		return Invalid, true
+	}
+	c.info.Calls[e] = &Call{Kind: MethodCall, Func: f, Recv: recv, Args: c.bind(e, c.paramSlots(f), name)}
 	return f.Result, true
 }
 

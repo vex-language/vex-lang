@@ -1,0 +1,16 @@
+/// A place in the program's source, as a parameter defaulting to
+/// `#callerLocation` receives it.
+pub struct SourceLocation: Hashable, Codable {
+    /// The `.vx` file, relative to the project folder, with forward
+    /// slashes, such as `lib/cart.vx`.
+    pub let file: string
+
+    /// The line, counted from 1.
+    pub let line: int
+
+    /// The column, counted from 1.
+    pub let column: int
+
+    /// Returns the location as `file:line:column`.
+    pub fn toString() -> string => "{file}:{line}:{column}"
+}

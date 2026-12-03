@@ -1,0 +1,41 @@
+// Future.isDone, and vex_poll called by C from code that isn't async.
+// With --in-task, async code calls it, which stops the program.
+import "vex:os"
+import "vex:time"
+
+extern fn poll() -> int as "vex_poll"
+
+async fn work(ms: int) throws -> int {
+    await time.sleep(ms)
+    if ms < 0 {
+        throw Error("negative")
+    }
+    return ms
+}
+
+async fn pollInTask() {
+    await time.sleep(1)
+    poll()
+}
+
+fn main() throws {
+    if os.args().contains("--in-task") {
+        run(pollInTask())
+        return
+    }
+    let quick = work(1)
+    let slow = work(5000)
+    let failing = work(-1)
+    println(quick.isDone, slow.isDone, failing.isDone)
+    while !quick.isDone || !failing.isDone {
+        // Platform code drives the loop here; poll returns the wait in ms.
+        let wait = poll()
+        if wait > 1000 {
+            println("long wait")
+        }
+    }
+    println(quick.isDone, slow.isDone, failing.isDone)
+    slow.cancel()
+    println(slow.isDone, slow.isCancelled)
+    println(try run(quick))
+}

@@ -98,13 +98,14 @@ func (g *gen) armTemps(m *ast.MatchExpr) []string {
 
 // Returns the opening of arm [i]: `if (...) {`, `} else if (...) {`, or
 // `} else {` for the last arm, which the checker guarantees matches
-// whatever the earlier arms didn't. The arm's bindings follow.
+// whatever the earlier arms didn't, unless types declared in tests may
+// reach it. The arm's bindings follow.
 func (g *gen) armHeader(m *ast.MatchExpr, i int, subject string) string {
 	arm := m.Arms[i]
 	vars := g.info.Matches[m].Arms[i].Vars
 	c := g.patCond(arm.Pattern, subject)
 	var head string
-	if i == len(m.Arms)-1 {
+	if i == len(m.Arms)-1 && len(g.info.Matches[m].TestTypes) == 0 {
 		head = "{"
 		if i > 0 {
 			head = "} else {"
@@ -154,9 +155,51 @@ func (g *gen) matchStmt(m *ast.MatchExpr) {
 		}
 		g.ind--
 	}
+	if trap := g.testTypeTrap(m); trap != "" {
+		g.line("} else {")
+		g.line("    %s;", trap)
+	}
 	g.line("}")
 	g.ind--
 	g.line("}")
+}
+
+// Returns the C that stops the program when a value of a type declared in
+// tests or bench programs reaches a match on a sealed interface without an arm for it, or ""
+// when no such type exists.
+func (g *gen) testTypeTrap(m *ast.MatchExpr) string {
+	ts := g.info.Matches[m].TestTypes
+	if len(ts) == 0 {
+		return ""
+	}
+	names := make([]string, len(ts))
+	benches := 0
+	for i, t := range ts {
+		names[i] = t.String()
+		var mod *types.Module
+		switch t := t.(type) {
+		case *types.Struct:
+			mod = t.Module
+		case *types.Enum:
+			mod = t.Module
+		}
+		if mod != nil && mod.Bench() {
+			benches++
+		}
+	}
+	where := "tests"
+	switch benches {
+	case 0:
+	case len(ts):
+		where = "bench programs"
+	default:
+		where = "tests and bench programs"
+	}
+	what := strings.Join(names, " or ") + ", a type declared in " + where
+	if len(ts) > 1 {
+		what = strings.Join(names, " or ") + ", types declared in " + where
+	}
+	return fmt.Sprintf("vx_fail(%d, %s)", g.lineOf(m), cQuote("match has no arm for "+what))
 }
 
 // Returns a match used as a value, as a statement expression.
@@ -190,6 +233,9 @@ func (g *gen) matchExpr(m *ast.MatchExpr) string {
 		} else {
 			fmt.Fprintf(&b, "%s = %s; ", result, g.expr(arm.Expr))
 		}
+	}
+	if trap := g.testTypeTrap(m); trap != "" {
+		b.WriteString("} else { " + trap + "; ")
 	}
 	b.WriteString("} ")
 	if t != types.Void {

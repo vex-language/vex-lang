@@ -1,0 +1,570 @@
+/// TCP and UDP sockets, and TLS clients and servers, on the event loop.
+///
+/// Connecting, reading, writing and accepting wait without blocking the
+/// program: other tasks keep running until the socket is ready. Host names
+/// resolve on a thread of their own. TLS uses each system's own stack:
+/// OpenSSL's libssl on Linux, Secure Transport on Apple systems and
+/// SChannel on Windows.
+
+import "vex:time"
+
+extern type Lookup as "vxh_lookup" release "vxh_lookup_release"
+extern type Handle as "vxh_sock" release "vxh_sock_free"
+
+extern fn cError() -> string as "vxh_net_error"
+extern fn cKind() -> int as "vxh_net_kind"
+extern fn cLookup(host: string, port: int, passive: bool, udp: bool) -> Lookup? as "vxh_lookup_start"
+extern fn cLookupDone(l: Lookup) -> bool as "vxh_lookup_done"
+extern fn cLookupFd(l: Lookup) -> int as "vxh_lookup_fd"
+extern fn cLookupCount(l: Lookup) -> int as "vxh_lookup_count"
+extern fn cLookupError(l: Lookup) -> string as "vxh_lookup_error"
+extern fn cLookupHost(l: Lookup, i: int) -> string? as "vxh_lookup_host"
+extern fn cFd(h: Handle) -> int as "vxh_sock_fd"
+extern fn cConnect(l: Lookup, i: int) -> Handle? as "vxh_tcp_connect"
+extern fn cConnectFinish(h: Handle) -> int as "vxh_connect_finish"
+extern fn cListen(l: Lookup, i: int, backlog: int) -> Handle? as "vxh_tcp_listen"
+extern fn cAccept(h: Handle) -> Handle? as "vxh_accept"
+extern fn cHost(h: Handle, peer: bool) -> string? as "vxh_sock_host"
+extern fn cPort(h: Handle, peer: bool) -> int as "vxh_sock_port"
+extern fn cRead(h: Handle, buf: Bytes) -> int as "vxh_read"
+extern fn cWrite(h: Handle, data: Bytes) -> int as "vxh_write"
+extern fn cFlush(h: Handle) -> int as "vxh_flush"
+extern fn cUdpBind(l: Lookup, i: int) -> Handle? as "vxh_udp_bind"
+extern fn cUdpSend(h: Handle, to: Lookup, data: Bytes) -> int as "vxh_udp_send"
+extern fn cUdpReceive(h: Handle, buf: Bytes) -> int as "vxh_udp_recv"
+extern fn cUdpFromHost(h: Handle) -> string? as "vxh_udp_from_host"
+extern fn cUdpFromPort(h: Handle) -> int as "vxh_udp_from_port"
+extern fn cTlsStart(h: Handle, name: string, caFile: string?, verify: bool) -> int as "vxh_tls_start"
+extern fn cTlsHandshake(h: Handle) -> int as "vxh_tls_handshake"
+extern fn cTlsServe(h: Handle, certificateFile: string, keyFile: string) -> int as "vxh_tls_serve"
+extern fn cWait(fd: int, write: bool) -> Future<void> as "vx_fd_wait"
+extern fn cClosing(fd: int) as "vx_fd_closed"
+
+// The results of the C side besides counts.
+let eof = -2
+let wantRead = -3
+let wantWrite = -4
+
+/// Why a network operation failed.
+pub enum NetError {
+    /// Nothing listens at the address: the connection was refused.
+    refused(address: string)
+    /// The time given ran out, or the system gave up waiting.
+    timeout
+    /// The host's name couldn't be resolved to an address.
+    dnsFailed(host: string, reason: string)
+    /// No route leads to the address, or the network is down.
+    unreachable(address: string, reason: string)
+    /// The other end reset the connection, or went away while writing.
+    reset
+    /// Another socket already uses the address.
+    addressInUse(address: string)
+    /// The socket was closed by this program.
+    closed
+    /// The other end closed the connection before enough bytes arrived.
+    endOfStream
+    /// The TLS handshake or a TLS record failed.
+    tls(reason: string)
+    /// The server's certificate isn't trusted, or isn't for its name.
+    certificate(reason: string)
+    /// Any other failure, with the system's reason.
+    other(reason: string)
+
+    /// Returns a message that describes the failure.
+    fn toString() -> string => match self {
+        refused(a) => "connection refused by {a}"
+        timeout => "timed out"
+        dnsFailed(h, r) => "can't resolve {h}: {r}"
+        unreachable(a, r) => "can't reach {a}: {r}"
+        reset => "the connection was reset"
+        addressInUse(a) => "the address {a} is already in use"
+        closed => "the socket is closed"
+        endOfStream => "the connection ended early"
+        tls(r) => "TLS failed: {r}"
+        certificate(r) => "the server's certificate isn't trusted: {r}"
+        other(r) => r
+    }
+}
+
+/// Returns the error the C side recorded for [address].
+fn lastError(address: string) -> NetError {
+    let reason = cError()
+    return match cKind() {
+        1 => .refused(address: address)
+        2 => .timeout
+        3 => .unreachable(address: address, reason: reason)
+        4 => .reset
+        5 => .addressInUse(address: address)
+        7 => .tls(reason: reason)
+        8 => .certificate(reason: reason)
+        _ => .other(reason: reason)
+    }
+}
+
+/// A host and port, such as `127.0.0.1:8080` or `[::1]:443`.
+pub struct Address: Hashable {
+    /// The host: a numeric IPv4 or IPv6 address, or a name.
+    pub let host: string
+    /// The port, from 0 to 65535.
+    pub let port: int
+
+    /// Returns the address as `host:port`, with IPv6 hosts in brackets.
+    fn toString() -> string {
+        if host.contains(":") {
+            return "[{host}]:{port}"
+        }
+        return "{host}:{port}"
+    }
+}
+
+/// Throws unless [host] and [port] can be passed to the system.
+fn checkAddress(host: string, port: int) throws(NetError) {
+    if host.contains("\u{0}") {
+        throw .other(reason: "the host contains a NUL character")
+    }
+    if port < 0 || port > 65535 {
+        throw .other(reason: "the port must be 0 to 65535, not {port}")
+    }
+}
+
+/// Returns the addresses of [host], waiting for them without blocking.
+async fn resolve(host: string, port: int, passive: bool, udp: bool) throws(NetError) -> Lookup {
+    try checkAddress(host, port)
+    guard let l = cLookup(host, port, passive, udp) else {
+        throw .other(reason: "out of memory")
+    }
+    var done = false
+    defer {
+        if !done {
+            l.close()
+        }
+    }
+    while !cLookupDone(l) {
+        await cWait(cLookupFd(l), false)
+    }
+    if cLookupCount(l) <= 0 {
+        throw .dnsFailed(host: host, reason: cLookupError(l))
+    }
+    done = true
+    return l
+}
+
+/// Returns the IPv4 and IPv6 addresses of [host], in the order the system
+/// prefers them.
+pub async fn lookup(host: string) throws(NetError) -> [string] {
+    let l = try await resolve(host, 0, false, false)
+    defer { l.close() }
+    var out: [string] = []
+    for i in 0..cLookupCount(l) {
+        if let a = cLookupHost(l, i) {
+            if !out.contains(a) {
+                out.push(a)
+            }
+        }
+    }
+    return out
+}
+
+/// A TCP connection, plain or over TLS.
+pub struct Socket {
+    h: Handle?
+    pending = Bytes()
+    /// The address of this end of the connection.
+    pub let localAddress: Address
+    /// The address of the other end of the connection.
+    pub let remoteAddress: Address
+
+    static fn wrap(h: Handle) -> Socket {
+        return Socket(h: h, localAddress: Address(host: cHost(h, false) ?? "", port: cPort(h, false)), remoteAddress: Address(host: cHost(h, true) ?? "", port: cPort(h, true)))
+    }
+
+    /// Whether [close] hasn't been called yet.
+    pub get isOpen -> bool => h != nil
+
+    fn handle() throws(NetError) -> Handle {
+        guard let s = h else {
+            throw .closed
+        }
+        return s
+    }
+
+    /// Returns the bytes that have arrived, waiting until there is at least
+    /// one, and at most [max] of them. Returns empty bytes once the other
+    /// end has closed the connection.
+    pub async fn read(max: int = 65536) throws(NetError) -> Bytes {
+        if max < 1 {
+            throw .other(reason: "read needs a max of 1 or more, not {max}")
+        }
+        if pending.len > 0 {
+            let n = if pending.len < max { pending.len } else { max }
+            let out = pending[0..n]
+            pending = pending[n..]
+            return out
+        }
+        let buf = Bytes(count: max)
+        while true {
+            let s = try handle()
+            let n = cRead(s, buf)
+            if n > 0 {
+                return buf[0..n]
+            }
+            if n == eof {
+                return Bytes()
+            }
+            if n != wantRead && n != wantWrite {
+                throw lastError("{remoteAddress}")
+            }
+            await cWait(cFd(s), n == wantWrite)
+        }
+    }
+
+    /// Returns exactly [count] bytes, waiting for all of them. Throws
+    /// [NetError.endOfStream] when the connection ends first.
+    pub async fn readExactly(count: int) throws(NetError) -> Bytes {
+        let out = Bytes()
+        while out.len < count {
+            let more = try await read(count - out.len)
+            if more.isEmpty {
+                pending = out
+                throw .endOfStream
+            }
+            out.append(more)
+        }
+        return out
+    }
+
+    /// Returns the next line of text, without its `\n` or `\r\n`, waiting
+    /// for it; nil once the other end has closed and no text is left.
+    pub async fn readLine() throws(NetError) -> string? {
+        while true {
+            for i, b in pending {
+                if b == 0x0a {
+                    var end = i
+                    if end > 0 && pending[end - 1] == 0x0d {
+                        end -= 1
+                    }
+                    let line = pending[0..end]
+                    pending = pending[i + 1..]
+                    return line.decodeUtf8() ?? ""
+                }
+            }
+            let held = pending
+            pending = Bytes()
+            let more = try await read() catch e {
+                pending = held
+                throw e
+            }
+            if more.isEmpty {
+                if held.isEmpty {
+                    return nil
+                }
+                return held.decodeUtf8() ?? ""
+            }
+            held.append(more)
+            pending = held
+        }
+    }
+
+    /// Returns a stream of the bytes as they arrive, in pieces as the
+    /// network delivers them. It ends when the connection is closed at
+    /// either end or reading fails.
+    pub async fn incoming() -> Stream<Bytes> {
+        while h != nil {
+            let data = try? await read()
+            guard let d = data else {
+                return
+            }
+            if d.isEmpty {
+                return
+            }
+            yield d
+        }
+    }
+
+    /// Sends [data], waiting while the connection can't take more, so a
+    /// slow reader at the other end slows the writer instead of filling
+    /// memory.
+    pub async fn write(data: Bytes) throws(NetError) {
+        var rest = data
+        while true {
+            let s = try handle()
+            let n = if rest.len > 0 { cWrite(s, rest) } else { cFlush(s) }
+            if n == 0 && rest.len == 0 {
+                return
+            }
+            if n >= 0 {
+                rest = rest[n..]
+                continue
+            }
+            if n != wantRead && n != wantWrite {
+                throw lastError("{remoteAddress}")
+            }
+            await cWait(cFd(s), n == wantWrite)
+        }
+    }
+
+    /// Sends the UTF-8 bytes of [text].
+    pub async fn writeString(text: string) throws(NetError) {
+        try await write(text.toBytes())
+    }
+
+    /// Closes the connection, ending a TLS session with a close notice.
+    /// Reading or writing afterwards throws [NetError.closed].
+    pub fn close() {
+        if let s = h {
+            cClosing(cFd(s))
+            s.close()
+        }
+        h = nil
+    }
+}
+
+/// Connects to [host] at [port], once its name resolves, trying each of
+/// its addresses in turn. Throws [NetError.timeout] when [timeoutMs]
+/// milliseconds pass first; 0 waits as long as the system does.
+pub async fn connect(host: string, port: int, timeoutMs: int = 30000) throws(NetError) -> Socket {
+    if timeoutMs <= 0 {
+        return try await open(host, port, false, "", nil, true)
+    }
+    guard let s = try await time.timeout(open(host, port, false, "", nil, true), timeoutMs) else {
+        throw .timeout
+    }
+    return s
+}
+
+/// Connects to [host] at [port] like [connect], then starts TLS, checking
+/// that the server's certificate is trusted and is for [serverName], which
+/// defaults to [host]. [caFile] names a PEM file of more certificates to
+/// trust, such as a private CA's. [verifyCertificate] set to false accepts
+/// any certificate, which suits tests only: anyone on the path can then
+/// read and change the traffic.
+pub async fn connectTls(host: string, port: int, timeoutMs: int = 30000, serverName: string? = nil, caFile: string? = nil, verifyCertificate: bool = true) throws(NetError) -> Socket {
+    let name = serverName ?? host
+    if name.contains("\u{0}") || (caFile ?? "").contains("\u{0}") {
+        throw .other(reason: "the server name or CA file contains a NUL character")
+    }
+    if timeoutMs <= 0 {
+        return try await open(host, port, true, name, caFile, verifyCertificate)
+    }
+    guard let s = try await time.timeout(open(host, port, true, name, caFile, verifyCertificate), timeoutMs) else {
+        throw .timeout
+    }
+    return s
+}
+
+async fn open(host: string, port: int, tls: bool, name: string, caFile: string?, verify: bool) throws(NetError) -> Socket {
+    let l = try await resolve(host, port, false, false)
+    defer { l.close() }
+    var failure: NetError = .other(reason: "no address")
+    for i in 0..cLookupCount(l) {
+        let address = "{Address(host: cLookupHost(l, i) ?? host, port: port)}"
+        guard let h = cConnect(l, i) else {
+            failure = lastError(address)
+            continue
+        }
+        var made = false
+        defer {
+            if !made {
+                h.close()
+            }
+        }
+        await cWait(cFd(h), true)
+        if cConnectFinish(h) < 0 {
+            failure = lastError(address)
+            continue
+        }
+        if tls {
+            if cTlsStart(h, name, caFile, verify) < 0 {
+                throw lastError(address)
+            }
+            while true {
+                let r = cTlsHandshake(h)
+                if r == 0 {
+                    break
+                }
+                if r != wantRead && r != wantWrite {
+                    throw lastError(address)
+                }
+                await cWait(cFd(h), r == wantWrite)
+            }
+        }
+        made = true
+        return Socket.wrap(h)
+    }
+    throw failure
+}
+
+/// A socket that waits for TCP connections.
+pub struct Listener {
+    h: Handle?
+    /// The address it listens on, with the port the system chose when
+    /// asked for port 0.
+    pub let address: Address
+
+    /// Returns the next connection, waiting for one.
+    pub async fn accept() throws(NetError) -> Socket {
+        while true {
+            guard let s = h else {
+                throw .closed
+            }
+            if let c = cAccept(s) {
+                return Socket.wrap(c)
+            }
+            if cKind() != 0 {
+                throw lastError("{address}")
+            }
+            await cWait(cFd(s), false)
+        }
+    }
+
+    /// Returns a stream of the connections as they come, for `for await`.
+    /// It ends when the listener is closed or accepting fails.
+    pub async fn connections() -> Stream<Socket> {
+        while h != nil {
+            let c = try? await accept()
+            guard let s = c else {
+                return
+            }
+            yield s
+        }
+    }
+
+    /// Stops listening, ending the stream of connections. Connections
+    /// already accepted stay open.
+    pub fn close() {
+        if let s = h {
+            cClosing(cFd(s))
+            s.close()
+        }
+        h = nil
+    }
+}
+
+/// Listens for TCP connections on [host] at [port]: `"127.0.0.1"` or
+/// `"localhost"` for this machine only, `""` for every interface, IPv4
+/// and IPv6. Port 0 lets the system choose a free port, which
+/// [Listener.address] shows. [backlog] is how many connections may wait
+/// to be accepted.
+pub async fn listen(host: string, port: int, backlog: int = 128) throws(NetError) -> Listener {
+    let l = try await resolve(host, port, true, false)
+    defer { l.close() }
+    var failure: NetError = .other(reason: "no address")
+    for i in 0..cLookupCount(l) {
+        guard let h = cListen(l, i, backlog) else {
+            failure = lastError("{Address(host: cLookupHost(l, i) ?? host, port: port)}")
+            continue
+        }
+        return Listener(h: h, address: Address(host: cHost(h, false) ?? host, port: cPort(h, false)))
+    }
+    throw failure
+}
+
+/// Listens for TCP connections like [listen] and runs TLS on each one it
+/// accepts, as a server with the certificate chain in [certificateFile]
+/// and its private key in [keyFile], both PEM files. [keyFile] defaults
+/// to [certificateFile], for one file that holds both. An accepted
+/// [Socket] runs its handshake on its first read or write, so a slow
+/// client holds up only its own task, and a failed handshake throws
+/// there.
+pub async fn listenTls(host: string, port: int, certificateFile: string, keyFile: string? = nil, backlog: int = 128) throws(NetError) -> Listener {
+    let key = keyFile ?? certificateFile
+    if certificateFile.contains("\u{0}") || key.contains("\u{0}") {
+        throw .other(reason: "the certificate or key file name contains a NUL character")
+    }
+    let l = try await listen(host, port, backlog)
+    guard let h = l.h else {
+        throw .closed
+    }
+    if cTlsServe(h, certificateFile, key) < 0 {
+        let e = lastError("{l.address}")
+        l.close()
+        throw e
+    }
+    return l
+}
+
+/// A datagram that a [UdpSocket] received.
+pub struct Datagram {
+    /// The bytes of the datagram.
+    pub let data: Bytes
+    /// Where it came from, for replying.
+    pub let from: Address
+}
+
+/// A UDP socket, which sends and receives datagrams: messages that arrive
+/// whole or not at all, in any order.
+pub struct UdpSocket {
+    h: Handle?
+    /// The address the socket is bound to, with the port the system chose
+    /// when asked for port 0.
+    pub let localAddress: Address
+
+    fn handle() throws(NetError) -> Handle {
+        guard let s = h else {
+            throw .closed
+        }
+        return s
+    }
+
+    /// Sends [data] as one datagram to [to].
+    pub async fn send(data: Bytes, to: Address) throws(NetError) {
+        let l = try await resolve(to.host, to.port, false, true)
+        defer { l.close() }
+        while true {
+            let s = try handle()
+            let n = cUdpSend(s, l, data)
+            if n >= 0 {
+                return
+            }
+            if n != wantWrite {
+                throw lastError("{to}")
+            }
+            await cWait(cFd(s), true)
+        }
+    }
+
+    /// Returns the next datagram, waiting for it. A datagram longer than
+    /// [max] bytes is cut short.
+    pub async fn receive(max: int = 65536) throws(NetError) -> Datagram {
+        if max < 1 {
+            throw .other(reason: "receive needs a max of 1 or more, not {max}")
+        }
+        let buf = Bytes(count: max)
+        while true {
+            let s = try handle()
+            let n = cUdpReceive(s, buf)
+            if n >= 0 {
+                return Datagram(data: buf[0..n], from: Address(host: cUdpFromHost(s) ?? "", port: cUdpFromPort(s)))
+            }
+            if n != wantRead {
+                throw lastError("{localAddress}")
+            }
+            await cWait(cFd(s), false)
+        }
+    }
+
+    /// Closes the socket.
+    pub fn close() {
+        if let s = h {
+            cClosing(cFd(s))
+            s.close()
+        }
+        h = nil
+    }
+}
+
+/// Opens a UDP socket bound to [host] at [port], as [listen] binds: port
+/// 0 lets the system choose.
+pub async fn bind(host: string, port: int) throws(NetError) -> UdpSocket {
+    let l = try await resolve(host, port, true, true)
+    defer { l.close() }
+    var failure: NetError = .other(reason: "no address")
+    for i in 0..cLookupCount(l) {
+        guard let h = cUdpBind(l, i) else {
+            failure = lastError("{Address(host: cLookupHost(l, i) ?? host, port: port)}")
+            continue
+        }
+        return UdpSocket(h: h, localAddress: Address(host: cHost(h, false) ?? host, port: cPort(h, false)))
+    }
+    throw failure
+}

@@ -499,8 +499,14 @@ func TestBuildLineInfo(t *testing.T) {
 		{`VX_LIT("done")`, 10},
 	} {
 		found := false
+		// Only lines from the program's own file count, not those of the
+		// standard library's functions, such as SourceLocation.toString.
+		inFile := true
 		for i := first + 1; i < len(lines); i++ {
-			if !strings.Contains(lines[i], tt.code) {
+			if strings.HasPrefix(lines[i], "#line ") && strings.Contains(lines[i], " \"") {
+				inFile = strings.HasSuffix(lines[i], " "+strconv.Quote(path))
+			}
+			if !inFile || !strings.Contains(lines[i], tt.code) {
 				continue
 			}
 			found = true

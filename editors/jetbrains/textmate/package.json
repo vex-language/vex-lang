@@ -1,0 +1,21 @@
+{
+  "name": "vex",
+  "displayName": "Vex",
+  "contributes": {
+    "languages": [
+      {
+        "id": "vex",
+        "aliases": ["Vex", "vex"],
+        "extensions": [".vx"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "vex",
+        "scopeName": "source.vex",
+        "path": "./syntaxes/vex.tmLanguage.json"
+      }
+    ]
+  }
+}

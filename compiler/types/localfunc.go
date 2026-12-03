@@ -14,7 +14,9 @@ func (c *checker) localFunc(s *ast.LocalFuncStmt) {
 	}
 	ft := &FuncType{Async: d.Async, Result: Void}
 	for _, p := range d.Params {
-		if p.Default != nil {
+		if p.Internal {
+			c.errorAt(p, "remove internal: only code around it can call a local function", "parameters of local functions can't be internal")
+		} else if p.Default != nil {
 			c.errorAt(p.Default, "remove the default, or declare the function at the top level", "parameters of local functions can't have default values")
 		}
 		ft.Params = append(ft.Params, c.resolveType(p.Type))

@@ -1,0 +1,14 @@
+SQLite available: true
+inserted pen as row 1
+inserted notebook as row 2
+inserted ruler as row 3
+  pen: 1.5 note=NULL tag=x'cafe'
+  ruler: 2.0 note=out of stock tag=NULL
+rolled back: UNIQUE constraint failed: items.name
+constraint: NOT NULL constraint failed: items.name
+pen (100)
+notebook (40)
+ruler (25)
+["pen|100", "notebook|40", "3"]
+script: no such table: nowhere
+stock value: 370.0

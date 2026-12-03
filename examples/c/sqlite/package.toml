@@ -1,0 +1,15 @@
+# A Vex wrapper over the system's SQLite. The bind entry writes
+# sqlite/raw/sqlite3.vx from sqlite3.h; sqlite/raw/glue.vx and native/glue.c
+# are written by hand, and the sqlite module is the API programs use.
+[package]
+name = "sqlite"
+version = "0.1.0"
+
+[c]
+sources = ["native/glue.c"]
+libs = ["sqlite3"]
+# Only constants found in every sqlite3.h this is built with: macOS's has
+# Apple-only SQLITE_OPEN_FILEPROTECTION_* flags that Linux's lacks.
+bind = [
+    { header = "sqlite3.h", out = "sqlite/raw/sqlite3.vx", prefix = "sqlite3_,SQLITE_OK,SQLITE_ROW,SQLITE_DONE,SQLITE_BUSY,SQLITE_CONSTRAINT,SQLITE_CANTOPEN,SQLITE_MISUSE,SQLITE_OPEN_READ,SQLITE_OPEN_CREATE,SQLITE_OPEN_URI,SQLITE_OPEN_MEMORY,SQLITE_INTEGER,SQLITE_FLOAT,SQLITE_TEXT,SQLITE_BLOB,SQLITE_NULL,SQLITE_UTF8,SQLITE_DETERMINISTIC", release = { sqlite3 = "sqlite3_close_v2", sqlite3_stmt = "sqlite3_finalize", char = "sqlite3_free" } },
+]

@@ -150,6 +150,9 @@ type gen struct {
 	// The iterator descriptors written so far, by element type.
 	genDescs map[string]bool
 
+	// The type identities written so far.
+	dyn dynTypes
+
 	// The enums of the JSON module, and the functions converting values
 	// to and from them, which come after the constants they may use.
 	json, jsonErr *types.Enum
@@ -178,6 +181,11 @@ type Options struct {
 	// debugger, and the C keeps the functions that show values, so the
 	// debugger can call them.
 	Debug *DebugInfo
+
+	// Builds a library instead of a program: no C main, but vex_start,
+	// which prepares the runtime on the calling thread, runs main and
+	// returns, leaving the rest to the host's calls of vex_poll.
+	Library bool
 }
 
 // Returns the C source of the program described by [info], with stack
@@ -213,6 +221,12 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 		g.needRepr(o)
 	}
 	for _, t := range info.Converts {
+		g.needRepr(t)
+	}
+	for _, t := range info.TypeTests {
+		g.needRepr(t)
+	}
+	for _, t := range info.PatternTests {
 		g.needRepr(t)
 	}
 
@@ -261,6 +275,9 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	if g.traces {
 		g.line("#define VX_TRACES 1")
 	}
+	if info.Testing {
+		g.line("#define VX_TEST_CLOCK 1")
+	}
 	g.b.WriteString(runtime)
 	for _, m := range info.Modules {
 		if m.Path == "vex:crypto" {
@@ -276,10 +293,15 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	for _, e := range info.Enums {
 		g.line("typedef struct %s %s;", enumName(e), enumName(e))
 	}
+	g.tyinfoType()
 	g.valueTypedefs()
 	g.descType()
+	g.writeTypeInfos()
 	g.externLayouts(info)
 	for _, s := range heapStructs(info) {
+		if s.ByValue() {
+			continue
+		}
 		g.line("struct %s {", structName(s))
 		if len(s.Interfaces) > 0 {
 			g.line("    const vx_desc *vx_t;")
@@ -358,6 +380,14 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	if info.Testing {
 		g.testWrappers()
 	}
+	if opts.Library && info.Testing {
+		g.testLibraryMain(vars != "", consts != "")
+		return g.finish(info)
+	}
+	if opts.Library {
+		g.libraryStart(info, vars != "", consts != "")
+		return g.finish(info)
+	}
 	g.line("int main(int argc, char **argv) {")
 	g.line("    vx_argc = argc;")
 	g.line("    vx_argv = argv;")
@@ -375,7 +405,11 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 		g.testMain()
 	case main != nil && main.Async:
 		g.line("    vx_future *f = sp_fn_main();")
-		g.line("    vx_loop();")
+		if main.Throws != nil {
+			g.line("    vx_loop_main(f);")
+		} else {
+			g.line("    vx_loop();")
+		}
 		line := info.FileOf[main.Decl]<<lineBits | main.Decl.Pos().Line
 		g.line("    if (f->state == 0) vx_fail(%d, \"main waits for a future that can never complete, since nothing is left to run\");", line)
 		if main.Throws != nil {
@@ -394,6 +428,11 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	}
 	g.line("    return 0;")
 	g.line("}")
+	return g.finish(info)
+}
+
+// Ends the C of the program described by [info] and returns all of it.
+func (g *gen) finish(info *types.Info) string {
 	g.externConsts(info)
 	if g.lines != nil {
 		return pointBack(g.b.String(), g.lines.CFile)
@@ -466,6 +505,15 @@ func (g *gen) line(format string, args ...any) {
 // --- Names and types ---
 
 func structName(s *types.Struct) string { return "S_" + structIdent(s) }
+
+// Returns C code reading the field [name] of [x], a value of the struct
+// [s]: through the pointer, or from the value of a by-value struct.
+func fieldRef(s *types.Struct, x, name string) string {
+	if s.ByValue() {
+		return "(" + x + ").f_" + name
+	}
+	return x + "->f_" + name
+}
 
 // Returns the type the extension type [t] compiles to, or nil when [t]
 // isn't an extension type.
@@ -561,13 +609,13 @@ func funcName(f *types.Func) string {
 		prefix := map[ast.Accessor]string{ast.Method: "x", ast.Getter: "xg"}[f.Decl.Accessor]
 		return fmt.Sprintf("%s%s%d%s_%s", prefix, modTag(f.Module), len(recv), recv, cid(f.Name)) + typeArgsTag(f)
 	}
-	if f.TypeArgs != nil {
-		return "fn_" + modTag(f.Module) + cid(f.Name) + "__" + mangleList(f.TypeArgs)
-	}
 	if f.Iface != nil {
 		id := strings.TrimPrefix(ifaceName(f.Iface), "I")
 		prefix := map[ast.Accessor]string{ast.Method: "i", ast.Getter: "ig", ast.Setter: "is"}[f.Decl.Accessor]
-		return prefix + id + "_" + cid(f.Name)
+		return prefix + id + "_" + cid(f.Name) + typeArgsTag(f)
+	}
+	if f.TypeArgs != nil {
+		return "fn_" + modTag(f.Module) + cid(f.Name) + "__" + mangleList(f.TypeArgs)
 	}
 	return "fn_" + modTag(f.Module) + cid(f.Name)
 }
@@ -609,6 +657,9 @@ func ctype(t types.Type) string {
 		if u := t.Underlying(); u != nil {
 			return ctype(u)
 		}
+		if t.ByValue() {
+			return structName(t)
+		}
 		return structName(t) + " *"
 	case *types.FuncType:
 		return "vx_fn"
@@ -633,6 +684,10 @@ func ctype(t types.Type) string {
 		return "vx_range"
 	case types.Bytes:
 		return "vx_list *"
+	case types.TypeType:
+		return "const vx_tyinfo *"
+	case types.AnyHashable:
+		return "void *"
 	}
 	return "void"
 }
@@ -694,6 +749,9 @@ func mangle(t types.Type) string {
 	case *types.Pointer:
 		if t.Handle != nil {
 			return "P_" + mangle(t.Handle)
+		}
+		if t.Inner != nil {
+			return "PP_" + mangle(t.Inner)
 		}
 		return "P_" + t.Name
 	case *types.Channel:
@@ -835,12 +893,21 @@ func constructorSig(s *types.Struct) string {
 	if len(params) == 0 {
 		params = []string{"void"}
 	}
-	return fmt.Sprintf("%s *new_%s(%s)", structName(s), structName(s), strings.Join(params, ", "))
+	return fmt.Sprintf("%s new_%s(%s)", ctype(s), structName(s), strings.Join(params, ", "))
 }
 
 func (g *gen) constructor(s *types.Struct) {
 	g.line("")
 	g.line("static %s {", constructorSig(s))
+	if s.ByValue() {
+		g.line("    %s o;", structName(s))
+		for _, f := range s.Fields {
+			g.line("    o.f_%s = f_%s;", f.Name, f.Name)
+		}
+		g.line("    return o;")
+		g.line("}")
+		return
+	}
 	g.line("    %s *o = vx_alloc_obj(sizeof(%s), VXPM_%s);", structName(s), structName(s), structName(s))
 	if len(s.Interfaces) > 0 {
 		g.line("    o->vx_t = &desc_%s;", structIdent(s))
@@ -855,6 +922,34 @@ func (g *gen) constructor(s *types.Struct) {
 	}
 	g.line("    return o;")
 	g.line("}")
+}
+
+// Returns a pointer to a `SourceLocation` made once for the call [call]
+// that creates it from literals: a read-only static object, outside the
+// heap, so the collector never scans or frees it and each evaluation
+// allocates nothing. A struct passed by value needs no object.
+func (g *gen) staticLocation(call *ast.CallExpr) string {
+	c := g.info.Calls[call]
+	s := c.Struct
+	if s.ByValue() {
+		return g.expr(call)
+	}
+	var fields []string
+	if len(s.Interfaces) > 0 {
+		fields = append(fields, ".vx_t = &desc_"+structIdent(s))
+	}
+	for i, f := range s.Fields {
+		var v string
+		switch a := c.Args[i].(type) {
+		case *ast.StringLit:
+			v = fmt.Sprintf("{%s, %d}", cQuote(a.Value), len(a.Value))
+		default:
+			v = g.expr(a)
+		}
+		fields = append(fields, ".f_"+f.Name+" = "+v)
+	}
+	name := structName(s)
+	return fmt.Sprintf("({ static const %s vx_loc = {%s}; (%s *)&vx_loc; })", name, strings.Join(fields, ", "), name)
 }
 
 // Returns the C signature of [f], declaring its parameters when [define] is set.
@@ -902,6 +997,11 @@ func (g *gen) function(f *types.Func) {
 		return
 	}
 	if f.Decl.Variadic {
+		return
+	}
+	if f.PerType {
+		g.enter(g.b)
+		g.perTypeDispatch(f)
 		return
 	}
 	if f.Decl.Extern {
@@ -1049,6 +1149,10 @@ func repr(t types.Type, x string) string {
 		return "vx_range_str(" + x + ")"
 	case types.Bytes:
 		return "vx_bytes_str(" + x + ")"
+	case types.TypeType:
+		return "((" + x + ")->name)"
+	case types.AnyHashable:
+		return "vx_ah_repr(" + x + ")"
 	}
 	return "VX_LIT(\"\")"
 }
@@ -1080,6 +1184,9 @@ func writeLit(b, s string) string {
 func show(t types.Type, x string) string {
 	if t == types.String {
 		return x
+	}
+	if t == types.AnyHashable {
+		return "vx_ah_show(" + x + ")"
 	}
 	if showsInline(t) {
 		return fmt.Sprintf("show_%s(%s)", mangle(t), x)
@@ -1157,10 +1264,12 @@ func (g *gen) repr(name string, t types.Type) {
 			g.line("    vx_buf_add(b, VX_LIT(\")\"));")
 			break
 		}
-		g.line("    if (vx_repr_enter(v)) {")
-		g.line("        %s", writeLit("b", t.Name+"(...)"))
-		g.line("        return;")
-		g.line("    }")
+		if !t.ByValue() {
+			g.line("    if (vx_repr_enter(v)) {")
+			g.line("        %s", writeLit("b", t.Name+"(...)"))
+			g.line("        return;")
+			g.line("    }")
+		}
 		for i, f := range t.Fields {
 			label := f.Name + ": "
 			if i == 0 {
@@ -1169,7 +1278,7 @@ func (g *gen) repr(name string, t types.Type) {
 				label = ", " + label
 			}
 			g.line("    %s", writeLit("b", label))
-			g.line("    %s", write(f.Type, "b", "v->f_"+f.Name))
+			g.line("    %s", write(f.Type, "b", fieldRef(t, "v", f.Name)))
 		}
 		// A union shows each field read from its storage.
 		for i, f := range t.Members {
@@ -1185,7 +1294,9 @@ func (g *gen) repr(name string, t types.Type) {
 		if len(t.Fields) == 0 && len(t.Members) == 0 {
 			g.line("    %s", writeLit("b", t.Name+"("))
 		}
-		g.line("    vx_repr_leave(v);")
+		if !t.ByValue() {
+			g.line("    vx_repr_leave(v);")
+		}
 		g.line("    vx_buf_add(b, VX_LIT(\")\"));")
 	case *types.Optional:
 		g.line("    if (%s) {", present(t, "v"))
@@ -1298,7 +1409,7 @@ func (g *gen) stmt(s ast.Stmt) {
 			r.vals[v] = next
 		}
 	case *ast.WhileStmt:
-		if s.Bind != nil || len(s.More) > 0 {
+		if s.Bind != nil || s.Case != nil || len(s.More) > 0 {
 			r.forget(s)
 			g.emitStmt(s)
 			r.forget(s)
@@ -1366,7 +1477,7 @@ func (g *gen) emitStmt(s ast.Stmt) {
 	case *ast.WhileStmt:
 		g.loopOf(s.Body)
 		switch {
-		case len(s.More) > 0:
+		case len(s.More) > 0 || s.Case != nil:
 			g.whileConds(s)
 		case s.Bind != nil:
 			g.whileLet(s)
@@ -1650,11 +1761,11 @@ func (g *gen) assign(s *ast.AssignStmt) {
 			g.indexSet(s, x, set)
 			return
 		}
-		if _, ok := g.info.Types[x.X].(*types.Map); ok {
+		if mt, ok := g.info.Types[x.X].(*types.Map); ok {
 			m, k := g.temp(), g.temp()
 			setup = append(setup,
 				fmt.Sprintf("vx_map *%s = %s;", m, g.expr(x.X)),
-				fmt.Sprintf("%s = %s;", decl(g.info.Types[x.Index], k), g.expr(x.Index)))
+				fmt.Sprintf("%s = %s;", decl(mt.Key, k), g.expr(x.Index)))
 			target = fmt.Sprintf("(*(%s*)vx_map_set(vx_map_mut(%s, %d), &%s))", ctype(t), m, g.lineOf(x), k)
 			break
 		}
@@ -1664,7 +1775,7 @@ func (g *gen) assign(s *ast.AssignStmt) {
 				fmt.Sprintf("%s = %s;", decl(p, ptr), g.expr(x.X)),
 				fmt.Sprintf("int64_t %s = %s;", idx, g.expr(x.Index)))
 			target, inHeap = fmt.Sprintf("%s[%s]", ptr, idx), false
-			if p.Handle != nil {
+			if p.Indirect() {
 				cvalue = p.Elem
 			}
 			break
@@ -2148,6 +2259,9 @@ func (g *gen) value(e ast.Expr) string {
 		switch u := g.info.Uses[e].(type) {
 		case *types.Var:
 			if u.Narrows != nil {
+				if o, ok := u.Narrows.Type.(*types.Optional); ok {
+					return castTo(unwrap(o, g.varName(u.Narrows)), o.Elem, u.Type)
+				}
 				return fmt.Sprintf("((%s)%s)", ctype(u.Type), g.varName(u.Narrows))
 			}
 			return g.varName(u)
@@ -2155,7 +2269,7 @@ func (g *gen) value(e ast.Expr) string {
 			if wrapped(u.Owner) != nil {
 				return g.selfRef()
 			}
-			return g.selfRef() + "->f_" + u.Name
+			return fieldRef(u.Owner, g.selfRef(), u.Name)
 		case *types.Property:
 			return g.atLine(g.lineOf(e), g.memberCall(u.Get, g.selfType(), g.selfRef()))
 		case *types.SelfMember:
@@ -2175,6 +2289,9 @@ func (g *gen) value(e ast.Expr) string {
 	case *ast.FuncLit:
 		return g.funcLit(e)
 	case *ast.ImplicitMember:
+		if k := g.info.ImplicitConsts[e]; k != nil {
+			return g.constRef(k)
+		}
 		return caseFunc(g.info.CaseValues[e]) + "()"
 	case *ast.TryExpr:
 		return g.tryExpr(e)
@@ -2235,14 +2352,14 @@ func (g *gen) value(e ast.Expr) string {
 		if _, isNil := e.X.(*ast.NilLit); isNil && (e.Op == lexer.Eq || e.Op == lexer.NotEq) {
 			return g.nilTest(e.Op, e.Y)
 		}
-		operand := g.info.Types[e.X]
+		operand := g.typeOf(e.X)
 		if e.Op == lexer.EqEq || e.Op == lexer.NotEqEq {
 			cmp := "=="
 			if e.Op == lexer.NotEqEq {
 				cmp = "!="
 			}
 			return g.ordered([]ast.Expr{e.X, e.Y}, func(cs []string) string {
-				return fmt.Sprintf("((void *)(%s) %s (void *)(%s))", cs[0], cmp, cs[1])
+				return g.identity(e, cmp, cs[0], cs[1])
 			})
 		}
 		if (e.Op == lexer.Eq || e.Op == lexer.NotEq) && g.info.Operators[e] == nil && needsEqFunc(operand) {
@@ -2316,6 +2433,8 @@ func (g *gen) value(e ast.Expr) string {
 		return g.mapLit(e, t.(*types.Map))
 	case *ast.KnownExpr:
 		return g.expr(e.X)
+	case *ast.CallerLocation:
+		return g.staticLocation(g.info.CallerLocations[e])
 	case *ast.MemberExpr:
 		if f := g.info.TearOffs[e]; f != nil {
 			return g.expr(f)
@@ -2353,10 +2472,16 @@ func (g *gen) value(e ast.Expr) string {
 			return g.mapEntries(g.info.Types[e.X].(*types.Map), g.expr(e.X))
 		case "isCancelled":
 			return "((" + g.expr(e.X) + ")->state == 3)"
+		case "isDone":
+			return "((" + g.expr(e.X) + ")->state != 0)"
 		case "stream":
 			return g.expr(e.X)
 		case "isClosed":
 			return "((" + g.expr(e.X) + ")->closed)"
+		case "runtimeType":
+			return g.runtimeType(g.info.Types[e.X], g.expr(e.X))
+		case "type.name":
+			return "((" + g.expr(e.X) + ")->name)"
 		case "isNaN":
 			return "((bool)isnan(" + g.expr(e.X) + "))"
 		case "isFinite":
@@ -2373,7 +2498,7 @@ func (g *gen) value(e ast.Expr) string {
 			if wrapped(m.Field.Owner) != nil {
 				return x
 			}
-			return fmt.Sprintf("%s->f_%s", x, m.Field.Name)
+			return fieldRef(m.Field.Owner, x, m.Field.Name)
 		}
 		if g.info.Types[e.X] == types.String {
 			if m.Builtin == "isEmpty" {
@@ -2730,6 +2855,8 @@ func (g *gen) builtin(c *types.Call, result types.Type, line int) string {
 			return g.toJSON(g.info.Types[c.Args[0]], cs[0])
 		case "jsonAs":
 			return fmt.Sprintf("%s(%s, NULL, &%s)", g.fromJSONFunc(result), cs[0], g.tries[len(g.tries)-1].err)
+		case "AnyHashable":
+			return cs[0]
 		case "Bytes", "Bytes.count", "Bytes.list", "Bytes.fromHex":
 			return bytesBuiltin(c.Builtin, cs, result, line)
 		case "int.parse", "float.parse":
@@ -2807,6 +2934,8 @@ func (g *gen) memberBuiltin(e *ast.CallExpr, c *types.Call, line int) string {
 					decl(m.Key, k), cs[1], ctype(o), r, decl(m.Value, v), cs[0], line, k, v, r, wrapOpt(o, v), r)
 			case "copy":
 				return "vx_map_copy(" + cs[0] + ")"
+			case "clear":
+				return fmt.Sprintf("vx_map_clear(vx_map_mut(%s, %d))", cs[0], line)
 			}
 			return g.mapMember(e, c, m, cs, line)
 		}

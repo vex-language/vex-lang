@@ -61,6 +61,15 @@ func (c *checker) typeParams(tps []*ast.TypeParam) []*TypeParam {
 	saved := c.env
 	c.env = env
 	defer func() { c.env = saved }()
+	defer func() {
+		// Constraints an interface lists, such as Hashable, must be known
+		// when the signature using the parameter is resolved.
+		for _, p := range out {
+			for _, i := range p.Ifaces {
+				c.ifaceMembers(i)
+			}
+		}
+	}()
 	for n, tp := range tps {
 		p := out[n]
 		for _, id := range tp.Constraints {
@@ -149,6 +158,7 @@ func (c *checker) scratch(keepErrors bool, f func()) {
 	i.Selves = map[*ast.FuncDecl]*Var{}
 	i.Captures = map[*ast.FuncLit][]*Var{}
 	i.CaseValues = map[ast.Expr]*Case{}
+	i.ImplicitConsts = map[*ast.ImplicitMember]*Const{}
 	i.Wraps = map[ast.Expr]*Optional{}
 	i.Converts = map[ast.Expr]Type{}
 	i.ThrowingRefs = map[ast.Expr]bool{}
@@ -193,7 +203,7 @@ func (c *checker) scratch(keepErrors bool, f func()) {
 		i.Iterables = saved.Iterables
 		i.Operators, i.IndexSets = saved.Operators, saved.IndexSets
 		i.Chains, i.Matches, i.Throwing, i.Tries = saved.Chains, saved.Matches, saved.Throwing, saved.Tries
-		i.Known = saved.Known
+		i.Known, i.ImplicitConsts = saved.Known, saved.ImplicitConsts
 		i.PatternTypes, i.PatternCases, i.PatternStructs, i.PatternVars = saved.PatternTypes, saved.PatternCases, saved.PatternStructs, saved.PatternVars
 		if !keepErrors {
 			c.errs = errs
@@ -506,7 +516,7 @@ func (c *checker) paramDefaults(f *Func) {
 // Reports whether [f] belongs to an instance of a generic, whose body is
 // checked by its own job.
 func instanced(f *Func) bool {
-	return f.TypeArgs != nil || f.Owner != nil && f.Owner.generic != nil || f.Enum != nil && f.Enum.generic != nil || f.Iface != nil && f.Iface.generic != nil
+	return f.copied || f.PerType || f.TypeArgs != nil || f.Owner != nil && f.Owner.generic != nil || f.Enum != nil && f.Enum.generic != nil || f.Iface != nil && f.Iface.generic != nil
 }
 
 // --- Instances ---
@@ -529,6 +539,7 @@ func (c *checker) instStruct(g *genericStruct, args []Type, at ast.Node) *Struct
 	s := &Struct{Name: g.decl.Name.Name + "<" + typeList(args) + ">", Module: c.mod, Base: g.decl.Name.Name, Args: args, Decl: g.decl, generic: g, abstract: abstract}
 	if !abstract {
 		s.Decl = ast.Clone(g.decl)
+		c.callerDefaults(s.Decl)
 		c.registerClone(s.Decl, g.decl)
 		c.info.Structs = append(c.info.Structs, s)
 	}
@@ -562,6 +573,7 @@ func (c *checker) instFunc(g *genericFunc, args []Type, at ast.Node) *Func {
 	f := &Func{Name: g.decl.Name.Name, Module: c.mod, Decl: g.decl, TypeArgs: args}
 	if !abstract {
 		f.Decl = ast.Clone(g.decl)
+		c.callerDefaults(f.Decl)
 		c.register(f.Decl, c.units[g.decl])
 		c.info.FuncOf[f.Decl] = f
 		c.info.Funcs = append(c.info.Funcs, f)
@@ -626,7 +638,7 @@ func (c *checker) runInstance(depth int, failed bool, f func()) {
 func (c *checker) genericFuncCall(e *ast.CallExpr, g *genericFunc, want Type) Type {
 	tmpl := c.funcTemplate(g)
 	name := g.decl.Name.Name
-	args := c.inferTypeArgs(e, g.params, paramSlots(tmpl), tmpl.Result, want, name)
+	args := c.inferTypeArgs(e, g.params, c.paramSlots(tmpl), tmpl.Result, want, name)
 	if args == nil {
 		return Invalid
 	}
@@ -635,7 +647,7 @@ func (c *checker) genericFuncCall(e *ast.CallExpr, g *genericFunc, want Type) Ty
 		c.checkArgs(e)
 		return Invalid
 	}
-	c.info.Calls[e] = &Call{Kind: FuncCall, Func: f, Args: c.bind(e, paramSlots(f), name)}
+	c.info.Calls[e] = &Call{Kind: FuncCall, Func: f, Args: c.bind(e, c.paramSlots(f), name)}
 	return f.Result
 }
 
@@ -651,7 +663,7 @@ func (c *checker) genericStructCall(e *ast.CallExpr, g *genericStruct, want Type
 		c.checkArgs(e)
 		return Invalid
 	}
-	c.info.Calls[e] = &Call{Kind: ConstructorCall, Struct: s, Args: c.bind(e, fieldSlots(s), name)}
+	c.info.Calls[e] = &Call{Kind: ConstructorCall, Struct: s, Args: c.bind(e, c.ctorSlots(s), name)}
 	return s
 }
 
@@ -780,6 +792,9 @@ func satisfies(t Type, constraint string) bool {
 func (c *checker) inferFromArgs(e *ast.CallExpr, slots []slot, b *binding) {
 	next, set := 0, make([]bool, len(slots))
 	for _, a := range e.Args {
+		for next < len(slots) && slots[next].hidden() {
+			next++
+		}
 		i := -1
 		if a.Name == nil {
 			i = next
@@ -791,15 +806,15 @@ func (c *checker) inferFromArgs(e *ast.CallExpr, slots []slot, b *binding) {
 				}
 			}
 		}
-		if i < 0 || i >= len(slots) {
+		if i < 0 || i >= len(slots) || slots[i].hidden() {
 			continue
 		}
 		set[i] = true
 		t := c.expr(a.Value, b.partial(slots[i].typ))
 		b.unify(slots[i].typ, t)
 	}
-	if e.Trailing != nil && len(slots) > 0 && !set[len(slots)-1] {
-		s := slots[len(slots)-1]
+	if i, _ := trailingSlot(slots); e.Trailing != nil && i >= 0 && !set[i] {
+		s := slots[i]
 		b.unify(s.typ, c.expr(trailingLit(e, s.typ), b.partial(s.typ)))
 	}
 }
@@ -1063,7 +1078,7 @@ func (c *checker) genFuncOf(id *ast.Ident) *genericFunc {
 		}
 		g := m.genFuncs[id.Name]
 		if g != nil {
-			c.private(id, m, g.decl.Pub, "function '"+id.Name+"'")
+			c.private(id, m, c.reach(g.decl.Pub, g.decl.Internal, m), "function '"+id.Name+"'")
 		}
 		return g
 	}
@@ -1110,6 +1125,9 @@ func (c *checker) funcInstValue(id *ast.Ident, g *genericFunc, args []Type) Type
 		return Invalid
 	}
 	c.info.Uses[id] = f
+	if c.internalValue(id, f) {
+		return Invalid
+	}
 	return funcValue(f)
 }
 

@@ -1,0 +1,853 @@
+import "vex:compress"
+import "vex:net"
+import "vex:time"
+
+/// The idle connections a [Client] keeps for each host.
+const maxIdlePerHost = 4
+
+/// The milliseconds after which an idle connection isn't reused.
+const idleTimeoutMs = 60000
+
+/// The most bytes a response's status line and header fields may take.
+const maxHeaderBytes = 1 << 20
+
+/// The most bytes of a redirect's body read to keep its connection.
+const maxDiscardBytes = 1 << 20
+
+/// Returns the milliseconds of the monotonic clock.
+fn millis() -> int => time.nanos() / 1000000
+
+fn smaller(a: int, b: int) -> int => if a < b { a } else { b }
+
+/// An HTTP client that keeps connections open between requests, a few
+/// for each host, reusing those idle for less than a minute. One client
+/// can send many requests at once from different tasks.
+pub struct Client {
+    /// The milliseconds a request may take: for [send] the whole exchange,
+    /// for [stream] until the header arrives and then each wait for more
+    /// of the body. 0 waits as long as the system does.
+    pub let timeoutMs: int = 30000
+    /// Whether redirects (301, 302, 303, 307 and 308) are followed.
+    pub let followRedirects: bool = true
+    /// The most redirects followed for one request.
+    pub let maxRedirects: int = 5
+    /// Header fields sent with every request; a request's own fields
+    /// replace them.
+    pub let headers: [string: string] = [:]
+    /// A PEM file of more certificates to trust for `https`, such as a
+    /// private CA's.
+    pub let caFile: string? = nil
+    /// Whether `https` checks the server's certificate; false suits tests
+    /// only.
+    pub let verifyCertificate: bool = true
+    /// Whether the client asks for gzip with `Accept-Encoding` and decodes
+    /// the bodies that come compressed. A request that sets its own
+    /// `Accept-Encoding` or `Range` gets the body as the server sent it.
+    pub let decompress: bool = true
+    /// The most bytes a gzip body may decode to, or nil, the default as
+    /// in Go and Dart, for no limit. Past it, reading the body throws
+    /// [HttpError.decompression] with [compress.CompressError.tooLarge].
+    pub let maxDecompressedBytes: int? = nil
+
+    idle: [string: [Conn]] = [:]
+
+    /// Sends [request] and returns the response with its whole body,
+    /// following redirects. Throws [HttpError.timeout] when [timeoutMs]
+    /// pass first.
+    pub async fn send(request: Request) throws(HttpError) -> Response {
+        if timeoutMs <= 0 {
+            return try await fetch(request)
+        }
+        guard let r = try await time.timeout(fetch(request), timeoutMs) else {
+            throw .timeout
+        }
+        return r
+    }
+
+    async fn fetch(request: Request) throws(HttpError) -> Response {
+        let s = try await open(request)
+        return try await s.toResponse()
+    }
+
+    /// Sends [request] and returns the response once its header has come,
+    /// with the body to read as it arrives: for downloads too large to
+    /// hold in memory.
+    pub async fn stream(request: Request) throws(HttpError) -> StreamedResponse {
+        if timeoutMs <= 0 {
+            return try await open(request)
+        }
+        guard let r = try await time.timeout(open(request), timeoutMs) else {
+            throw .timeout
+        }
+        return r
+    }
+
+    /// Sends a GET request.
+    pub async fn get(url: string, headers: [string: string] = [:]) throws(HttpError) -> Response {
+        return try await send(Request(method: "GET", url: url, headers: headers))
+    }
+
+    /// Sends a HEAD request, which gets the headers without the body.
+    pub async fn head(url: string, headers: [string: string] = [:]) throws(HttpError) -> Response {
+        return try await send(Request(method: "HEAD", url: url, headers: headers))
+    }
+
+    /// Sends a POST request with a text [body], as `text/plain` unless
+    /// [headers] sets a `Content-Type`, or binary [bytes].
+    pub async fn post(url: string, body: string? = nil, bytes: Bytes? = nil, headers: [string: string] = [:]) throws(HttpError) -> Response {
+        return try await send(try withBody("POST", url, body, bytes, headers))
+    }
+
+    /// Sends a PUT request, with a body as [post] takes one.
+    pub async fn put(url: string, body: string? = nil, bytes: Bytes? = nil, headers: [string: string] = [:]) throws(HttpError) -> Response {
+        return try await send(try withBody("PUT", url, body, bytes, headers))
+    }
+
+    /// Sends a PATCH request, with a body as [post] takes one.
+    pub async fn patch(url: string, body: string? = nil, bytes: Bytes? = nil, headers: [string: string] = [:]) throws(HttpError) -> Response {
+        return try await send(try withBody("PATCH", url, body, bytes, headers))
+    }
+
+    /// Sends a DELETE request.
+    pub async fn delete(url: string, headers: [string: string] = [:]) throws(HttpError) -> Response {
+        return try await send(Request(method: "DELETE", url: url, headers: headers))
+    }
+
+    /// Closes the idle connections. Responses still being read keep
+    /// theirs until they end, and later requests open new ones.
+    pub fn close() {
+        for _, list in idle {
+            for c in list {
+                c.close()
+            }
+        }
+        idle = [:]
+    }
+
+    /// The number of idle connections the client keeps open now.
+    pub get idleConnections -> int {
+        var n = 0
+        for _, list in idle {
+            n += list.len
+        }
+        return n
+    }
+
+    /// Sends [request], following redirects, and returns the response
+    /// once its header has come.
+    async fn open(request: Request) throws(HttpError) -> StreamedResponse {
+        var url = try Url.parse(request.url)
+        var method = request.method
+        if !isToken(method) {
+            throw .invalidRequest(reason: "the method {method} isn't a valid token")
+        }
+        var fields = try merge(request.headers)
+        var body = request.body
+        var redirects = 0
+        while true {
+            let r = try await exchange(method, url, fields, body)
+            if !followRedirects || !(r.status == 301 || r.status == 302 || r.status == 303 || r.status == 307 || r.status == 308) {
+                return r
+            }
+            guard let location = r.headers["location"] else {
+                return r
+            }
+            let next = try url.resolve(location) catch e {
+                r.close()
+                throw e
+            }
+            if redirects >= maxRedirects {
+                r.close()
+                throw .tooManyRedirects(url: "{next}", limit: maxRedirects)
+            }
+            await r.discard()
+            redirects += 1
+            // As browsers do: 303 turns any method but HEAD into GET, and
+            // 301 and 302 turn POST into GET; 307 and 308 keep both.
+            if (r.status == 303 && method != "HEAD") || ((r.status == 301 || r.status == 302) && method == "POST") {
+                method = "GET"
+                body = Bytes()
+                fields = without(fields, ["content-type", "content-length", "content-encoding", "content-language", "content-location"])
+            }
+            if next.scheme != url.scheme || next.host != url.host || next.port != url.port {
+                fields = without(fields, ["authorization", "cookie", "proxy-authorization"])
+            }
+            url = next
+        }
+    }
+
+    /// Returns the client's header fields with [extra] over them, checked.
+    fn merge(extra: [string: string]) throws(HttpError) -> [(string, string)] {
+        var out: [(string, string)] = []
+        for source in [headers, extra] {
+            for name, value in source {
+                if !isToken(name) {
+                    throw .invalidRequest(reason: "the header name {name} isn't valid")
+                }
+                if !isFieldValue(value) {
+                    throw .invalidRequest(reason: "the value of the header {name} has a line break or a NUL character")
+                }
+                let key = name.lower()
+                if key == "transfer-encoding" {
+                    throw .invalidRequest(reason: "Transfer-Encoding can't be set; the client sends Content-Length")
+                }
+                if key == "content-length" {
+                    continue
+                }
+                out = without(out, [key])
+                out.push((name, value))
+            }
+        }
+        return out
+    }
+
+    /// Sends one request on a connection to [url]'s host and reads the
+    /// response's header. A kept connection that the server closed while
+    /// it was idle is replaced once for methods that can be repeated.
+    async fn exchange(method: string, url: Url, fields: [(string, string)], body: Bytes) throws(HttpError) -> StreamedResponse {
+        let gzip = decompress && method != "HEAD" && !fields.any(fn(f) => f.$1.lower() == "accept-encoding") && !fields.any(fn(f) => f.$1.lower() == "range")
+        let head = requestHead(method, url, fields, body, gzip)
+        let repeatable = ["GET", "HEAD", "OPTIONS", "PUT", "DELETE", "TRACE"].contains(method)
+        let closing = fields.any(fn(f) => f.$1.lower() == "connection" && f.$2.lower().contains("close"))
+        var retried = false
+        while true {
+            let c = try await connection(url)
+            if closing {
+                c.reusable = false
+            }
+            let result: StreamedResponse? = try await roundTrip(c, head, body, method, url, gzip) catch e {
+                if retried || !c.reused || c.answered || !repeatable {
+                    throw e
+                }
+                retried = true
+                nil
+            }
+            if let r = result {
+                return r
+            }
+        }
+    }
+
+    /// Returns an open connection to [url]'s host: an idle one that is
+    /// still open, or a new one.
+    async fn connection(url: Url) throws(HttpError) -> Conn {
+        let key = "{url.scheme}://{url.authority}"
+        while true {
+            guard let c = popIdle(key) else {
+                break
+            }
+            if millis() - c.idleSince < idleTimeoutMs && await c.alive() {
+                c.reused = true
+                c.answered = false
+                return c
+            }
+            c.close()
+        }
+        let s = if url.isHttps {
+            try await net.connectTls(url.host, url.port, timeoutMs: 0, caFile: caFile, verifyCertificate: verifyCertificate) catch e {
+                throw wrap(e)
+            }
+        } else {
+            try await net.connect(url.host, url.port, timeoutMs: 0) catch e {
+                throw wrap(e)
+            }
+        }
+        return Conn(socket: s, key: key)
+    }
+
+    fn popIdle(key: string) -> Conn? {
+        if let list = idle[key] {
+            if !list.isEmpty {
+                return list.pop()
+            }
+        }
+        return nil
+    }
+
+    /// Keeps [c] for the next request to its host, or closes it.
+    fn release(c: Conn) {
+        if !c.reusable || c.pos < c.buf.len {
+            c.close()
+            return
+        }
+        c.idleSince = millis()
+        if let list = idle[c.key] {
+            if list.len >= maxIdlePerHost {
+                c.close()
+                return
+            }
+            list.push(c)
+        } else {
+            idle[c.key] = [c]
+        }
+    }
+
+    /// Writes the request on [c] and reads the response's status line and
+    /// header fields, skipping interim 1xx responses. Closes [c] when it
+    /// fails. With [gzip], a body that comes gzipped is decoded.
+    async fn roundTrip(c: Conn, head: Bytes, body: Bytes, method: string, url: Url, gzip: bool) throws(HttpError) -> StreamedResponse {
+        var made = false
+        defer {
+            if !made {
+                c.close()
+            }
+        }
+        if body.len > 0 && body.len <= 65536 {
+            let all = head.copy()
+            all.append(body)
+            try await c.socket.write(all) catch e {
+                throw wrap(e)
+            }
+        } else {
+            try await c.socket.write(head) catch e {
+                throw wrap(e)
+            }
+            if body.len > 0 {
+                try await c.socket.write(body) catch e {
+                    throw wrap(e)
+                }
+            }
+        }
+        c.headerBytes = 0
+        while true {
+            guard let line = try await c.readLine(8192) else {
+                throw .network(error: .endOfStream)
+            }
+            let (minor, status, reason) = try parseStatus(line)
+            let headers = Headers()
+            while true {
+                guard let f = try await c.readLine(maxHeaderBytes) else {
+                    throw .network(error: .endOfStream)
+                }
+                if f.isEmpty {
+                    break
+                }
+                try addField(headers, f)
+            }
+            if status >= 100 && status < 200 && status != 101 {
+                continue
+            }
+            var reusable = c.reusable && minor >= 1
+            for v in headers.all("connection") {
+                if v.lower().contains("close") {
+                    reusable = false
+                }
+            }
+            var mode = Framing.length
+            var length = 0
+            if method == "HEAD" || status == 204 || status == 304 {
+                mode = .none
+            } else if status == 101 {
+                mode = .untilClose
+                reusable = false
+            } else if let te = headers["transfer-encoding"] {
+                let codings = te.lower().split(",")
+                if codings[codings.len - 1].trim() == "chunked" {
+                    mode = .chunked
+                    if headers.contains("content-length") {
+                        reusable = false
+                    }
+                } else {
+                    mode = .untilClose
+                    reusable = false
+                }
+            } else if let cl = headers["content-length"] {
+                length = try parseLength(cl)
+            } else {
+                mode = .untilClose
+                reusable = false
+            }
+            c.reusable = reusable
+            // As Go does, the fields then describe the decoded body.
+            var decoder: compress.Decoder? = nil
+            if gzip && mode != .none && !(mode == .length && length == 0) && (headers["content-encoding"] ?? "").trim().lower() == "gzip" {
+                decoder = compress.Decoder(format: .gzip, maxBytes: maxDecompressedBytes)
+                headers.remove("content-encoding")
+                headers.remove("content-length")
+            }
+            let r = StreamedResponse(status: status, reason: reason, headers: headers, url: "{url}", decompressed: decoder != nil, conn: c, client: self, mode: mode, remaining: length, readTimeoutMs: timeoutMs, decoder: decoder)
+            made = true
+            if mode == .none || (mode == .length && length == 0) {
+                r.finish()
+            }
+            return r
+        }
+    }
+}
+
+/// Returns [fields] without those named in [keys], which are in lower
+/// case.
+fn without(fields: [(string, string)], keys: [string]) -> [(string, string)] {
+    return fields.filter(fn(f) => !keys.contains(f.$1.lower()))
+}
+
+/// Returns the request line and header fields of a request, asking for
+/// gzip with [gzip].
+fn requestHead(method: string, url: Url, fields: [(string, string)], body: Bytes, gzip: bool) -> Bytes {
+    var text = "{method} {url.target} HTTP/1.1\r\n"
+    if !fields.any(fn(f) => f.$1.lower() == "host") {
+        text += "Host: {url.authority}\r\n"
+    }
+    for (name, value) in fields {
+        text += "{name}: {value}\r\n"
+    }
+    if !fields.any(fn(f) => f.$1.lower() == "user-agent") {
+        text += "User-Agent: vex-http/1\r\n"
+    }
+    if gzip {
+        text += "Accept-Encoding: gzip\r\n"
+    }
+    if body.len > 0 || method == "POST" || method == "PUT" || method == "PATCH" {
+        text += "Content-Length: {body.len}\r\n"
+    }
+    text += "\r\n"
+    return text.toBytes()
+}
+
+/// Returns the text of a status line or field: UTF-8, or else each byte
+/// as the Latin-1 character it stands for.
+fn fieldText(b: Bytes) -> string {
+    if let s = b.decodeUtf8() {
+        return s
+    }
+    let out = Bytes()
+    for c in b {
+        if c < 0x80 {
+            out.push(c)
+        } else {
+            out.push(0xc0 | (c >> 6))
+            out.push(0x80 | (c & 0x3f))
+        }
+    }
+    return out.decodeUtf8() ?? ""
+}
+
+/// Returns [s] cut to 60 characters, for error messages.
+fn shorten(s: string) -> string => if s.len > 60 { s.substring(0, 60) + "..." } else { s }
+
+/// Returns the minor version, status code and reason phrase of a status
+/// line such as `HTTP/1.1 200 OK`.
+fn parseStatus(line: Bytes) throws(HttpError) -> (int, int, string) {
+    let text = fieldText(line)
+    let bad = HttpError.protocol(reason: "malformed status line: {shorten(text)}")
+    if line.len < 12 || !text.startsWith("HTTP/1.") || line[8] != 0x20 {
+        throw bad
+    }
+    let minor = line[7] - 0x30
+    if minor < 0 || minor > 9 {
+        throw bad
+    }
+    var status = 0
+    for i in 9..12 {
+        let d = line[i] - 0x30
+        if d < 0 || d > 9 {
+            throw bad
+        }
+        status = status * 10 + d
+    }
+    if status < 100 || (line.len > 12 && line[12] != 0x20) {
+        throw bad
+    }
+    let reason = if line.len > 13 { fieldText(line[13..]) } else { "" }
+    return (minor, status, reason)
+}
+
+/// Adds the header field in [line] to [headers].
+fn addField(headers: Headers, line: Bytes) throws(HttpError) {
+    if line[0] == 0x20 || line[0] == 0x09 {
+        throw .protocol(reason: "a header field is folded over lines, which HTTP/1.1 doesn't allow")
+    }
+    let text = fieldText(line)
+    guard let colon = text.indexOf(":") else {
+        throw .protocol(reason: "a header line has no colon: {shorten(text)}")
+    }
+    let name = text.substring(0, colon)
+    if !isToken(name) {
+        throw .protocol(reason: "a header field has an invalid name: {shorten(name)}")
+    }
+    headers.add(name, text.substring(colon + 1, text.len).trim())
+}
+
+/// Returns the value of a `Content-Length` field, which may repeat the
+/// same number.
+fn parseLength(value: string) throws(HttpError) -> int {
+    var length = -1
+    for part in value.split(",") {
+        let digits = part.trim()
+        let valid = !digits.isEmpty && digits.len <= 18 && digits.toBytes().toList().all(fn(b) => b >= 0x30 && b <= 0x39)
+        if !valid || (length >= 0 && int(digits) != length) {
+            throw .protocol(reason: "invalid Content-Length: {shorten(value)}")
+        }
+        length = int(digits)
+    }
+    return length
+}
+
+/// Returns the size in a chunk's size line, which may have extensions
+/// after a `;`.
+fn chunkSize(line: Bytes) throws(HttpError) -> int {
+    let text = fieldText(line)
+    let digits = text.split(";", limit: 2)[0].trim()
+    if digits.isEmpty || digits.len > 15 {
+        throw .protocol(reason: "invalid chunk size: {shorten(text)}")
+    }
+    guard let n = int.parse(digits, radix: 16) else {
+        throw .protocol(reason: "invalid chunk size: {shorten(text)}")
+    }
+    if n < 0 {
+        throw .protocol(reason: "invalid chunk size: {shorten(text)}")
+    }
+    return n
+}
+
+/// How a response's body ends.
+enum Framing {
+    /// It has no body.
+    none
+    /// After the number of bytes `Content-Length` gives.
+    length
+    /// After a chunk of size 0.
+    chunked
+    /// When the server closes the connection.
+    untilClose
+}
+
+/// A connection to a server and the bytes read from it but not used yet.
+struct Conn {
+    let socket: net.Socket
+    /// The scheme, host and port, which a request must match to use it.
+    let key: string
+    buf = Bytes()
+    pos = 0
+    /// Whether it served a request before this one.
+    reused = false
+    /// Whether any byte of the response came.
+    answered = false
+    /// Whether it can serve another request once the response ends.
+    reusable = true
+    idleSince = 0
+    headerBytes = 0
+
+    /// Returns whether the server kept the idle connection open and sent
+    /// nothing, without waiting.
+    async fn alive() -> bool {
+        if pos < buf.len {
+            return false
+        }
+        let probe = try await time.timeout(socket.read(1), 0) catch {
+            return false
+        }
+        return probe == nil
+    }
+
+    /// Reads more bytes into the buffer; false at the end of the stream.
+    async fn fill() throws(HttpError) -> bool {
+        let more = try await socket.read() catch e {
+            throw wrap(e)
+        }
+        if more.isEmpty {
+            return false
+        }
+        answered = true
+        if pos >= buf.len {
+            buf = more
+        } else {
+            if pos > 0 {
+                buf = buf[pos..]
+            }
+            buf.append(more)
+        }
+        pos = 0
+        return true
+    }
+
+    /// Returns the next line without its `\n` or `\r\n`, or nil when the
+    /// stream ends before it starts. Status and header lines together may
+    /// take [maxHeaderBytes]; a line may take [limit].
+    async fn readLine(limit: int) throws(HttpError) -> Bytes? {
+        var scan = pos
+        while true {
+            while scan < buf.len {
+                if buf[scan] == 0x0a {
+                    var end = scan
+                    if end > pos && buf[end - 1] == 0x0d {
+                        end -= 1
+                    }
+                    let line = buf[pos..end]
+                    headerBytes += scan + 1 - pos
+                    pos = scan + 1
+                    if headerBytes > maxHeaderBytes {
+                        throw .protocol(reason: "the response's header is larger than {maxHeaderBytes} bytes")
+                    }
+                    return line
+                }
+                scan += 1
+            }
+            if buf.len - pos > limit || headerBytes + buf.len - pos > maxHeaderBytes {
+                throw .protocol(reason: "a line of the response is longer than {limit} bytes")
+            }
+            let seen = scan - pos
+            if !(try await fill()) {
+                if pos >= buf.len {
+                    return nil
+                }
+                throw .network(error: .endOfStream)
+            }
+            scan = pos + seen
+        }
+    }
+
+    /// Returns up to [max] bytes: those left in the buffer, or else those
+    /// the socket gives next. Empty at the end of the stream.
+    async fn readSome(max: int) throws(HttpError) -> Bytes {
+        if pos < buf.len {
+            let n = smaller(max, buf.len - pos)
+            let out = buf[pos..pos + n]
+            pos += n
+            if pos >= buf.len {
+                buf = Bytes()
+                pos = 0
+            }
+            return out
+        }
+        let more = try await socket.read(max) catch e {
+            throw wrap(e)
+        }
+        if !more.isEmpty {
+            answered = true
+        }
+        return more
+    }
+
+    fn close() {
+        socket.close()
+    }
+}
+
+/// A response whose body is read as it arrives, from [Client.stream].
+/// Reading it to the end gives the connection back to the client for the
+/// next request; [close] drops it early.
+pub struct StreamedResponse {
+    /// The status code, such as 200 or 404.
+    pub let status: int
+    /// The reason phrase after the status code.
+    pub let reason: string
+    /// The header fields, with names matched ignoring case.
+    pub let headers: Headers
+    /// The URL the response came from, after any redirects.
+    pub let url: string
+    /// Whether [body] is being decoded from gzip, with `Content-Encoding`
+    /// and `Content-Length` left out of [headers].
+    pub let decompressed: bool = false
+    /// Why reading [body] stopped early, or nil while it hasn't.
+    pub private(set) error: HttpError? = nil
+
+    conn: Conn?
+    client: Client?
+    mode: Framing
+    /// The bytes left in the body, or in the current chunk.
+    remaining: int
+    readTimeoutMs: int
+    chunkStarted = false
+    finished = false
+    decoder: compress.Decoder? = nil
+    /// Whether any compressed bytes came; an empty body decodes as empty.
+    encodedBytes = false
+
+    /// The body as a stream of pieces, for `for await`. It ends when the
+    /// body does, or early when reading fails, which [error] then tells.
+    /// Leaving the loop early closes the connection.
+    pub get body -> Stream<Bytes> => pieces()
+
+    async fn pieces() -> Stream<Bytes> {
+        defer {
+            if !finished {
+                close()
+            }
+        }
+        while true {
+            let got = try await read() catch {
+                return
+            }
+            guard let piece = got else {
+                return
+            }
+            yield piece
+        }
+    }
+
+    /// Returns the next piece of the body, waiting for it, or nil at its
+    /// end.
+    pub async fn read() throws(HttpError) -> Bytes? {
+        while true {
+            let got = try await readRaw()
+            guard let d = decoder else {
+                return got
+            }
+            guard let raw = got else {
+                decoder = nil
+                if encodedBytes {
+                    try d.finish() catch e {
+                        throw fail(.decompression(error: e))
+                    }
+                }
+                return nil
+            }
+            encodedBytes = true
+            let piece = try d.add(raw) catch e {
+                throw fail(.decompression(error: e))
+            }
+            if !piece.isEmpty {
+                return piece
+            }
+        }
+    }
+
+    /// Returns the next piece of the body as it came, before decoding.
+    async fn readRaw() throws(HttpError) -> Bytes? {
+        if finished {
+            return nil
+        }
+        guard let c = conn else {
+            return nil
+        }
+        var got: Bytes? = nil
+        if readTimeoutMs > 0 {
+            got = try await time.timeout(next(c), readTimeoutMs) catch e {
+                throw fail(e)
+            }
+            if got == nil {
+                throw fail(.timeout)
+            }
+        } else {
+            got = try await next(c) catch e {
+                throw fail(e)
+            }
+        }
+        let piece = got ?? Bytes()
+        if piece.isEmpty {
+            finish()
+            return nil
+        }
+        if mode == .length && remaining == 0 {
+            finish()
+        }
+        return piece
+    }
+
+    /// Returns the response with the rest of the body.
+    pub async fn toResponse() throws(HttpError) -> Response {
+        defer { close() }
+        let all = Bytes()
+        while true {
+            guard let piece = try await read() else {
+                break
+            }
+            all.append(piece)
+        }
+        return Response(status: status, reason: reason, headers: headers, body: all, url: url, decompressed: decompressed)
+    }
+
+    /// Closes the connection, ending the body early. Does nothing once the
+    /// body has ended.
+    pub fn close() {
+        if let c = conn {
+            c.close()
+        }
+        conn = nil
+        finished = true
+    }
+
+    /// Reads the rest of a short body so the connection can be used again,
+    /// or closes it.
+    async fn discard() {
+        var total = 0
+        while total < maxDiscardBytes {
+            let got = try await read() catch {
+                return
+            }
+            guard let piece = got else {
+                return
+            }
+            total += piece.len
+        }
+        close()
+    }
+
+    fn fail(e: HttpError) -> HttpError {
+        close()
+        error = e
+        return e
+    }
+
+    /// Ends the body, giving the connection back to the client.
+    fn finish() {
+        finished = true
+        if let c = conn {
+            conn = nil
+            if mode == .untilClose {
+                c.close()
+            } else if let cl = client {
+                cl.release(c)
+            } else {
+                c.close()
+            }
+        }
+    }
+
+    /// Returns the next piece of the body, empty at its end.
+    async fn next(c: Conn) throws(HttpError) -> Bytes {
+        match mode {
+            none => return Bytes()
+            length => {
+                if remaining == 0 {
+                    return Bytes()
+                }
+                let piece = try await c.readSome(smaller(remaining, 65536))
+                if piece.isEmpty {
+                    throw .network(error: .endOfStream)
+                }
+                remaining -= piece.len
+                return piece
+            }
+            chunked => {
+                while remaining == 0 {
+                    if chunkStarted {
+                        guard let end = try await c.readLine(16) else {
+                            throw .network(error: .endOfStream)
+                        }
+                        if !end.isEmpty {
+                            throw .protocol(reason: "a chunk is longer than its size")
+                        }
+                    }
+                    c.headerBytes = 0
+                    guard let line = try await c.readLine(4096) else {
+                        throw .network(error: .endOfStream)
+                    }
+                    let size = try chunkSize(line)
+                    chunkStarted = true
+                    if size == 0 {
+                        while true {
+                            guard let trailer = try await c.readLine(maxHeaderBytes) else {
+                                throw .network(error: .endOfStream)
+                            }
+                            if trailer.isEmpty {
+                                break
+                            }
+                        }
+                        mode = .none
+                        return Bytes()
+                    }
+                    remaining = size
+                }
+                let piece = try await c.readSome(smaller(remaining, 65536))
+                if piece.isEmpty {
+                    throw .network(error: .endOfStream)
+                }
+                remaining -= piece.len
+                return piece
+            }
+            untilClose => return try await c.readSome(65536)
+        }
+    }
+}

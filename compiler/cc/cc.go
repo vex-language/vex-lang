@@ -102,14 +102,31 @@ func Find() (Compiler, error) {
 // none. Symbolic links to vex are followed, so a link on PATH still finds
 // the SDK.
 func Bundled(exe string) string {
-	if real, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = real
-	}
-	clang := filepath.Join(filepath.Dir(filepath.Dir(exe)), "toolchain", "bin", Executable("clang"))
+	clang := filepath.Join(sdkRoot(exe), "toolchain", "bin", Executable("clang"))
 	if info, err := os.Stat(clang); err == nil && !info.IsDir() {
 		return clang
 	}
 	return ""
+}
+
+// Returns the sysroot for the Linux target [t] bundled with the SDK that
+// the vex binary at [exe] belongs to, `<sdk>/toolchain/sysroots/linux-arm64`
+// for linux-arm64, or "" when there is none.
+func BundledSysroot(exe string, t Target) string {
+	dir := filepath.Join(sdkRoot(exe), "toolchain", "sysroots", t.String())
+	if info, err := os.Stat(dir); err == nil && info.IsDir() {
+		return dir
+	}
+	return ""
+}
+
+// Returns the SDK folder of the vex binary at [exe], the folder above its
+// bin, after following symbolic links.
+func sdkRoot(exe string) string {
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	return filepath.Dir(filepath.Dir(exe))
 }
 
 // Returns the file name of the program [name]: on Windows it ends in
@@ -130,12 +147,25 @@ type Options struct {
 	// be included by name.
 	Files []File
 
+	// C libraries the standard library brings along as source, such as
+	// SQLite, each compiled once into an object kept in the build cache.
+	Libraries []Library
+
+	// The C code of the packages the program depends on, each source
+	// compiled on its own into an object kept in the build cache.
+	Packages []Package
+
 	// Linker arguments the standard library needs, such as -lcrypto.
 	LinkArgs []string
 
 	// Set for a debug build: without optimizations and with debug
 	// information. Otherwise the program is optimized with -O3.
 	Debug bool
+
+	// Set when the program's `os.isDebug` is true: the generated C, the
+	// project's C and the C of its packages are compiled with VEX_DEBUG
+	// defined to 1.
+	VexDebug bool
 
 	// The sanitizers to build in, such as address and undefined.
 	Sanitize []string
@@ -147,9 +177,57 @@ type Options struct {
 	// The system to build for; the zero value means the host.
 	Target Target
 
-	// The folder with the C library of a Linux target, used instead of
-	// the one its environment variable names.
+	// The oldest OS version an Apple target's program runs on, such as
+	// 18.0; empty for [DefaultIOSMinOS] on iOS and clang's default on
+	// macOS.
+	MinOS string
+
+	// The folder with the C library of a Linux target, or the builtins of
+	// a microcontroller, used instead of the one its environment variable
+	// names.
 	Sysroot string
+
+	// The bytes of heap of a microcontroller build, or 0 for
+	// [DefaultHeap].
+	Heap int
+
+	// The standard library modules of the program that only work on a
+	// microcontroller, such as `mmio`.
+	MCUModules []string
+
+	// What the build writes: a program, or a library for a host app.
+	Output Output
+}
+
+// What a build writes.
+type Output int
+
+const (
+	// An executable program.
+	Program Output = iota
+	// A static library, such as libapp.a, holding one object.
+	Archive
+	// A shared library, such as libapp.dylib, libapp.so or app.dll.
+	Shared
+)
+
+// Returns the linker arguments a host needs when it links the static
+// library built with [opts]: the libraries and frameworks the program
+// uses, which an archive can't hold.
+func (o Options) HostLinkArgs() []string {
+	var out []string
+	for _, l := range o.Libs {
+		out = append(out, "-l"+l)
+	}
+	for _, f := range o.Frameworks {
+		out = append(out, "-framework", f)
+	}
+	out = append(out, o.LinkArgs...)
+	out = append(out, "-lm")
+	if o.target().OS == "windows" {
+		out = append(out, "-lbcrypt")
+	}
+	return out
 }
 
 // Returns the system [o] builds for.
@@ -166,7 +244,8 @@ type File struct {
 	Text []byte
 }
 
-// Returns the flags that set how the program is optimized and checked.
+// Returns the flags that set how the program is optimized and checked,
+// and the macros it is compiled with.
 // Debug information leaves out columns, which count in the generated C
 // while its lines point at the Vex source.
 func (o Options) modeFlags() []string {
@@ -180,7 +259,15 @@ func (o Options) modeFlags() []string {
 			out = append(out, "-g", "-gno-column-info")
 		}
 	}
-	return out
+	return append(out, o.defines()...)
+}
+
+// Returns the macros every C file of the program is compiled with.
+func (o Options) defines() []string {
+	if o.VexDebug {
+		return []string{"-DVEX_DEBUG=1"}
+	}
+	return nil
 }
 
 // Compiles the C source [src] into the executable [out]. Flags in
@@ -195,12 +282,42 @@ func CompileWith(src, out string, opts Options) error {
 	}
 	command := compiler.Command
 	target := opts.target()
-	cross, err := crossFor(command, target, opts.Sysroot)
+	if target.Freestanding() {
+		if opts.Output != Program {
+			return fmt.Errorf("%s has no operating system to load a library; build a program instead", target)
+		}
+		return compileMCU(command, src, out, opts)
+	}
+	if len(opts.MCUModules) > 0 {
+		return fmt.Errorf("%s can only be used on a microcontroller, with no operating system; build with --target rp2040, or --target mps2-an385 for QEMU, instead of for %s", mcuModuleNames(opts.MCUModules), target)
+	}
+	if target.OS == "ios" && opts.Output == Program {
+		return fmt.Errorf("an iOS app is built and launched by Xcode, so vex can't build a program for %s; build a static library with --archive and link it into the app", target)
+	}
+	cross, err := crossFor(command, target, opts.Sysroot, opts.MinOS)
 	if err != nil {
 		return err
 	}
 	if len(opts.Sanitize) > 0 && (cross.front != nil || compiler.Origin == FromSDK && runtime.GOOS == "linux") {
 		return errors.New("sanitizers can't be built into static programs or programs for another system; install clang and set CC=clang to use them")
+	}
+	switch opts.Output {
+	case Archive:
+		if len(opts.Sanitize) > 0 {
+			return errors.New("sanitizers can't be built into a static library; build a shared one with --shared")
+		}
+		// The C is linked into one relocatable object, which the host's
+		// linker finishes, so the libraries are left to it.
+		cross = crossArgs{front: append(compileOnly(cross.front), linkerChoice(cross.front)...), sysroot: cross.sysroot}
+	case Shared:
+		if slices.Contains(cross.front, "-static") {
+			return fmt.Errorf("a shared library for %s has to be built on that system; build a static one with --archive", target)
+		}
+	}
+	if opts.Output != Program {
+		// Hosts may link the library into a shared object, such as an
+		// Android app's JNI library.
+		cross.front = append(slices.Clip(cross.front), "-fPIC")
 	}
 	dir, err := os.MkdirTemp("", "vex-build-")
 	if err != nil {
@@ -226,6 +343,22 @@ func CompileWith(src, out string, opts Options) error {
 	args = append(args, opts.modeFlags()...)
 	args = append(args, strings.Fields(os.Getenv("VEX_CFLAGS"))...)
 	args = append(args, opts.Flags...)
+	final := out
+	switch opts.Output {
+	case Archive:
+		out = filepath.Join(dir, strings.TrimSuffix(filepath.Base(final), filepath.Ext(final))+".o")
+		args = append(args, "-r")
+	case Shared:
+		args = append(args, "-shared")
+		switch target.OS {
+		case "macos", "ios":
+			args = append(args, "-Wl,-install_name,@rpath/"+filepath.Base(out))
+		case "linux":
+			args = append(args, "-Wl,-soname,"+filepath.Base(out))
+		case "windows":
+			args = append(args, "-Wl,--out-implib,"+out+".a")
+		}
+	}
 	args = append(args, "-o", out, cfile)
 	if len(opts.Files) > 0 {
 		args = append(args, "-I", dir)
@@ -239,15 +372,42 @@ func CompileWith(src, out string, opts Options) error {
 		case ".c":
 			args = append(args, path)
 		case ".swift":
-			obj, err := compileSwift(path, target)
+			obj, err := compileSwift(path, target, opts.MinOS)
 			if err != nil {
 				return err
 			}
 			args = append(args, obj)
-			if sdk, err := exec.Command("xcrun", "--show-sdk-path").Output(); err == nil {
-				args = append(args, "-L", filepath.Join(strings.TrimSpace(string(sdk)), "usr", "lib", "swift"))
+			if sdk, err := sdkPath(target); err == nil {
+				args = append(args, "-L", filepath.Join(sdk, "usr", "lib", "swift"))
 			}
 		}
+	}
+	for _, lib := range opts.Libraries {
+		obj, err := libraryObject(command, compiler.Origin, target, cross, lib, dir)
+		if err != nil {
+			return err
+		}
+		args = append(args, obj)
+	}
+	var archives []string
+	if len(opts.Packages) > 0 {
+		// A copy, since deleting -pthread below would change [flags].
+		base := slices.Concat(flags, compileOnly(cross.front))
+		if target.OS == "windows" {
+			base = slices.DeleteFunc(base, func(f string) bool { return f == "-pthread" })
+		}
+		base = append(base, opts.modeFlags()...)
+		base = append(base, strings.Fields(os.Getenv("VEX_CFLAGS"))...)
+		cache := buildCache()
+		if cache == "" {
+			cache = dir
+		}
+		var objs []string
+		objs, archives, err = packageObjects(command, compiler.Origin, target, base, opts.Packages, cache)
+		if err != nil {
+			return err
+		}
+		args = append(args, objs...)
 	}
 	for _, s := range opts.Sources {
 		if filepath.Ext(s) == ".m" {
@@ -257,11 +417,13 @@ func CompileWith(src, out string, opts Options) error {
 		}
 		args = append(args, s)
 	}
+	// After the program's own sources, which may use them.
+	args = append(args, archives...)
 	for _, l := range opts.Libs {
 		args = append(args, "-l"+l)
 	}
-	if len(opts.Frameworks) > 0 && target.OS != "macos" {
-		return fmt.Errorf("frameworks in package.toml (%s) can only be linked on macOS", strings.Join(opts.Frameworks, ", "))
+	if len(opts.Frameworks) > 0 && !target.Apple() {
+		return fmt.Errorf("frameworks in package.toml (%s) can only be linked on macOS and iOS", strings.Join(opts.Frameworks, ", "))
 	}
 	for _, f := range opts.Frameworks {
 		args = append(args, "-framework", f)
@@ -273,6 +435,9 @@ func CompileWith(src, out string, opts Options) error {
 		args = append(args, "-lbcrypt")
 	}
 	args = append(args, cross.back...)
+	if opts.Output == Archive {
+		args = withoutLibraries(args, len(command)-1)
+	}
 	cmd := exec.Command(command[0], args...)
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
@@ -283,10 +448,13 @@ func CompileWith(src, out string, opts Options) error {
 				return fmt.Errorf("%s\n%s", msg, strings.TrimSpace(output.String()))
 			}
 		}
+		if errors.As(err, &exit) && slices.Contains(opts.LinkArgs, "-lssl") && missingLibssl(output.String()) {
+			return fmt.Errorf("vex:net needs the libssl library of OpenSSL 3; install it, such as with apt install libssl-dev or dnf install openssl-devel\n%s", strings.TrimSpace(output.String()))
+		}
 		if errors.As(err, &exit) && slices.Contains(opts.LinkArgs, "-lcrypto") && missingLibcrypto(output.String()) {
 			return fmt.Errorf("vex:crypto needs the libcrypto library of OpenSSL 3; install it, such as with apt install libssl-dev or dnf install openssl-devel\n%s", strings.TrimSpace(output.String()))
 		}
-		if errors.As(err, &exit) && len(opts.Sources)+len(opts.Libs)+len(opts.Flags)+len(opts.Frameworks) > 0 {
+		if errors.As(err, &exit) && len(opts.Sources)+len(opts.Packages)+len(opts.Libs)+len(opts.Flags)+len(opts.Frameworks) > 0 {
 			return fmt.Errorf("the C compiler (%s) failed; check the C code and the [c] section of package.toml\n%s", command[0], strings.TrimSpace(output.String()))
 		}
 		if errors.As(err, &exit) && (strings.Contains(output.String(), "Undefined symbols") || strings.Contains(output.String(), "undefined reference") || strings.Contains(output.String(), "undefined symbol")) {
@@ -297,6 +465,67 @@ func CompileWith(src, out string, opts Options) error {
 		}
 		return fmt.Errorf("running the C compiler (%s): %w", command[0], err)
 	}
+	if opts.Output == Archive {
+		return archive(command[0], target, out, final)
+	}
+	return nil
+}
+
+// Returns the arguments of [front] that choose the linker.
+func linkerChoice(front []string) []string {
+	var out []string
+	for _, a := range front {
+		if strings.HasPrefix(a, "-fuse-ld=") {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// Returns [args] without the libraries and frameworks to link, which a
+// static library leaves to its host. The first [keep] arguments are the
+// compiler's own and stay.
+func withoutLibraries(args []string, keep int) []string {
+	out := slices.Clone(args[:keep])
+	for i := keep; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-framework" && i+1 < len(args):
+			i++
+		case strings.HasPrefix(a, "-l") && a != "-lto":
+		default:
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// Writes the static library [out] holding the object [obj], with the
+// archiver of the C compiler [compiler], or llvm-ar or ar on PATH.
+func archive(compiler string, target Target, obj, out string) error {
+	tools := []string{"llvm-ar"}
+	if target.OS == Host().OS || target.Apple() && Host().OS == "macos" {
+		tools = append(tools, "ar")
+	}
+	var ar string
+	for _, name := range tools {
+		next := filepath.Join(filepath.Dir(compiler), Executable(name))
+		if info, err := os.Stat(next); err == nil && !info.IsDir() && filepath.IsAbs(compiler) {
+			ar = next
+			break
+		}
+		if path, err := exec.LookPath(name); err == nil {
+			ar = path
+			break
+		}
+	}
+	if ar == "" {
+		return fmt.Errorf("building a static library for %s needs llvm-ar; install LLVM, such as with brew install llvm or apt install llvm", target)
+	}
+	os.Remove(out)
+	if output, err := exec.Command(ar, "rcs", out, obj).CombinedOutput(); err != nil {
+		return fmt.Errorf("%s failed writing %s\n%s", filepath.Base(ar), out, strings.TrimSpace(string(output)))
+	}
 	return nil
 }
 
@@ -305,6 +534,12 @@ func CompileWith(src, out string, opts Options) error {
 func missingLibcrypto(output string) bool {
 	return strings.Contains(output, "openssl/") && strings.Contains(output, "No such file") ||
 		strings.Contains(output, "-lcrypto") || strings.Contains(output, "library 'crypto' not found")
+}
+
+// Reports whether the C compiler's [output] says OpenSSL's libssl or its
+// headers are missing.
+func missingLibssl(output string) bool {
+	return strings.Contains(output, "openssl/ssl.h") || strings.Contains(output, "-lssl") || strings.Contains(output, "library 'ssl' not found")
 }
 
 // Returns what to tell about a build for [target] whose C compiler
@@ -317,6 +552,8 @@ func crossFailure(target Target, cross crossArgs, output string) string {
 		return fmt.Sprintf("building for %s needs the lld linker; install it, such as with brew install lld or apt install lld", target)
 	case target.OS == "windows" && strings.Contains(output, "file not found"):
 		return fmt.Sprintf("building for %s on another system needs the clang of LLVM-MinGW; set CC to it", target)
+	case cross.sysroot != "" && strings.Contains(output, "-lssl"):
+		return fmt.Sprintf("vex:net needs OpenSSL 3's static libssl for %s in the sysroot %s", target, cross.sysroot)
 	case cross.sysroot != "" && (strings.Contains(output, "openssl/") && strings.Contains(output, "not found") || strings.Contains(output, "-lcrypto")):
 		return fmt.Sprintf("vex:crypto needs OpenSSL 3's headers and static libcrypto for %s in the sysroot %s", target, cross.sysroot)
 	}
@@ -326,8 +563,9 @@ func crossFailure(target Target, cross crossArgs, output string) string {
 // Compiles the Swift file at [path] into an object file next to it, whose
 // path it returns. The object names the Swift libraries it needs, so the
 // linker adds them. For a Mac other than the host, [target] picks the
-// processor.
-func compileSwift(path string, target Target) (string, error) {
+// processor; for iOS, the device or simulator SDK. [minOS] is the
+// deployment target, or empty for the default.
+func compileSwift(path string, target Target, minOS string) (string, error) {
 	swiftc, err := exec.LookPath("swiftc")
 	if err != nil {
 		return "", errors.New("vex:crypto uses CryptoKit, which needs swiftc from the Xcode Command Line Tools; install them with xcode-select --install")
@@ -335,12 +573,25 @@ func compileSwift(path string, target Target) (string, error) {
 	obj := strings.TrimSuffix(path, ".swift") + ".o"
 	name := strings.TrimSuffix(filepath.Base(path), ".swift")
 	args := []string{"-parse-as-library", "-emit-object", "-O", "-module-name", "vx_" + name, "-o", obj, path}
-	if target.Arch != Host().Arch {
+	switch {
+	case target.OS == "ios":
+		sdk, err := sdkPath(target)
+		if err != nil {
+			return "", err
+		}
+		if minOS == "" {
+			minOS = DefaultIOSMinOS
+		}
+		args = append(args, "-target", target.appleTriple(minOS), "-sdk", sdk)
+	case target.Arch != Host().Arch || minOS != "":
 		triple, err := swiftTriple(swiftc)
 		if err != nil {
 			return "", err
 		}
 		_, rest, _ := strings.Cut(triple, "-")
+		if minOS != "" {
+			rest = "apple-macosx" + minOS
+		}
 		args = append(args, "-target", target.cpu()+"-"+rest)
 	}
 	cmd := exec.Command(swiftc, args...)

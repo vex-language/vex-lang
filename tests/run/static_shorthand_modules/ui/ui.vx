@@ -1,0 +1,24 @@
+/// How an animation moves over time.
+pub enum Curve {
+    linear
+    spring(response: float, damping: float)
+
+    /// Returns a soft spring.
+    pub static fn gentle(response: float = 0.5) -> Curve => .spring(response: response, damping: 0.8)
+
+    /// A quick spring with no bounce.
+    pub static let snappy = Curve.spring(response: 0.2, damping: 1)
+}
+
+/// A text style.
+pub struct Font {
+    pub size: float
+
+    /// The style of large titles.
+    pub static let title = Font(size: 28)
+}
+
+/// Prints how [curve] moves.
+pub fn animate(curve: Curve = .gentle()) {
+    println(curve)
+}

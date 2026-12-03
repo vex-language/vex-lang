@@ -1,0 +1,6 @@
+connected: true
+granted: 1
+echo/a: zero
+echo/b: one
+echo/c: two
+untrusted: certificate error

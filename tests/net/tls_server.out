@@ -1,0 +1,8 @@
+hello over tls
+echoed 1048576 bytes, same: true
+client 1, client 2, client 3
+rsa
+plain client: tls error
+missing certificate: tls error
+no key: tls error
+go client said: hello from go

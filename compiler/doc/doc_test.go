@@ -60,6 +60,7 @@ pub struct Box<T: Equatable & Hashable>: Codable {
     pub static var made = 0
     pub fn add(item: T, at: int = -1, mode: Mode = .fast) throws -> bool => true
     pub async fn load(path: string?) throws(Fail) -> [T]? => nil
+    pub fn tag(key: string, internal at: SourceLocation = #callerLocation) -> int => at.line
     pub get size -> int => items.len
     pub set size(value: int) {}
     pub operator +(other: Box<T>) -> Box<T> => self
@@ -115,6 +116,7 @@ fn main() {}
   static var made: int
   fn add(item: T, at: int = -1, mode: Mode = .fast) throws -> bool
   async fn load(path: string?) throws(Fail) -> [T]?
+  fn tag(key: string) -> int
   get size -> int
   set size(value: int)
   operator +(other: Box<T>) -> Box<T>
@@ -154,14 +156,14 @@ func TestProgramWithoutPubDocumentsEverything(t *testing.T) {
 /// A point.
 struct Point {
     x: int
-    fn len() -> int => x
+    fn len(internal y: int = 0) -> int => x
 }
 
 fn main() {}
 
 test "works" {}
 `})
-	if got, want := signatures(mods[0].Decls), "struct Point\n  x: int\n  fn len() -> int\nfn main()\n"; got != want {
+	if got, want := signatures(mods[0].Decls), "struct Point\n  x: int\n  fn len(internal y: int = 0) -> int\nfn main()\n"; got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 	if mods[0].Name != "main" || mods[0].Decls[0].Doc != "A point." {
@@ -313,5 +315,27 @@ func TestInferredVariableTypes(t *testing.T) {
 	want := "struct P\nlet one: int\nlet xs: [P]\nlet n: int\n"
 	if got := signatures(geo.Decls); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestDeprecated(t *testing.T) {
+	mods := load(t, map[string]string{"main.vx": `
+/// Draws it.
+@deprecated("use render()")
+pub fn draw() {}
+
+pub struct Box {
+    @deprecated
+    pub size: int
+}
+
+fn main() {}
+`})
+	d := mods[0].Decls
+	if d[0].Deprecated == nil || *d[0].Deprecated != "use render()" || d[0].Doc != "Deprecated: use render()\n\nDraws it." {
+		t.Errorf("draw: %v, doc %q", d[0].Deprecated, d[0].Doc)
+	}
+	if m := d[1].Members[0]; m.Deprecated == nil || *m.Deprecated != "" || m.Doc != "Deprecated." {
+		t.Errorf("size: %v, doc %q", m.Deprecated, m.Doc)
 	}
 }

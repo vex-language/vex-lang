@@ -147,6 +147,13 @@ func TestFor(t *testing.T) {
 		{"yield = 2", "(= yield 2)"},
 		{"yield(1)", "(yield 1)"},
 		{"if let user, let e = user.email, ok { f(e) }", "(if (let user user) (let e (. user email)) ok (block (call f e)))"},
+		{"if let v = x, v case a(n) when n > 1, ok { f(n) }", "(if (let v x) (case a(n) when (> n 1) v) ok (block (call f n)))"},
+		{"if s case a(n), n > 1 { f(n) }", "(if (case a(n) s) (> n 1) (block (call f n)))"},
+		{"if ok, s case a(n) { f(n) }", "(if ok (case a(n) s) (block (call f n)))"},
+		{"guard s case a(n), n > 1 else { return }", "(guard (case a(n) s) (> n 1) (block return))"},
+		{"guard s case a(n) else { return }", "(guard (case a(n) s) (block return))"},
+		{"while s case a(n) { f(n) }", "(while (case a(n) s) (block (call f n)))"},
+		{"while let v = x, v case a(n) { f(n) }", "(while (let v x) (case a(n) v) (block (call f n)))"},
 		{"if a,\n    b {\n}", "(if a b block)"},
 		{"guard ready else { return }", "(guard ready (block return))"},
 		{"guard let n = p(s), n > 0 else { return }", "(guard (let n (call p s)) (> n 0) (block return))"},
@@ -340,6 +347,10 @@ fn wrap(b: Box<[Box<int>]>, m: [string: Pair<int, bool>]) {
 		{"let r = Result<int>.ok(1)", "(let r (call (. (<int> Result) ok) 1))"},
 		{"let b = box.map<float>(f)", "(let b (call<float> (. box map) f))"},
 		{"let c = a < b\nprintln(c)", "(let c (< a b)) (call println c)"},
+		{`let k = Keyed<int, string> { id in "x" }`, `(let k (call<int, string> Keyed (id in (block "x"))))`},
+		{"let k = Keyed<int>.of { 1 }", "(let k (call (. (<int> Keyed) of) (block 1)))"},
+		{"if a<b { go() }", "(if (< a b) (block (call go)))"},
+		{"while a<b { go() }", "(while (< a b) (block (call go)))"},
 	}
 	for _, c := range cases {
 		if got, want := body(t, c.src), "(block "+c.want+")"; got != want {
@@ -977,6 +988,13 @@ func TestErrors(t *testing.T) {
 		{"import without path", "import math", "1:8", "expected the path of a module in quotes, found 'math'", `e.g. import "vex:math" or import "models"`},
 		{"empty import", "import \"\"", "1:8", "empty import path", `e.g. import "vex:math" or import "models"`},
 		{"import as nothing", "import \"m\" as", "1:14", "expected a name for the module after 'as', found end of file", ""},
+		{"export after decl", "fn main() {}\nexport \"m\"", "2:1", "exports go at the top of the file", "move it above the first declaration"},
+		{"empty export", "export \"\"", "1:8", "empty export path", `e.g. export "src/core"`},
+		{"export as", "export \"m\" as n", "1:12", "an export can't be renamed", "an export adds the names to this module, so it has no name of its own"},
+		{"export show and hide", "export \"m\" show A hide B", "1:19", "an export takes one list of names", "use either show or hide"},
+		{"export show nothing", "export \"m\" show", "1:16", "expected a name to show, found end of line", ""},
+		{"internal(set) let", "struct S {\n    internal(set) let x: int\n}", "2:19", "a let field can't be internal(set)", "remove internal(set): a let field can't be set at all after creation"},
+		{"internal(get)", "struct S {\n    internal(get) x: int\n}", "2:14", "expected 'set' after 'internal(', found 'get'", "write internal(set) before a field that only its package changes"},
 		{"pub twice", "pub pub fn f() {}", "1:5", "unexpected 'pub'", "one pub is enough"},
 		{"pub member twice", "struct S {\n    pub pub x: int\n}", "2:9", "unexpected 'pub'", "one pub is enough"},
 		{"pub case", "enum E {\n    pub a\n}", "2:9", "cases can't be marked pub", "remove pub: cases are public whenever their enum is"},
@@ -997,7 +1015,6 @@ func TestErrors(t *testing.T) {
 		{"class", "class User {\n}", "1:1", "Vex has no classes", "write struct User { ... }: structs hold fields and methods, and interfaces share behaviour"},
 		{"lone question", "fn main() {\n let n = x?\n}", "2:11", "unexpected '?'", "use ?. to read a member, or ?? to give a default"},
 		{"if var", "fn main() {\n if var x = y {}\n}", "2:5", "'if var' isn't supported", "write if let; copy it into a var inside the block"},
-		{"if case with more", "fn main() {\n if s case a(n), n > 1 {}\n}", "2:16", "if case can't be combined with other conditions", "nest another if inside, or add the condition after when"},
 		{"guard without else", "fn main() {\n guard let x = y { return }\n}", "2:18", "expected 'else' after the guard condition, found '{'", "add else { return } after the condition"},
 		{"enum in function", "fn main() {\n enum E { a }\n}", "2:2", "enums can't be declared inside functions", "declare it at the top level of the file"},
 		{"field in extension", "extension string {\n    count: int\n}", "2:5", "extensions can't add fields", "compute it instead: get count -> T { ... }"},
@@ -1319,5 +1336,58 @@ func TestDocCommentAboveFirstDeclIsNotModuleDoc(t *testing.T) {
 	}
 	if f.Doc != "" || f.Decls[0].(*ast.FuncDecl).Doc != "Adds." {
 		t.Errorf("file doc %q, fn doc %q", f.Doc, f.Decls[0].(*ast.FuncDecl).Doc)
+	}
+}
+
+func TestDeprecated(t *testing.T) {
+	f, errs := parse(t, `/// Old.
+@deprecated("use b()")
+pub fn a() {}
+
+@deprecated
+struct S {
+    @deprecated("use y") x: int
+    @deprecated("gone")
+    static const k = 1
+}
+
+enum E {
+    @deprecated("use b")
+    a
+    b
+}
+
+interface I {
+    @deprecated("use n()")
+    fn m()
+}
+
+@deprecated("use the new helpers")
+extension string {
+    fn shout() -> string => self
+    @deprecated("own") fn quiet() -> string => self
+}
+`)
+	if errs != nil {
+		t.Fatal(errs)
+	}
+	fn := f.Decls[0].(*ast.FuncDecl)
+	if fn.Deprecated == nil || fn.Deprecated.Message != "use b()" || fn.Doc != "Old." || !fn.Pub {
+		t.Errorf("fn: %+v, doc %q", fn.Deprecated, fn.Doc)
+	}
+	s := f.Decls[1].(*ast.StructDecl)
+	if s.Deprecated == nil || s.Deprecated.Message != "" || s.Fields[0].Deprecated.Message != "use y" || s.Consts[0].Deprecated.Message != "gone" {
+		t.Errorf("struct: %+v", s)
+	}
+	e := f.Decls[2].(*ast.EnumDecl)
+	if e.Cases[0].Deprecated == nil || e.Cases[1].Deprecated != nil {
+		t.Errorf("enum cases: %+v, %+v", e.Cases[0].Deprecated, e.Cases[1].Deprecated)
+	}
+	if i := f.Decls[3].(*ast.InterfaceDecl); i.Methods[0].Deprecated.Message != "use n()" {
+		t.Errorf("interface: %+v", i.Methods[0].Deprecated)
+	}
+	x := f.Decls[4].(*ast.ExtensionDecl)
+	if x.Methods[0].Deprecated.Message != "use the new helpers" || x.Methods[1].Deprecated.Message != "own" {
+		t.Errorf("extension: %+v, %+v", x.Methods[0].Deprecated, x.Methods[1].Deprecated)
 	}
 }

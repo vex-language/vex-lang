@@ -1,0 +1,40 @@
+import "raw"
+
+/// A failure reported by SQLite, by its primary result code.
+pub enum SqliteError {
+    cantOpen(message: string)
+    busy(message: string)
+    constraint(message: string)
+    misuse(message: string)
+    failed(code: int, message: string)
+
+    /// Returns the message SQLite gave.
+    pub fn message() -> string => match self {
+        cantOpen(m) => m
+        busy(m) => m
+        constraint(m) => m
+        misuse(m) => m
+        failed(_, m) => m
+    }
+}
+
+/// Throws the [SqliteError] for the result [code] unless it is a success,
+/// with the message of [db] when there is one.
+fn check(code: int, db: raw.Sqlite3?) throws(SqliteError) {
+    if code == raw.SQLITE_OK || code == raw.SQLITE_ROW || code == raw.SQLITE_DONE {
+        return
+    }
+    let message = if let db { raw.sqlite3_errmsg(db) } else { raw.sqlite3_errstr(code) }
+    // Extended codes keep the primary code in their low byte.
+    let primary = code & 0xff
+    if primary == raw.SQLITE_CANTOPEN {
+        throw .cantOpen(message: message)
+    } else if primary == raw.SQLITE_BUSY {
+        throw .busy(message: message)
+    } else if primary == raw.SQLITE_CONSTRAINT {
+        throw .constraint(message: message)
+    } else if primary == raw.SQLITE_MISUSE {
+        throw .misuse(message: message)
+    }
+    throw .failed(code: code, message: message)
+}

@@ -1364,6 +1364,56 @@ fn main() {
 	}
 }
 
+// The marking work of collections grows with the live heap, not with its
+// square: an old list written many times between collections is scanned
+// once, and a long linked chain is traced without rescans.
+func TestCollectionScalesWithLiveHeap(t *testing.T) {
+	scanned := func(n int) int {
+		exe := build(t, fmt.Sprintf(`struct Node {
+    id: int
+    label: string
+    kids: [Node] = []
+    next: Node? = nil
+}
+fn main() {
+    var keep: [Node] = []
+    var prev: Node? = nil
+    for i in 0..%d {
+        let x = Node(id: i, label: "row {i}", next: prev)
+        prev = x
+        keep.push(x)
+    }
+    var slot: [Node?] = [nil, nil, nil, nil]
+    var sum = 0
+    for i in 0..300000 {
+        let x = Node(id: i, label: "g {i}")
+        slot[i %% 4] = x
+        sum += x.id %% 3
+    }
+    println(keep.len, sum)
+}`, n))
+		out, errOut, code := execute(t, exe, "", "VEX_GC_STATS=1")
+		if code != 0 || out != fmt.Sprintf("%d 300000\n", n) {
+			t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
+		}
+		i := strings.Index(errOut, " major, ")
+		var kb int
+		if i < 0 {
+			t.Fatalf("bad stats %q", errOut)
+		}
+		if _, err := fmt.Sscanf(errOut[i:], " major, %d KB scanned", &kb); err != nil {
+			t.Fatalf("bad stats %q: %v", errOut, err)
+		}
+		return kb
+	}
+	small, large := scanned(50000), scanned(200000)
+	// Four times the live objects is about four times the work; the square
+	// would be sixteen.
+	if large > 8*small {
+		t.Errorf("collections scanned %d KB with 50000 live objects and %d KB with 200000", small, large)
+	}
+}
+
 func TestRuntimeErrors(t *testing.T) {
 	cases := []struct{ name, body, want string }{
 		{"index", "let xs = [1, 2, 3]\nprintln(xs[5])", "index 5 is out of range for a list of length 3\n --> main.vx:3"},
@@ -1809,5 +1859,38 @@ func TestClosedValueStops(t *testing.T) {
 	out, errOut, code := run(t, src, "")
 	if want := "error: Mem was used after close()\n --> main.vx:9\n"; code != 1 || errOut != want || out != "<Mem closed>\n" {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+// A zero-argument extern returning a float isn't a math builtin, though
+// its arity matches the missing entry's.
+func TestFloatExternWithoutParams(t *testing.T) {
+	src := generate(t, `extern fn temperature() -> float as "vx_board_temperature"
+extern fn root(x: float) -> float as "sqrt"
+
+fn main() {
+    println(temperature() + root(2.0))
+}
+`)
+	if strings.Contains(src, "__builtin_vx_board_temperature") || !strings.Contains(src, "__builtin_sqrt") {
+		t.Errorf("wrong callees:\n%s", src)
+	}
+}
+
+// Each `#callerLocation` is a read-only static object, not a constructor
+// call, so evaluating it allocates nothing.
+func TestCallerLocationIsStatic(t *testing.T) {
+	src := "struct Row {\n    id: int\n    origin: SourceLocation = #callerLocation\n}\n\nfn here(at: SourceLocation = #callerLocation) -> SourceLocation => at\n\nfn main() {\n    println(Row(id: 1).origin)\n    println(here())\n}\n"
+	c := generate(t, src)
+	if strings.Contains(c, "new_S_1core_SourceLocation(VX_LIT") {
+		t.Errorf("a caller location is constructed at run time")
+	}
+	for _, want := range []string{
+		`static const S_1core_SourceLocation vx_loc = {.f_file = {"main.vx", 7}, .f_line = INT64_C(9), .f_column = INT64_C(13)};`,
+		`static const S_1core_SourceLocation vx_loc = {.f_file = {"main.vx", 7}, .f_line = INT64_C(10), .f_column = INT64_C(13)};`,
+	} {
+		if !strings.Contains(c, want) {
+			t.Errorf("missing %s", want)
+		}
 	}
 }

@@ -1,0 +1,7 @@
+fn depth(n: int) -> int => if n == 0 { 0 } else { 1 + depth(n - 1) }
+
+fn main() {
+    println(depth(100))
+    let xs = [1, 2, 3]
+    println(xs[5])
+}

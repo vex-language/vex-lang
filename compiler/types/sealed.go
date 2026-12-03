@@ -18,42 +18,90 @@ func (c *checker) sealedMembers(t Type) []Type {
 	if !ok || !i.Sealed {
 		return nil
 	}
-	if genericMember(i) {
+	if c.genericMember(i) {
 		return nil
 	}
 	var out []Type
 	for _, s := range c.info.Structs {
-		if s.generic == nil && s.Module == i.Module && implements(s, i) {
+		if s.generic == nil && samePackage(s.Module, i.Module) && !c.testType(s) && implements(s, i) {
 			out = append(out, s)
 		}
 	}
 	for _, e := range c.info.Enums {
-		if e.generic == nil && e.Module == i.Module && implements(e, i) {
+		if e.generic == nil && samePackage(e.Module, i.Module) && !c.testType(e) && implements(e, i) {
 			out = append(out, e)
 		}
 	}
 	return out
 }
 
-// Reports whether a generic struct or enum may implement [i].
-func genericMember(i *Interface) bool {
-	mod := i.Module
-	for _, g := range mod.genStructs {
-		var listed []*Interface
-		if g.tmpl != nil {
-			listed = g.tmpl.Interfaces
+// Reports whether struct or enum [t] is declared in test code: a
+// `_test.vx` file, a support module in the test folder, or a bench
+// program. Test types may implement a sealed interface, but matches in the
+// package's own code needn't handle them, since other builds never have
+// them.
+func (c *checker) testType(t Type) bool {
+	var d ast.Node
+	switch t := t.(type) {
+	case *Struct:
+		if t.Decl == nil {
+			return false
 		}
-		if mayImplement(g.decl.Interfaces, listed, i) {
-			return true
+		d = t.Decl
+	case *Enum:
+		d = t.Decl
+	default:
+		return false
+	}
+	u := c.units[d]
+	return u != nil && (u.mod.test || u.mod.bench || u.file != nil && strings.HasSuffix(u.file.Name, "_test.vx"))
+}
+
+// Returns the test types that implement the sealed interface [t], which a
+// match on it doesn't handle, or nil.
+func (c *checker) sealedTestTypes(t Type) []Type {
+	i, ok := t.(*Interface)
+	if !ok || !i.Sealed || !c.testing && !c.bench {
+		return nil
+	}
+	var out []Type
+	for _, s := range c.info.Structs {
+		if s.generic == nil && c.testType(s) && implements(s, i) {
+			out = append(out, s)
 		}
 	}
-	for _, g := range mod.genEnums {
-		var listed []*Interface
-		if g.tmpl != nil {
-			listed = g.tmpl.Interfaces
+	for _, e := range c.info.Enums {
+		if e.generic == nil && c.testType(e) && implements(e, i) {
+			out = append(out, e)
 		}
-		if mayImplement(g.decl.Interfaces, listed, i) {
-			return true
+	}
+	return out
+}
+
+// Reports whether a generic struct or enum of the package of [i] may
+// implement it.
+func (c *checker) genericMember(i *Interface) bool {
+	for _, mod := range c.info.Modules {
+		if !samePackage(mod, i.Module) {
+			continue
+		}
+		for _, g := range mod.genStructs {
+			var listed []*Interface
+			if g.tmpl != nil {
+				listed = g.tmpl.Interfaces
+			}
+			if mayImplement(g.decl.Interfaces, listed, i) {
+				return true
+			}
+		}
+		for _, g := range mod.genEnums {
+			var listed []*Interface
+			if g.tmpl != nil {
+				listed = g.tmpl.Interfaces
+			}
+			if mayImplement(g.decl.Interfaces, listed, i) {
+				return true
+			}
 		}
 	}
 	return false
@@ -143,9 +191,9 @@ func memberArm(t Type) string {
 func (c *checker) visibleType(t Type) bool {
 	switch t := t.(type) {
 	case *Struct:
-		return t.Module == c.mod || t.Decl.Pub
+		return t.Module == c.mod || c.reach(t.Decl.Pub, t.Decl.Internal, t.Module)
 	case *Enum:
-		return t.Module == c.mod || t.Decl.Pub
+		return t.Module == c.mod || c.reach(t.Decl.Pub, t.Decl.Internal, t.Module)
 	}
 	return true
 }

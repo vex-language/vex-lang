@@ -35,6 +35,8 @@ func describe(t Token) string {
 		return "tail:" + t.Value
 	case FormatSpec:
 		return "spec:" + t.Value
+	case Directive:
+		return "dir:" + t.Value
 	}
 	return t.Text
 }
@@ -79,6 +81,7 @@ func TestTokens(t *testing.T) {
 		{"block comment", "a /* b */ c", "id:a id:c NL EOF"},
 		{"nested block comment", "a /* b /* c */ d */ e", "id:a id:e NL EOF"},
 		{"multi-line block comment ends statement", "a /* x\ny */ b", "id:a NL id:b NL EOF"},
+		{"directive", "at: SourceLocation = #callerLocation\nx", "id:at : id:SourceLocation = dir:callerLocation NL id:x NL EOF"},
 	}
 	for _, c := range cases {
 		got, errs := lex(t, c.src)

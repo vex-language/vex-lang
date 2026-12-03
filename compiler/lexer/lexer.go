@@ -116,6 +116,13 @@ func (l *lexer) run() {
 			}
 		case isLetter(c):
 			l.identifier()
+		case c == '#' && isLetter(l.peek(1)):
+			// Compiler directives: `#callerLocation`.
+			l.pos++
+			for l.pos < len(l.src) && (isLetter(l.src[l.pos]) || isDigit(l.src[l.pos])) {
+				l.pos++
+			}
+			l.emit(Directive, start, l.pos, l.src[start+1:l.pos])
 		case c == '$' && isDigit(l.peek(1)):
 			// The positional fields of records: `$1`, `$2`, ...
 			l.pos++
@@ -200,7 +207,7 @@ func (l *lexer) lineBreak(at int) {
 		return
 	}
 	switch l.toks[len(l.toks)-1].Kind {
-	case Ident, Int, Float, String, StringTail, True, False, Nil, Question, Return, Break, Continue, RParen, RBracket, RBrace, Throws:
+	case Ident, Int, Float, String, StringTail, True, False, Nil, Question, Return, Break, Continue, RParen, RBracket, RBrace, Throws, Directive:
 	case Gt:
 		if !l.closesTypeArgs() {
 			return

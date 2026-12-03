@@ -13,6 +13,7 @@ extern fn cLastStatus() -> int as "vx_os_status_of_last"
 extern fn cError() -> string as "vx_os_error"
 extern fn cWrite(fd: int, text: string) as "vx_os_write"
 extern fn cFlush(fd: int) as "vx_os_flush"
+extern fn cOnFatal(hook: fn(string, string, int, string)) as "vx_os_on_fatal"
 
 /// Returns the arguments the program was started with, without the
 /// program's own name.
@@ -92,6 +93,66 @@ pub fn output(command: string) throws -> string {
     return text
 }
 
+/// A call on the stack of a [FatalError].
+pub struct StackFrame {
+    /// The function, named as stack traces show it, such as `Cart.add`
+    /// or `closure in main`.
+    pub let function: string
+
+    /// The `.vx` file the call is in.
+    pub let file: string
+
+    /// The line the function was at, or 0 when it isn't known.
+    pub let line: int
+}
+
+/// A runtime error that is about to stop the program, as the hook
+/// registered with [onFatalError] receives it.
+pub struct FatalError {
+    /// The error's message, as the program prints it after `error: `.
+    pub let message: string
+
+    /// The `.vx` file where the error happened, or `""` when it isn't
+    /// known, as for a crash in C code or running out of memory.
+    pub let file: string
+
+    /// The line where the error happened, or 0 when it isn't known.
+    pub let line: int
+
+    /// The calls that led to the error, innermost first. Empty in a plain
+    /// `vex build`, which records no calls; see `--traces`.
+    pub let frames: [StackFrame]
+}
+
+/// Returns the frames the runtime writes as lines of
+/// "function\tfile\tline".
+fn parseFrames(text: string) -> [StackFrame] {
+    var frames: [StackFrame] = []
+    for row in text.split("\n") {
+        let parts = row.split("\t")
+        if parts.len == 3 {
+            frames.push(StackFrame(function: parts[0], file: parts[1], line: int(parts[2])))
+        }
+    }
+    return frames
+}
+
+/// Adds [hook] to the functions called once when a runtime error is about
+/// to stop the program: a panic, an index out of range, a failed force
+/// unwrap, an error thrown out of `main`, running out of memory or stack,
+/// or a crash. The hooks run on the failing thread, newest first and each
+/// once, before the usual message is printed, and the program then exits
+/// with the usual status, whatever they do. A runtime error inside a
+/// hook, or a call of [exit], ends that hook there, and the hooks left
+/// still run.
+///
+/// Each isolate has its own hooks, registered by its own code.
+pub fn onFatalError(hook: fn(FatalError)) {
+    cOnFatal(fn(message: string, file: string, line: int, frames: string) {
+        hook(FatalError(message: message, file: file, line: line, frames: parseFrames(frames)))
+    })
+}
+
 /// A stream of text the program writes to: [stdout] or [stderr].
 pub struct Writer {
     fd: int
@@ -119,14 +180,6 @@ pub let stdout = Writer(fd: 1)
 /// `eprint` writes.
 pub let stderr = Writer(fd: 2)
 
-/// An operating system a program can be built for. `os.target` is the one
-/// the program is built for.
-pub enum Target {
-    macos, linux, windows
-}
-
-/// A processor architecture a program can be built for. `os.arch` is the
-/// one the program is built for; `armv7` is 32-bit ARM.
-pub enum Arch {
-    arm64, x64, armv7
-}
+// `Target` and `Arch`, and the constants `target` and `arch`, come from
+// the compiler, which writes them for the system the program is built
+// for.

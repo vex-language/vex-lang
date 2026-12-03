@@ -1,0 +1,59 @@
+// Interfaces that give defaults for members the interfaces they extend require.
+interface View {
+    fn body() -> View
+    fn name() -> string
+    fn kind() -> string => "view"
+    get depth -> int
+}
+
+interface Leaf: View {
+    fn body() -> View => self
+    fn kind() -> string => "leaf"
+    get depth -> int => 0
+}
+
+interface Bold: Leaf {
+    fn kind() -> string => "bold " + name()
+}
+
+interface Plain: View {
+    fn extra() -> int
+}
+
+struct Text: Leaf {
+    content: string
+    fn name() -> string => "Text({content})"
+}
+
+struct Own: View, Leaf {
+    fn name() -> string => "Own"
+    fn body() -> View => Text(content: "inside")
+    fn kind() -> string => "own"
+}
+
+struct Heading: Bold, Plain {
+    fn name() -> string => "Heading"
+    fn extra() -> int => 1
+}
+
+enum Icon: Leaf {
+    star
+    fn name() -> string => "Icon"
+}
+
+fn show(v: View) {
+    println("{v.name()} {v.kind()} {v.depth} -> {v.body().name()}")
+}
+
+fn generic<T: View>(v: T) -> string => v.kind()
+
+fn main() {
+    let views: [View] = [Text(content: "a"), Own(), Heading(), Icon.star]
+    for v in views {
+        show(v)
+    }
+    let l: Leaf = Heading()
+    println(l.kind(), l.body().name())
+    println(generic(Text(content: "b")), generic(Heading()))
+    println(Text(content: "c").kind(), Heading().depth)
+}

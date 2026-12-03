@@ -138,3 +138,69 @@ func TestErrorsSortedByModule(t *testing.T) {
 		t.Errorf("got\n%s\nwant\n%s", errs, want)
 	}
 }
+
+func TestDeprecatedUses(t *testing.T) {
+	lib := "@deprecated(\"use b()\")\npub fn a() {}\n\npub fn b() {\n    a()\n}\n\npub struct S {\n    @deprecated\n    pub x: int = 0\n}\n"
+	got, errs := checkProject(t, map[string]string{
+		"main.vx":    "import \"lib\"\n\nfn main() {\n    lib.a()\n    println(lib.S().x)\n}\n",
+		"lib/lib.vx": lib,
+	})
+	if errs != "" {
+		t.Fatalf("errors:\n%s", errs)
+	}
+	want := "app/main.vx:4:5: 'a' is deprecated: use b()\napp/main.vx:5:21: 'x' is deprecated"
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestSealedTestTypes(t *testing.T) {
+	core := "pub sealed interface Shape {}\n\npub struct Dot: Shape {}\n\npub struct Line: Shape {}\n\n"
+	load := func(files map[string]string) (*Info, string) {
+		t.Helper()
+		fsys := fstest.MapFS{"app/package.toml": {Data: []byte("[package]\nname = \"app\"\n")}}
+		for name, src := range files {
+			fsys["app/"+name] = &fstest.MapFile{Data: []byte(src)}
+		}
+		prog, err := modules.LoadTestsFS(fsys, "app", "app", true)
+		if err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		info, err := CheckProgram(prog)
+		var list diag.List
+		errors.As(err, &list)
+		var out []string
+		for _, d := range list {
+			out = append(out, fmt.Sprintf("%s: %s", d.Pos, d.Message))
+		}
+		return info, strings.Join(out, "\n")
+	}
+
+	// A type declared in a test implements the sealed interface without
+	// making the package's own match incomplete.
+	info, errs := load(map[string]string{
+		"main.vx":      core + "fn name(s: Shape) -> string => match s {\n    d: Dot => \"dot\",\n    l: Line => \"line\",\n}\n\nfn main() {}\n",
+		"main_test.vx": "struct Fake: Shape {}\n\ntest \"fake\" {\n    expect(name(Dot()) == \"dot\")\n}\n",
+	})
+	if errs != "" {
+		t.Fatalf("errors:\n%s", errs)
+	}
+	found := false
+	for _, m := range info.Matches {
+		if len(m.TestTypes) == 1 && m.TestTypes[0].String() == "Fake" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("the match doesn't record Fake as a test type")
+	}
+
+	// A _ arm stays unreachable in the test build too.
+	_, errs = load(map[string]string{
+		"main.vx":      core + "fn name(s: Shape) -> string => match s {\n    d: Dot => \"dot\",\n    l: Line => \"line\",\n    _ => \"other\",\n}\n\nfn main() {}\n",
+		"main_test.vx": "struct Fake: Shape {}\n\ntest \"fake\" {\n    expect(name(Dot()) == \"dot\")\n}\n",
+	})
+	if !strings.Contains(errs, "10:5: this arm is never reached: earlier arms match everything it does") {
+		t.Errorf("errors:\n%s", errs)
+	}
+}

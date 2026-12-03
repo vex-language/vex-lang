@@ -229,6 +229,9 @@ func (g *gen) convert(to, from types.Type, x string) string {
 	case *types.List, *types.Map:
 		return g.convertFunc(to, from) + "(" + x + ")"
 	}
+	if to == types.AnyHashable {
+		return g.toAnyHashable(from, x)
+	}
 	// Interface values and functions share their C value.
 	return x
 }

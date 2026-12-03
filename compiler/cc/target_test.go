@@ -20,21 +20,21 @@ func TestParseTarget(t *testing.T) {
 }
 
 func TestTargetNames(t *testing.T) {
-	arm := Target{"linux", "arm64"}
+	arm := Target{OS: "linux", Arch: "arm64"}
 	if got := arm.SysrootVar(); got != "VEX_SYSROOT_LINUX_ARM64" {
 		t.Errorf("SysrootVar() = %q", got)
 	}
 	if got := arm.triple(); got != "aarch64-unknown-linux-musl" {
 		t.Errorf("triple() = %q", got)
 	}
-	armv7 := Target{"linux", "armv7"}
+	armv7 := Target{OS: "linux", Arch: "armv7"}
 	if got := armv7.SysrootVar(); got != "VEX_SYSROOT_LINUX_ARMV7" {
 		t.Errorf("SysrootVar() = %q", got)
 	}
 	if got := armv7.triple(); got != "armv7-unknown-linux-musleabihf" {
 		t.Errorf("triple() = %q", got)
 	}
-	win := Target{"windows", "x64"}
+	win := Target{OS: "windows", Arch: "x64"}
 	if got := win.Executable("app"); got != "app.exe" {
 		t.Errorf("Executable(app) for Windows = %q", got)
 	}
@@ -44,18 +44,18 @@ func TestTargetNames(t *testing.T) {
 }
 
 func TestHostNeedsNoCrossArgs(t *testing.T) {
-	args, err := crossFor([]string{"clang"}, Host(), "")
+	args, err := crossFor([]string{"clang"}, Host(), "", "")
 	if err != nil || args.front != nil || args.back != nil {
 		t.Errorf("crossFor(host) = %+v, %v", args, err)
 	}
 }
 
 func TestMacTargetsNeedAMac(t *testing.T) {
-	other := Target{"macos", "x64"}
+	other := Target{OS: "macos", Arch: "x64"}
 	if Host() == other {
 		other.Arch = "arm64"
 	}
-	args, err := crossFor([]string{"clang"}, other, "")
+	args, err := crossFor([]string{"clang"}, other, "", "")
 	if Host().OS == "macos" {
 		if err != nil || strings.Join(args.front, " ") != "-arch "+other.cpu() {
 			t.Errorf("crossFor(%s) = %+v, %v", other, args, err)
@@ -85,17 +85,19 @@ func fakeSysroot(t *testing.T) (dir, builtins string) {
 }
 
 func TestLinuxCrossArgs(t *testing.T) {
-	arm := Target{"linux", "arm64"}
+	arm := Target{OS: "linux", Arch: "arm64"}
 	if Host() == arm {
-		arm = Target{"linux", "x64"}
+		arm = Target{OS: "linux", Arch: "x64"}
 	}
 	// A compiler that can't be run has no builtins of its own.
 	missing := []string{filepath.Join(t.TempDir(), "no-clang")}
+	vex, _ := fakeSDK(t)
+	runningAs(t, vex)
 	t.Setenv(arm.SysrootVar(), "")
-	if _, err := crossFor(missing, arm, ""); err == nil || !strings.Contains(err.Error(), "--sysroot or $"+arm.SysrootVar()) {
+	if _, err := crossFor(missing, arm, "", ""); err == nil || !strings.Contains(err.Error(), "--sysroot or $"+arm.SysrootVar()) {
 		t.Errorf("no sysroot: got %v", err)
 	}
-	if _, err := crossFor(missing, arm, t.TempDir()); err == nil || !strings.Contains(err.Error(), "has no musl C library") {
+	if _, err := crossFor(missing, arm, t.TempDir(), ""); err == nil || !strings.Contains(err.Error(), "has no musl C library") {
 		t.Errorf("empty sysroot: got %v", err)
 	}
 
@@ -106,7 +108,7 @@ func TestLinuxCrossArgs(t *testing.T) {
 		os.WriteFile(builtins, nil, 0o644)
 	}
 	t.Setenv(arm.SysrootVar(), dir)
-	args, err := crossFor(missing, arm, "")
+	args, err := crossFor(missing, arm, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,20 +123,55 @@ func TestLinuxCrossArgs(t *testing.T) {
 	}
 
 	os.Remove(builtins)
-	if _, err := crossFor(missing, arm, dir); err == nil || !strings.Contains(err.Error(), "no compiler-rt builtins") {
+	if _, err := crossFor(missing, arm, dir, ""); err == nil || !strings.Contains(err.Error(), "no compiler-rt builtins") {
 		t.Errorf("no builtins: got %v", err)
+	}
+}
+
+func TestFindsBundledSysroot(t *testing.T) {
+	arm := Target{OS: "linux", Arch: "arm64"}
+	if Host() == arm {
+		arm = Target{OS: "linux", Arch: "x64"}
+	}
+	vex, clang := fakeSDK(t)
+	runningAs(t, vex)
+	t.Setenv(arm.SysrootVar(), "")
+	if got := BundledSysroot(vex, arm); got != "" {
+		t.Errorf("BundledSysroot() = %q before the sysroot exists", got)
+	}
+	dir := filepath.Join(filepath.Dir(filepath.Dir(clang)), "sysroots", arm.String())
+	for _, f := range []string{"usr/lib/crt1.o", "usr/lib/crti.o", "usr/lib/crtn.o", "usr/lib/libc.a", "usr/lib/libclang_rt.builtins.a"} {
+		path := filepath.Join(dir, filepath.FromSlash(f))
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := BundledSysroot(vex, arm); got != dir {
+		t.Errorf("BundledSysroot() = %q, want %q", got, dir)
+	}
+	missing := []string{filepath.Join(t.TempDir(), "no-clang")}
+	args, err := crossFor(missing, arm, "", "")
+	if err != nil || !slices.Contains(args.front, "--sysroot="+dir) || !slices.Contains(args.back, filepath.Join(dir, "usr", "lib", "libclang_rt.builtins.a")) {
+		t.Errorf("crossFor(%s) = %+v, %v", arm, args, err)
+	}
+	other, _ := fakeSysroot(t)
+	os.WriteFile(filepath.Join(other, "usr", "lib", "libclang_rt.builtins.a"), nil, 0o644)
+	t.Setenv(arm.SysrootVar(), other)
+	if args, err := crossFor(missing, arm, "", ""); err != nil || !slices.Contains(args.front, "--sysroot="+other) {
+		t.Errorf("$%s doesn't override the bundled sysroot: %+v, %v", arm.SysrootVar(), args, err)
 	}
 }
 
 // Finds the builtins of 32-bit ARM where Alpine's compiler-rt package
 // puts them, named for the hard-float ABI.
 func TestArmv7CrossArgs(t *testing.T) {
-	armv7 := Target{"linux", "armv7"}
+	armv7 := Target{OS: "linux", Arch: "armv7"}
 	dir, aarch64 := fakeSysroot(t)
 	builtins := filepath.Join(filepath.Dir(aarch64), "libclang_rt.builtins-armhf.a")
 	os.Rename(aarch64, builtins)
 	missing := []string{filepath.Join(t.TempDir(), "no-clang")}
-	args, err := crossFor(missing, armv7, dir)
+	args, err := crossFor(missing, armv7, dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +191,7 @@ func TestCrossBuildsRejectSanitizers(t *testing.T) {
 	}
 	dir, _ := fakeSysroot(t)
 	err := CompileWith("int main(void) { return 0; }", filepath.Join(t.TempDir(), "out"), Options{
-		Target: Target{"linux", "arm64"}, Sysroot: dir, Sanitize: []string{"address"},
+		Target: Target{OS: "linux", Arch: "arm64"}, Sysroot: dir, Sanitize: []string{"address"},
 	})
 	if err == nil || !strings.Contains(err.Error(), "sanitizers can't be built") {
 		t.Errorf("got %v", err)
@@ -162,7 +199,7 @@ func TestCrossBuildsRejectSanitizers(t *testing.T) {
 }
 
 func TestCrossFailure(t *testing.T) {
-	arm := Target{"linux", "arm64"}
+	arm := Target{OS: "linux", Arch: "arm64"}
 	linux := crossArgs{sysroot: "/sr"}
 	tests := []struct {
 		target Target
@@ -172,12 +209,63 @@ func TestCrossFailure(t *testing.T) {
 		{arm, "gcc: error: unrecognized command-line option '--target=aarch64-unknown-linux-musl'", "needs clang"},
 		{arm, "clang: error: invalid linker name in argument '-fuse-ld=lld'", "needs the lld linker"},
 		{arm, "ld.lld: error: unable to find library -lcrypto", "static libcrypto for linux-arm64 in the sysroot /sr"},
-		{Target{"windows", "x64"}, "fatal error: 'ctype.h' file not found", "the clang of LLVM-MinGW"},
+		{Target{OS: "windows", Arch: "x64"}, "fatal error: 'ctype.h' file not found", "the clang of LLVM-MinGW"},
 		{arm, "ld.lld: error: undefined symbol: vx_missing", ""},
 	}
 	for _, tt := range tests {
 		if got := crossFailure(tt.target, linux, tt.output); tt.want == "" && got != "" || !strings.Contains(got, tt.want) {
 			t.Errorf("crossFailure(%q) = %q, want %q", tt.output, got, tt.want)
 		}
+	}
+}
+
+func TestIOSTargets(t *testing.T) {
+	cases := []struct{ name, triple, sdk string }{
+		{"ios-arm64", "arm64-apple-ios18.0", "iphoneos"},
+		{"ios-sim-arm64", "arm64-apple-ios18.0-simulator", "iphonesimulator"},
+		{"ios-sim-x64", "x86_64-apple-ios18.0-simulator", "iphonesimulator"},
+	}
+	for _, c := range cases {
+		target, err := ParseTarget(c.name)
+		if err != nil || target.OS != "ios" || !target.Apple() {
+			t.Fatalf("ParseTarget(%q) = %v, %v", c.name, target, err)
+		}
+		if got := target.appleTriple(DefaultIOSMinOS); got != c.triple {
+			t.Errorf("%s: appleTriple = %q, want %q", c.name, got, c.triple)
+		}
+		if got := target.sdkName(); got != c.sdk {
+			t.Errorf("%s: sdkName = %q, want %q", c.name, got, c.sdk)
+		}
+	}
+	for _, v := range []string{"18", "18.0", "17.4.1"} {
+		if err := ParseMinOS(v); err != nil {
+			t.Errorf("ParseMinOS(%q) = %v", v, err)
+		}
+	}
+	for _, v := range []string{"", "v18", "18.", "18.0.0.0", "eighteen"} {
+		if err := ParseMinOS(v); err == nil {
+			t.Errorf("ParseMinOS(%q) succeeded", v)
+		}
+	}
+}
+
+func TestIOSCrossArgs(t *testing.T) {
+	sim := Target{OS: "ios", Arch: "arm64", Simulator: true}
+	args, err := crossFor([]string{"clang"}, sim, "", "17.0")
+	if Host().OS != "macos" {
+		if err == nil || !strings.Contains(err.Error(), "needs a Mac") {
+			t.Errorf("crossFor(%s) = %v", sim, err)
+		}
+		return
+	}
+	if err != nil {
+		t.Skip(err)
+	}
+	if got := strings.Join(args.front[:3], " "); got != "-target arm64-apple-ios17.0-simulator -isysroot" || !strings.Contains(args.front[3], "iPhoneSimulator") {
+		t.Errorf("crossFor(%s) = %q", sim, args.front)
+	}
+	mac := Host()
+	if args, err := crossFor([]string{"clang"}, mac, "", "14.0"); err != nil || !slices.Contains(args.front, "-mmacosx-version-min=14.0") {
+		t.Errorf("crossFor(%s, 14.0) = %+v, %v", mac, args, err)
 	}
 }

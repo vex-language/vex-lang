@@ -54,6 +54,10 @@ type TypeExpr interface {
 type File struct {
 	Span
 	Imports []*Import
+
+	// The modules whose public names this file's module exports as its
+	// own: `export "src/core"`.
+	Exports []*Import
 	Decls   []Decl
 
 	// Problems that don't stop the program from building, such as a
@@ -81,9 +85,13 @@ type Ident struct {
 // name it is shown with.
 type ExternTypeDecl struct {
 	Span
-	Pub   bool
-	Name  *Ident
-	CName string
+	Pub bool
+
+	// Set for `internal`, which also sets [Pub]: visible to every
+	// module of the same package and to no other.
+	Internal bool
+	Name     *Ident
+	CName    string
 
 	// The C function named by `release "c_name"`, which frees a value
 	// once it is unreachable, or empty.
@@ -91,12 +99,19 @@ type ExternTypeDecl struct {
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
+
+	// The `@deprecated(...)` attribute written before it, or nil.
+	Deprecated *Deprecation
 }
 
 // A function or method: `fn add(a: int, b: int) -> int { ... }`.
 type FuncDecl struct {
 	Span
 	Pub bool
+
+	// Set for `internal`, which also sets [Pub]: visible to every
+	// module of the same package and to no other.
+	Internal bool
 
 	// Set for `extern fn`, a function written in C, whose C name is
 	// [CName] when it differs from the Vex name.
@@ -143,6 +158,9 @@ type FuncDecl struct {
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
+
+	// The `@deprecated(...)` attribute written before it, or nil.
+	Deprecated *Deprecation
 }
 
 // A test block: `test "adds numbers" { ... }`. `vex test` runs it as [Fn],
@@ -180,15 +198,23 @@ const (
 // A function parameter: `name: string = "Hi"`.
 type Param struct {
 	Span
-	Name    *Ident
-	Type    TypeExpr
-	Default Expr
+
+	// Set for `internal`: outside its package the parameter isn't part of
+	// a call, and always takes its default.
+	Internal bool
+	Name     *Ident
+	Type     TypeExpr
+	Default  Expr
 }
 
 // A struct with fields and methods.
 type StructDecl struct {
 	Span
-	Pub        bool
+	Pub bool
+
+	// Set for `internal`, which also sets [Pub]: visible to every
+	// module of the same package and to no other.
+	Internal   bool
 	Name       *Ident
 	TypeParams []*TypeParam
 
@@ -217,6 +243,9 @@ type StructDecl struct {
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
+
+	// The `@deprecated(...)` attribute written before it, or nil.
+	Deprecated *Deprecation
 }
 
 // A type parameter of a generic function or struct: `T` or
@@ -238,13 +267,22 @@ type Import struct {
 
 	// The name the module is used by, when it is renamed with `as`.
 	As *Ident
+
+	// For an export, the only names it exports, after `show`, or the
+	// names it leaves out, after `hide`.
+	Show []*Ident
+	Hide []*Ident
 }
 
 // A struct field: `age: int = 18`.
 type Field struct {
 	Span
-	Pub  bool
-	Name *Ident
+	Pub bool
+
+	// Set for `internal`, which also sets [Pub]: visible to every
+	// module of the same package and to no other.
+	Internal bool
+	Name     *Ident
 
 	// The declared type, or nil when it comes from [Default].
 	Type    TypeExpr
@@ -258,18 +296,29 @@ type Field struct {
 	// can change.
 	PrivateSet bool
 
+	// Set for `internal(set) name: T`, which only modules of the same
+	// package can change.
+	InternalSet bool
+
 	// The width of a C bitfield, `flags: uint32 : 3`; 0 for other fields.
 	Bits int
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
+
+	// The `@deprecated(...)` attribute written before it, or nil.
+	Deprecated *Deprecation
 }
 
 // An enum: a value that is one of several cases, each of which may carry
 // values.
 type EnumDecl struct {
 	Span
-	Pub        bool
+	Pub bool
+
+	// Set for `internal`, which also sets [Pub]: visible to every
+	// module of the same package and to no other.
+	Internal   bool
 	Name       *Ident
 	TypeParams []*TypeParam
 
@@ -286,6 +335,9 @@ type EnumDecl struct {
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
+
+	// The `@deprecated(...)` attribute written before it, or nil.
+	Deprecated *Deprecation
 }
 
 // An extension: `extension string { ... }` adds methods, properties and
@@ -293,7 +345,11 @@ type EnumDecl struct {
 // extension of a built-in generic type, as in `extension<T> [T]`.
 type ExtensionDecl struct {
 	Span
-	Pub        bool
+	Pub bool
+
+	// Set for `internal`, which also sets [Pub]: visible to every
+	// module of the same package and to no other.
+	Internal   bool
 	TypeParams []*TypeParam
 	Type       TypeExpr
 	Methods    []*FuncDecl
@@ -307,13 +363,20 @@ type ExtensionDecl struct {
 // `typedef Pair<T> = (T, T)`. It is another name for [Type].
 type TypeAliasDecl struct {
 	Span
-	Pub        bool
+	Pub bool
+
+	// Set for `internal`, which also sets [Pub]: visible to every
+	// module of the same package and to no other.
+	Internal   bool
 	Name       *Ident
 	TypeParams []*TypeParam
 	Type       TypeExpr
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
+
+	// The `@deprecated(...)` attribute written before it, or nil.
+	Deprecated *Deprecation
 }
 
 // A constant: `const name: type = value` at the top level, or `static
@@ -324,12 +387,16 @@ type TypeAliasDecl struct {
 // set, and [Mutable] for `var`.
 type ConstDecl struct {
 	Span
-	Pub     bool
-	Lazy    bool
-	Mutable bool
-	Name    *Ident
-	Type    TypeExpr
-	Value   Expr
+	Pub bool
+
+	// Set for `internal`, which also sets [Pub]: visible to every
+	// module of the same package and to no other.
+	Internal bool
+	Lazy     bool
+	Mutable  bool
+	Name     *Ident
+	Type     TypeExpr
+	Value    Expr
 
 	// Set for `extern const`, whose value C gives when the program is
 	// built, under [CName] when it differs from the Vex name. [Value] is
@@ -339,6 +406,9 @@ type ConstDecl struct {
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
+
+	// The `@deprecated(...)` attribute written before it, or nil.
+	Deprecated *Deprecation
 }
 
 // An interface: methods and properties that implementing structs and
@@ -346,6 +416,10 @@ type ConstDecl struct {
 type InterfaceDecl struct {
 	Span
 	Pub bool
+
+	// Set for `internal`, which also sets [Pub]: visible to every
+	// module of the same package and to no other.
+	Internal bool
 
 	// Whether only types of the same module may implement it:
 	// `sealed interface Result {}`.
@@ -359,6 +433,41 @@ type InterfaceDecl struct {
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
+
+	// The `@deprecated(...)` attribute written before it, or nil.
+	Deprecated *Deprecation
+}
+
+// A `@deprecated` attribute, with the message that names what to use
+// instead, or "" when it has none.
+type Deprecation struct {
+	Span
+	Message string
+}
+
+// Returns the deprecation of declaration or member [n], or nil.
+func DeprecationOf(n Node) *Deprecation {
+	switch n := n.(type) {
+	case *ExternTypeDecl:
+		return n.Deprecated
+	case *FuncDecl:
+		return n.Deprecated
+	case *StructDecl:
+		return n.Deprecated
+	case *Field:
+		return n.Deprecated
+	case *EnumDecl:
+		return n.Deprecated
+	case *TypeAliasDecl:
+		return n.Deprecated
+	case *ConstDecl:
+		return n.Deprecated
+	case *InterfaceDecl:
+		return n.Deprecated
+	case *EnumCase:
+		return n.Deprecated
+	}
+	return nil
 }
 
 // An enum case: `circle(radius: float)` or `empty`.
@@ -374,6 +483,9 @@ type EnumCase struct {
 
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
+
+	// The `@deprecated(...)` attribute written before it, or nil.
+	Deprecated *Deprecation
 }
 
 func (*FuncDecl) declNode()       {}
@@ -544,12 +656,23 @@ type IfStmt struct {
 	More []*Cond
 }
 
+// Returns the conditions of the header, its first included, in order.
+func (s *IfStmt) Conds() []*Cond {
+	return append([]*Cond{{Bind: s.Bind, Value: s.Cond, Case: s.Case, Guard: s.Guard}}, s.More...)
+}
+
 // A condition after the first in an `if`, `while` or `guard` header: a
-// boolean, or `let name = value` when [Bind] is set.
+// boolean, `let name = value` when [Bind] is set, or `value case pattern`
+// when [Case] is set.
 type Cond struct {
 	Span
 	Bind  *Ident
 	Value Expr
+
+	// For `value case pattern when guard`, the pattern [Value] must match,
+	// and the condition that must also hold, or nil.
+	Case  Pattern
+	Guard Expr
 }
 
 // A `return`, `throw`, `break` or `continue` on the right of `??`, run
@@ -568,8 +691,19 @@ type GuardStmt struct {
 	// The name bound by `guard let`; nil for `guard condition else`.
 	Bind  *Ident
 	Value Expr
-	More  []*Cond
-	Else  *Block
+
+	// For `guard value case pattern when guard else`, the pattern [Value]
+	// must match, and the condition that must also hold, or nil.
+	Case  Pattern
+	Guard Expr
+
+	More []*Cond
+	Else *Block
+}
+
+// Returns the conditions of the header, its first included, in order.
+func (s *GuardStmt) Conds() []*Cond {
+	return append([]*Cond{{Bind: s.Bind, Value: s.Value, Case: s.Case, Guard: s.Guard}}, s.More...)
 }
 
 // A `while` loop.
@@ -581,7 +715,18 @@ type WhileStmt struct {
 	// For `while let name = value`, the name bound each time [Cond], an
 	// optional, holds a value; the loop ends at nil.
 	Bind *Ident
+
+	// For `while value case pattern when guard`, the pattern [Cond] must
+	// match each time, and the condition that must also hold, or nil.
+	Case  Pattern
+	Guard Expr
+
 	More []*Cond
+}
+
+// Returns the conditions of the header, its first included, in order.
+func (s *WhileStmt) Conds() []*Cond {
+	return append([]*Cond{{Bind: s.Bind, Value: s.Cond, Case: s.Case, Guard: s.Guard}}, s.More...)
 }
 
 // A `for` loop: `for x in xs`, `for i, x in xs` or `for i in 0..10`.
@@ -712,6 +857,12 @@ type BoolLit struct {
 
 // The literal `nil`: no value, for an optional.
 type NilLit struct {
+	Span
+}
+
+// The directive `#callerLocation`, a parameter's or field's default value
+// that becomes the location of each call that leaves the argument out.
+type CallerLocation struct {
 	Span
 }
 
@@ -1088,6 +1239,7 @@ func (*IfExpr) exprNode()             {}
 func (*JumpExpr) exprNode()           {}
 func (*TypeTest) exprNode()           {}
 func (*NilLit) exprNode()             {}
+func (*CallerLocation) exprNode()     {}
 func (*KnownExpr) exprNode()          {}
 func (*FuncLit) exprNode()            {}
 func (*Ident) exprNode()              {}

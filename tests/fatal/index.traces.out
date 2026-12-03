@@ -1,0 +1,5 @@
+hook: index 5 is out of range for a list of length 3 at fatal/index.vx:14, 1 frames
+first hook
+error: index 5 is out of range for a list of length 3
+ --> fatal/index.vx:14
+exit status 1

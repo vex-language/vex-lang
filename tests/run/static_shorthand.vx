@@ -1,0 +1,65 @@
+// `.name` and `.name(...)` name static members where their type is expected.
+struct Color {
+    r: int
+    static let accent = Color(r: 255)
+    static var current = Color(r: 1)
+    static const black = 0
+    static fn gray(level: int = 128) -> Color => Color(r: level)
+    static fn parse(s: string) -> Color? => if s == "red" { Color(r: 255) } else { nil }
+}
+
+struct Font {
+    size: float
+    static let title = Font(size: 28)
+}
+
+enum Curve {
+    linear, spring(response: float, damping: float)
+    static let snappy = Curve.spring(response: 0.2, damping: 1)
+    static fn gentle(response: float = 0.5) -> Curve => .spring(response: response, damping: 0.8)
+}
+
+struct Box<T> {
+    value: T
+    static fn of(v: T) -> Box<T> => Box(value: v)
+}
+
+enum Result2<T> {
+    ok(value: T), failed
+    static fn wrap(v: T) -> Result2<T> => .ok(value: v)
+}
+
+fn animate(curve: Curve = .gentle()) {
+    println(curve)
+}
+
+fn paint(c: Color?) {
+    println(c?.r)
+}
+
+fn main() {
+    animate(curve: .gentle())
+    animate(curve: .gentle(response: 0.3))
+    animate(curve: .snappy)
+    animate(curve: .linear)
+    animate()
+    let f: Font = .title
+    println(f.size)
+    paint(c: .accent)
+    paint(c: .gray())
+    paint(c: .parse(s: "red"))
+    paint(c: .parse(s: "blue"))
+    var c: Color = .current
+    c = .gray(level: 3)
+    println(c.r)
+    let b: Box<int> = .of(v: 4)
+    println(b.value)
+    let r: Result2<string> = .wrap(v: "w")
+    println(r)
+    let curves: [Curve] = [.linear, .gentle(), .snappy]
+    println(curves)
+    match Curve.gentle() {
+        spring(response, _) => println(response)
+        linear => println("lin")
+    }
+}

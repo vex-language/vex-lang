@@ -47,7 +47,7 @@ fn main() {
 }
 
 // error: 6:12: field 'shape' is Shape, which has no ==, so Holder can't be Equatable
-// error: 11:13: field 'action' is fn(), which has no ==, so Cell can't be Equatable
+// error: 11:13: field 'action' is fn(), which can't be hashed, so Cell can't be Hashable
 // error: 14:8: Loose writes its own ==, so it needs a matching fn hash() -> int to be Hashable
 // error: 21:8: hash must take no parameters and return int, so maps can use it
 // error: 25:11: field 'item' is T, which has no ==, so Box can't be Equatable

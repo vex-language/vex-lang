@@ -164,8 +164,9 @@ func TestImplicitSelf(t *testing.T) {
 	if fields < 4 || methods < 3 {
 		t.Errorf("implicit self uses: %d fields, %d methods", fields, methods)
 	}
-	if len(info.Selves) != 5 {
-		t.Errorf("got %d methods with self, want 5", len(info.Selves))
+	// The core module's SourceLocation.toString is the sixth.
+	if len(info.Selves) != 6 {
+		t.Errorf("got %d methods with self, want 6", len(info.Selves))
 	}
 }
 
@@ -443,6 +444,7 @@ func TestErrors(t *testing.T) {
 		{"field type for getter", "interface D {\n    fn draw() -> string\n}\ninterface N {\n    get name -> string\n}\ninterface S<T> {\n    fn get() -> T\n}\nstruct A: N {\n    name: int\n}", "", "11:5", "field 'name' doesn't match N: expected string, found int", ""},
 		{"enum missing method", "interface D {\n    fn draw() -> string\n}\ninterface N {\n    get name -> string\n}\ninterface S<T> {\n    fn get() -> T\n}\nenum E: D {\n    a\n}", "", "10:6", "E doesn't implement 'draw' from D", "add fn draw() -> string"},
 		{"enum getter type", "interface D {\n    fn draw() -> string\n}\ninterface N {\n    get name -> string\n}\ninterface S<T> {\n    fn get() -> T\n}\nenum E: N {\n    a\n    get name -> int => 1\n}", "", "12:9", "'name' doesn't match N: expected string, found int", ""},
+		{"derived fields through optional", "interface Res {\n    fn close()\n}\nstruct H: Res {\n    fn close() {}\n}\nstruct P: Fields<Res> {\n    h: H?\n}", "", "8:8", "Fields<Res> can't list field 'h' of type H?, since it holds a Res inside it", "keep each Res in a field of its own, or write fn fields() -> [Res] yourself"},
 		{"interface cycle", "interface A: B {\n}\ninterface B: A {\n}", "", "1:14", "interface A can't extend itself", ""},
 		{"generic interface extension with args", "interface S<T> {\n    fn get() -> T\n}\nextension S<int> {\n    fn twice() -> int => get() * 2\n}", "", "4:11", "an extension of a generic interface names it without type arguments", "write extension S { ... }; its methods can use the interface's own type parameters"},
 		{"toString on int", "extension int {\n    fn toString() -> string => \"n\"\n}", "", "2:8", "int always prints in its built-in form, so an extension can't add toString", "wrap the value in a struct with its own toString, or give the method another name"},
@@ -649,7 +651,10 @@ func TestErrors(t *testing.T) {
 		{"generic method too deep", "enum Opt<T> {\n    some(value: T)\n    none\n}\nfn first<T>(xs: [T]) -> T? => nil\nstruct B<T> {\n    v: T\n    fn deep<U>(u: U) { deep([u]) }\n    fn plain() {}\n}", "B(v: 1).deep(2)", "8:24", "generic 'deep' is used with types nested too deeply", "make sure generic code doesn't call itself with ever larger types, such as [T], then [[T]]"},
 		{"method arg count", "enum Opt<T> {\n    some(value: T)\n    none\n}\nfn first<T>(xs: [T]) -> T? => nil\nstruct B<T> {\n    v: T\n    fn deep<U>(u: U) { deep([u]) }\n    fn plain() {}\n}", "B(v: 1).deep<int, int>(2)", "12:14", "deep takes 1 type argument, found 2", ""},
 		{"plain method type args", "enum Opt<T> {\n    some(value: T)\n    none\n}\nfn first<T>(xs: [T]) -> T? => nil\nstruct B<T> {\n    v: T\n    fn deep<U>(u: U) { deep([u]) }\n    fn plain() {}\n}", "B(v: 1).plain<int>()", "12:15", "'plain' is not generic, so it takes no type arguments", "remove the <...>"},
-		{"trailing twice", "fn f(cb: fn()) {}", "f(fn() {}) { }", "3:12", "the last argument of f is given twice: in the call and as a trailing block", ""},
+		{"trailing twice", "fn f(cb: fn()) {}", "f(fn() {}) { }", "3:12", "argument 'cb' of f is given twice: in the call and as a trailing block", ""},
+		{"trailing before a required parameter", "fn f(cb: fn(), n: int) {}", "f(n: 1) { }", "3:9", "a trailing block can't fill 'cb' of f, because 'n' after it has no default", "give 'n' a default, or pass 'cb' inside ( )"},
+		{"trailing with no function parameter", "fn f(s: string, n: int = 0) {}", "f(\"a\") { }", "3:8", "f has no function or list parameter, so it can't take a trailing block", ""},
+		{"trailing fills the last function", "fn f(a: fn(), b: fn() = fn() {}) {}", "f { }", "3:1", "missing argument 'a' in call to f", "the trailing block fills 'b', the last function parameter; pass 'a' inside ( )"},
 		{"trailing on builtin", "", "println(1) { }", "2:12", "println doesn't take a trailing block", ""},
 		{"map void", "", "let r = [1].map(fn(x) { println(x) })", "2:17", "map needs a function that returns a value", ""},
 		{"filter type", "", "let r = [1].filter(fn(x) => x)", "2:29", "closure result: expected bool, found int", ""},
@@ -671,8 +676,8 @@ func TestErrors(t *testing.T) {
 		{"case without values called", shapeDecl, "let s = Shape.empty()", "22:15", "case 'empty' carries no values", "write it without (): Shape.empty"},
 		{"enum as value", shapeDecl, "let s = Shape", "22:9", "'Shape' is a type, not a value", "use one of its cases, e.g. Shape.circle"},
 		{"enum called", shapeDecl, "let s = Shape()", "22:9", "enums are created from one of their cases", "create it from a case, e.g. Shape.circle"},
-		{"implicit without type", shapeDecl, "let s = .empty", "22:9", "can't tell which enum '.empty' belongs to", "write the enum name, e.g. Shape.empty"},
-		{"implicit wrong type", "", "let n: int = .zero", "2:14", "'.zero' needs an enum here, but int is expected", ""},
+		{"implicit without type", shapeDecl, "let s = .empty", "22:9", "can't tell which type '.empty' belongs to", "write the type name, e.g. Shape.empty"},
+		{"implicit wrong type", "", "let n: int = .zero", "2:14", "'.zero' needs an enum or struct here, but int is expected", ""},
 		{"read case value", shapeDecl, "let s = Shape.circle(radius: 1)\nprintln(s.radius)", "23:11", "Shape has no member 'radius'", "read the values a case carries with match, e.g. match v { circle(r) => r, ... }"},
 		{"missing case", shapeDecl, "let s = Shape.empty\nmatch s {\n    empty => println(0)\n}", "23:1", "match doesn't handle 'circle' and 'rect'", "add the missing arms, or _ => ..."},
 		{"missing one case", shapeDecl, "let s = Shape.empty\nmatch s {\n    empty => println(0)\n    rect(w, h) => println(w)\n}", "23:1", "match doesn't handle 'circle'", "add circle => ..., or _ => ..."},

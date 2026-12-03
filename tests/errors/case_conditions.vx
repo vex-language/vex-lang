@@ -1,0 +1,40 @@
+enum Shape {
+    circle(radius: int)
+    rect(width: int, height: int)
+}
+
+fn check(s: Shape, x: int?) -> int {
+    if r > 1, s case circle(radius: r) {
+    }
+    if s case circle(radius: r) when n > r, let n = x {
+    }
+    if let n = x, s case circle(radius: r), r > n {
+    } else {
+        println(r)
+    }
+    if s case circle(radius: r) when r, r > 0 {
+    }
+    while s case rect(w, h), let w = x {
+    }
+    guard s case circle(radius: r) else {
+        println(r)
+        return 0
+    }
+    guard s case rect(w, _), w > 0 else {
+        println("no")
+    }
+    return match s {
+        circle(radius) => radius + r
+    }
+}
+
+fn main() {}
+
+// error: 7:8: unknown name 'r'
+// error: 9:38: unknown name 'n'
+// error: 13:17: unknown name 'r'
+// error: 15:38: when condition must be bool, found int
+// error: 17:34: 'w' is already declared on line 17
+// error: 20:17: unknown name 'r'
+// error: 23:41: the else block of guard must leave, so 'w' always has a value after it
+// error: 26:12: match doesn't handle 'rect'

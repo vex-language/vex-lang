@@ -1,8 +1,10 @@
 name: Release
 
-# Builds the SDK archives, signs and checksums them, tests each on a fresh
-# machine, and attaches them to the GitHub release of the tag. Signing
-# and publishing steps run only when their secrets are set.
+# Builds the SDK archives, adds each Linux SDK's sysroot to the other for
+# cross builds, signs and checksums them, tests each on a fresh machine,
+# and attaches them to the GitHub release of the tag. Signing and
+# publishing steps run only when their secrets are set; a manual run
+# publishes nothing.
 
 on:
   push:
@@ -29,6 +31,9 @@ jobs:
           # don't need a newer glibc than clang itself.
           - target: linux-x64
             os: ubuntu-22.04
+          # Built natively, since clang and OpenSSL's build run on it.
+          - target: linux-arm64
+            os: ubuntu-22.04-arm
           - target: macos-arm64
             os: macos-latest
           - target: macos-x64
@@ -98,9 +103,40 @@ jobs:
             dist/*.tar.xz
           if-no-files-found: error
 
+  sysroots:
+    name: cross sysroots
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/sdk
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-linux-x64
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-linux-arm64
+          path: dist
+      - name: Add each Linux SDK's sysroot to the other
+        run: tools/sdk/add-sysroots.sh dist/vex-sdk-*-linux-x64.tar.xz dist/vex-sdk-*-linux-arm64.tar.xz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-linux-x64
+          path: dist/vex-sdk-*-linux-x64.tar.xz
+          if-no-files-found: error
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-linux-arm64
+          path: dist/vex-sdk-*-linux-arm64.tar.xz
+          if-no-files-found: error
+          overwrite: true
+
   test:
     name: test (${{ matrix.target }}, ${{ matrix.os }}${{ matrix.container && format(', {0}', matrix.container) || '' }})
-    needs: build
+    needs: sysroots
     strategy:
       fail-fast: false
       matrix:
@@ -115,6 +151,12 @@ jobs:
             container: debian:12-slim
           - target: linux-x64
             os: ubuntu-latest
+            container: ubuntu:22.04
+          - target: linux-arm64
+            os: ubuntu-24.04-arm
+            container: debian:12-slim
+          - target: linux-arm64
+            os: ubuntu-24.04-arm
             container: ubuntu:22.04
           - target: macos-arm64
             os: macos-latest
@@ -216,6 +258,7 @@ jobs:
             -e "s/{{SHA256_MACOS_ARM64}}/$(sum macos-arm64.tar.xz)/" \
             -e "s/{{SHA256_MACOS_X64}}/$(sum macos-x64.tar.xz)/" \
             -e "s/{{SHA256_LINUX_X64}}/$(sum linux-x64.tar.xz)/" \
+            -e "s/{{SHA256_LINUX_ARM64}}/$(sum linux-arm64.tar.xz)/" \
             tools/sdk/homebrew/vex.rb > tap/Formula/vex.rb
           cd tap
           if git diff --quiet; then

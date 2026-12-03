@@ -105,7 +105,7 @@ func (c *checker) methodInst(e *ast.CallExpr, m *Func, want Type) *Func {
 		return m
 	}
 	c.methodSignature(m)
-	args := c.inferTypeArgs(e, m.gen.params, paramSlots(m), m.Result, want, m.Name)
+	args := c.inferTypeArgs(e, m.gen.params, c.paramSlots(m), m.Result, want, m.Name)
 	if args == nil {
 		return nil
 	}
@@ -131,9 +131,10 @@ func (c *checker) instMethod(m *Func, args []Type, at ast.Node) *Func {
 	if !c.deepEnough(at, m.Name, args, abstract) {
 		return nil
 	}
-	f := &Func{Name: m.Name, Module: m.Module, Decl: m.Decl, Owner: m.Owner, Enum: m.Enum, Static: m.Static, TypeArgs: args, Ext: m.Ext}
+	f := &Func{Name: m.Name, Module: m.Module, Decl: m.Decl, Owner: m.Owner, Enum: m.Enum, Iface: m.Iface, Static: m.Static, TypeArgs: args, Ext: m.Ext}
 	if !abstract {
 		f.Decl = ast.Clone(m.Decl)
+		c.callerDefaults(f.Decl)
 		c.units[f.Decl] = c.units[m.Decl]
 		c.info.FuncOf[f.Decl] = f
 		c.info.Funcs = append(c.info.Funcs, f)

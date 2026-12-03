@@ -1,0 +1,17 @@
+/// What the running test knows about itself, for snapshot tests and other
+/// test helpers. Only code that `vex test` builds can import it.
+
+extern fn cUpdate() -> bool as "vx_testing_update"
+extern fn cName() -> string as "vx_testing_name"
+extern fn cFile() -> string as "vx_testing_file"
+
+/// Whether the tests run with `vex test --update-snapshots`, so snapshot
+/// helpers write what they see instead of comparing it.
+pub let updateSnapshots = cUpdate()
+
+/// The absolute path of the source file that declares the running test,
+/// in the system's own form, with `\` between folders on Windows.
+pub let testFile = cFile()
+
+/// The name of the running test, as written after `test`.
+pub let testName = cName()

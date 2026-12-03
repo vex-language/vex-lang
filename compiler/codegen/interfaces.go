@@ -39,10 +39,10 @@ func prefixed(cs []string) string {
 	return s
 }
 
-// Writes the descriptor type, sized for the program's interfaces.
+// Writes the descriptor type, sized for the program's interfaces, with the
+// other types of dynamic values.
 func (g *gen) descType() {
-	n := max(1, len(g.info.Interfaces))
-	g.line("typedef struct { void (*wr)(vx_buf *, void *); void *const *itabs[%d]; } vx_desc;", n)
+	g.dynamicTypes(max(1, len(g.info.Interfaces)))
 }
 
 // A struct or enum that implements interfaces, as its descriptor needs it.
@@ -147,7 +147,7 @@ func (g *gen) descriptor(t implementer) {
 		g.line("static void *const %s[] = { %s };", table, strings.Join(entries, ", "))
 		tables = append(tables, fmt.Sprintf("[%d] = %s", i.Index, table))
 	}
-	g.line("static const vx_desc desc_%s = { wrv_%s, { %s } };", t.ident, t.ident, strings.Join(tables, ", "))
+	g.line("static const vx_desc desc_%s = { wrv_%s, %s, { %s } };", t.ident, t.ident, g.tyinfo(t.t), strings.Join(tables, ", "))
 }
 
 // Writes a table entry called [name] with the signature of [m], taking
@@ -202,4 +202,38 @@ func (g *gen) ifaceCall(e *ast.CallExpr, c *types.Call, rank []int) string {
 	return g.orderedBy(append([]ast.Expr{c.Recv}, c.Args...), append([]int{-1}, rank...), func(cs []string) string {
 		return dispatch(cs[0], cs[1:])
 	})
+}
+
+// Writes [f], a method an interface extension adds whose body uses
+// `Self`, as a function that calls the copy for the type of the value it
+// is called on.
+func (g *gen) perTypeDispatch(f *types.Func) {
+	var args []string
+	for n := range f.Params {
+		args = append(args, "v_"+f.Params[n].Name)
+	}
+	if f.Throws != nil {
+		args = append(args, "vx_err")
+	}
+	g.line("")
+	g.line("static %s {", g.signature(f, false))
+	g.line("    const vx_desc *d = *(const vx_desc **)self;")
+	for _, cp := range f.Copies {
+		var desc, recv string
+		switch {
+		case cp.Owner != nil:
+			desc, recv = "desc_"+structIdent(cp.Owner), ctype(cp.Owner)
+		default:
+			desc, recv = "desc_"+enumName(cp.Enum), enumName(cp.Enum)+" *"
+		}
+		call := funcName(cp) + "(" + strings.Join(append([]string{"(" + recv + ")self"}, args...), ", ") + ")"
+		if f.Result != types.Void {
+			call = "return " + call
+		} else {
+			call += "; return"
+		}
+		g.line("    if (d == &%s) { %s; }", desc, call)
+	}
+	g.line("    abort();")
+	g.line("}")
 }

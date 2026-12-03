@@ -1,0 +1,66 @@
+import "vex:json"
+
+/// A value SQLite stores in a column or binds to a parameter, by its
+/// storage class.
+pub enum Value: Equatable {
+    null
+    integer(value: int)
+    real(value: float)
+    text(value: string)
+    blob(value: Bytes)
+
+    /// Returns [b] as SQLite keeps a bool: the integer 1 or 0.
+    pub static fn boolean(b: bool) -> Value => .integer(value: if b { 1 } else { 0 })
+
+    /// Whether the value is `NULL`.
+    pub get isNull -> bool => match self {
+        null => true
+        _ => false
+    }
+
+    /// Returns the value as SQL would write it, with text unquoted.
+    fn toString() -> string => match self {
+        null => "NULL"
+        integer(v) => "{v}"
+        real(v) => "{v}"
+        text(v) => v
+        blob(v) => "x'{v.toHex()}'"
+    }
+}
+
+/// Returns the value of column [i] of the current row of [s].
+fn columnValue(s: Stmt, i: int) -> Value {
+    let kind = cColumnType(s, i)
+    if kind == 1 {
+        return .integer(value: cColumnInt(s, i))
+    } else if kind == 2 {
+        return .real(value: cColumnFloat(s, i))
+    } else if kind == 3 {
+        // The pointer stays valid until the next step, so copy it now.
+        let p = cColumnText(s, i)
+        let data = p?.copyBytes(cColumnBytes(s, i)) ?? Bytes()
+        if let text = data.decodeUtf8() {
+            return .text(value: text)
+        }
+        // Text that isn't UTF-8 comes back whole, as its bytes.
+        return .blob(value: data)
+    } else if kind == 4 {
+        let p = cColumnBlob(s, i)
+        return .blob(value: p?.copyBytes(cColumnBytes(s, i)) ?? Bytes())
+    }
+    return .null
+}
+
+/// Returns column value [v], declared with the SQL type [declared], as
+/// JSON for decoding: an integer in a `BOOLEAN` column as a bool, text in
+/// a `JSON` column as the JSON it holds, and a blob as base64 text, as
+/// Codable keeps `Bytes`.
+fn jsonValue(v: Value, declared: string) -> json.Json => match v {
+    null => .null
+    integer(n) when declared == "BOOLEAN" || declared == "BOOL" => .boolean(value: n != 0)
+    integer(n) => .integer(value: n)
+    real(f) => .number(value: f)
+    text(t) when declared == "JSON" => (try? json.parse(t)) ?? .text(value: t)
+    text(t) => .text(value: t)
+    blob(b) => json.toJson(b)
+}

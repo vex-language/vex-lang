@@ -1,0 +1,68 @@
+// Parsing and resolving URLs, and percent-encoding, in vex:http.
+import "vex:http"
+
+fn show(text: string) {
+    let u = try http.Url.parse(text) catch e {
+        println("{text} -> {e}")
+        return
+    }
+    println("{text} -> {u} | {u.scheme} {u.host} {u.port} {u.path} {u.query ?? "-"} {u.fragment ?? "-"}")
+}
+
+fn main() throws {
+    show("http://example.com")
+    show("HTTPS://Example.COM/Path/To?Q=1#Top")
+    show("http://example.com:8080/a/b")
+    show("https://example.com:443/")
+    show("http://example.com:/x")
+    show("http://127.0.0.1:9000/x?y")
+    show("http://[::1]/")
+    show("http://[2001:DB8::1]:8443/x")
+    show("http://[::ffff:192.0.2.1]/")
+    show("  http://example.com/trimmed  ")
+    show("http://example.com/a b/ü?q=a b&r=é")
+    show("http://example.com/100%25/%zz/%4")
+    show("http://example.com/a/./b/../../c/")
+    show("http://example.com/a/..")
+    show("http://example.com?only=query")
+    show("http://example.com#only-fragment")
+    show("http://example.com\\back\\slash")
+    show("http://my_host.local/")
+
+    show("ftp://example.com/")
+    show("example.com/path")
+    show("http://")
+    show("http://:80/")
+    show("http://user:pass@example.com/")
+    show("http://example.com:0/")
+    show("http://example.com:65536/")
+    show("http://example.com:8o/")
+    show("http://exa mple.com/")
+    show("http://exämple.com/")
+    show("http://[::1/")
+    show("http://[::1]x/")
+    show("http://[not:v6]/")
+    show("http://[1.2.3.4]/")
+    try http.Url.parse("http://example.com/\u{7}") catch e {
+        println("a control character -> {"{e}".contains("control character")}")
+    }
+
+    let base = try http.Url.parse("http://a.com/b/c/d;p?q#f")
+    for r in ["g", "./g", "g/", "/g", "//g", "?y", "g?y", "#s", "g#s", "", ".", "./", "..", "../", "../g", "../..", "../../g", "../../../g", "https://other.org/x", "HTTP://UP.ORG", "//[::1]:81/v6"] {
+        println("resolve {r} -> {try base.resolve(r)}")
+    }
+    try base.resolve("mailto:ann@a.com") catch e {
+        println("resolve mailto -> {e}")
+    }
+
+    let u = try http.Url.parse("http://[::1]:8080/s?a=1&b=two+words&c=%C3%A9&d&a=3&=e")
+    println(u.authority, u.target, u.isHttps, u.queryParameters)
+    println((try http.Url.parse("https://h.org:443/")).authority, (try http.Url.parse("http://h.org:443/")).authority)
+    println(try http.Url.parse("http://a.com/x") == try http.Url.parse("HTTP://A.COM:80/x"))
+
+    println(http.encodeComponent("a b&c=d/e?f#g"), http.encodeComponent("é€😀"), http.encodeComponent("-._~"))
+    println(http.decodeComponent("a%20b%26c"), http.decodeComponent("%C3%A9"), http.decodeComponent("a+b"))
+    println(http.decodeComponent("%"), http.decodeComponent("%zz"), http.decodeComponent("%ff"))
+    println(http.encodeQuery(["q": "vex lang", "page": "2", "a&b": "c=d"]))
+    println(http.encodeQuery([:]))
+}

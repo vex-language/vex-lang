@@ -1,0 +1,11 @@
+[80]
+171
+4660 52
+Bytes(5 bytes: 01 02 03 04 05)
+Bytes(2 bytes: 03 04)
+a value is a byte, 0 to 255, not 256
+a block read takes 1 to 32 bytes, not 33
+I2C addresses are from 0x03 to 0x77, not 120
+can't talk to 0x50 on BUS: the bus only does SMBus transfers; use the register functions
+can't read register 0x00 of 0x51 on BUS: No such device (no device answered at this address)
+BUS is closed

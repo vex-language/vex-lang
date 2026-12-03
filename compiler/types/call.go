@@ -19,7 +19,21 @@ type slot struct {
 
 	// Set for built-in arguments that may be left out.
 	optional bool
+
+	// The struct whose field this slot stands for when the field can't be
+	// set from here: a private field outside its module, or an internal
+	// one outside its package. Such a slot isn't a parameter, and always
+	// takes the field's default.
+	hiddenIn *Struct
+
+	// The function whose internal parameter this slot is, when the call is
+	// outside the parameter's package. Such a slot isn't an argument, and
+	// always takes the parameter's default.
+	hiddenOf *Func
 }
+
+// Reports whether the call can't set [s], so it takes its default.
+func (s slot) hidden() bool { return s.hiddenIn != nil || s.hiddenOf != nil }
 
 // The signature of a built-in list or string member.
 type memberSig struct {
@@ -56,7 +70,7 @@ func (c *checker) staticOwner(e *ast.CallExpr, g *genericStruct, name string, wa
 	if method == nil || !method.Static {
 		return tmpl
 	}
-	args := c.inferTypeArgs(e, g.params, paramSlots(method), method.Result, want, g.decl.Name.Name+"."+name)
+	args := c.inferTypeArgs(e, g.params, c.paramSlots(method), method.Result, want, g.decl.Name.Name+"."+name)
 	if args == nil {
 		return nil
 	}
@@ -77,12 +91,15 @@ func (c *checker) callTarget(e *ast.CallExpr, want Type) Type {
 		}
 		return c.callMember(e, fn, want)
 	case *ast.ImplicitMember:
-		en := c.implicitEnum(fn, want)
-		if en == nil {
+		owner := c.implicitOwner(fn, want)
+		if en, ok := owner.(*Enum); ok && en.Case(fn.Name.Name) != nil {
+			return c.caseCall(e, en, fn.Name, "."+fn.Name.Name)
+		}
+		if owner == nil {
 			c.checkArgs(e)
 			return Invalid
 		}
-		return c.caseCall(e, en, fn.Name, "."+fn.Name.Name)
+		return c.implicitStaticCall(e, fn, owner, want)
 	}
 	return c.callValue(e)
 }
@@ -96,8 +113,54 @@ func (c *checker) construct(e *ast.CallExpr, s *Struct) Type {
 		c.checkArgs(e)
 		return s
 	}
-	c.info.Calls[e] = &Call{Kind: ConstructorCall, Struct: s, Args: c.bind(e, fieldSlots(s), s.String())}
+	c.info.Calls[e] = &Call{Kind: ConstructorCall, Struct: s, Args: c.bind(e, c.ctorSlots(s), s.String())}
 	return s
+}
+
+// Returns the parameters of the memberwise initializer of [s] as seen
+// from here, with the fields that can't be set from here hidden.
+func (c *checker) ctorSlots(s *Struct) []slot {
+	slots := fieldSlots(s)
+	if s.Module == nil || s.Module == c.mod {
+		return slots
+	}
+	for i := range slots {
+		if f := s.Field(slots[i].name); f != nil && f.Decl != nil && !c.reach(f.Decl.Pub, f.Decl.Internal, s.Module) {
+			slots[i].hiddenIn = s
+		}
+	}
+	return slots
+}
+
+// Reports that the field of the hidden slot [s] can't be set from here, at
+// the argument name [at] of a call of [callee], such as "the initializer".
+func (c *checker) hiddenArg(at ast.Node, s slot, callee string) {
+	if s.hiddenOf != nil {
+		c.errorAt(at, "leave it out: only code in its own package can pass it", "parameter '%s' of %s is internal to its package, so it isn't an argument here", s.name, qualifiedName(s.hiddenOf))
+		return
+	}
+	st := s.hiddenIn
+	if f := st.Field(s.name); f.Decl.Internal {
+		c.errorAt(at, "leave it out: only code in its own package can set it", "field '%s' of %s is internal to its package, so it isn't a parameter of %s here", s.name, st, callee)
+		return
+	}
+	c.errorAt(at, fmt.Sprintf("mark it pub in %s to set it from other modules", st.Module), "field '%s' of %s is private to %s", s.name, st, st.Module)
+}
+
+// Reports that struct [st] can't be created here because the field of the
+// hidden slot [s] has no default.
+func (c *checker) hiddenNoDefault(e *ast.CallExpr, s slot) {
+	st := s.hiddenIn
+	what, outside := "private", st.Module.String()
+	hint := fmt.Sprintf("give '%s' a default or mark it pub, or add a pub static fn that creates it", s.name)
+	if st.Field(s.name).Decl.Internal {
+		what, outside = "internal and has no default", "its package"
+		hint = fmt.Sprintf("give '%s' a default, or add a pub static fn to %s that creates it", s.name, st.Module)
+	}
+	if strings.HasPrefix(st.Module.Path, "vex:") {
+		hint = fmt.Sprintf("use a function of %s that makes one", st.Module)
+	}
+	c.errorAt(e.Fn, hint, "%s can't be created outside %s because field '%s' is %s", st, outside, s.name, what)
 }
 
 // Checks the arguments of a call that has already failed, so mistakes
@@ -120,6 +183,9 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 	}
 	if c.builtinBytes(name) {
 		return c.newBytes(e)
+	}
+	if name == "AnyHashable" && c.builtinHidden(name) {
+		return c.newAnyHashable(e)
 	}
 	if name == "Channel" && c.lookupVar(name) == nil && c.structs[name] == nil && c.genStructs[name] == nil && c.funcs[name] == nil && c.enums[name] == nil {
 		return c.newChannel(e, want)
@@ -170,7 +236,7 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 			} else {
 				c.use(c.self)
 			}
-			c.info.Calls[e] = &Call{Kind: kind, Func: m, Args: c.bind(e, paramSlots(m), m.Name)}
+			c.info.Calls[e] = &Call{Kind: kind, Func: m, Args: c.bind(e, c.paramSlots(m), m.Name)}
 			return m.Result
 		}
 		if f := owner.Field(name); f != nil {
@@ -200,7 +266,7 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 		}
 	}
 	if c.self != nil {
-		if t, ok := c.extCall(e, nil, id, c.self.Type, name); ok {
+		if t, ok := c.extCall(e, nil, id, c.self.Type, name, want); ok {
 			c.info.Uses[id] = c.info.Calls[e].Func
 			c.use(c.self)
 			return t
@@ -219,7 +285,7 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 				kind = MethodCall
 				c.use(c.self)
 			}
-			c.info.Calls[e] = &Call{Kind: kind, Func: m, Args: c.bind(e, paramSlots(m), m.Name)}
+			c.info.Calls[e] = &Call{Kind: kind, Func: m, Args: c.bind(e, c.paramSlots(m), m.Name)}
 			return m.Result
 		}
 	}
@@ -273,11 +339,13 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 	if s := c.structs[name]; s != nil {
 		return c.construct(e, s)
 	}
+	if c.fromCore(name) && c.lookupVar(name) == nil {
+		if s := c.imports[coreKey].structs[name]; s != nil {
+			return c.construct(e, s)
+		}
+	}
 	if _, t := c.aliasedNominal(c.mod, name); t != nil && c.lookupVar(name) == nil {
-		if s, ok := t.(*Struct); ok && c.constructPrivate(e, s) {
-			c.checkArgs(e)
-			return Invalid
-		} else if ok {
+		if s, ok := t.(*Struct); ok {
 			return c.construct(e, s)
 		}
 		return c.enumCall(e, t.(*Enum), id, "")
@@ -359,7 +427,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 			if method = c.methodInst(e, method, want); method == nil {
 				return Invalid
 			}
-			c.info.Calls[e] = &Call{Kind: StaticCall, Func: method, Args: c.bind(e, paramSlots(method), en.Name+"."+name)}
+			c.info.Calls[e] = &Call{Kind: StaticCall, Func: method, Args: c.bind(e, c.paramSlots(method), en.Name+"."+name)}
 			return method.Result
 		}
 		return c.caseCall(e, en, m.Name, en.Name+"."+name)
@@ -399,7 +467,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		if method = c.methodInst(e, method, want); method == nil {
 			return Invalid
 		}
-		c.info.Calls[e] = &Call{Kind: StaticCall, Func: method, Args: c.bind(e, paramSlots(method), s.Name+"."+name)}
+		c.info.Calls[e] = &Call{Kind: StaticCall, Func: method, Args: c.bind(e, c.paramSlots(method), s.Name+"."+name)}
 		return method.Result
 	}
 
@@ -416,7 +484,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 			if name == "copy" && s.Field(name) == nil && s.Property(name) == nil {
 				return c.copyCall(e, m, s)
 			}
-			if t, ok := c.extCall(e, m.X, m.Name, s, name); ok {
+			if t, ok := c.extCall(e, m.X, m.Name, s, name, want); ok {
 				return t
 			}
 			if s.Field(name) == nil && s.Property(name) == nil {
@@ -445,7 +513,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		if method = c.methodInst(e, method, want); method == nil {
 			return Invalid
 		}
-		c.info.Calls[e] = &Call{Kind: MethodCall, Func: method, Recv: m.X, Args: c.bind(e, paramSlots(method), name)}
+		c.info.Calls[e] = &Call{Kind: MethodCall, Func: method, Recv: m.X, Args: c.bind(e, c.paramSlots(method), name)}
 		return method.Result
 	}
 	if r, ok := recv.(*Record); ok {
@@ -457,7 +525,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		method := en.Method(name)
 		switch {
 		case method == nil:
-			if t, ok := c.extCall(e, m.X, m.Name, en, name); ok {
+			if t, ok := c.extCall(e, m.X, m.Name, en, name, want); ok {
 				return t
 			}
 			if t := c.recvCall(e, m, en, want); t != nil {
@@ -478,7 +546,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		if method = c.methodInst(e, method, want); method == nil {
 			return Invalid
 		}
-		c.info.Calls[e] = &Call{Kind: MethodCall, Func: method, Recv: m.X, Args: c.bind(e, paramSlots(method), name)}
+		c.info.Calls[e] = &Call{Kind: MethodCall, Func: method, Recv: m.X, Args: c.bind(e, c.paramSlots(method), name)}
 		return method.Result
 	}
 	if recv == Invalid {
@@ -495,7 +563,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 			}
 			return c.ifaceCall(e, method, m.X)
 		}
-		if t, ok := c.extCall(e, m.X, m.Name, recv, name); ok {
+		if t, ok := c.extCall(e, m.X, m.Name, recv, name, want); ok {
 			return t
 		}
 		if t := c.recvCall(e, m, recv, want); t != nil {
@@ -552,7 +620,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		}
 		if hint := mapMethodHint(recv, name); hint != "" {
 			c.errorAt(m.Name, hint, "%s has no method '%s'", recv, name)
-		} else if name == "len" || name == "keys" || name == "values" || name == "entries" || name == "first" || name == "last" || name == "isEmpty" || name == "graphemeCount" || name == "isCancelled" || name == "stream" || name == "isClosed" {
+		} else if name == "len" || name == "keys" || name == "values" || name == "entries" || name == "first" || name == "last" || name == "isEmpty" || name == "graphemeCount" || name == "isCancelled" || name == "isDone" || name == "stream" || name == "isClosed" {
 			c.errorAt(m.Name, "write it without (): ."+name, "%s is a property, not a method", name)
 		} else {
 			c.errorAt(m.Name, didYouMean(name, builtinMemberNames(recv)), "%s has no method '%s'", recv, name)
@@ -594,7 +662,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		}
 	case *Map:
 		switch name {
-		case "remove", "getOrPut", "update":
+		case "remove", "getOrPut", "update", "clear":
 			c.constChange(m.X, "map")
 		}
 	}
@@ -602,12 +670,32 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 	return sig.result
 }
 
-func paramSlots(f *Func) []slot {
+// Returns the parameters of [f] as a call from here sees them, with the
+// internal ones of another package hidden.
+func (c *checker) paramSlots(f *Func) []slot {
 	slots := make([]slot, len(f.Params))
 	for i, p := range f.Params {
 		slots[i] = slot{name: p.Name, typ: p.Type, def: p.Default}
+		if p.Internal != nil && !samePackage(p.Internal, c.mod) {
+			slots[i].hiddenOf = f
+		}
 	}
 	return slots
+}
+
+// Returns the name of [f] as errors show it, such as `ui.View.id`.
+func qualifiedName(f *Func) string {
+	switch {
+	case f.Owner != nil:
+		return f.Owner.String() + "." + f.Name
+	case f.Enum != nil:
+		return f.Enum.String() + "." + f.Name
+	case f.Iface != nil:
+		return f.Iface.String() + "." + f.Name
+	case f.Recv != nil:
+		return f.Recv.String() + "." + f.Name
+	}
+	return qualified(f.Module, f.Name)
 }
 
 // Matches the arguments of [e] to [slots] and returns the values in slot
@@ -619,14 +707,23 @@ func (c *checker) bind(e *ast.CallExpr, slots []slot, callee string) []ast.Expr 
 	// Set when an argument is misplaced or misnamed, so the same mistake
 	// isn't also reported as a missing argument.
 	next, named, misplaced := 0, false, false
+	visible := 0
+	for _, s := range slots {
+		if !s.hidden() {
+			visible++
+		}
+	}
 	for _, a := range e.Args {
+		for next < len(slots) && slots[next].hidden() {
+			next++
+		}
 		i := -1
 		switch {
 		case a.Name == nil && named:
 			c.errorAt(a, "put unnamed arguments first", "unnamed argument after a named one")
 			misplaced = true
 		case a.Name == nil && next >= len(slots):
-			c.errorAt(a, "", "too many arguments: %s takes %s", callee, plural(len(slots), "argument"))
+			c.errorAt(a, "", "too many arguments: %s takes %s", callee, plural(visible, "argument"))
 		case a.Name == nil:
 			i = next
 			next++
@@ -640,10 +737,15 @@ func (c *checker) bind(e *ast.CallExpr, slots []slot, callee string) []ast.Expr 
 			if i < 0 {
 				var names []string
 				for _, s := range slots {
-					names = append(names, s.name)
+					if !s.hidden() {
+						names = append(names, s.name)
+					}
 				}
 				c.errorAt(a.Name, didYouMean(a.Name.Name, names), "%s has no parameter '%s'", callee, a.Name.Name)
 				misplaced = true
+			} else if slots[i].hidden() {
+				c.hiddenArg(a.Name, slots[i], "the initializer")
+				i, misplaced = -1, true
 			} else if set[i] {
 				c.errorAt(a.Name, "", "argument '%s' is given twice", a.Name.Name)
 				i = -1
@@ -657,8 +759,10 @@ func (c *checker) bind(e *ast.CallExpr, slots []slot, callee string) []ast.Expr 
 		c.assignable(slots[i].typ, t, a.Value, slots[i].describe())
 		out[i], set[i] = a.Value, true
 	}
+	block := -1
 	if call := c.info.Calls[e]; e.Trailing != nil && (call == nil || call.Kind != BuiltinCall) {
 		if i := c.trailing(e, slots, set, callee); i >= 0 {
+			block = i
 			lit := trailingLit(e, slots[i].typ)
 			t := c.expr(lit, slots[i].typ)
 			c.assignable(slots[i].typ, t, lit, slots[i].describe())
@@ -668,17 +772,30 @@ func (c *checker) bind(e *ast.CallExpr, slots []slot, callee string) []ast.Expr 
 		}
 	}
 	var missing []string
+	blockMissing := false
 	for i, s := range slots {
 		switch {
 		case set[i]:
 		case s.def != nil:
-			out[i] = s.def
+			out[i] = c.defaultArg(e, s.def)
+		case s.hiddenOf != nil:
+			// The parameter's own declaration reports the missing default.
+			misplaced = true
+		case s.hiddenIn != nil:
+			if !misplaced {
+				c.hiddenNoDefault(e, s)
+			}
+			misplaced = true
 		case !s.optional:
 			missing = append(missing, s.name)
+			blockMissing = blockMissing || len(missing) == 1 && i < block && blockable(s.typ)
 		}
 	}
 	if len(missing) > 0 && !misplaced {
 		hint := fmt.Sprintf("e.g. %s(%s: ...)", callee, missing[0])
+		if blockMissing {
+			hint = fmt.Sprintf("the trailing block fills '%s', the last function parameter; pass '%s' inside ( )", slots[block].name, missing[0])
+		}
 		if len(missing) == 1 {
 			c.errorAt(e.Fn, hint, "missing argument '%s' in call to %s", missing[0], callee)
 		} else {
@@ -696,29 +813,75 @@ func (s slot) describe() string {
 	return "argument '" + s.name + "'"
 }
 
-// Returns the slot a trailing block fills: the last one, which must take a
-// function without parameters. Reports an error and returns -1 otherwise.
+// Returns the slot a trailing block fills: the last one that takes a
+// function or a list and is followed only by slots with defaults, as with
+// Swift's forward scan, or -1 when there is none. Then [blocker] is the
+// last slot without a default that doesn't take one, or -1. Slots the
+// call can't set, such as internal fields outside their package, are
+// skipped.
+func trailingSlot(slots []slot) (i, blocker int) {
+	for j := len(slots) - 1; j >= 0; j-- {
+		if slots[j].hidden() {
+			continue
+		}
+		if blockable(slots[j].typ) {
+			return j, -1
+		}
+		if slots[j].def == nil && !slots[j].optional {
+			return -1, j
+		}
+	}
+	return -1, -1
+}
+
+// Reports whether a trailing block can give a value of type [t]: a
+// function or a list.
+func blockable(t Type) bool {
+	switch t.(type) {
+	case *FuncType, *List:
+		return true
+	}
+	return t == Invalid
+}
+
+// Returns the slot a trailing block fills, as [trailingSlot] finds it.
+// Reports an error and returns -1 when there is none or it is taken.
 func (c *checker) trailing(e *ast.CallExpr, slots []slot, set []bool, callee string) int {
-	i := len(slots) - 1
-	if i < 0 {
+	last := len(slots) - 1
+	for last >= 0 && slots[last].hidden() {
+		last--
+	}
+	if last < 0 {
 		c.errorAt(e.Trailing, "", "%s takes no arguments, so it can't take a trailing block", callee)
 		return -1
 	}
-	_, isList := slots[i].typ.(*List)
-	if _, isFunc := slots[i].typ.(*FuncType); !isList && !isFunc && slots[i].typ != Invalid {
-		c.errorAt(e.Trailing, "", "a trailing block needs the last parameter of %s to be a function or a list, but '%s' is %s", callee, slots[i].name, slots[i].typ)
+	i, blocker := trailingSlot(slots)
+	if i < 0 {
+		before := -1
+		for j := blocker - 1; j >= 0; j-- {
+			if !slots[j].hidden() && blockable(slots[j].typ) {
+				before = j
+				break
+			}
+		}
+		switch {
+		case before >= 0:
+			b, f := slots[blocker], slots[before]
+			c.errorAt(e.Trailing, fmt.Sprintf("give '%s' a default, or pass '%s' inside ( )", b.name, f.name), "a trailing block can't fill '%s' of %s, because '%s' after it has no default", f.name, callee, b.name)
+		case blocker == last:
+			c.errorAt(e.Trailing, "", "a trailing block needs the last parameter of %s to be a function or a list, but '%s' is %s", callee, slots[blocker].name, slots[blocker].typ)
+		default:
+			c.errorAt(e.Trailing, "", "%s has no function or list parameter, so it can't take a trailing block", callee)
+		}
 		return -1
 	}
 	if set[i] {
-		c.errorAt(e.Trailing, "", "the last argument of %s is given twice: in the call and as a trailing block", callee)
+		c.errorAt(e.Trailing, "", "argument '%s' of %s is given twice: in the call and as a trailing block", slots[i].name, callee)
 		return -1
 	}
-	if isList {
-		if len(e.BlockParams) > 0 {
-			c.errorAt(e.BlockParams[0], "remove the parameters and write one element per line", "a builder block for '%s' takes no parameters", slots[i].name)
-			return -1
-		}
-		return i
+	if _, isList := slots[i].typ.(*List); isList && len(e.BlockParams) > 0 {
+		c.errorAt(e.BlockParams[0], "remove the parameters and write one element per line", "a builder block for '%s' takes no parameters", slots[i].name)
+		return -1
 	}
 	return i
 }
@@ -1102,6 +1265,8 @@ func builtinMember(recv Type, name string) *memberSig {
 			return &memberSig{[]slot{{name: "key", typ: m.Key}}, &Optional{Elem: m.Value}}
 		case "copy":
 			return &memberSig{nil, m}
+		case "clear":
+			return &memberSig{nil, Void}
 		case "getOrPut":
 			return &memberSig{[]slot{{name: "key", typ: m.Key}, {name: "defaultValue", typ: &FuncType{Result: m.Value}}}, m.Value}
 		case "update":
@@ -1193,7 +1358,7 @@ func builtinMemberNames(recv Type) []string {
 			"sort", "sorted", "reversed", "min", "max", "sum", "join", "slice", "copy", "cast"}
 	}
 	if _, ok := recv.(*Map); ok {
-		return []string{"len", "isEmpty", "keys", "values", "entries", "contains", "remove", "copy",
+		return []string{"len", "isEmpty", "keys", "values", "entries", "contains", "remove", "clear", "copy",
 			"getOrPut", "update", "filter", "mapValues"}
 	}
 	if _, ok := recv.(*Set); ok {
@@ -1203,7 +1368,7 @@ func builtinMemberNames(recv Type) []string {
 		return []string{"send", "receive", "receiveSync", "close"}
 	}
 	if _, ok := recv.(*Future); ok {
-		return []string{"cancel", "isCancelled"}
+		return []string{"cancel", "isCancelled", "isDone"}
 	}
 	if s, ok := recv.(*Stream); ok && s.Controller {
 		return []string{"add", "close", "stream", "isClosed"}

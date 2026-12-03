@@ -1,0 +1,88 @@
+/// Talking to chips on an SPI bus, such as displays, converters and
+/// radios, on Linux.
+///
+/// A device is a spidev file such as `/dev/spidev0.0`: bus 0, chip select
+/// 0. On other systems programs still build, and opening a device throws
+/// an Error saying that SPI needs Linux.
+
+extern fn cError() -> string as "vxh_spi_error"
+extern fn cOpen(path: string, mode: int, lsbFirst: bool, bits: int, speedHz: int) -> int as "vxh_spi_open"
+extern fn cTransfer(fd: int, out: Bytes, into: Bytes, speedHz: int, bits: int) -> int as "vxh_spi_transfer"
+extern fn cClose(fd: int) as "vxh_spi_close"
+
+/// An SPI device: one chip select of a bus.
+pub struct Device {
+    fd: int
+    /// The path of the device file.
+    pub let path: string
+    /// The SPI mode, 0 to 3: the clock's idle level and the edge data is
+    /// read on.
+    pub let mode: int
+    /// The clock speed in hertz.
+    pub let speedHz: int
+    /// The size of a word in bits, usually 8.
+    pub let bitsPerWord: int
+
+    /// Opens chip select [chipSelect] of bus [bus], `/dev/spidevB.C`, in
+    /// [mode] 0 to 3, at [speedHz], with words of [bitsPerWord] bits sent
+    /// most significant bit first unless [lsbFirst].
+    pub static fn open(bus: int = 0, chipSelect: int = 0, mode: int = 0, speedHz: int = 1000000, bitsPerWord: int = 8, lsbFirst: bool = false) throws -> Device {
+        return try Device.openPath("/dev/spidev{bus}.{chipSelect}", mode: mode, speedHz: speedHz, bitsPerWord: bitsPerWord, lsbFirst: lsbFirst)
+    }
+
+    /// Opens the spidev at [path] with the settings [open] takes.
+    pub static fn openPath(path: string, mode: int = 0, speedHz: int = 1000000, bitsPerWord: int = 8, lsbFirst: bool = false) throws -> Device {
+        if path.contains("\u{0}") {
+            throw Error("can't use the path {path.replace("\u{0}", "\\0")}: it contains a NUL character")
+        }
+        if mode < 0 || mode > 3 {
+            throw Error("the SPI mode is 0 to 3, not {mode}")
+        }
+        if speedHz < 1 || speedHz > 0xffffffff {
+            throw Error("the speed must be from 1 Hz to 4294967295 Hz, not {speedHz}")
+        }
+        if bitsPerWord < 1 || bitsPerWord > 32 {
+            throw Error("a word is 1 to 32 bits, not {bitsPerWord}")
+        }
+        let fd = cOpen(path, mode, lsbFirst, bitsPerWord, speedHz)
+        if fd < 0 {
+            throw Error("can't open {path}: {cError()}")
+        }
+        return Device(fd: fd, path: path, mode: mode, speedHz: speedHz, bitsPerWord: bitsPerWord)
+    }
+
+    /// Sends [data] while reading as many bytes, which it returns: SPI
+    /// always moves data both ways at once.
+    pub fn transfer(data: Bytes) throws -> Bytes {
+        let into = Bytes(count: data.len)
+        try move(data, into)
+        return into
+    }
+
+    /// Sends [data], dropping what comes back.
+    pub fn write(data: Bytes) throws {
+        try move(data, Bytes())
+    }
+
+    /// Returns [count] bytes read while sending zeros.
+    pub fn read(count: int) throws -> Bytes {
+        let into = Bytes(count: count)
+        try move(Bytes(), into)
+        return into
+    }
+
+    /// Gives the device back.
+    pub fn close() {
+        cClose(fd)
+        fd = -1
+    }
+
+    fn move(out: Bytes, into: Bytes) throws {
+        if fd < 0 {
+            throw Error("{path} is closed")
+        }
+        if cTransfer(fd, out, into, speedHz, bitsPerWord) < 0 {
+            throw Error("can't transfer on {path}: {cError()}")
+        }
+    }
+}

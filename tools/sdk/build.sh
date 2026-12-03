@@ -3,10 +3,11 @@
 #
 #   tools/sdk/build.sh <target> <outdir>
 #
-# Targets: windows-x64 (a .zip with LLVM-MinGW), linux-x64 (a .tar.xz with
-# clang, a musl sysroot and a static libcrypto; must run on Linux x86-64),
-# macos-arm64 and macos-x64 (a .tar.xz without a toolchain; programs are
-# built with the Xcode Command Line Tools).
+# Targets: windows-x64 (a .zip with LLVM-MinGW), linux-x64 and linux-arm64
+# (a .tar.xz with clang, a musl sysroot and a static libcrypto; each must
+# run on Linux on its own processor), macos-arm64 and macos-x64 (a .tar.xz
+# without a toolchain; programs are built with the Xcode Command Line
+# Tools).
 #
 # Environment:
 #   VEX_VERSION   the version to stamp, such as 0.2.0 (default: a dev version)
@@ -19,14 +20,15 @@ LLVM_MINGW_VERSION=20261117
 LLVM_MINGW_SHA256=4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412
 # LLVM-MinGW $LLVM_MINGW_VERSION is built from the same LLVM release.
 LLVM_VERSION=23.1.6
-LLVM_SHA256=59e14234f145927f982b50627e8bafaf2fca50151b7d973d6a0b40796ddcfe9a
+LLVM_LINUX_X64_SHA256=59e14234f145927f982b50627e8bafaf2fca50151b7d973d6a0b40796ddcfe9a
+LLVM_LINUX_ARM64_SHA256=be9ce7840a8f5273cb22305cc6227f737f05735d84df889dad0e123660902698
 MUSL_VERSION=1.2.6
 MUSL_SHA256=d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a
 OPENSSL_VERSION=3.5.9
 OPENSSL_SHA256=603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
 
 usage() {
-	echo "usage: $0 <windows-x64|linux-x64|macos-arm64|macos-x64> <outdir>" >&2
+	echo "usage: $0 <windows-x64|linux-x64|linux-arm64|macos-arm64|macos-x64> <outdir>" >&2
 	exit 2
 }
 
@@ -35,6 +37,7 @@ target=$1
 case $target in
 windows-x64) goos=windows goarch=amd64 ;;
 linux-x64) goos=linux goarch=amd64 ;;
+linux-arm64) goos=linux goarch=arm64 ;;
 macos-arm64) goos=darwin goarch=arm64 ;;
 macos-x64) goos=darwin goarch=amd64 ;;
 *) usage ;;
@@ -125,7 +128,7 @@ case $target in
 windows-x64)
 	. "$here/windows-toolchain.sh"
 	;;
-linux-x64)
+linux-*)
 	. "$here/linux-toolchain.sh"
 	;;
 esac

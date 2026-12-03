@@ -72,6 +72,7 @@ func (c *checker) instIface(g *genericIface, args []Type, at ast.Node) *Interfac
 	i := &Interface{Name: g.decl.Name.Name + "<" + typeList(args) + ">", Module: c.mod, Base: g.decl.Name.Name, Args: args, Decl: g.decl, Sealed: g.decl.Sealed, generic: g, abstract: abstract}
 	if !abstract {
 		i.Decl = ast.Clone(g.decl)
+		c.callerDefaults(i.Decl)
 		c.register(i.Decl, c.units[g.decl])
 		i.Index = len(c.info.Interfaces)
 		c.info.Interfaces = append(c.info.Interfaces, i)
@@ -140,6 +141,17 @@ func (c *checker) ifaceMembers(i *Interface) {
 	i.resolved = true
 	c.withEnv(ifaceEnv(i), func() {
 		for _, te := range i.Decl.Supers {
+			if isMarker(te) && c.interfaces[te.Name] == nil {
+				switch {
+				case te.Name == "Codable":
+					c.errorAt(te, "list Codable on each struct or enum", "an interface can extend Equatable and Hashable, but not Codable")
+				case slices.Contains(i.Constraints, te.Name):
+					c.errorAt(te, "", "%s is listed twice", te.Name)
+				default:
+					i.Constraints = append(i.Constraints, te.Name)
+				}
+				continue
+			}
 			j := c.ifaceRef(te, false, "an interface")
 			if j == nil {
 				continue
@@ -170,7 +182,7 @@ func (c *checker) ifaceMembers(i *Interface) {
 				continue
 			}
 			if j, prev := c.inheritedClash(i, m); prev != nil {
-				c.errorAt(md.Name, "", "'%s' is already required by %s", m.Name, j.Name)
+				c.inheritedDefault(i, m, j, prev)
 				continue
 			}
 			i.Methods = append(i.Methods, m)
@@ -300,8 +312,9 @@ type conformer struct {
 	// The type, which `Self` in the requirements stands for.
 	typ Type
 
-	// The module that declares the type.
-	mod *Module
+	// The module that declares the type, and its declaration.
+	mod  *Module
+	decl ast.Node
 
 	// Set for instances of generic types, which are checked through their
 	// generic form, so mismatches are reported in terms of its type
@@ -311,6 +324,7 @@ type conformer struct {
 
 // Resolves the interfaces [s] declares and checks that it implements them.
 func (c *checker) conformances(s *Struct) {
+	defer c.enter(s.Decl)()
 	decls := s.Decl.Interfaces
 	if s.Decl.Extension {
 		c.extensionMarkers(s)
@@ -323,6 +337,7 @@ func (c *checker) conformances(s *Struct) {
 		owns:  func(m *Func) bool { return m.Owner == s },
 		typ:   s,
 		mod:   s.Module,
+		decl:  s.Decl,
 		quiet: s.generic != nil && !s.abstract,
 	})
 }
@@ -336,6 +351,7 @@ func (c *checker) enumConformances(e *Enum) {
 		quiet: e.generic != nil && !e.abstract,
 		typ:   e,
 		mod:   e.Module,
+		decl:  e.Decl,
 	})
 }
 
@@ -363,33 +379,53 @@ func (c *checker) conform(t conformer) {
 		c.checkSealed(te, i, t.mod, t.kind+" "+t.name, t.quiet)
 		for _, j := range i.All() {
 			c.ifaceMembers(j)
-			if slices.Contains(*t.ifaces, j) {
+			if other := otherFields(*t.ifaces, j); other != nil {
+				report(te, "list one interface that both kinds of field implement", "%s %s gets both %s and %s, but a type has only one fields()", t.kind, t.name, other, j)
 				continue
 			}
-			*t.ifaces = append(*t.ifaces, j)
-			for _, im := range j.Methods {
-				c.conformMember(t, j, im, report)
+			if !slices.Contains(*t.ifaces, j) {
+				*t.ifaces = append(*t.ifaces, j)
 			}
+		}
+	}
+	// Interfaces come before those they extend, so the defaults they give
+	// for inherited members are found first.
+	order := slices.Clone(*t.ifaces)
+	slices.SortStableFunc(order, func(a, b *Interface) int { return ifaceDepth(b) - ifaceDepth(a) })
+	for _, j := range order {
+		for _, im := range j.Methods {
+			c.conformMember(t, j, im, report)
 		}
 	}
 	if !t.quiet {
 		c.extClashes(*t.ifaces, *t.methods, t.owns)
 	}
+	for _, j := range *t.ifaces {
+		for _, f := range j.Exts {
+			if f.PerType {
+				c.perTypeCopy(t.typ, f)
+			}
+		}
+	}
 }
 
 // Reports an error at [te] when [i], or an interface it extends, is sealed
-// in a module other than [mod], where [what] is declared.
+// in a package other than that of [mod], where [what] is declared.
 func (c *checker) checkSealed(te *ast.NamedType, i *Interface, mod *Module, what string, quiet bool) {
 	if quiet {
 		return
 	}
 	for _, j := range i.All() {
-		if j.Sealed && j.Module != mod {
-			hint := fmt.Sprintf("move %s into %s, or use an interface that isn't sealed", what, j.Module)
+		if j.Sealed && !samePackage(j.Module, mod) {
+			where := j.Module.String()
+			if j.Module.pkgName != "" {
+				where = "package " + j.Module.pkgName
+			}
+			hint := fmt.Sprintf("move %s into %s, or use an interface that isn't sealed", what, where)
 			if j != i {
-				c.errorAt(te, hint, "%s extends %s, which is sealed, so only types in %s can implement it", i, j, j.Module)
+				c.errorAt(te, hint, "%s extends %s, which is sealed, so only types in %s can implement it", i, j, where)
 			} else {
-				c.errorAt(te, hint, "%s is sealed, so only types in %s can implement it", j, j.Module)
+				c.errorAt(te, hint, "%s is sealed, so only types in %s can implement it", j, where)
 			}
 			return
 		}
@@ -426,8 +462,11 @@ func (c *checker) conformMember(t conformer, i *Interface, im *Func, report func
 			}
 			report(f.Decl.Name, "", "field '%s' is %s, so it can't provide the setter %s requires", f.Name, what, i.Name)
 		}
+	case m == nil && c.subDefault(t, i, im, report):
 	case m == nil && hasBody(im.Decl):
 		*t.methods = append(*t.methods, im)
+	case m == nil && fieldsElem(i) != nil:
+		c.deriveFields(t, i, im)
 	case m == nil:
 		hint := "add " + memberExample(im)
 		if kind != ast.Method && t.field != nil {
@@ -559,10 +598,14 @@ func assignableType(want, got Type) bool {
 
 // Reports whether a [got] list, map or optional can be used where a [want]
 // one is expected by copying it with each element converted, as a
-// [Circle] can be used as a [Shape]. Nested ones convert the same way.
+// [Circle] can be used as a [Shape]. Nested ones convert the same way, and
+// any hashable value converts to an [AnyHashable] holding it.
 func convertible(want, got Type) bool {
 	if Identical(want, got) {
 		return false
+	}
+	if want == AnyHashable {
+		return got != Invalid && mapKeyType(got)
 	}
 	switch w := want.(type) {
 	case *List:
@@ -658,7 +701,7 @@ func (c *checker) ifaceCall(e *ast.CallExpr, m *Func, recv ast.Expr) Type {
 		}
 		sig = inst
 	}
-	c.info.Calls[e] = &Call{Kind: InterfaceCall, Func: m, Recv: recv, Args: c.bind(e, paramSlots(sig), m.Name)}
+	c.info.Calls[e] = &Call{Kind: InterfaceCall, Func: m, Recv: recv, Args: c.bind(e, c.paramSlots(sig), m.Name)}
 	return sig.Result
 }
 
@@ -666,7 +709,7 @@ func (c *checker) ifaceCall(e *ast.CallExpr, m *Func, recv ast.Expr) Type {
 // type arguments of the call [e], or nil after an error. Only generic code
 // calls it, so no body is made.
 func (c *checker) genericRequirement(e *ast.CallExpr, sig, m *Func) *Func {
-	args := c.inferTypeArgs(e, m.gen.params, paramSlots(sig), sig.Result, nil, m.Name)
+	args := c.inferTypeArgs(e, m.gen.params, c.paramSlots(sig), sig.Result, nil, m.Name)
 	if args == nil {
 		return nil
 	}
@@ -674,7 +717,7 @@ func (c *checker) genericRequirement(e *ast.CallExpr, sig, m *Func) *Func {
 	cp := *sig
 	cp.Params = nil
 	for _, p := range sig.Params {
-		cp.Params = append(cp.Params, &Param{Name: p.Name, Type: c.substType(p.Type, bound), Default: p.Default})
+		cp.Params = append(cp.Params, &Param{Name: p.Name, Type: c.substType(p.Type, bound), Default: p.Default, Internal: p.Internal})
 	}
 	cp.Result = c.substType(sig.Result, bound)
 	return &cp
@@ -735,7 +778,7 @@ func (c *checker) staticRequirementCall(e *ast.CallExpr, m *ast.MemberExpr, tp *
 			return Invalid
 		}
 	}
-	c.info.Calls[e] = &Call{Kind: StaticCall, Func: im, Args: c.bind(e, paramSlots(sig), tp.Name+"."+m.Name.Name)}
+	c.info.Calls[e] = &Call{Kind: StaticCall, Func: im, Args: c.bind(e, c.paramSlots(sig), tp.Name+"."+m.Name.Name)}
 	return sig.Result
 }
 
@@ -853,4 +896,79 @@ func (c *checker) substType(t Type, bound map[*TypeParam]Type) Type {
 		}
 	}
 	return t
+}
+
+// Checks [m], declared by [i] with the name of [prev], a member of [j],
+// an interface [i] extends. With a body it is [i]'s default for [prev];
+// otherwise it is reported as a clash.
+func (c *checker) inheritedDefault(i *Interface, m *Func, j *Interface, prev *Func) {
+	md := m.Decl
+	if !hasBody(md) || md.Accessor != prev.Decl.Accessor {
+		c.errorAt(md.Name, "", "'%s' is already required by %s", m.Name, j.Name)
+		return
+	}
+	if !prev.InTable() || len(md.TypeParams) > 0 || md.Static {
+		c.errorAt(md.Name, "leave out the body: each type writes its own", "%s's %s can't have a default", j.Name, memberDesc(prev))
+		return
+	}
+	if prev := memberOf(i.Defaults, m.Name, md.Accessor); prev != nil {
+		c.errorAt(md.Name, "", "'%s' is already declared on line %d", m.Name, prev.Decl.Pos().Line)
+		return
+	}
+	c.signature(m)
+	if !Identical(methodType(m), methodType(prev)) || m.Async != prev.Async {
+		c.errorAt(md.Name, "", "'%s' doesn't match %s: expected %s, found %s", m.Name, j.Name, memberType(prev), memberType(m))
+		return
+	}
+	i.Defaults = append(i.Defaults, m)
+	if !i.abstract {
+		c.info.FuncOf[md] = m
+		c.info.Funcs = append(c.info.Funcs, m)
+	}
+}
+
+// Adds to [t]'s members the default that an interface it implements gives
+// for [im], a member of [i] that interface extends, and reports whether
+// there is one. Two defaults where neither interface extends the other
+// are reported.
+func (c *checker) subDefault(t conformer, i *Interface, im *Func, report func(ast.Node, string, string, ...any)) bool {
+	var found []*Func
+	for _, k := range *t.ifaces {
+		if k == i || !k.Extends(i) {
+			continue
+		}
+		if d := memberOf(k.Defaults, im.Name, im.Decl.Accessor); d != nil {
+			found = append(found, d)
+		}
+	}
+	// Keeps only the most specific defaults.
+	var best []*Func
+	for _, d := range found {
+		shadowed := false
+		for _, e := range found {
+			shadowed = shadowed || e != d && e.Iface.Extends(d.Iface)
+		}
+		if !shadowed {
+			best = append(best, d)
+		}
+	}
+	switch len(best) {
+	case 0:
+		return false
+	case 1:
+		*t.methods = append(*t.methods, best[0])
+	default:
+		report(t.node, fmt.Sprintf("write its own %s to choose", memberExample(im)), "%s gets a default %s from both %s and %s", t.name, memberDesc(im), best[0].Iface.Name, best[1].Iface.Name)
+	}
+	return true
+}
+
+// Returns the length of the longest chain of interfaces [i] extends,
+// counting itself.
+func ifaceDepth(i *Interface) int {
+	d := 0
+	for _, s := range i.Supers {
+		d = max(d, ifaceDepth(s))
+	}
+	return d + 1
 }

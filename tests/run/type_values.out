@@ -1,0 +1,11 @@
+2 true B
+A 3
+B
+A true
+A 4
+B
+typed A both B 6 empty
+A 7
+true
+(A, 8)
+[nil, (B, 9)]

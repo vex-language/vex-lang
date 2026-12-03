@@ -1,0 +1,54 @@
+// Serves TLS with a certificate for clients only, whose issuer and
+// revocation URLs point at a server that tests/net_test.go keeps from
+// answering, and connects to it in the same program. The system's check
+// of the certificate may wait on those URLs, which mustn't stop the other
+// tasks or the connect timeout.
+import "vex:net"
+import "vex:os"
+import "vex:time"
+
+async fn connect(port: int, ca: string?) -> string {
+    // By address: Windows takes seconds to refuse ::1, which localhost
+    // may resolve to first.
+    let s = try await net.connectTls("127.0.0.1", port, timeoutMs: 1000, serverName: "localhost", caFile: ca) catch e {
+        return match e {
+            timeout || certificate(_) => "timeout or certificate error"
+            _ => "unexpected: {e}"
+        }
+    }
+    s.close()
+    return "unexpected: connected"
+}
+
+// SChannel checks the certificate after the handshake, so its server
+// sees the connection end instead of a failed handshake.
+async fn serve(c: net.Socket) -> string {
+    let data = try await c.read() catch e {
+        return match e {
+            tls(_) || reset => "failed or ended"
+            _ => "unexpected: {e}"
+        }
+    }
+    if data.isEmpty {
+        return "failed or ended"
+    }
+    return "unexpected: read {data.len} bytes"
+}
+
+async fn main() throws {
+    let cert = os.env("VEX_TLS_CERT") ?? ""
+    let key = os.env("VEX_TLS_KEY") ?? ""
+    let ca = os.env("VEX_TLS_CA")
+    let l = try await net.listenTls("127.0.0.1", 0, certificateFile: cert, keyFile: key)
+    let accepting = l.accept()
+    let start = time.nanos()
+    let connecting = connect(l.address.port, ca)
+    let c = try await accepting
+    let serving = serve(c)
+    println("client: {await connecting}")
+    let ms = (time.nanos() - start) / 1000000
+    println("within the timeout: {ms < 2000}")
+    println("server: {await serving}")
+    c.close()
+    l.close()
+}

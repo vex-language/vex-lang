@@ -1,0 +1,241 @@
+/// Compression with DEFLATE, in the gzip, zlib and raw formats that HTTP,
+/// PNG and zip files use.
+///
+/// [encode] and [decode] work on whole buffers; an [Encoder] or [Decoder]
+/// takes the data in pieces, as it arrives from a file or the network.
+/// The codec is zlib, built into the program, so nothing needs
+/// installing on any system.
+
+extern type Handle as "vxz_stream" release "vxz_free"
+
+extern fn cNew(encode: bool, format: int, level: int) -> Handle? as "vxz_new"
+extern fn cStep(s: Handle, data: Bytes, start: int, out: Bytes, finish: bool) -> int as "vxz_step"
+extern fn cUsed(s: Handle) -> int as "vxz_used"
+extern fn cDone(s: Handle) -> bool as "vxz_done"
+extern fn cError(s: Handle) -> string as "vxz_error"
+
+/// The bytes of output each step of the codec makes at most.
+const outputStep = 65536
+
+/// A container around DEFLATE data.
+pub enum Format {
+    /// RFC 1952: a header, the data and a CRC-32, as `.gz` files and
+    /// HTTP's `Content-Encoding: gzip` hold it. Members joined one after
+    /// another decode as one stream, as `gunzip` reads them.
+    gzip
+    /// RFC 1950: a two-byte header, the data and an Adler-32, as PNG
+    /// images and HTTP's `deflate` hold it.
+    zlib
+    /// RFC 1951: the data alone, as zip files hold it.
+    deflate
+}
+
+/// Returns the number the C side gives [format].
+fn code(format: Format) -> int => match format {
+    deflate => 0
+    zlib => 1
+    gzip => 2
+}
+
+/// Why compressed data can't be decoded.
+pub enum CompressError {
+    /// The data isn't in the format, or it is damaged: a checksum or size
+    /// that doesn't match, an invalid code, or data after the end.
+    corrupt(reason: string)
+    /// The data stops before the end of the stream.
+    truncated
+    /// The decoded data is longer than the [limit] in bytes that the
+    /// decoder was given.
+    tooLarge(limit: int)
+
+    /// Returns a message that describes the failure.
+    fn toString() -> string => match self {
+        corrupt(r) => "corrupt compressed data: {r}"
+        truncated => "the compressed data ends early"
+        tooLarge(n) => "the decompressed data is larger than {n} bytes"
+    }
+}
+
+/// Returns [data] compressed in [format] at [level], from 0 (stored, no
+/// compression) through 1 (fastest) to 9 (smallest).
+pub fn encode(data: Bytes, format: Format = .gzip, level: int = 6) -> Bytes {
+    let e = Encoder(format: format, level: level)
+    let out = e.add(data)
+    out.append(e.finish())
+    return out
+}
+
+/// Returns the data that [data], compressed in [format], holds. With
+/// [maxBytes], throws [CompressError.tooLarge] once the decoded data
+/// would be longer.
+pub fn decode(data: Bytes, format: Format = .gzip, maxBytes: int? = nil) throws(CompressError) -> Bytes {
+    let d = Decoder(format: format, maxBytes: maxBytes)
+    let out = try d.add(data)
+    try d.finish()
+    return out
+}
+
+/// Compresses data given in pieces: each [add] returns the compressed
+/// bytes ready so far, often none, and [finish] the rest.
+pub struct Encoder {
+    /// The format of the output.
+    pub let format: Format = .gzip
+    /// The compression level, from 0 (stored) to 9 (smallest).
+    pub let level: int = 6
+
+    handle: Handle? = nil
+    finished = false
+
+    /// Compresses [data] and returns the output that is ready.
+    pub fn add(data: Bytes) -> Bytes => step(data, false)
+
+    /// Ends the stream and returns the rest of the output. The encoder
+    /// can't be used after it.
+    pub fn finish() -> Bytes {
+        let out = step(Bytes(), true)
+        finished = true
+        if let h = handle {
+            h.close()
+        }
+        return out
+    }
+
+    fn step(data: Bytes, last: bool) -> Bytes {
+        if finished {
+            panic("compress.Encoder used after finish()")
+        }
+        let h = stream()
+        let out = Bytes()
+        let buf = Bytes(count: outputStep)
+        var at = 0
+        while true {
+            let n = cStep(h, data, at, buf, last)
+            if n < 0 {
+                panic("compress.Encoder: {cError(h)}")
+            }
+            at = cUsed(h)
+            if n < buf.len {
+                out.append(buf[0..n])
+                return out
+            }
+            out.append(buf)
+        }
+    }
+
+    fn stream() -> Handle {
+        if let h = handle {
+            return h
+        }
+        if level < 0 || level > 9 {
+            panic("compress.Encoder needs a level from 0 to 9, found {level}")
+        }
+        guard let h = cNew(true, code(format), level) else {
+            panic("compress.Encoder: out of memory")
+        }
+        handle = h
+        return h
+    }
+}
+
+/// Decompresses data given in pieces: each [add] returns the data decoded
+/// so far, and [finish] checks that the stream ended.
+pub struct Decoder {
+    /// The format of the input.
+    pub let format: Format = .gzip
+    /// The most bytes of output the whole stream may decode to, or nil
+    /// for no limit. Past it, [add] throws [CompressError.tooLarge].
+    pub let maxBytes: int? = nil
+
+    handle: Handle? = nil
+    failure: CompressError? = nil
+    // The bytes of output decoded so far.
+    produced = 0
+    finished = false
+    // The stream's state when [finish] closed the handle.
+    ended = false
+
+    /// Whether the input so far holds a whole stream: for gzip, at least
+    /// one whole member.
+    pub get isDone -> bool {
+        if finished {
+            return ended
+        }
+        if let h = handle {
+            return cDone(h)
+        }
+        return false
+    }
+
+    /// Decodes [data] and returns what it holds. Once it throws, it
+    /// throws the same error for every later call.
+    pub fn add(data: Bytes) throws(CompressError) -> Bytes {
+        if finished {
+            panic("compress.Decoder used after finish()")
+        }
+        if let e = failure {
+            throw e
+        }
+        let h = stream()
+        let out = Bytes()
+        let buf = Bytes(count: outputStep)
+        var at = 0
+        while true {
+            let n = cStep(h, data, at, buf, false)
+            if n < 0 {
+                let e = CompressError.corrupt(reason: cError(h))
+                failure = e
+                throw e
+            }
+            at = cUsed(h)
+            produced += n
+            if let limit = maxBytes {
+                if produced > limit {
+                    let e = CompressError.tooLarge(limit: limit)
+                    failure = e
+                    throw e
+                }
+            }
+            if n < buf.len {
+                out.append(buf[0..n])
+                return out
+            }
+            out.append(buf)
+        }
+    }
+
+    /// Ends the input, throwing [CompressError.truncated] when it stopped
+    /// before the end of the stream. The decoder can't be used after it.
+    pub fn finish() throws(CompressError) {
+        if finished {
+            panic("compress.Decoder used after finish()")
+        }
+        if let e = failure {
+            throw e
+        }
+        let done = isDone
+        ended = done
+        finished = true
+        if let h = handle {
+            h.close()
+        }
+        if !done {
+            throw .truncated
+        }
+    }
+
+    fn stream() -> Handle {
+        if let h = handle {
+            return h
+        }
+        if let limit = maxBytes {
+            if limit < 0 {
+                panic("compress.Decoder needs maxBytes of 0 or more, found {limit}")
+            }
+        }
+        guard let h = cNew(false, code(format), 0) else {
+            panic("compress.Decoder: out of memory")
+        }
+        handle = h
+        return h
+    }
+}
