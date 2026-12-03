@@ -1,0 +1,28 @@
+extension type UserId(value: int) {
+    fn isAdmin() -> bool => value < 100
+}
+
+sealed interface Node {}
+
+pub struct Counter: Equatable, Codable {
+    pub private(set) count = 0 {
+        didSet {
+            println(oldValue)
+        }
+    }
+    let ticks: Stream<int>
+    init {
+        count = 1
+    }
+}
+
+async fn main() throws {
+    let jobs = Channel<int>()
+    for await t in ticks(3) {
+        println(t)
+    }
+    let doubled = xs.map { it * 2 }
+    if shape case circle(r) when r > 1 {
+        yield r
+    }
+}

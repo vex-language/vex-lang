@@ -95,6 +95,7 @@ func (c *checker) extensionTarget(d *ast.ExtensionDecl) ast.Decl {
 	if !ok {
 		return nil
 	}
+	c.qualifyType(nt)
 	tables := c.tables
 	if nt.Module != "" {
 		m := c.imported(nt.Module)

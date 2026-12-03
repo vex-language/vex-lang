@@ -1364,12 +1364,27 @@ import "models"               // a folder of this project, relative to this file
 import "util" as u            // renamed with as
 
 fn main() {
-    let cart = models.Cart(owner: "Ana")
-    println(math.max(3, 9), u.twice(4))
+    let cart = Cart(owner: "Ana")
+    println(max(3, 9), sqrt(2.0), u.twice(4))
 }
 ```
 
-Names from another module are written through the module's name, which is the last part of the path: `models.Cart`, `math.max`, `models.Kind.tool`, `models.Box<int>`. A name is only visible outside its module when it is marked `pub`:
+An import makes the `pub` names of the module usable in the file without a prefix, as in Dart and Swift: `Cart`, `max`, `Kind.tool`, `Box<int>`, in types, calls, patterns, `is` tests and constraints alike. The same rule holds for every import: a folder of the project, a `package:` and a `vex:` module. The module's name, the last part of the path, also stays usable as a prefix, so `models.Cart` and `math.max` mean the same names:
+
+- `import "util" as u` gives the names only through the prefix, as in Dart: `u.twice(4)`, and `twice` alone is unknown.
+- `show` keeps only the names listed and `hide` leaves the listed ones out, as for [exports](#package-layout-and-exports): `import "package:ui" show Text, Column`, `import "vex:math" as m hide pi`. The list narrows both ways of writing the names, so after `hide pi` neither `pi` nor `math.pi` works; each name in it must be a `pub` name of the module.
+- A name means, in order: a local variable or parameter, a member of the enclosing type, a declaration of this module (in any of its files, or exported by it), then a name an import gives. So a declaration of your own hides an imported one of the same name without a word. The built-in names, such as `print`, `str`, `Set`, `Future`, `Channel`, `Stream`, `Bytes`, `run` and `all`, and those of the core module, such as `Iterable`, always mean the built-in: write `ui.Set` for a package's own `Set`.
+- Two imports giving different declarations of one name is an error where the name is used alone, never at the imports, so unused clashes are fine. The same declaration reached through two imports, such as one exported by a package and imported from it as well, isn't a clash.
+
+```text
+error: 'Text' is ambiguous: it comes from package:ui and package:widgets
+ --> main.vx:5:13
+  |
+5 |     println(Text(text: "a").text)
+  |             ^^^^ write ui.Text or widgets.Text, or hide Text in one of the imports
+```
+
+A name is only visible outside its module when it is marked `pub`:
 
 ```swift
 // models/cart.vx
@@ -1394,7 +1409,7 @@ fn helper() {}                          // private to models
 - In the same way, an internal field isn't a parameter of the constructor outside its package, as in Swift, where a memberwise initializer is no more visible than its fields. It takes its default there, so `pub struct ForEach { pub items: [int]; internal origin: SourceLocation = #callerLocation }` is created as `ui.ForEach(items: xs)` in an app, and `ui.ForEach(items: xs, origin: here)` is an error, `field 'origin' of ui.ForEach is internal to its package, so it isn't a parameter of the initializer here`. A struct with an internal field that has no default can't be created outside its package: `ui.Key can't be created outside its package because field 'id' is internal and has no default`. Inside the package, internal fields are parameters as usual.
 - A parameter with a default can be `internal` too, so a library can take a value from its own code that apps can't pass: with `pub fn id(key: string, internal at: SourceLocation = #callerLocation) -> View`, an app calls `ui.id("row")` and `at` records the app's line, while `ui.id("row", at: here)` is an error, `parameter 'at' of ui.id is internal to its package, so it isn't an argument here`. Inside the package it is an ordinary parameter. This works for functions, methods, static and extension methods and generic functions; outside the package a trailing block skips the parameter, so `pub fn each(times: int, body: fn(), internal at: SourceLocation = #callerLocation)` is called as `ui.each(3) { ... }`. `internal` on a parameter without a default is an error, `internal parameter 'at' needs a default value, since calls from other packages always leave it out`, and so is `internal` on a parameter of an interface method or of an extern, export or local function. Outside its package, a function with an internal parameter can only be called, not used as a value (`let g = ui.id` is an error); wrap it in a closure instead. `vex doc` leaves internal parameters out of the package's signatures.
 - `internal(set)` next to `pub` works like `private(set)`: `pub internal(set) count: int` is read wherever the struct is, and set only by code of its own package.
-- An import that the file never uses is a warning; remove the line. Using a module only for the extension methods it adds counts as using it.
+- An import that the file never uses is a warning; remove the line. Using one of its names alone, or the module only for the extension methods it adds, counts as using it.
 
 **Deprecation.** `@deprecated("message")` on the line before a declaration marks it as on its way out, with a message that names what to use instead, as Dart's `@Deprecated` and Kotlin's `@Deprecated` do:
 
@@ -1466,7 +1481,7 @@ fn main() throws {
 ```
 
 `vex run app.vx a b` passes `a` and `b` to the program; write `vex run -- a b` to run the project in the current folder with arguments.
-- Modules may import each other. A name that is already an import, such as a variable called `math`, is an error, so `math.max` always means the module.
+- Modules may import each other. A name that is already an import, such as a variable called `math`, is an error, so `math.max` always means the module. A variable may share a name the import gives, such as `let max = 3`, which then hides it in its scope.
 - Errors in a program of several modules are listed with the root module's first, then module by module in the order they are imported, and by position within each file.
 - `vex run` with no file runs the project in the current folder, and `vex run store` runs the one in `store/`. A single file can import too: `vex run hello.vx`. Outside a project, any file runs, with or without `.vx`: `vex run script`.
 - `vex check` checks a project or file for errors without building it. A package needn't have `main`; only `vex run` and `vex build` ask for it.
@@ -1571,13 +1586,13 @@ pub fn version() -> string => "1.0"
 // an app
 import "package:ui"
 
-struct Label: ui.View {
+struct Label: View {
     fn build() -> string => "label"
 }
 
 fn main() {
-    let state = ui.State()
-    println(ui.Column(children: [Label()]).build())
+    let state = State()
+    println(Column(children: [Label()]).build(), ui.version())
 }
 ```
 
@@ -2689,6 +2704,12 @@ int64_t vex_poll(void);  // from the host's run loop, as often as it asks
 - Instead of calling `vex_poll` on a timer, a host can sleep on `int vex_wake_fd(void)`, a descriptor that becomes readable whenever `vex_poll` has work that didn't come from the host's thread: a timer coming due, an isolate's result, a channel message, a call of an `async fn` callback from a C thread, or a socket or other descriptor a task waits for. iOS and macOS apps watch it with a `dispatch_source` read source on the main queue (`DISPATCH_SOURCE_TYPE_READ`; a `CFFileDescriptor` never fires for a kqueue), Android with `ALooper_addFd`, other hosts with `poll`; `vex_poll` drains it. Once a host has asked for it, `vex_poll` returns -1 rather than a short wait while only the descriptor can bring work. It is a kqueue on Apple systems and an epoll descriptor on Linux and Android; on Windows it is -1.
 - A static library holds one object with the runtime and the program's C sources; `vex build` prints the libraries and frameworks the host links with it, such as `-lm`. Shared libraries are built for this system, macOS for either processor, iOS, or Windows with LLVM-MinGW; static libraries for any `--target` with an operating system.
 - **iOS.** On a Mac with Xcode, `vex build --target ios-arm64 --archive` builds the library for iPhones and iPads, and `ios-sim-arm64` or `ios-sim-x64` for the iOS Simulator on Apple silicon or Intel Macs, each with Xcode's SDK for it (found with `xcrun`) and its clang target, such as `arm64-apple-ios18.0-simulator`. Add the library, its header and the frameworks `vex build` prints to the Xcode project, call `vex_start` once the app has launched and register `vex_wake_fd` with the main run loop. `--min-os 17.0` sets the deployment target to match the app's; without it the library runs on iOS 18 and later, the current and the previous iOS major release. An iOS app is built and launched by Xcode, so `vex build --target ios-arm64` without `--archive` or `--shared` is an error, as is `vex run --target ios-arm64`. iOS apps can't start other programs: `os.run`, `os.output` and `process.start` throw there.
+- **Xcode build phase.** `vex build --xcode [project folder]` is meant for a Run Script build phase of an app's own Xcode project, so the phase is one line that never changes: `"$VEX_ROOT/bin/vex" build --xcode`. It reads what to build from Xcode's environment: `PLATFORM_NAME` (`iphoneos`, `iphonesimulator` or `macosx`), `ARCHS` (`arm64`, and `x86_64` for the simulator and the Mac), `CONFIGURATION`, the deployment target (`IPHONEOS_DEPLOYMENT_TARGET`, or `MACOSX_DEPLOYMENT_TARGET` for `macosx`) and `SRCROOT`. The project is the folder named, else the nearest folder with a `package.toml` at or above `SRCROOT`. It builds the library for each architecture, joins them with `lipo` into one `lib<name>.a`, and writes it with `<name>.h` and `Generated.xcconfig` into `Vex` in `SRCROOT` (normally `ios/Vex`; `<project>/ios/Vex` when `SRCROOT` isn't set or lies outside the project), with a `.gitignore` that keeps the folder out of git. `Generated.xcconfig` sets `VEX_ROOT` (the SDK folder holding `bin/vex`), `VEX_PROJECT`, `OTHER_LDFLAGS` (`$(inherited) -l<name>` and the libraries and frameworks the program needs) and `LIBRARY_SEARCH_PATHS` and `HEADER_SEARCH_PATHS`. Files are rewritten only when they change, so Xcode relinks only when the code did.
+  - A configuration whose name contains `debug`, in any case, builds as `vex run` does: `os.isDebug` true, `VEX_DEBUG` defined and stack traces on, still optimized with `-O3`. Others build as `vex build` does. `--traces` adds stack traces to a release build; `-o`, `--target`, `--archive`, `--debug` and the other build flags can't be combined with `--xcode`.
+  - Errors are printed as Xcode reads them, so they show in the Issue navigator at their line: `/path/to/app/main.vx:3:5: error: unknown function 'foo'`, with hints as `note:` lines.
+  - Xcode reads build settings before the phase runs. The project's base configuration should include the file with `#include? "Vex/Generated.xcconfig"` from a committed `.xcconfig` (or `#include? "Generated.xcconfig"` from one kept beside it in `Vex/`: the `.gitignore` vex writes there, only when the folder has none, lists just the files vex writes, so committed files in the folder stay tracked) (Xcode refuses a missing base configuration file). When the link flags change, as in the first build of a fresh checkout, the build stops with `Generated.xcconfig changed ... build again`, and the next build links with them.
+  - Outside Xcode, without `PLATFORM_NAME`, `vex build --xcode` is an error. Tools write `ios/Vex` before the first Xcode build by giving the settings as flags: `vex build --xcode --platform iphonesimulator --archs arm64 --configuration Debug [--min-os 17.0]`.
+  - The target must set `ENABLE_USER_SCRIPT_SANDBOXING = NO`, since the phase reads the project's sources and writes `Vex`; vex says so when it is on. Mac Catalyst isn't supported.
 
 A project adds its own C code in `package.toml`:
 
@@ -3562,7 +3583,7 @@ $ vex test
 ```
 
 - Tests go in any file, or in files ending in `_test.vx`, which only `vex test` reads. Both see the private declarations of their module.
-- `vex test` runs the tests of every module of the project, each module on its own, so each sees its own private declarations: the root module, then each module folder with tests, with `=== folder` before each and an `ok` or `FAIL` line for each at the end. `vex test models` (or `vex test lib/src/state`) runs one module folder's tests. A project whose only tests are in the root module prints just those, as before.
+- `vex test` runs the tests of every module of the project, each module on its own, so each sees its own private declarations: the root module, then each module folder with tests, with `=== folder` before each and an `ok` or `FAIL` line for each at the end. `vex test models` (or `vex test lib/src/state`) runs one module folder's tests. `vex test main_test.vx` for a file beside `package.toml` builds the whole project, so the file's tests see the rest of the root module, and runs only that file's tests. A project whose only tests are in the root module prints just those, as before.
 - Tests can also go in a `test/` folder beside `package.toml` that mirrors the modules: `test/x_test.vx` tests the root module and `test/src/state/x_test.vx` tests `lib/src/state` (or `src/state` without the `lib/` layout). Such a file belongs to the module it mirrors, as if it were in its folder: it sees the module's private declarations, and its folder imports are relative to the module's folder. Only `_test.vx` files are read there.
 
 ```
@@ -3874,7 +3895,7 @@ lldb ./app
 - `--sanitize` adds the same line information, so sanitizer reports show `.vx` lines. `vex run --debug` and `vex test --debug` build the same way.
 - A build without `--debug` or `--sanitize` carries no debug information or `#line` directives. Line information changes no code, and stack traces record their lines themselves.
 
-`vex dap` is a debug adapter for editors that speak the Debug Adapter Protocol, such as VS Code and Neovim's nvim-dap. It builds the program with `--debug`, runs it under lldb, and shows it in Vex terms: functions by their Vex names (`Cart.add`, `closure in main`), variables as `println` shows them inside a list (strings quoted), structs and lists expandable into their fields and elements, and only the locals whose declarations have run. Stepping in goes into Vex functions and closures, never into the runtime. See `vex help dap` for the launch arguments and editor setup.
+`vex dap` is a debug adapter for editors that speak the Debug Adapter Protocol, such as VS Code and Neovim's nvim-dap. It builds the program with `--debug`, runs it under lldb, and shows it in Vex terms: functions by their Vex names (`Cart.add`, `closure in main`), variables as `println` shows them inside a list (strings quoted), structs and lists expandable into their fields and elements, and only the locals whose declarations have run. Stepping in goes into Vex functions and closures, never into the runtime. A launch with `"test": "parse"` debugs the tests whose names contain `parse` instead of `main` (`"test": ""` debugs them all): they run one after another in the debugged process, without a time limit, so breakpoints inside them are hit. See `vex help dap` for the launch arguments and editor setup.
 
 ## Planned
 

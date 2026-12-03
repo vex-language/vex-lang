@@ -17,6 +17,12 @@ quick fixes for the compiler's hints, and formats documents as vex fmt
 does, so the editor can format on save. A document with syntax errors is
 left as it is.
 
+It also lists a file's declarations for the editor's outline, finds the
+declarations of the project by name, highlights the uses of the name
+under the cursor, tells the editor what each name is (a parameter, a
+property, an enum case and so on) for semantic highlighting, and shows
+the types of variables declared without one as inlay hints.
+
 A file inside a folder with a package.toml is checked with its whole
 project, its modules and packages; any other file is checked on its own.
 

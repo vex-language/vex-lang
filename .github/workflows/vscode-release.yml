@@ -1,0 +1,64 @@
+# Publishes the VS Code extension to the VS Code Marketplace and Open VSX.
+#
+# Runs for a tag such as vscode-v0.2.0, which must match the version in
+# editors/vscode/package.json. A manual run builds, tests and packages the
+# extension and publishes nothing.
+#
+# Secrets: VSCE_PAT, an Azure DevOps token of the vex-language publisher with
+# the Marketplace (Manage) scope, and OVSX_PAT, an Open VSX access token.
+# A registry whose secret is missing is skipped.
+name: VS Code extension release
+
+on:
+  push:
+    tags: ['vscode-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Package and publish
+    runs-on: ubuntu-latest
+    env:
+      VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Check the tag against the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "vscode-v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "The tag $GITHUB_REF_NAME doesn't match version $version in package.json" >&2
+            exit 1
+          fi
+      - name: Lint
+        run: npm run lint
+      - name: Build
+        run: npm run build
+      - name: Test
+        run: npm test
+      - name: Package
+        run: npm run package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vex-vscode
+          path: editors/vscode/*.vsix
+      - name: Publish to the VS Code Marketplace
+        if: startsWith(github.ref, 'refs/tags/') && env.VSCE_PAT != ''
+        run: npx vsce publish --packagePath *.vsix
+      - name: Publish to Open VSX
+        if: startsWith(github.ref, 'refs/tags/') && env.OVSX_PAT != ''
+        run: npx --yes ovsx@0.10.6 publish *.vsix -p "$OVSX_PAT"

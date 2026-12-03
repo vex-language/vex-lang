@@ -1,0 +1,250 @@
+package types
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/vex-language/vex-lang/compiler/ast"
+	"github.com/vex-language/vex-lang/compiler/diag"
+)
+
+// Reports whether [name] is a built-in or core name, which written alone
+// always means the language's own declaration, never an imported one.
+func builtinName(name string) bool {
+	switch name {
+	case "hash", "Channel", "Set", "Future", "Pointer", "Bytes", "AnyHashable", "Range", "Type":
+		return true
+	}
+	return IsBuiltinName(name) || asyncBuiltins[name] || coreNames[name] || streamName(name) || cNumbers[name] != ""
+}
+
+// Reports whether module [m] declares [name] itself, in any of its files,
+// or exports it.
+func (c *checker) ownDeclares(m *Module, name string) bool {
+	if c.own == nil {
+		c.own = c.ownNames()
+	}
+	return c.own[m][name] || m.lookupName(name) != nil
+}
+
+// Reports whether [name], written alone here, means something other than
+// an imported name: a type parameter or a declaration of this module and,
+// as a value when [value], a local, or a member of the enclosing type.
+func (c *checker) declaredHere(name string, value bool) bool {
+	if _, ok := c.env[name]; ok {
+		return true
+	}
+	if c.ownDeclares(c.mod, name) {
+		return true
+	}
+	if !value {
+		return false
+	}
+	if name == "self" || c.lookupVar(name) != nil || c.ownConst(name) != nil {
+		return true
+	}
+	if s := c.ownStruct(); s != nil && (s.Field(name) != nil || s.Method(name) != nil || s.Property(name) != nil) {
+		return true
+	}
+	if e := c.ownEnum(); e != nil && (e.Method(name) != nil || e.Property(name) != nil || e.Case(name) != nil) {
+		return true
+	}
+	if c.fn != nil && c.fn.Iface != nil {
+		if _, m := ifaceMethod(c.fn.Iface, name); m != nil {
+			return true
+		}
+	}
+	if c.self != nil {
+		if i, ok := c.self.Type.(*Interface); ok {
+			if _, m := ifaceMethod(i, name); m != nil || ifaceProperty(i, name) != nil {
+				return true
+			}
+		}
+	}
+	return c.selfMember(name)
+}
+
+// Returns the key of the import through which [name], written alone at
+// [at], means a public name of an imported module, or "" when it means
+// something else here or nothing. Imports renamed with `as` give no
+// names alone. When imports give different declarations, it reports the
+// clash at [at] and picks the first, so the use is checked once.
+func (c *checker) importedName(at ast.Node, name string, value bool) string {
+	u := c.unit
+	if u == nil || len(u.decls) == 0 || builtinName(name) || c.declaredHere(name, value) {
+		return ""
+	}
+	type found struct {
+		key string
+		mod *Module
+		obj any
+	}
+	var hits []found
+	for key, d := range u.decls {
+		m := u.imports[key]
+		if d.As != nil || m == nil || !passes(d, name) {
+			continue
+		}
+		obj := m.lookupName(name)
+		if obj == nil {
+			continue
+		}
+		if pub, internal := declFlags(obj); !pub || internal && !samePackage(m, c.mod) {
+			continue
+		}
+		hits = append(hits, found{key, m, obj})
+	}
+	if len(hits) == 0 {
+		return ""
+	}
+	sort.Slice(hits, func(i, j int) bool { return hits[i].key < hits[j].key })
+	var mods, written []string
+	seen := map[any]bool{}
+	for _, h := range hits {
+		if !seen[h.obj] {
+			seen[h.obj] = true
+			mods = append(mods, h.mod.String())
+			written = append(written, h.key+"."+name)
+		}
+	}
+	if len(mods) > 1 {
+		c.clash(at, fmt.Sprintf("write %s, or hide %s in one of the imports", orList(written), name),
+			"'%s' is ambiguous: it comes from %s", name, andList(mods))
+	}
+	if u.used != nil {
+		u.used[hits[0].key] = true
+	}
+	return hits[0].key
+}
+
+// Records an error about two imports giving one name. It is kept apart
+// from the other errors, which speculative checks discard, since the use
+// is resolved, and so not checked again, the first time it is seen.
+func (c *checker) clash(n ast.Node, hint, format string, args ...any) {
+	start, end := n.Pos().Offset, n.EndOffset()
+	length := 1
+	if end > start && end <= len(c.file.Src) {
+		length = utf8.RuneCountInString(c.file.Src[start:end])
+	}
+	c.clashes = append(c.clashes, diag.Diagnostic{File: c.file, Pos: n.Pos(), Len: length, Message: fmt.Sprintf(format, args...), Hint: hint})
+}
+
+// Joins [items] as `a and b` or `a, b and c`.
+func andList(items []string) string { return joinList(items, "and") }
+
+// Joins [items] as `a or b` or `a, b or c`.
+func orList(items []string) string { return joinList(items, "or") }
+
+func joinList(items []string, last string) string {
+	if len(items) < 2 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " " + last + " " + items[len(items)-1]
+}
+
+// Turns the name [id], when it means a name of an imported module, into
+// that module's name, as if written `mod.name`.
+func (c *checker) qualifyIdent(id *ast.Ident) {
+	if id.Module == "" {
+		if key := c.importedName(id, id.Name, true); key != "" {
+			id.Module = key
+		}
+	}
+}
+
+// Qualifies the name that [e] starts with, as `Color` in `Color.error`
+// or `Box` in `Box<int>.empty()`, when it is a name of an imported
+// module.
+func (c *checker) qualifyHead(e ast.Expr) {
+	for {
+		switch x := e.(type) {
+		case *ast.Ident:
+			c.qualifyIdent(x)
+			return
+		case *ast.MemberExpr:
+			e = x.X
+		case *ast.CallExpr:
+			e = x.Fn
+		case *ast.TypeArgsExpr:
+			e = x.X
+		default:
+			return
+		}
+	}
+}
+
+// Turns the type name [te], when it means a type of the core module or
+// of an imported module, into that module's name.
+func (c *checker) qualifyType(te *ast.NamedType) {
+	if te.Module != "" {
+		return
+	}
+	if c.fromCore(te.Name) {
+		te.Module = coreKey
+		return
+	}
+	if key := c.importedName(te, te.Name, false); key != "" {
+		te.Module = key
+	}
+}
+
+// Reports names written through an import's name that its `show` or
+// `hide` list leaves out, such as `ui.Inspector` after
+// `import "package:ui" hide Inspector`.
+func (c *checker) checkNarrowed(tree *ast.File, u *unit) {
+	narrowed := false
+	for _, d := range u.decls {
+		narrowed = narrowed || len(d.Show) > 0 || len(d.Hide) > 0
+	}
+	if !narrowed {
+		return
+	}
+	saved := c.file
+	c.file = u.file
+	defer func() { c.file = saved }()
+	check := func(n ast.Node, key, name string) {
+		if d := u.decls[key]; d != nil && !passes(d, name) {
+			list := "hide"
+			if len(d.Show) > 0 {
+				list = "show"
+			}
+			c.errorAt(n, fmt.Sprintf("change the import's %s list to use it", list), "the import of %s leaves out '%s'", d.Path, name)
+		}
+	}
+	ast.Inspect(tree, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.Ident:
+			if n.Module != "" {
+				check(n, n.Module, n.Name)
+			}
+		case *ast.NamedType:
+			if n.Module != "" {
+				check(n, n.Module, n.Name)
+			}
+		}
+		return true
+	})
+}
+
+// Reports names in the `show` and `hide` lists of imports that aren't
+// public names of the imported module.
+func (c *checker) checkImportLists() {
+	saved := c.file
+	defer func() { c.file = saved }()
+	for _, u := range c.files {
+		for key, d := range u.decls {
+			m := u.imports[key]
+			if m == nil {
+				continue
+			}
+			for _, id := range append(append([]*ast.Ident{}, d.Show...), d.Hide...) {
+				if obj := m.lookupName(id.Name); obj == nil || !isPub(obj) {
+					c.file = u.file
+					c.errorAt(id, didYouMean(id.Name, m.publicNames()), "%s has no public '%s'", m, id.Name)
+				}
+			}
+		}
+	}
+}

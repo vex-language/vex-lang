@@ -196,6 +196,7 @@ vex build --traces app.vx   # runtime errors list the calls that led to them
 vex build --target linux-arm64 --sysroot ~/sysroots/linux-arm64 app.vx  # build for another system
 vex build --archive app.vx  # libapp.a and app.h for an iOS, Android or C host; --shared for libapp.dylib or .so
 vex build --target ios-arm64 --archive app.vx  # libapp.a for iPhones; ios-sim-arm64 for the simulator
+vex build --xcode           # in an Xcode Run Script phase: ios/Vex/libapp.a, app.h and Generated.xcconfig
 vex deploy app.vx pi@raspberrypi.local -- --verbose  # build for a board, copy it there with scp, run it with ssh
 vex flash blink.vx --monitor  # build for a Pico, copy it to the board in BOOTSEL mode, show its console
 vex monitor --port /dev/ttyUSB0  # a serial console at 115200 baud; Ctrl-C or Ctrl-] quits
@@ -252,7 +253,7 @@ file-types = ["vx"]
 language-servers = ["vex"]
 ```
 
-`vex dap` is a debug adapter: any editor that speaks the Debug Adapter Protocol starts it to debug a program. It builds the program with `--debug` and runs it under lldb (it needs lldb with Python: Xcode's command line tools on macOS, the `lldb` package on Linux, or the one `VEX_LLDB` names). Breakpoints are set by `.vx` line, stepping goes from statement to statement, the call stack shows Vex function names such as `Cart.add` with their `.vx` lines, and variables show Vex values, such as `[1, 2, 3]`, `["ann": 31]` or `Point(x: 1, y: 2)`, with the fields of structs and the elements of lists below them. Watch expressions take a variable, its fields and list elements (`cart.items[0].price`), and the program's output shows in the debug console. A launch takes `program` (a `.vx` file or project folder), `args`, `cwd`, `env` and `stopOnEntry`, which stops at the start of `main`.
+`vex dap` is a debug adapter: any editor that speaks the Debug Adapter Protocol starts it to debug a program. It builds the program with `--debug` and runs it under lldb (it needs lldb with Python: Xcode's command line tools on macOS, the `lldb` package on Linux, or the one `VEX_LLDB` names). Breakpoints are set by `.vx` line, stepping goes from statement to statement, the call stack shows Vex function names such as `Cart.add` with their `.vx` lines, and variables show Vex values, such as `[1, 2, 3]`, `["ann": 31]` or `Point(x: 1, y: 2)`, with the fields of structs and the elements of lists below them. Watch expressions take a variable, its fields and list elements (`cart.items[0].price`), and the program's output shows in the debug console. A launch takes `program` (a `.vx` file or project folder), `args`, `cwd`, `env`, `stopOnEntry`, which stops at the start of `main`, and `test`, which debugs the tests whose names contain its text instead of `main` (all of them for `""`), run one after another in the debugged process.
 
 In VS Code, [Vex for VS Code](editors/vscode) registers the `vex` debug type, so F5 debugs the open file, or `launch.json` holds:
 
@@ -508,15 +509,15 @@ enum Suit: Sized {
 fn largest<T: Ordered<T>>(xs: [T]) -> T? { ... }
 ```
 
-**Modules.** A folder is a module, and a project is a folder with a `package.toml`. Names are used through their module, and only those marked `pub` are visible outside it.
+**Modules.** A folder is a module, and a project is a folder with a `package.toml`. Only names marked `pub` are visible outside a module, and an import makes them usable without a prefix, as in Dart and Swift; the module's name still works as one, and `as` gives only the prefixed names.
 
 ```swift
 import "vex:math"
 import "models"
 
 fn main() {
-    let cart = models.Cart(owner: "Ana")     // pub struct Cart in models/
-    println(math.max(cart.total(), 10))
+    let cart = Cart(owner: "Ana")            // pub struct Cart in models/
+    println(max(cart.total(), 10), models.Cart(owner: "Bo").owner)
 }
 ```
 

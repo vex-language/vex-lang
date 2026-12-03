@@ -573,13 +573,14 @@ func (l *loader) refuseTestOnly(imp *Import) {
 func (l *loader) takeTests() {
 	for _, m := range l.prog.Modules {
 		for i, tree := range m.Trees {
+			wanted := l.opts.TestFile == "" || filepath.Base(m.Files[i].Name) == l.opts.TestFile
 			decls := tree.Decls[:0]
 			for _, d := range tree.Decls {
 				t, ok := d.(*ast.TestDecl)
 				switch {
 				case !ok:
 					decls = append(decls, d)
-				case l.tests && m.Root:
+				case l.tests && m.Root && wanted:
 					t.Fn.Name.Name = fmt.Sprintf("test#%d", len(l.prog.Tests)+1)
 					l.prog.Tests = append(l.prog.Tests, t.Fn)
 					file := ""

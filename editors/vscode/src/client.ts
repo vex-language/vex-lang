@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { LanguageClient, LanguageClientOptions, ServerOptions } from "vscode-languageclient/node";
-import { showMissingVex, vexPath } from "./vex";
+import { showMissingVex, vexEnv, vexPath } from "./vex";
 
 /** Starts and stops the language server, `vex lsp`. */
 export class Server implements vscode.Disposable {
@@ -9,10 +9,11 @@ export class Server implements vscode.Disposable {
 
   /** Starts the server unless the `vex.server.enabled` setting turns it off. */
   async start(): Promise<void> {
+    if (!vscode.workspace.isTrusted || this.client) return;
     if (!vscode.workspace.getConfiguration("vex").get<boolean>("server.enabled", true)) return;
     const vex = vexPath();
     // No transport is set, since a stdio transport would add a --stdio argument that `vex lsp` rejects.
-    const serverOptions: ServerOptions = { command: vex, args: ["lsp"] };
+    const serverOptions: ServerOptions = { command: vex, args: ["lsp"], options: { env: vexEnv() } };
     const clientOptions: LanguageClientOptions = {
       documentSelector: [
         { scheme: "file", language: "vex" },
@@ -28,7 +29,7 @@ export class Server implements vscode.Disposable {
       await this.client.start();
     } catch (err) {
       this.client = undefined;
-      await showMissingVex(vex, err instanceof Error ? err.message : String(err));
+      await showMissingVex(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -43,6 +44,21 @@ export class Server implements vscode.Disposable {
   async restart(): Promise<void> {
     await this.stop();
     await this.start();
+  }
+
+  /** The client of the running server, if it runs. */
+  get languageClient(): LanguageClient | undefined {
+    return this.client;
+  }
+
+  /** Reports whether the running server lists a file's declarations itself. */
+  get hasOutline(): boolean {
+    return Boolean(this.client?.initializeResult?.capabilities.documentSymbolProvider);
+  }
+
+  /** Shows what the server logged. */
+  showOutput(): void {
+    this.output.show();
   }
 
   dispose(): void {
