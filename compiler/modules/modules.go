@@ -749,7 +749,19 @@ func (l *loader) resolve(m *Module, imp *Import) (*Module, string) {
 			l.errorAt(imp, "", "the standard library can only import vex: modules")
 			return nil, ""
 		}
-		if !inside(dir, m.scope.root) {
+		tests := path.Join(m.scope.base, "test")
+		test := strings.HasSuffix(imp.File.Name, "_test.vx") || inside(m.dir, tests)
+		if test && m.scope == l.main && (d.Path == "test" || strings.HasPrefix(d.Path, "test/")) {
+			// Tests name the support modules in test/ from the project's
+			// folder, wherever they are.
+			dir = path.Join(m.scope.base, d.Path)
+		}
+		switch {
+		case inside(dir, tests) && !test:
+			l.errorAt(imp, "move the code into the package, or import it only from tests", "only tests can import '%s'", d.Path)
+			return nil, ""
+		case inside(dir, tests) && m.scope == l.main:
+		case !inside(dir, m.scope.root) && !(inside(m.dir, tests) && inside(dir, m.scope.base)):
 			l.errorAt(imp, "", "'%s' is outside the %s", d.Path, m.scope.kind())
 			return nil, ""
 		}
