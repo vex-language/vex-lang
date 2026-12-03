@@ -1498,7 +1498,7 @@ warning: 'draw' is deprecated: use render() instead
   - `vex:storage`: a `Storage` of strings, numbers, bools, `Bytes` and Codable values by key in the app's data folder, and the `StorageError` enum (see [Key-value storage](#key-value-storage))
   - `vex:sqlite`: SQLite built in, with `Database`, prepared `Statement`s, `Row`s with typed columns and Codable decoding, transactions, and the `SqliteError` enum (see [SQLite](#sqlite))
   - `vex:testing`: `updateSnapshots`, `testFile` and `testName`, what the running test knows about itself, for snapshot tests; only code that `vex test` builds can import it (see [Snapshot tests](#tests))
-  - `vex:os`: `args()`, `env`, `setEnv`, `exit`, `cwd`, `run` (a shell command, printing to the terminal; returns its exit status) and `output` (returns what it printed; throws on a non-zero status), `stdout` and `stderr`, writers with `write(text)`, `writeln(text)` and `flush()`, `onFatalError`, a hook for runtime errors that stop the program (see [Runtime errors](#runtime-errors)), and `target` and `arch`, the system the program is built for (see [Platform conditionals](#platform-conditionals))
+  - `vex:os`: `args()`, `env`, `setEnv`, `exit`, `cwd`, `run` (a shell command, printing to the terminal; returns its exit status) and `output` (returns what it printed; throws on a non-zero status), `stdout` and `stderr`, writers with `write(text)`, `writeln(text)` and `flush()`, `onFatalError`, a hook for runtime errors that stop the program (see [Runtime errors](#runtime-errors)), `onSignal` and `signals`, which catch Ctrl-C and other signals (see [Running programs](#running-programs)), and `target` and `arch`, the system the program is built for (see [Platform conditionals](#platform-conditionals))
 
 On Windows, `os.run` and `os.output` run the command with `cmd` instead of `sh`, and `os.output` gives its lines ending in `\n`. Arguments, environment variables, file names and console output are UTF-8 there too, and files are read and written byte for byte. Setting an environment variable to `""` with `os.setEnv` keeps it, empty, for the program and the commands it runs.
 
@@ -2306,6 +2306,38 @@ async fn main() throws {
 - Each child is waited for by a small thread of its own that reaps only that child, so `os.run`, other children and other isolates aren't disturbed. Children start with the default action for `SIGPIPE`, which `vex:net` and `vex:process` ignore in this program, so a write to a closed pipe throws `closed` here instead of stopping it.
 - **Limits.** On Windows programs that import `vex:process` build, and `start` throws `other` saying that Windows isn't supported yet. Pseudo-terminals, process groups and stdin from a file aren't offered yet.
 
+**Signals.** `vex:os` lets a program catch the signals that ask it to stop, to save its work or close connections first. `os.onSignal(signal, handler)` runs `handler` each time the signal comes, in place of the default, which ends the program; `os.signals(signal)` gives them as a `Stream<os.Signal>` for `for await`:
+
+```swift
+import "vex:os"
+import "vex:time"
+
+async fn main() {
+    os.onSignal(.interrupt) {               // Ctrl-C
+        println("saving")
+        save()
+        os.exit(0)
+    }
+    await time.sleep(60_000)
+}
+
+async fn serve() {
+    for await _ in os.signals(.terminate) { // kill, systemd, Docker
+        server.close()
+        break
+    }
+}
+```
+
+- `os.Signal` is `interrupt` (SIGINT, Ctrl-C), `terminate` (SIGTERM, which `kill`, service managers and container runtimes send) or `hangup` (SIGHUP, the terminal closing).
+- Handlers run as tasks on the main isolate's event loop, never inside the system's signal handler, so they can print, write files and start async work like any other code. They run when the loop does: while the program awaits, or as soon as the code running now gives way, so a program busy in a loop that never awaits sees the signal once it awaits.
+- With several handlers for one signal, every one runs, the newest first, each in its own task.
+- Once a handler is registered for a signal, or `signals` is called for it, the signal no longer ends the program, which keeps running until it ends itself: by `os.exit`, or by `main` and its tasks finishing. A handler doesn't keep the program running; a task reading `signals` does. Signals without a handler keep their default.
+- `signals` catches from the call on, and keeps catching after the loop is left; signals that come while nothing reads wait for the next read.
+- Only the main isolate catches signals: calling either in another isolate stops the program with an error saying so, and so does calling them in a library, whose host app owns the process's signals. Programs for microcontrollers fail to build, as they have no signals.
+- On Windows `interrupt` is Ctrl-C or Ctrl-Break in the console and `terminate` is closing the console window; Windows ends the program a few seconds after a close whatever the handler does, so it should be quick. `hangup` never comes on Windows.
+- Children started with `vex:process` begin with the default for every signal; `p.kill(signal:)` sends one to a child.
+
 ## Local storage
 
 Two standard modules keep data on the device: `vex:storage` for settings and small values by key, and `vex:sqlite` for structured data in an SQLite database. Both work in any program today, and apps will use them for their data.
@@ -2759,7 +2791,7 @@ flags = ["-DSQLITE_OMIT_LOAD_EXTENSION", "-Inative"]
 headers = ["native/sqlite3.h"]                     # for extern const
 ```
 
-`.m` files are Objective-C, compiled with automatic reference counting (`-fobjc-arc`). Together with `frameworks`, this is how Vex code reaches Apple's APIs. Frameworks can only be linked on macOS and iOS.
+`.m` files are Objective-C, compiled with automatic reference counting (`-fobjc-arc`). Together with `frameworks`, this is how Vex code reaches Apple's APIs. Frameworks can only be linked on macOS and iOS. A program or shared library with Objective-C, its own or a package's, also links Foundation and the Objective-C runtime (`-framework Foundation -lobjc`), and a static library lists them among the flags `vex build` prints for the host.
 
 Paths are relative to the project. Flags may start with `-D`, `-U`, `-I`, `-L`, `-O`, `-f`, `-W`, `-m` or `-std=`.
 
