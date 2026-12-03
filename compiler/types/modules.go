@@ -343,6 +343,7 @@ func CheckProgram(prog *modules.Program) (*Info, error) {
 		c.rootUnit = &unit{mod: root, imports: map[string]*Module{}}
 	}
 	c.testing = prog.Testing
+	c.library = prog.Library
 	c.info.Testing, c.info.Tests = prog.Testing, prog.Tests
 	c.setUnit(c.rootUnit)
 	return c.run()

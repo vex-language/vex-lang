@@ -79,6 +79,9 @@ type checker struct {
 	// Set when checking a program built to run its tests.
 	testing bool
 
+	// Set for a program checked as a library, which needn't have main.
+	library bool
+
 	// The declarations of every module, and where each one lives.
 	decls    []ast.Decl
 	units    map[ast.Node]*unit
@@ -1014,7 +1017,9 @@ func (c *checker) checkMain() {
 		return
 	}
 	if main == nil {
-		c.errorAtPos(diag.Pos{Line: 1, Col: 1}, 1, "add fn main() { ... } where the program starts", "no main function")
+		if !c.library {
+			c.errorAtPos(diag.Pos{Line: 1, Col: 1}, 1, "add fn main() { ... } where the program starts", "no main function")
+		}
 		return
 	}
 	defer c.enter(main.Decl)()

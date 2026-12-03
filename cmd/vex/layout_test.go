@@ -130,3 +130,16 @@ func TestInternalAcrossPackages(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckLibrary(t *testing.T) {
+	needCC(t)
+	base := t.TempDir()
+	writeProject(t, base, uiPackage)
+	ui := filepath.Join(base, "ui")
+	if code, out, errOut := runCLI("check", ui); code != exitOK || !strings.Contains(out, "no errors") {
+		t.Errorf("check: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, _, errOut := runCLI("run", ui); code == exitOK || !strings.Contains(errOut, "no main function") {
+		t.Errorf("run: code %d, stderr %q", code, errOut)
+	}
+}

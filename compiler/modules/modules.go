@@ -127,6 +127,10 @@ type Program struct {
 	// are left out.
 	Testing bool
 	Tests   []*ast.FuncDecl
+
+	// Set when the program may be a library, so the checker doesn't ask
+	// for `main`; see [Options.Library].
+	Library bool
 }
 
 // The C code of a package the program imports, from the [c] section of
@@ -376,7 +380,7 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 		l.shown = filepath.Dir(shown)
 	}
 	l.main = &scope{base: l.base, shown: l.shown, deps: opts.Packages, root: l.base}
-	l.prog = &Program{Target: Host(), Testing: tests}
+	l.prog = &Program{Target: Host(), Testing: tests, Library: opts.Library}
 	if opts.Target != (Target{}) {
 		l.prog.Target = opts.Target
 	}

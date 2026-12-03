@@ -18,6 +18,10 @@ type Options struct {
 	// The system to build for; the zero value means the host.
 	Target Target
 
+	// Checks the program as a library, as `vex check` does, so a root
+	// module without `main` is no error.
+	Library bool
+
 	// Builds for release, as a plain `vex build` does, so `os.isDebug` is
 	// false. Otherwise it is true, as in `vex run` and `vex test`.
 	Release bool
