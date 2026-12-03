@@ -48,7 +48,7 @@ func TestLibLayoutPackage(t *testing.T) {
 	// Names that aren't pub stay private to their module.
 	writeProject(t, base, map[string]string{"app/main.vx": "import \"package:ui\"\n\nfn main() {\n    println(ui.secret(), ui.State().hidden)\n}\n"})
 	code, _, errOut = runCLI("check", app)
-	if code == exitOK || !strings.Contains(errOut, "package:ui has no 'secret'") || !strings.Contains(errOut, "field 'hidden' of a.State is private to src/a") {
+	if code == exitOK || !strings.Contains(errOut, "package:ui has no 'secret'") || !strings.Contains(errOut, "field 'hidden' of ui.State is private to src/a") {
 		t.Errorf("private names: code %d, stderr %q", code, errOut)
 	}
 
@@ -147,11 +147,11 @@ func TestInternalAcrossPackages(t *testing.T) {
 	writeProject(t, base, map[string]string{"app/main.vx": "import \"package:ui\"\n\nstruct Mine: ui.Primitive {}\n\nfn main() {\n    println(ui.helper())\n    var n = ui.Node(name: \"x\")\n    println(n.tag)\n    n.count = 3\n    n.bump()\n}\n"})
 	code, _, errOut := runCLI("check", app)
 	for _, want := range []string{
-		"core.Primitive is sealed, so only types in package ui can implement it",
+		"ui.Primitive is sealed, so only types in package ui can implement it",
 		"package:ui has no 'helper'",
-		"field 'tag' of core.Node is internal to its package",
-		"can't set 'count' outside the package of core.Node: it's internal(set)",
-		"method 'bump' of core.Node is internal to its package",
+		"field 'tag' of ui.Node is internal to its package",
+		"can't set 'count' outside the package of ui.Node: it's internal(set)",
+		"method 'bump' of ui.Node is internal to its package",
 	} {
 		if code == exitOK || !strings.Contains(errOut, want) {
 			t.Errorf("check: code %d, stderr lacks %q:\n%s", code, want, errOut)
