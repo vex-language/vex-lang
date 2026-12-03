@@ -172,6 +172,12 @@ type checker struct {
 	// Set by [checker.reach] when it refused an internal declaration of
 	// another package, for the message [checker.private] gives.
 	internalOnly bool
+
+	// The top-level names each module declares, and the errors about
+	// names that two imports give, kept apart so speculative checks
+	// can't drop them.
+	own     map[*Module]map[string]bool
+	clashes []diag.Diagnostic
 }
 
 // A place in the source, such as where an extension member is used.
@@ -247,6 +253,7 @@ func (c *checker) run() (*Info, error) {
 		c.exposures()
 		c.bodies()
 	}()
+	c.errs = append(c.errs, c.clashes...)
 	c.markValueStructs()
 	c.fileTable()
 	c.warnUnused(0)
@@ -486,6 +493,7 @@ func (c *checker) collect() {
 		}
 	})
 	c.reexport(true)
+	c.checkImportLists()
 	c.queueGenericBodies()
 	for _, i := range c.info.Interfaces {
 		c.ifaceMembers(i)
@@ -857,9 +865,7 @@ func (c *checker) typeOf(te ast.TypeExpr) Type {
 	case *ast.KnownType:
 		return te.Type.(Type)
 	case *ast.NamedType:
-		if te.Module == "" && c.fromCore(te.Name) {
-			te.Module = coreKey
-		}
+		c.qualifyType(te)
 		if te.Module != "" {
 			return c.qualifiedType(te)
 		}

@@ -340,6 +340,7 @@ func CheckProgram(prog *modules.Program) (*Info, error) {
 			c.sourcePaths[f] = pm.SourcePath(f)
 			c.callerDefaults(tree)
 			qualify(tree, u.imports)
+			c.checkNarrowed(tree, u)
 			u.used = moduleUses(tree)
 			c.files = append(c.files, u)
 			for _, d := range tree.Decls {

@@ -73,6 +73,7 @@ func (c *checker) typeParams(tps []*ast.TypeParam) []*TypeParam {
 	for n, tp := range tps {
 		p := out[n]
 		for _, id := range tp.Constraints {
+			c.qualifyType(id)
 			if len(id.Args) > 0 || c.genIfaces[id.Name] != nil || c.aliases[id.Name] != nil {
 				switch t := c.resolveType(id).(type) {
 				case *Interface:
