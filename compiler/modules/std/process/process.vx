@@ -1,0 +1,491 @@
+/// Starting other programs and talking to them through their standard
+/// streams, on the event loop.
+///
+/// A program starts from a list of arguments, never through a shell, so
+/// arguments need no quoting. Reading its output, writing its input and
+/// waiting for it to exit wait without blocking: other tasks keep running.
+/// On Windows programs still build, and starting a program throws a
+/// [ProcessError] saying that Windows isn't supported yet.
+
+import "vex:time"
+
+extern type Handle as "vxh_proc" release "vxh_proc_free"
+
+extern fn cError() -> string as "vxh_proc_error"
+extern fn cKind() -> int as "vxh_proc_kind"
+extern fn cStart(args: [string], env: [string], clear: bool, dir: string?, stdin: int, stdout: int, stderr: int) -> Handle? as "vxh_proc_start"
+extern fn cPid(h: Handle) -> int as "vxh_proc_pid"
+extern fn cFd(h: Handle, i: int) -> int as "vxh_proc_fd"
+extern fn cClose(h: Handle, i: int) as "vxh_proc_close"
+extern fn cExitFd(h: Handle) -> int as "vxh_proc_exit_fd"
+extern fn cDone(h: Handle) -> bool as "vxh_proc_done"
+extern fn cCode(h: Handle) -> int as "vxh_proc_code"
+extern fn cSignal(h: Handle) -> int as "vxh_proc_signal"
+extern fn cKill(h: Handle, signal: int) as "vxh_proc_kill"
+extern fn cRead(h: Handle, i: int, buf: Bytes) -> int as "vxh_proc_read"
+extern fn cWrite(h: Handle, data: Bytes) -> int as "vxh_proc_write"
+extern fn cWait(fd: int, write: bool) -> Future<void> as "vx_fd_wait"
+extern fn cClosing(fd: int) as "vx_fd_closed"
+
+/// Why starting or talking to a program failed.
+pub enum ProcessError {
+    /// No program of that name is on the PATH, or at the path given.
+    notFound(program: string)
+    /// The program's file isn't executable.
+    permissionDenied(program: string)
+    /// The stream wasn't piped when the program started.
+    notPiped(stream: string)
+    /// The stream was closed by this program, or the program closed its
+    /// input.
+    closed(stream: string)
+    /// The time given ran out.
+    timeout
+    /// Any other failure, with the system's reason.
+    other(reason: string)
+
+    /// Returns a message that describes the failure.
+    fn toString() -> string => match self {
+        notFound(p) => "can't find the program {p}"
+        permissionDenied(p) => "{p} isn't executable"
+        notPiped(s) => "{s} isn't piped; start the program with {s}: .pipe"
+        closed(s) => "{s} is closed"
+        timeout => "timed out"
+        other(r) => r
+    }
+}
+
+/// Where one of a program's standard streams goes.
+pub enum Stdio {
+    /// Shared with this program: the program reads this program's input,
+    /// or prints where this program prints.
+    inherit
+    /// A pipe that this program writes to or reads from, through
+    /// [Process.stdin], [Process.stdout] or [Process.stderr].
+    pipe
+    /// Nowhere: the program reads nothing and what it prints is dropped.
+    discard
+
+    fn code() -> int => match self {
+        inherit => 0
+        pipe => 1
+        discard => 2
+    }
+}
+
+/// A signal that [Process.kill] sends.
+pub enum Signal {
+    /// Asks the program to stop, letting it clean up first.
+    term
+    /// Stops the program at once; it can't be caught.
+    kill
+    /// The signal Ctrl-C sends.
+    interrupt
+    /// The signal of a closed terminal, which many servers take as a
+    /// request to reload.
+    hangup
+    /// Asks the program to stop and write a core dump.
+    quit
+    /// A signal whose meaning the program chooses.
+    user1
+    /// A second signal whose meaning the program chooses.
+    user2
+
+    fn code() -> int => match self {
+        term => 0
+        kill => 1
+        interrupt => 2
+        hangup => 3
+        quit => 4
+        user1 => 5
+        user2 => 6
+    }
+}
+
+/// How a program ended.
+pub struct ExitStatus {
+    /// The exit code, 0 for success. A program stopped by a signal has
+    /// 128 plus the signal's number, as shells show it.
+    pub let code: int
+    /// The number of the signal that stopped the program, or nil when it
+    /// exited by itself.
+    pub let signal: int?
+
+    /// Whether the program exited with code 0.
+    pub get success -> bool => code == 0 && signal == nil
+
+    /// Returns `exit code N`, or `killed by signal N`.
+    fn toString() -> string {
+        if let s = signal {
+            return "killed by signal {s}"
+        }
+        return "exit code {code}"
+    }
+}
+
+/// Returns the error the C side recorded, for the stream or program
+/// [name].
+fn lastError(name: string) -> ProcessError {
+    let reason = cError()
+    return match cKind() {
+        1 => .notFound(program: name)
+        2 => .permissionDenied(program: name)
+        3 => .closed(stream: name)
+        _ => .other(reason: reason)
+    }
+}
+
+/// The output or error stream of a started program, which reads what it
+/// prints when piped.
+pub struct Reader {
+    h: Handle
+    i: int
+    pending = Bytes()
+    closed = false
+    /// The name of the stream: `stdout` or `stderr`.
+    pub let name: string
+
+    fn fd() throws(ProcessError) -> int {
+        let fd = cFd(h, i)
+        if fd < 0 {
+            if closed {
+                throw .closed(stream: name)
+            }
+            throw .notPiped(stream: name)
+        }
+        return fd
+    }
+
+    /// Returns the bytes the program has printed, waiting until there is
+    /// at least one, and at most [max] of them. Returns empty bytes once
+    /// the program has closed the stream, which it does when it exits.
+    pub async fn read(max: int = 65536) throws(ProcessError) -> Bytes {
+        if max < 1 {
+            throw .other(reason: "read needs a max of 1 or more, not {max}")
+        }
+        if pending.len > 0 {
+            let n = if pending.len < max { pending.len } else { max }
+            let out = pending[0..n]
+            pending = pending[n..]
+            return out
+        }
+        let buf = Bytes(count: max)
+        while true {
+            let fd = try fd()
+            let n = cRead(h, i, buf)
+            if n > 0 {
+                return buf[0..n]
+            }
+            if n == -2 {
+                return Bytes()
+            }
+            if n < 0 {
+                throw lastError(name)
+            }
+            await cWait(fd, false)
+        }
+    }
+
+    /// Returns the next line, without its `\n` or `\r\n`, waiting for it;
+    /// nil once the stream has ended and no text is left.
+    pub async fn readLine() throws(ProcessError) -> string? {
+        while true {
+            for i, b in pending {
+                if b == 0x0a {
+                    var end = i
+                    if end > 0 && pending[end - 1] == 0x0d {
+                        end -= 1
+                    }
+                    let line = pending[0..end]
+                    pending = pending[i + 1..]
+                    return line.decodeUtf8() ?? ""
+                }
+            }
+            let held = pending
+            pending = Bytes()
+            let more = try await read() catch e {
+                pending = held
+                throw e
+            }
+            if more.isEmpty {
+                if held.isEmpty {
+                    return nil
+                }
+                return held.decodeUtf8() ?? ""
+            }
+            held.append(more)
+            pending = held
+        }
+    }
+
+    /// Returns everything the program prints until it closes the stream.
+    pub async fn readAll() throws(ProcessError) -> Bytes {
+        let out = Bytes()
+        while true {
+            let more = try await read()
+            if more.isEmpty {
+                return out
+            }
+            out.append(more)
+        }
+    }
+
+    /// Returns everything the program prints, like [readAll], as text.
+    /// Bytes that aren't UTF-8 throw.
+    pub async fn readText() throws(ProcessError) -> string {
+        let data = try await readAll()
+        guard let text = data.decodeUtf8() else {
+            throw .other(reason: "{name} isn't UTF-8 text")
+        }
+        return text
+    }
+
+    /// Returns a stream of the bytes as the program prints them, in pieces
+    /// as the pipe delivers them. It ends when the program closes the
+    /// stream, this program closes it, or reading fails.
+    pub async fn incoming() -> Stream<Bytes> {
+        while true {
+            let data = try? await read()
+            guard let d = data else {
+                return
+            }
+            if d.isEmpty {
+                return
+            }
+            yield d
+        }
+    }
+
+    /// Returns a stream of the lines the program prints, each without its
+    /// `\n` or `\r\n`, ending like [incoming].
+    pub async fn lines() -> Stream<string> {
+        while true {
+            let line = try? await readLine()
+            guard let l = line else {
+                return
+            }
+            yield l
+        }
+    }
+
+    /// Stops reading the stream, ending its streams. A program that prints
+    /// more afterwards gets an error, or is stopped by SIGPIPE.
+    pub fn close() {
+        let fd = cFd(h, i)
+        if fd >= 0 {
+            cClosing(fd)
+            cClose(h, i)
+            closed = true
+        }
+    }
+}
+
+/// The input stream of a started program, which writes what it reads
+/// when piped.
+pub struct Writer {
+    h: Handle
+    closed = false
+
+    /// Sends [data] to the program, waiting while the pipe is full, so a
+    /// program that reads slowly slows the writer instead of filling
+    /// memory. Throws [ProcessError.closed] once the program has closed
+    /// its input, such as after exiting.
+    pub async fn write(data: Bytes) throws(ProcessError) {
+        var rest = data
+        while rest.len > 0 {
+            let fd = cFd(h, 0)
+            if fd < 0 {
+                if closed {
+                    throw .closed(stream: "stdin")
+                }
+                throw .notPiped(stream: "stdin")
+            }
+            let n = cWrite(h, rest)
+            if n < 0 {
+                throw lastError("stdin")
+            }
+            if n > 0 {
+                rest = rest[n..]
+                continue
+            }
+            await cWait(fd, true)
+        }
+    }
+
+    /// Sends the UTF-8 bytes of [text].
+    pub async fn writeString(text: string) throws(ProcessError) {
+        try await write(text.toBytes())
+    }
+
+    /// Closes the program's input, so it reads the end of the stream:
+    /// programs such as `cat` and `sort` finish only then.
+    pub fn close() {
+        let fd = cFd(h, 0)
+        if fd >= 0 {
+            cClosing(fd)
+            cClose(h, 0)
+            closed = true
+        }
+    }
+}
+
+/// A program started by [start].
+pub struct Process {
+    h: Handle
+    /// The program's process ID.
+    pub let pid: int
+    /// The program's input, which [Writer.write] sends to when it was
+    /// started with `stdin: .pipe`.
+    pub let stdin: Writer
+    /// The program's output, which can be read when it was started with
+    /// `stdout: .pipe`.
+    pub let stdout: Reader
+    /// The program's error stream, which can be read when it was started
+    /// with `stderr: .pipe`.
+    pub let stderr: Reader
+
+    /// Whether the program has exited.
+    pub get hasExited -> bool => cDone(h)
+
+    /// Returns how the program ended, waiting for it to exit. Wrap it in
+    /// `time.timeout` to wait for a while only.
+    pub async fn wait() -> ExitStatus {
+        while !cDone(h) {
+            await cWait(cExitFd(h), false)
+        }
+        let s = cSignal(h)
+        return ExitStatus(code: cCode(h), signal: if s > 0 { s } else { nil })
+    }
+
+    /// Sends [signal] to the program, by default asking it to stop. Does
+    /// nothing once it has exited.
+    pub fn kill(signal: Signal = .term) {
+        cKill(h, signal.code())
+    }
+}
+
+/// Throws unless [args], [env] and [dir] can be passed to the system.
+fn check(args: [string], env: [string: string], dir: string?) throws(ProcessError) {
+    if args.isEmpty || args[0].isEmpty {
+        throw .other(reason: "start needs the program's name as the first argument")
+    }
+    for a in args {
+        if a.contains("\u{0}") {
+            throw .other(reason: "the argument {a.replace("\u{0}", "\\0")} contains a NUL character")
+        }
+    }
+    for name, value in env {
+        if name.isEmpty || name.contains("=") || name.contains("\u{0}") || value.contains("\u{0}") {
+            throw .other(reason: "can't set the environment variable {name.replace("\u{0}", "\\0")}")
+        }
+    }
+    if (dir ?? "").contains("\u{0}") {
+        throw .other(reason: "the folder name contains a NUL character")
+    }
+}
+
+/// Starts the program [args] names first, with the rest of [args] as its
+/// arguments. A name without a `/` is looked up in the folders of the
+/// PATH: the one [env] sets, otherwise this program's. [env] adds
+/// environment variables to this program's, or replaces them all when
+/// [clearEnv] is set. The program runs in the folder [dir], this
+/// program's by default, and its three standard streams go where
+/// [stdin], [stdout] and [stderr] say.
+pub fn start(args: [string], dir: string? = nil, env: [string: string] = [:], clearEnv: bool = false, stdin: Stdio = .inherit, stdout: Stdio = .inherit, stderr: Stdio = .inherit) throws(ProcessError) -> Process {
+    try check(args, env, dir)
+    var pairs: [string] = []
+    for name, value in env {
+        pairs.push("{name}={value}")
+    }
+    guard let h = cStart(args, pairs, clearEnv, dir, stdin.code(), stdout.code(), stderr.code()) else {
+        throw lastError(args[0])
+    }
+    return Process(h: h, pid: cPid(h), stdin: Writer(h: h), stdout: Reader(h: h, i: 1, name: "stdout"), stderr: Reader(h: h, i: 2, name: "stderr"))
+}
+
+/// What a program printed and how it ended, from [output].
+pub struct Output {
+    /// The bytes the program printed to its output.
+    pub let stdoutBytes: Bytes
+    /// The bytes the program printed to its error stream.
+    pub let stderrBytes: Bytes
+    /// How the program ended.
+    pub let status: ExitStatus
+
+    /// The program's output as text, with bytes that aren't UTF-8 shown
+    /// as `\u{FFFD}`.
+    pub get stdout -> string => text(stdoutBytes)
+    /// The program's error stream as text, like [stdout].
+    pub get stderr -> string => text(stderrBytes)
+    /// Whether the program exited with code 0.
+    pub get success -> bool => status.success
+}
+
+/// Returns [data] as text, with each byte that doesn't start valid UTF-8
+/// replaced by `\u{FFFD}`.
+fn text(data: Bytes) -> string {
+    if let s = data.decodeUtf8() {
+        return s
+    }
+    var out = ""
+    var i = 0
+    while i < data.len {
+        var n = 1
+        let b = data[i]
+        if b >= 0xf0 {
+            n = 4
+        } else if b >= 0xe0 {
+            n = 3
+        } else if b >= 0xc0 {
+            n = 2
+        }
+        if i + n <= data.len {
+            if let s = data[i..i + n].decodeUtf8() {
+                out += s
+                i += n
+                continue
+            }
+        }
+        out += "\u{FFFD}"
+        i += 1
+    }
+    return out
+}
+
+/// Runs the program [args] names, as [start] does, and returns what it
+/// printed to its output and error stream and how it ended. [stdin], when
+/// given, is written to its input, which is closed afterwards; otherwise
+/// it reads nothing. A program still running after [timeoutMs]
+/// milliseconds is killed, and [ProcessError.timeout] thrown; 0 waits as
+/// long as it runs. A program that fails still returns: check
+/// [Output.success].
+pub async fn output(args: [string], dir: string? = nil, env: [string: string] = [:], clearEnv: bool = false, stdin: Bytes? = nil, timeoutMs: int = 0) throws(ProcessError) -> Output {
+    let p = try start(args, dir: dir, env: env, clearEnv: clearEnv, stdin: if stdin == nil { .discard } else { .pipe }, stdout: .pipe, stderr: .pipe)
+    if timeoutMs <= 0 {
+        return try await collect(p, stdin)
+    }
+    guard let out = try await time.timeout(collect(p, stdin), timeoutMs) else {
+        p.kill(.kill)
+        await p.wait()
+        throw .timeout
+    }
+    return out
+}
+
+/// Feeds [data] to [p] and reads both its streams at once, so a program
+/// that fills one pipe while this side waits on the other never stalls.
+async fn collect(p: Process, data: Bytes?) throws(ProcessError) -> Output {
+    if let d = data {
+        feed(p, d)
+    }
+    let out = p.stdout.readAll()
+    let err = p.stderr.readAll()
+    let status = await p.wait()
+    return Output(stdoutBytes: try await out, stderrBytes: try await err, status: status)
+}
+
+/// Writes [data] to the input of [p] and closes it. A program that exits
+/// without reading it all is no error.
+async fn feed(p: Process, data: Bytes) {
+    try await p.stdin.write(data) catch {}
+    p.stdin.close()
+}
