@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
@@ -238,16 +239,64 @@ func FromProgram(prog *modules.Program) []*Module { return FromProgramWith(prog,
 func FromProgramWith(prog *modules.Program, info *types.Info) []*Module {
 	var out []*Module
 	for _, m := range prog.Modules {
-		if m.Std() {
+		if m.Std() || m.Private() {
 			continue
 		}
 		dm := FromModuleWith(m, m.Root && !hasPub(m), info)
 		if m.Root {
 			dm.Name = rootName(prog)
 		}
+		for _, d := range exported(m, info, map[*modules.Module]bool{m: true}) {
+			if !hasDecl(dm, d) {
+				setModule(d, dm)
+				dm.Decls = append(dm.Decls, d)
+			}
+		}
 		out = append(out, dm)
 	}
 	return out
+}
+
+// Returns the documented declarations that [m] exports from other
+// modules, through chains of exports, as `show` and `hide` allow. An
+// extension comes with its module whatever the lists name.
+func exported(m *modules.Module, info *types.Info, seen map[*modules.Module]bool) []*Decl {
+	var out []*Decl
+	for _, ex := range m.Exports {
+		if ex.Module.Std() || seen[ex.Module] {
+			continue
+		}
+		seen[ex.Module] = true
+		all := append(FromModuleWith(ex.Module, false, info).Decls, exported(ex.Module, info, seen)...)
+		for _, d := range all {
+			if d.Kind == Extension || passes(ex.Decl, d.Name) {
+				out = append(out, d)
+			}
+		}
+	}
+	return out
+}
+
+// Reports whether the export [ex] passes on [name], given its `show` or
+// `hide` list.
+func passes(ex *ast.Import, name string) bool {
+	if len(ex.Show) > 0 {
+		return slices.ContainsFunc(ex.Show, func(id *ast.Ident) bool { return id.Name == name })
+	}
+	return !slices.ContainsFunc(ex.Hide, func(id *ast.Ident) bool { return id.Name == name })
+}
+
+// Reports whether [m] already documents a declaration like [d].
+func hasDecl(m *Module, d *Decl) bool {
+	return slices.ContainsFunc(m.Decls, func(x *Decl) bool { return x.Kind == d.Kind && x.Name == d.Name && x.Signature == d.Signature })
+}
+
+// Moves [d] and its members to module [m].
+func setModule(d *Decl, m *Module) {
+	d.Module = m
+	for _, x := range d.Members {
+		setModule(x, m)
+	}
 }
 
 // Returns the name shown for the root module of [prog]: the project's

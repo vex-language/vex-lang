@@ -1,0 +1,9 @@
+export "../src/a"
+export "../src/b" show Box, Missing
+export "../src/b" hide Box
+
+pub struct Thing {}
+
+// error: 1:1: 'Thing' from ../src/a clashes with the 'Thing' declared in this module
+// error: 2:29: ../src/b has no public 'Missing'
+// error: 3:1: 'shared' from ../src/b clashes with the 'shared' exported from ../src/a

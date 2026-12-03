@@ -30,9 +30,16 @@ type Options struct {
 	// path, such as the unsaved files open in an editor.
 	Overlay map[string]string
 
+	// A module folder of the project, by absolute path, whose tests to
+	// load in place of the root module's when [Tests] is set.
+	TestDir string
+
 	// The start of absolute paths, which [Package.Dir] is made relative
 	// to when loading from disk.
 	volume string
+
+	// [TestDir] as a path within the file system loaded from.
+	testDir string
 }
 
 // A package a project depends on, downloaded and checked by `vex get`.
@@ -60,6 +67,11 @@ type scope struct {
 	shown string
 	deps  map[string]*Package
 
+	// The folder of the root module: [base], or its `lib` folder when the
+	// files use that layout, set by [loader.layout].
+	root string
+	lib  bool
+
 	// The package, or nil for the project.
 	pkg *Package
 }
@@ -76,6 +88,34 @@ func (s *scope) kind() string {
 		return "package"
 	}
 	return "project"
+}
+
+// Sets the root module folder of [s]: its `lib` folder when there are no
+// `.vx` files beside the project file and a `lib` folder exists, and
+// otherwise the scope's own folder.
+func (l *loader) layout(s *scope) {
+	s.root = s.base
+	entries, err := fs.ReadDir(l.fsys, s.base)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".vx") && !strings.HasSuffix(e.Name(), "_test.vx") {
+			return
+		}
+	}
+	lib := path.Join(s.base, "lib")
+	if info, err := fs.Stat(l.fsys, lib); err == nil && info.IsDir() {
+		s.root, s.lib = lib, true
+	}
+}
+
+// Returns the name of the package or project of [s], for messages.
+func (l *loader) scopeName(s *scope) string {
+	if s.pkg != nil {
+		return s.pkg.Name
+	}
+	return l.prog.Name
 }
 
 // Loads the module of the `package:` import [imp] in module [m], and
@@ -109,9 +149,14 @@ func (l *loader) packageModule(m *Module, imp *Import) (*Module, string) {
 			l.packages = map[*Package]*scope{}
 		}
 		l.packages[p] = s
+		l.layout(s)
 		l.packageC(p, s)
 	}
-	target := l.folder(path.Join(s.base, sub), imp, s)
+	if s.lib && (sub == "src" || strings.HasPrefix(sub, "src/")) {
+		l.errorAt(imp, fmt.Sprintf("import \"package:%s\" and use what it exports", key), "module '%s' is private to package '%s'", sub, p.Name)
+		return nil, ""
+	}
+	target := l.folder(path.Join(s.root, sub), imp, s)
 	name := path.Base(spec)
 	if target != nil && target.Path == "" {
 		target.Path = imp.Decl.Path
