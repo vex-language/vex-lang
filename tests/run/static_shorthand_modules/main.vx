@@ -1,0 +1,13 @@
+// `.name` finds static members of types from another module.
+import "ui"
+
+fn show(font: ui.Font) {
+    println(font.size)
+}
+
+fn main() {
+    ui.animate(curve: .gentle(response: 0.4))
+    ui.animate(curve: .snappy)
+    ui.animate()
+    show(font: .title)
+}

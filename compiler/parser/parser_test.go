@@ -340,6 +340,10 @@ fn wrap(b: Box<[Box<int>]>, m: [string: Pair<int, bool>]) {
 		{"let r = Result<int>.ok(1)", "(let r (call (. (<int> Result) ok) 1))"},
 		{"let b = box.map<float>(f)", "(let b (call<float> (. box map) f))"},
 		{"let c = a < b\nprintln(c)", "(let c (< a b)) (call println c)"},
+		{`let k = Keyed<int, string> { id in "x" }`, `(let k (call<int, string> Keyed (id in (block "x"))))`},
+		{"let k = Keyed<int>.of { 1 }", "(let k (call (. (<int> Keyed) of) (block 1)))"},
+		{"if a<b { go() }", "(if (< a b) (block (call go)))"},
+		{"while a<b { go() }", "(while (< a b) (block (call go)))"},
 	}
 	for _, c := range cases {
 		if got, want := body(t, c.src), "(block "+c.want+")"; got != want {

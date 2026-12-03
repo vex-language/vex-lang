@@ -1,0 +1,12 @@
+// A condition can't end in a trailing block, so `<` there stays a comparison.
+struct Keyed<K, V> {
+    make: fn(K) -> V
+}
+
+fn main() {
+    let c = 1
+    if c<Keyed<int, string> { id in "c" } {
+    }
+}
+
+// error: 8:15: comparisons can't be chained

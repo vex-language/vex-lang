@@ -372,19 +372,136 @@ func (c *checker) caseCall(e *ast.CallExpr, en *Enum, name *ast.Ident, written s
 	return en
 }
 
-// Returns the enum the context expects for `.name`, reporting an error if
-// there is none.
-func (c *checker) implicitEnum(im *ast.ImplicitMember, want Type) *Enum {
-	if e, ok := want.(*Enum); ok {
-		return e
+// Returns the struct or enum the context expects for `.name`: [want], or
+// the type inside it when [want] is optional. Reports an error if there is
+// none.
+func (c *checker) implicitOwner(im *ast.ImplicitMember, want Type) Type {
+	t := want
+	if o, ok := t.(*Optional); ok {
+		t = o.Elem
 	}
-	hint := "write the enum name, e.g. Shape." + im.Name.Name
+	switch t.(type) {
+	case *Enum, *Struct:
+		return t
+	}
 	if want != nil && want != Invalid {
-		c.errorAt(im, "", "'.%s' needs an enum here, but %s is expected", im.Name.Name, want)
+		c.errorAt(im, "", "'.%s' needs an enum or struct here, but %s is expected", im.Name.Name, want)
 		return nil
 	}
-	c.errorAt(im, hint, "can't tell which enum '.%s' belongs to", im.Name.Name)
+	c.errorAt(im, "write the type name, e.g. Shape."+im.Name.Name, "can't tell which type '.%s' belongs to", im.Name.Name)
 	return nil
+}
+
+// Returns the static constants and methods of [owner], a struct or enum.
+func staticMembers(owner Type) ([]*Const, func(string) *Func) {
+	if e, ok := owner.(*Enum); ok {
+		return e.Consts, e.Method
+	}
+	s := owner.(*Struct)
+	return s.Consts, s.Method
+}
+
+// Checks `.name` that isn't an enum case: a static constant or variable of
+// [owner] that holds an [owner], as in `.title` for `Font.title`. [want]
+// is the type the context expects.
+func (c *checker) implicitStatic(im *ast.ImplicitMember, owner, want Type) Type {
+	name := im.Name.Name
+	consts, method := staticMembers(owner)
+	if k := constNamed(consts, name); k != nil {
+		if c.private(im.Name, k.Module, k.Decl.Pub, "constant '"+k.String()+"'") {
+			return Invalid
+		}
+		c.checkConst(k)
+		if k.Type != Invalid && !givesOwner(k.Type, owner) {
+			c.errorAt(im.Name, "", "'.%s' gives %s, but %s is expected", name, k.Type, want)
+			return Invalid
+		}
+		c.info.ImplicitConsts[im] = k
+		return k.Type
+	}
+	if m := method(name); m != nil && m.Static {
+		c.errorAt(im.Name, "call it: ."+name+"()", "'%s' is a static method, so it needs ()", name)
+		return Invalid
+	}
+	c.errorAt(im.Name, didYouMean(name, staticNames(owner)), "%s has no %s '%s'", owner, implicitWhat(owner), name)
+	return Invalid
+}
+
+// Checks `.name(...)` that isn't an enum case: a static method of [owner]
+// that gives an [owner], as in `.gentle()` for `Curve.gentle()`.
+func (c *checker) implicitStaticCall(e *ast.CallExpr, im *ast.ImplicitMember, owner, want Type) Type {
+	name := im.Name.Name
+	_, method := staticMembers(owner)
+	m := method(name)
+	if m != nil && !m.Static {
+		c.checkArgs(e)
+		c.errorAt(im.Name, "", "method '%s' isn't static, so it needs a value of type %s", name, owner)
+		return Invalid
+	}
+	if m == nil {
+		c.checkArgs(e)
+		c.errorAt(im.Name, didYouMean(name, staticNames(owner)), "%s has no %s '%s'", owner, implicitWhat(owner), name)
+		return Invalid
+	}
+	if c.methodPrivate(im.Name, m) {
+		c.checkArgs(e)
+		return Invalid
+	}
+	if m = c.methodInst(e, m, want); m == nil {
+		return Invalid
+	}
+	if !givesOwner(m.Result, owner) {
+		c.checkArgs(e)
+		c.errorAt(im.Name, "", "'.%s' gives %s, but %s is expected", name, m.Result, want)
+		return Invalid
+	}
+	c.info.Calls[e] = &Call{Kind: StaticCall, Func: m, Args: c.bind(e, paramSlots(m), "."+name)}
+	return m.Result
+}
+
+// Reports whether a static member of type [t] can stand for `.name` where
+// an [owner] is expected: [t] is [owner] or its optional, which the
+// context then checks.
+func givesOwner(t, owner Type) bool {
+	if o, ok := t.(*Optional); ok {
+		t = o.Elem
+	}
+	return Identical(t, owner)
+}
+
+// Returns what `.name` can name in [owner], for errors.
+func implicitWhat(owner Type) string {
+	if _, ok := owner.(*Enum); ok {
+		return "case or static member"
+	}
+	return "static member"
+}
+
+// Returns the names `.name` can use in [owner]: its cases, static
+// constants and static methods, for suggestions.
+func staticNames(owner Type) []string {
+	var names []string
+	if e, ok := owner.(*Enum); ok {
+		for _, cs := range e.Cases {
+			names = append(names, cs.Name)
+		}
+		for _, m := range e.Methods {
+			if m.Static {
+				names = append(names, m.Name)
+			}
+		}
+	} else {
+		for _, m := range owner.(*Struct).Methods {
+			if m.Static {
+				names = append(names, m.Name)
+			}
+		}
+	}
+	consts, _ := staticMembers(owner)
+	for _, k := range consts {
+		names = append(names, k.Name)
+	}
+	return names
 }
 
 // --- Match ---

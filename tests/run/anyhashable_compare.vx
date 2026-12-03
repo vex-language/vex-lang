@@ -1,0 +1,16 @@
+// AnyHashable compares with == and != from either side.
+fn main() {
+    let k: AnyHashable = 7
+    let o: AnyHashable? = 7
+    let none: AnyHashable? = nil
+    let n: int? = 7
+    println(7 == k)
+    println(k == 7)
+    println(8 != k)
+    println("7" == k)
+    println(7 == o)
+    println(8 != o)
+    println(7 == none)
+    println(n == o)
+    println(o == n)
+}

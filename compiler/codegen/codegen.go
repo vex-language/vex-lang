@@ -2212,6 +2212,9 @@ func (g *gen) value(e ast.Expr) string {
 	case *ast.FuncLit:
 		return g.funcLit(e)
 	case *ast.ImplicitMember:
+		if k := g.info.ImplicitConsts[e]; k != nil {
+			return g.constRef(k)
+		}
 		return caseFunc(g.info.CaseValues[e]) + "()"
 	case *ast.TryExpr:
 		return g.tryExpr(e)
@@ -2272,7 +2275,7 @@ func (g *gen) value(e ast.Expr) string {
 		if _, isNil := e.X.(*ast.NilLit); isNil && (e.Op == lexer.Eq || e.Op == lexer.NotEq) {
 			return g.nilTest(e.Op, e.Y)
 		}
-		operand := g.info.Types[e.X]
+		operand := g.typeOf(e.X)
 		if e.Op == lexer.EqEq || e.Op == lexer.NotEqEq {
 			cmp := "=="
 			if e.Op == lexer.NotEqEq {
