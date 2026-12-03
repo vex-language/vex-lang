@@ -8604,7 +8604,8 @@ static int64_t vx_wake_arm(int64_t ms) {
 
 // Returns a descriptor that becomes readable whenever vex_poll has work
 // that didn't come from the calling thread, or -1 where there is none,
-// such as on Windows. Hosts sleep on it with CFFileDescriptor, ALooper or
+// such as on Windows. Hosts sleep on it with a dispatch read source on
+// Apple systems (a CFFileDescriptor never fires for a kqueue), ALooper or
 // poll, then call vex_poll, which drains it.
 int vex_wake_fd(void) {
     vx_entry_check("vex_wake_fd");
@@ -8828,6 +8829,8 @@ static bool vx_test_watch_start(void) {
     if (!t) return false;
     CloseHandle(t);
     return true;
+#elif defined(VX_FREESTANDING)
+    return false;
 #else
     pthread_t t;
     if (pthread_create(&t, NULL, vx_test_watch, NULL) != 0) return false;

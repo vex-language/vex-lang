@@ -80,17 +80,22 @@ func runStatus(t *testing.T, cmd *exec.Cmd) (int, string) {
 
 func TestTestArchiveErrors(t *testing.T) {
 	path := writeFile(t, "fn main() {}\n\ntest \"t\" {}\n")
+	// A Linux target other than this computer.
+	other := "linux-arm64"
+	if h := cc.Host(); h.OS == "linux" && h.Arch == "arm64" {
+		other = "linux-x64"
+	}
 	for _, tt := range []struct {
 		args []string
 		want string
 	}{
 		{[]string{"--target", "ios-sim-arm64"}, "vex test can't run tests for ios-sim-arm64: an iOS app is built and launched by Xcode; build them into a static library with vex test --target ios-sim-arm64 --archive"},
-		{[]string{"--target", "linux-arm64"}, "vex test runs tests on this computer, not linux-arm64; build them into a static library with vex test --target linux-arm64 --archive"},
+		{[]string{"--target", other}, "vex test runs tests on this computer, not " + other + "; build them into a static library with vex test --target " + other + " --archive"},
 		{[]string{"--target", "rp2040", "--archive"}, "rp2040 has no operating system to load a library"},
 		{[]string{"-o", "x.a"}, "--min-os and -o build a test library; add --archive"},
 		{[]string{"--archive", "--update-snapshots"}, "with --archive, -filter, -timeout and --update-snapshots are arguments of vex_test_main"},
 		{[]string{"--archive", "-filter", "t"}, "are arguments of vex_test_main"},
-		{[]string{"--archive", "--target", "linux-arm64", "--min-os", "18.0"}, "--min-os is for iOS and macOS targets, not linux-arm64"},
+		{[]string{"--archive", "--target", other, "--min-os", "18.0"}, "--min-os is for iOS and macOS targets, not " + other},
 	} {
 		args := append([]string{"test", path}, tt.args...)
 		if code, _, errOut := runCLI(args...); code != exitUsage || !strings.Contains(errOut, tt.want) {
@@ -169,6 +174,9 @@ func TestTestArchiveStops(t *testing.T) {
 // A project with tests in two modules builds a library for each.
 func TestTestArchiveFolders(t *testing.T) {
 	needCC(t)
+	if cc.Host().OS == "windows" {
+		t.Skip("a library is linked with ld -r, which the MinGW linker lacks")
+	}
 	base := t.TempDir()
 	writeProject(t, base, map[string]string{
 		"app/package.toml":      "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
@@ -193,7 +201,7 @@ func TestTestArchiveFolders(t *testing.T) {
 }
 
 // A test library for the iOS Simulator, linked into a C host with
-// Xcode's clang, runs its tests on the booted simulator.
+// Xcode's clang, runs its tests on [testSimulator].
 func TestTestArchiveSimulator(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs programs on the simulator")
