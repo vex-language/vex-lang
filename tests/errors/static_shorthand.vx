@@ -1,0 +1,35 @@
+// Mistakes with `.name` for static members.
+struct Color {
+    r: int
+    static let accent = Color(r: 255)
+    static let count = 3
+    static fn gray(level: int = 128) -> Color => Color(r: level)
+    static fn name() -> string => "color"
+    static fn parse(s: string) -> Color? => nil
+    fn lighter() -> Color => Color(r: r + 1)
+}
+
+enum Curve {
+    linear
+    static fn gentle() -> Curve => .linear
+}
+
+fn main() {
+    let a: Color = .count
+    let b: Color = .name()
+    let c: Color = .gray
+    let d: Color = .lighter()
+    let e: Color = .accnt
+    let f: Curve = .gentel()
+    let g: Color = .parse(s: "x")
+    let h: int = .gray()
+}
+
+// error: 18:21: '.count' gives int, but Color is expected
+// error: 19:21: '.name' gives string, but Color is expected
+// error: 20:21: 'gray' is a static method, so it needs ()
+// error: 21:21: method 'lighter' isn't static, so it needs a value of type Color
+// error: 22:21: Color has no static member 'accnt'
+// error: 23:21: Curve has no case or static member 'gentel'
+// error: 24:20: expected Color, found Color?
+// error: 25:18: '.gray' needs an enum or struct here, but int is expected

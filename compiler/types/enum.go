@@ -433,7 +433,12 @@ func (c *checker) implicitStaticCall(e *ast.CallExpr, im *ast.ImplicitMember, ow
 	name := im.Name.Name
 	_, method := staticMembers(owner)
 	m := method(name)
-	if m == nil || !m.Static {
+	if m != nil && !m.Static {
+		c.checkArgs(e)
+		c.errorAt(im.Name, "", "method '%s' isn't static, so it needs a value of type %s", name, owner)
+		return Invalid
+	}
+	if m == nil {
 		c.checkArgs(e)
 		c.errorAt(im.Name, didYouMean(name, staticNames(owner)), "%s has no %s '%s'", owner, implicitWhat(owner), name)
 		return Invalid

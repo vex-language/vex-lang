@@ -1,0 +1,4 @@
+Curve.spring(response: 0.4, damping: 0.8)
+Curve.spring(response: 0.2, damping: 1.0)
+Curve.spring(response: 0.5, damping: 0.8)
+28.0
