@@ -699,6 +699,9 @@ func mangle(t types.Type) string {
 		if t.Handle != nil {
 			return "P_" + mangle(t.Handle)
 		}
+		if t.Inner != nil {
+			return "PP_" + mangle(t.Inner)
+		}
 		return "P_" + t.Name
 	case *types.Channel:
 		return "K_" + mangle(t.Elem)
@@ -1668,7 +1671,7 @@ func (g *gen) assign(s *ast.AssignStmt) {
 				fmt.Sprintf("%s = %s;", decl(p, ptr), g.expr(x.X)),
 				fmt.Sprintf("int64_t %s = %s;", idx, g.expr(x.Index)))
 			target, inHeap = fmt.Sprintf("%s[%s]", ptr, idx), false
-			if p.Handle != nil {
+			if p.Indirect() {
 				cvalue = p.Elem
 			}
 			break

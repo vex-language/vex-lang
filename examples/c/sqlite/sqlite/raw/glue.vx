@@ -5,8 +5,6 @@
 // The generated sqlite3_open_v2 takes the VFS name as a string; NULL picks
 // the default one.
 pub extern fn sqlite3_open_v2_default(filename: string, ppDb: Pointer<Sqlite3>, flags: int32, zVfs: string?) -> int32 as "sqlite3_open_v2"
-// pzTail is a const char **, which bind skips.
-pub extern fn sqlite3_prepare_v2(db: Sqlite3, zSql: string, nByte: int32, ppStmt: Pointer<Sqlite3Stmt>, pzTail: Pointer<uint8>?) -> int32
 
 pub extern fn glue_bind_text(stmt: Sqlite3Stmt, i: int, text: string) -> int32
 pub extern fn glue_bind_blob(stmt: Sqlite3Stmt, i: int, data: Bytes) -> int32

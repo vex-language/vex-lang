@@ -316,11 +316,12 @@ func canonicalBuiltin(words []string) string {
 func (p *typeParser) declarator() func(*ctype) *ctype {
 	if p.peek() == "*" {
 		p.next()
+		isConst := false
 		for p.peek() == "const" || ignoredWords[p.peek()] {
-			p.next()
+			isConst = isConst || p.next() == "const"
 		}
 		inner := p.declarator()
-		return func(b *ctype) *ctype { return inner(&ctype{kind: cPointer, elem: b}) }
+		return func(b *ctype) *ctype { return inner(&ctype{kind: cPointer, elem: b, isConst: isConst}) }
 	}
 	if p.peek() == "^" {
 		p.bad = true

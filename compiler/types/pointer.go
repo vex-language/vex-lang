@@ -21,13 +21,22 @@ type Pointer struct {
 	// The extern type of the elements of a `Pointer<Db>`, which C fills in
 	// as an out-parameter, or nil.
 	Handle *Handle
+
+	// The pointer type of the elements of a pointer to pointers, such as
+	// the `Pointer<uint8>` of a `Pointer<Pointer<uint8>>`, C's `char **`,
+	// or nil.
+	Inner *Pointer
 }
+
+// Reports whether the elements are C pointers, read and written as
+// optionals: those of a `Pointer<Db>` or a `Pointer<Pointer<uint8>>`.
+func (p *Pointer) Indirect() bool { return p.Handle != nil || p.Inner != nil }
 
 func (p *Pointer) String() string { return "Pointer<" + p.Name + ">" }
 
 // Returns the C type of the elements, such as `int32_t`.
 func (p *Pointer) CElem() string {
-	if p.Handle != nil {
+	if p.Indirect() {
 		return "void *"
 	}
 	switch p.Name {
@@ -41,9 +50,9 @@ func (p *Pointer) CElem() string {
 
 // Reports whether the elements are single bytes, which C strings are made
 // of.
-func (p *Pointer) Bytes() bool { return p.Handle == nil && (p.Name == "int8" || p.Name == "uint8") }
+func (p *Pointer) Bytes() bool { return !p.Indirect() && (p.Name == "int8" || p.Name == "uint8") }
 
-const pointerHint = "write the C type of its elements, e.g. Pointer<int32>, Pointer<uint8>, Pointer<float64>, or an extern type such as Pointer<Db>"
+const pointerHint = "write the C type of its elements, e.g. Pointer<int32>, Pointer<uint8>, Pointer<float64>, an extern type such as Pointer<Db>, or another pointer such as Pointer<Pointer<uint8>>"
 
 // Reports whether `Pointer` means the built-in type here.
 func (c *checker) builtinPointer() bool {
@@ -72,6 +81,9 @@ func (c *checker) pointerType(at ast.Node, args []ast.TypeExpr) Type {
 	t := c.resolveType(args[0])
 	if h, ok := t.(*Handle); ok {
 		return &Pointer{Name: h.Name, Elem: &Optional{Elem: h}, Handle: h}
+	}
+	if p, ok := t.(*Pointer); ok {
+		return &Pointer{Name: p.String(), Elem: &Optional{Elem: p}, Inner: p}
 	}
 	if t != Invalid {
 		c.errorAt(args[0], pointerHint, "a Pointer can't hold %s", t)

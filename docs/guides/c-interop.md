@@ -55,17 +55,44 @@ A real library has hundreds of functions. `vex bind c` writes their declarations
 cd examples/c/sqlite
 vex bind c sqlite3.h --prefix sqlite3_,SQLITE_OK,SQLITE_ROW,SQLITE_DONE \
     --release sqlite3=sqlite3_close_v2 --release sqlite3_stmt=sqlite3_finalize \
-    -o sqlite/raw/sqlite3.vx
+    --release char=sqlite3_free -o sqlite/raw/sqlite3.vx
 ```
 
 The file keeps C's names for functions, constants and parameters, so the library's documentation still applies, and lists at its end every C name it couldn't bind, with the reason. For SQLite, among others:
 
 ```swift
-// sqlite3_prepare_v2: parameter 'pzTail': const char ** is a pointer to a pointer, which Vex can't pass yet
 // sqlite3_bind_text: parameter 'p5': a callback must be followed by its void * context parameter
+// sqlite3_create_function: parameter 'xFunc': a callback must be followed by its void * context parameter
 ```
 
-Read that list: it says which functions you declare by hand or reach through C glue (step 7). Bind also follows older limits for callbacks than the compiler, so it may skip a callback Vex can take: declare those by hand too, as the example's `raw/glue.vx` declares `glue_create_function`. Then:
+Read that list: it says which functions you declare by hand or reach through C glue (step 7), as the example's `raw/glue.vx` declares `glue_create_function`.
+
+C's `char **` parameters get wrappers. An array of strings, such as `argv` beside `argc`, takes a `[string]`, and the wrapper passes the count. Any other `char **` is a string C stores for the caller, so the wrapper returns it, in a record beside the C result. `--release char=sqlite3_free` frees what `char **` out-parameters hand over once it is copied; `const char **` ones, such as `sqlite3_prepare_v2`'s `pzTail`, point into memory SQLite keeps and are only copied:
+
+```swift
+extern fn c_sqlite3_exec(p1: Sqlite3, sql: string, callback: fn(int32, Pointer<Pointer<uint8>>, Pointer<Pointer<uint8>>) -> int32, errmsg: Pointer<Pointer<uint8>>) -> int32 as "sqlite3_exec"
+pub fn sqlite3_exec(p1: Sqlite3, sql: string, callback: fn(int, Pointer<Pointer<uint8>>, Pointer<Pointer<uint8>>) -> int) -> (int, {string? errmsg}) {
+    let errmsg = Pointer<Pointer<uint8>>(count: 1)
+    defer { errmsg.free() }
+    let r = c_sqlite3_exec(p1, sql, callback, errmsg)
+    return (r, errmsg: take_sqlite3_free(errmsg[0]))
+}
+```
+
+The example's `Db.script` calls it, reading each row's `char **` values through the `Pointer<Pointer<uint8>>` its callback gets:
+
+```swift
+let (code, :errmsg) = raw.sqlite3_exec(handle, sql, fn(n: int, values: Pointer<Pointer<uint8>>, names: Pointer<Pointer<uint8>>) -> int {
+    var row: [string] = []
+    for i in 0..n {
+        row.push(values[i]?.copyString() ?? "NULL")
+    }
+    rows.push(row.join("|"))
+    return 0
+})
+```
+
+Bind guesses from the header which `char **` is which: one declared `char *const *`, one beside a count named like `argc`, `n` or `nItems`, or one named like a list (`argv`, `names`, `azKeep`) is an array. When it guesses wrong, declare the function by hand. A header doesn't say which callbacks C calls from its own threads either: name them with `--async function` or `--async function.param` (step 9). Then:
 
 - **Let the project regenerate it.** A `bind` entry in `package.toml` takes the same options and writes the file on build when they, or a header inside the project, change. The SQLite example uses one:
 
@@ -74,7 +101,7 @@ Read that list: it says which functions you declare by hand or reach through C g
   sources = ["native/glue.c"]
   libs = ["sqlite3"]
   bind = [
-      { header = "sqlite3.h", out = "sqlite/raw/sqlite3.vx", prefix = "sqlite3_,SQLITE_OK,...", release = { sqlite3 = "sqlite3_close_v2", sqlite3_stmt = "sqlite3_finalize" } },
+      { header = "sqlite3.h", out = "sqlite/raw/sqlite3.vx", prefix = "sqlite3_,SQLITE_OK,...", release = { sqlite3 = "sqlite3_close_v2", sqlite3_stmt = "sqlite3_finalize", char = "sqlite3_free" } },
   ]
   ```
 
@@ -160,6 +187,8 @@ Not every C failure is an error to throw: an HTTP 404 is a successful transfer, 
 - A `string` argument reaches C as a NUL-terminated `const char *`, usually the string's own bytes, valid only during the call. C must not change it or keep the pointer.
 - A `string` result is copied into Vex, and `string?` gives `nil` for `NULL`.
 - A `Bytes` argument becomes two C parameters, a pointer and a count, without a copy. C may fill the bytes in place, but again must not keep the pointer.
+- A `[string]` argument becomes a `const char **` array of the strings followed by `NULL`, for C that takes `argv`-style lists. Pass `list.len` too when C wants the count.
+- A string C stores through a `char **` out-parameter is read through a `Pointer<Pointer<uint8>>`: allocate one with `count: 1`, pass it, then `copyString()` its element and free it as the library says. Bind's wrappers do this for you (step 3).
 - Text with a length, or bytes C owns, comes back as a `Pointer<uint8>`: `copyBytes(n)` copies `n` bytes into Vex, and `decodeUtf8()` turns them into a string. The SQLite example reads text columns this way, since they may hold NUL characters:
 
 ```swift
@@ -173,7 +202,7 @@ When C keeps a pointer after the call returns, it needs its own copy. SQLite's `
 
 ## 7. C glue for what Vex can't express
 
-Some C signatures can't be declared in Vex: function pointers that aren't callbacks with a context, `SQLITE_TRANSIENT`-style magic values, `int` parameters in callbacks, pointers to structs. Write a few lines of C that take what Vex can pass, and list the file in `[c] sources`:
+Some C signatures can't be declared in Vex: function pointers that aren't callbacks with a context, `SQLITE_TRANSIENT`-style magic values, pointers to structs. Write a few lines of C that take what Vex can pass, and list the file in `[c] sources`:
 
 ```c
 // native/glue.c
@@ -234,7 +263,7 @@ let code = glue_perform(handle) { data in
 
 **Lifetime.** C may keep the context and call it later, so the closure stays alive until C passes the context to `void vex_release(void *ctx)`. Call it once C will make no more calls: at the end of the call that used it, as above, or when the library lets go of it. SQLite tells you when: the SQL function the example defines is released in the destructor `sqlite3_create_function_v2` calls when the database closes or the function is defined again. A callback C never releases stays alive for the rest of the program.
 
-**Types.** Callback parameters use the C types of the [table](../SYNTAX.md#c-functions): an `int` is `int64_t`, so a C callback that passes an `int`, such as SQLite's, gets glue that widens it. Extern types arrive as `void *` and a `Pointer<T>` of an extern type as `void **`: declare the function pointer in glue with those types, since clang's `-fsanitize=function` checks that the types of a call through a pointer match the function's.
+**Types.** Callback parameters use the C types of the [table](../SYNTAX.md#c-functions). A C callback that passes an `int`, such as SQLite's busy handler, is declared with sized numbers, `fn(int32) -> int32`, and the closure takes and returns `int`. Extern types arrive as `void *` and a `Pointer<T>` of an extern type as `void **`: declare the function pointer in glue with those types, since clang's `-fsanitize=function` checks that the types of a call through a pointer match the function's.
 
 ## 9. Threads
 
@@ -340,7 +369,7 @@ Vex checks everything on its side of the boundary and nothing on C's. A wrong de
 | Glue | binding text and blobs, setting results, defining SQL functions | the write callback and the background download |
 | Ownership | `Sqlite3` and `Sqlite3Stmt` release themselves; `close()` with `defer` | `Easy` and `HeaderList` release themselves; the header list closes after each transfer |
 | Errors | `SqliteError` from result codes | `HttpError` from `CURLcode`s, a size limit and timeouts |
-| Callbacks | a SQL function that SQLite keeps until the database closes | a write callback collecting `Bytes`; an `async fn` called from a C thread |
+| Callbacks | a SQL function that SQLite keeps until the database closes; `sqlite3_exec`'s row callback | a write callback collecting `Bytes`; an `async fn` called from a C thread |
 
 Run them on macOS, or on Linux with `libsqlite3-dev` and `libcurl4-openssl-dev` installed:
 

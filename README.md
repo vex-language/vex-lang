@@ -540,7 +540,7 @@ on_tap(button, fn() => println("tapped"))
 export fn vex_frame(t: float) -> int => render(t)
 ```
 
-`vex bind c` writes these declarations from a C header, read through clang's syntax tree: functions, opaque and plain structs, unions, enums, bitfields, `#define` constants and callbacks, keeping C's names, with a comment listing whatever it can't express. A `bind` entry in `package.toml` writes the file again on build whenever the header changes:
+`vex bind c` writes these declarations from a C header, read through clang's syntax tree: functions, opaque and plain structs, unions, enums, bitfields, `#define` constants, callbacks (`async fn` ones too), string arrays and string out-parameters, keeping C's names, with a comment listing whatever it can't express. A `bind` entry in `package.toml` writes the file again on build whenever the header changes:
 
 ```toml
 [c]

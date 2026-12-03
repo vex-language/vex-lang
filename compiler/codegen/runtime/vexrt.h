@@ -2099,6 +2099,18 @@ static inline const char *vx_cstr_borrow(vx_str s) {
     return vx_cstr(s);
 }
 
+// Returns the strings of [l], a list of strings, as a C array of
+// NUL-terminated strings followed by NULL, for a `[string]` parameter.
+// The collector scans the array, so it keeps the strings alive.
+static const char **vx_cstr_array(vx_list *l) {
+    const char **a = (const char **)vx_alloc(((size_t)l->len + 1) * sizeof(char *));
+    for (int64_t i = 0; i < l->len; i++) {
+        a[i] = vx_cstr_borrow(((vx_str *)l->data)[i]);
+        vx_remember(a);
+    }
+    return a;
+}
+
 // Returns zeroed C memory for [n] elements of [size] bytes, for
 // `Pointer<T>(count: n)`, stopping at [line] when there is none.
 static void *vx_ptr_alloc(int64_t n, size_t size, int line) {

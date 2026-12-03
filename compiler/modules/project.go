@@ -74,6 +74,10 @@ type CBind struct {
 	// The release functions of extern types, by the C type's name, such
 	// as "sqlite3_close" for "sqlite3".
 	Release map[string]string
+
+	// The callbacks C may call from its own threads, by C function name
+	// or `function.param`.
+	Async []string
 }
 
 var (
@@ -498,6 +502,14 @@ func parseBind(s string) (CBind, string) {
 					}
 				}
 			}
+		case "async":
+			for _, v := range vals {
+				fn, param, _ := strings.Cut(v, ".")
+				if !cIdent.MatchString(fn) || param != "" && !cIdent.MatchString(param) {
+					return b, "async must list C functions or function.param names, such as [\"download\", \"watch.onChange\"]"
+				}
+				b.Async = append(b.Async, v)
+			}
 		case "out":
 			o := ""
 			if len(vals) == 1 {
@@ -508,7 +520,7 @@ func parseBind(s string) (CBind, string) {
 			}
 			b.Out = o
 		default:
-			return b, fmt.Sprintf("unknown key '%s' in a bind entry; use header, prefix, out and release", key)
+			return b, fmt.Sprintf("unknown key '%s' in a bind entry; use header, prefix, out, release and async", key)
 		}
 		rest = strings.TrimSpace(rest)
 		if rest != "" {

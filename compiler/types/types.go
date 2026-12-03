@@ -214,6 +214,12 @@ type FuncType struct {
 	// What the function throws: the built-in Error struct, an enum, or nil
 	// when it doesn't throw.
 	Throws Type
+
+	// For a callback an extern function takes, the C types of the sized
+	// numbers its parameters and result name, such as `int32_t`, or "".
+	// They don't change the type: a `fn(int32)` is a `fn(int)`.
+	CParams []string
+	CResult string
 }
 
 // Returns the type in source form, such as `fn(int) -> bool`.
