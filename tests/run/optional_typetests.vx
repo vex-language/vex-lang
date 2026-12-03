@@ -1,0 +1,68 @@
+// Type tests and casts on optional interface values, which fail for nil.
+interface Shape {
+    fn area() -> int
+}
+
+struct Square: Shape {
+    side: int
+    fn area() -> int => side * side
+}
+
+struct Circle: Shape {
+    r: int
+    fn area() -> int => 3 * r * r
+}
+
+interface Source<T> {
+    fn next() -> T
+}
+
+struct Counter: Source<int> {
+    n: int
+    fn next() -> int => n
+}
+
+struct Words: Source<string> {
+    w: string
+    fn next() -> string => w
+}
+
+fn describe(k: AnyHashable?) -> string {
+    if k is int {
+        return "int {k + 1}"
+    }
+    if let s = k as? string {
+        return "string {s}"
+    }
+    return if k == nil { "nil" } else { "other" }
+}
+
+fn sideOf(s: Shape?) -> int? => (s as? Square)?.side
+
+fn main() {
+    let keys: [AnyHashable?] = [1, "two", true, nil]
+    for k in keys {
+        println(describe(k), k is int, k as? int)
+    }
+
+    let shapes: [Shape?] = [Square(side: 2), Circle(r: 1), nil]
+    for s in shapes {
+        println(s is Square, s is Circle, sideOf(s))
+        if s is Circle {
+            println("circle area {s.area()} r {s.r}")
+        }
+    }
+
+    let sources: [Source<int>?] = [Counter(n: 7), nil]
+    for src in sources {
+        println(src is Counter, (src as? Counter)?.next())
+    }
+    let w: Source<string>? = Words(w: "hi")
+    if w is Words {
+        println(w.w)
+    }
+
+    let none: Shape? = nil
+    let sq = none as? Square
+    println(none is Square, sq == nil)
+}

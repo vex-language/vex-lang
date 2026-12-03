@@ -56,12 +56,13 @@ fn main() {
     if v case n: Loose {
         println(n)
     }
+    let count: int? = 3
+    println(count as? int, 5 as? int)
 }
 
 // error: 34:18: Loose doesn't implement View, so a View value is never one
 // error: 34:30: every View is a View, so this always holds
 // error: 34:36: 'is' tests an interface value, but this is int
-// error: 34:47: 'is' tests an interface value, but this is View?
 // error: 34:67: 'is' tests for a struct, enum or interface, found int
 // error: 36:19: View has no member 'content'
 // error: 39:19: View has no member 'content'
@@ -71,3 +72,5 @@ fn main() {
 // error: 52:12: unknown type 'Spacer'
 // error: 53:9: 'small' isn't a case: the match is on View
 // error: 56:18: Loose doesn't implement View, so a View value is never one
+// error: 60:13: 'as?' tests an interface value, but this is int?
+// error: 60:28: 'as?' tests an interface value, but this is int

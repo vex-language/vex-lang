@@ -2199,6 +2199,9 @@ func (g *gen) value(e ast.Expr) string {
 		switch u := g.info.Uses[e].(type) {
 		case *types.Var:
 			if u.Narrows != nil {
+				if o, ok := u.Narrows.Type.(*types.Optional); ok {
+					return castTo(unwrap(o, g.varName(u.Narrows)), o.Elem, u.Type)
+				}
 				return fmt.Sprintf("((%s)%s)", ctype(u.Type), g.varName(u.Narrows))
 			}
 			return g.varName(u)

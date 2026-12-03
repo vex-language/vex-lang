@@ -1168,7 +1168,8 @@ fn render(view: View) -> string {
 ```
 
 - After `x is T`, `x` has type `T` in the `if` block, the rest of an `&&` chain, an `if` value's branch and a `while` body. This needs a name that can't change: a `let`, a parameter, a loop variable or a pattern name. A `var` keeps its type; bind it with `if let t = x as? T`.
-- The value tested must be an interface (unwrap an optional first), and the type must be able to hold it: a struct or enum that implements the interface, or another interface.
+- The value tested must be an interface, and the type must be able to hold it: a struct or enum that implements the interface, or another interface.
+- An optional interface value is unwrapped, as in Swift: with `view: View?`, `view as? Text` is `nil` when `view` is, `view is Text` is false for `nil`, and after `if view is Text` it is a `Text`. The same goes for `AnyHashable?`.
 - Interfaces are open, so a `match` on one needs a `_` arm, unless it is sealed.
 - Vex has no `as` without `?`, as it has no force unwrap.
 - A test is one comparison: each struct and enum value carries a pointer to its type's method tables.

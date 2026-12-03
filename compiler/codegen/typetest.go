@@ -47,6 +47,9 @@ func castTo(x string, subject, target types.Type) string {
 func (g *gen) typeTest(e *ast.TypeTest) string {
 	target := g.info.TypeTests[e]
 	subject := g.info.Types[e.X]
+	if o, ok := subject.(*types.Optional); ok {
+		return g.optionalTypeTest(e, o, target)
+	}
 	v := g.temp()
 	if !e.Cast {
 		return fmt.Sprintf("({ void *%s = %s; %s; })", v, g.expr(e.X), g.typeCheck(v, subject, target))
@@ -54,4 +57,17 @@ func (g *gen) typeTest(e *ast.TypeTest) string {
 	o := g.optOf(e)
 	return fmt.Sprintf("({ void *%s = %s; %s ? %s : (%s){0}; })",
 		v, g.expr(e.X), g.typeCheck(v, subject, target), wrapOpt(o, castTo(v, subject, target)), ctype(o))
+}
+
+// Returns C code for a type test on an optional interface value or
+// AnyHashable, which fails when the value is nil.
+func (g *gen) optionalTypeTest(e *ast.TypeTest, o *types.Optional, target types.Type) string {
+	x, v := g.temp(), g.temp()
+	check := fmt.Sprintf("(%s && ({ void *%s = %s; %s; }))", present(o, x), v, unwrap(o, x), g.typeCheck(v, o.Elem, target))
+	if !e.Cast {
+		return fmt.Sprintf("({ %s %s = %s; %s; })", ctype(o), x, g.expr(e.X), check)
+	}
+	r := g.optOf(e)
+	return fmt.Sprintf("({ %s %s = %s; %s ? %s : (%s){0}; })",
+		ctype(o), x, g.expr(e.X), check, wrapOpt(r, castTo(unwrap(o, x), o.Elem, target)), ctype(r))
 }
