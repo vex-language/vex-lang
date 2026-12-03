@@ -68,3 +68,36 @@ func TestSnapshots(t *testing.T) {
 		t.Errorf("check: code %d, stderr %q", code, errOut)
 	}
 }
+
+// A package whose public testing module imports vex:testing, with an app
+// that depends on it.
+var testOnlyProject = map[string]string{
+	"ui/package.toml":       "[package]\nname = \"ui\"\nversion = \"0.1.0\"\n",
+	"ui/lib/ui.vx":          "pub fn hello() -> string => \"hi\"\n",
+	"ui/lib/testing/t.vx":   "import \"vex:testing\"\n\npub fn current() -> string => testing.testName\n",
+	"ui/test/ui_test.vx":    "import \"package:ui/testing\"\n\ntest \"named\" {\n    expect(testing.current() == \"named\")\n}\n",
+	"app/package.toml":      "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nui = { path = \"../ui\" }\n",
+	"app/main.vx":           "import \"package:ui/testing\"\n\nfn main() {\n    println(testing.current())\n}\n",
+	"ui2/package.toml":      "[package]\nname = \"ui2\"\nversion = \"0.1.0\"\n",
+	"ui2/lib/ui2.vx":        "import \"src/core\"\n\npub fn hello() -> string {\n    core.touch()\n    return \"hi\"\n}\n",
+	"ui2/lib/src/core/c.vx": "import \"vex:testing\"\n\npub fn touch() {}\n",
+}
+
+func TestTestOnlyModules(t *testing.T) {
+	needCC(t)
+	base := t.TempDir()
+	writeProject(t, base, testOnlyProject)
+	ui := filepath.Join(base, "ui")
+	if code, out, errOut := runCLI("check", ui); code != exitOK {
+		t.Errorf("check: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, errOut := runCLI("test", ui); code != exitOK || !strings.Contains(out, "1 passed") {
+		t.Errorf("test: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, _, errOut := runCLI("check", filepath.Join(base, "app")); code == exitOK || !strings.Contains(errOut, "package:ui/testing uses vex:testing, so only tests can import it") {
+		t.Errorf("app: code %d, stderr %q", code, errOut)
+	}
+	if code, _, errOut := runCLI("check", filepath.Join(base, "ui2")); code == exitOK || !strings.Contains(errOut, "vex:testing is only for tests") {
+		t.Errorf("lib/src: code %d, stderr %q", code, errOut)
+	}
+}

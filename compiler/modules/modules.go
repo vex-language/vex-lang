@@ -54,6 +54,10 @@ type Module struct {
 	std     bool
 	private bool
 	scope   *scope
+
+	// Set for a package module outside the root and lib/src that imports
+	// vex:testing, which makes it test support only tests may import.
+	testOnly bool
 }
 
 // Returns a value that is the same for the modules of one package or
@@ -473,6 +477,9 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 	if l.modules["vex:"+CoreName] == nil {
 		l.resolveImports(l.stdModule(CoreName, nil))
 	}
+	if !l.tests {
+		l.checkTestOnly()
+	}
 	l.takeTests()
 	for i, m := range l.prog.Modules {
 		for _, f := range m.Files {
@@ -501,6 +508,38 @@ type loader struct {
 
 	// The path in [fsys] of each file read.
 	paths map[*diag.File]string
+}
+
+// Reports whether [m] may become test support by importing vex:testing: a
+// module of a package other than its root module and its lib/src modules,
+// such as package:ui/testing.
+func (m *Module) testSupport() bool {
+	return m.scope != nil && !m.std && !m.Root && !m.private
+}
+
+// Reports an error for each import or export of a test-only module by a
+// module that isn't one, in a build that isn't for tests.
+func (l *loader) checkTestOnly() {
+	for _, m := range l.prog.Modules {
+		if m.testOnly {
+			continue
+		}
+		for _, f := range m.Files {
+			for _, imp := range m.Imports[f] {
+				l.refuseTestOnly(imp)
+			}
+		}
+		for _, ex := range m.Exports {
+			l.refuseTestOnly(ex)
+		}
+	}
+}
+
+// Reports an error when [imp] names a test-only module.
+func (l *loader) refuseTestOnly(imp *Import) {
+	if imp.Module != nil && imp.Module.testOnly {
+		l.errorAt(imp, "import it only from code that vex test builds, such as _test.vx files and test/ modules", "%s uses vex:testing, so only tests can import it", imp.Decl.Path)
+	}
 }
 
 // Replaces the test blocks of the root module with their functions when
@@ -782,8 +821,11 @@ func (l *loader) resolve(m *Module, imp *Import) (*Module, string) {
 	switch {
 	case d.Path == "vex:"+CoreName:
 		l.errorAt(imp, "leave out the import", "%s is always available", d.Path)
-	case d.Path == "vex:"+TestingName && !l.tests:
+	case d.Path == "vex:"+TestingName && !l.tests && !m.testSupport():
 		l.errorAt(imp, "import it only from code that vex test builds, such as _test.vx files and test/ modules", "%s is only for tests", d.Path)
+	case d.Path == "vex:"+TestingName && !l.tests:
+		m.testOnly = true
+		return l.stdModule(TestingName, imp), TestingName
 	case strings.HasPrefix(d.Path, "vex:"):
 		name := strings.TrimPrefix(d.Path, "vex:")
 		return l.stdModule(name, imp), name
