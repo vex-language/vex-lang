@@ -1,0 +1,97 @@
+// A trailing block fills the last function or list parameter that only
+// parameters with defaults follow.
+
+fn repeat(times: int, body: fn(int), at: SourceLocation = #callerLocation) {
+    for i in 0..times {
+        body(i)
+    }
+    println("repeated at line {at.line}")
+}
+
+fn wrap(text: string, body: fn(string) -> string, open: string = "[", close: string = "]") -> string {
+    return open + body(text) + close
+}
+
+fn column(children: [string], spacing: int = 0) -> string => children.join(if spacing > 0 { " + " } else { " " })
+
+fn last(first: fn() -> int, second: fn() -> int = fn() => 0) -> int => first() * 10 + second()
+
+fn mapAll<T, R>(items: [T], body: fn(T) -> R, label: string = "mapped") -> string => "{label}: {items.map(body)}"
+
+struct Button {
+    label: string
+    onTap: fn()
+    enabled: bool = true
+    origin: SourceLocation = #callerLocation
+
+    fn tap() {
+        if enabled {
+            onTap()
+        }
+    }
+}
+
+struct ForEach<T, K> {
+    items: [T]
+    key: fn(T) -> K
+    row: fn(T) -> string
+    origin: SourceLocation = #callerLocation
+
+    fn render() -> [string] => items.map { row(it) + "#" + "{key(it)}" }
+}
+
+struct Menu {
+    title: string
+
+    fn item(name: string, action: fn() -> string, shortcut: string = "") -> string {
+        let keys = if shortcut.isEmpty { "" } else { " ({shortcut})" }
+        return "{title}/{name}{keys}: {action()}"
+    }
+
+    static fn build(title: string, items: [string], separator: string = ", ") -> string => title + ": " + items.join(separator)
+}
+
+fn main() {
+    repeat(2) { i in
+        println("step {i}")
+    }
+    println(wrap("x") { s in s.upper() })
+    println(wrap("y", open: "<", close: ">") { s in s + s })
+    println(column {
+        "a"
+        "b"
+    })
+    println(column(spacing: 2) {
+        "c"
+        "d"
+    })
+    println(last(first: fn() => 1) { 2 })
+
+    let b = Button(label: "OK") {
+        println("tapped")
+    }
+    b.tap()
+    println("{b.label} made at line {b.origin.line}")
+    let off = Button(label: "No", enabled: false) {
+        println("never")
+    }
+    off.tap()
+
+    let rows = ForEach(items: [1, 2], key: fn(n) => n * 10) { n in
+        "row {n}"
+    }
+    println(rows.render(), rows.origin.line)
+    let named = ForEach<string, int>(items: ["a"], key: fn(s) => s.len) { s in s.upper() }
+    println(named.render())
+
+    println(mapAll([1, 2]) { n in n * 2 })
+    println(mapAll(["a"], label: "upper") { s in s.upper() })
+
+    let menu = Menu(title: "File")
+    println(menu.item("Open") { "opened" })
+    println(menu.item("Save", shortcut: "S") { "saved" })
+    println(Menu.build("Edit") {
+        "Cut"
+        "Copy"
+    })
+}
