@@ -74,6 +74,12 @@ func (m *Module) PackageName() string {
 	return m.scope.name
 }
 
+// Reports whether [m] is a support module of the project's tests, in its
+// `test` folder.
+func (m *Module) Test() bool {
+	return m.scope != nil && inside(m.dir, path.Join(m.scope.base, "test"))
+}
+
 // Reports whether [m] is under the `lib/src` folder of its package, so
 // only modules of the same package can import it.
 func (m *Module) Private() bool { return m.private }

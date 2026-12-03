@@ -728,6 +728,11 @@ type Match struct {
 	// The arm that runs when the subject is known when compiling, such as
 	// `os.target`, or -1. The other arms generate no code.
 	Known int
+
+	// The types declared in tests that implement the sealed interface the
+	// match is on. The arms needn't handle them, so a value of one that no
+	// arm matches stops the program.
+	TestTypes []Type
 }
 
 // The checked meaning of one match arm.
