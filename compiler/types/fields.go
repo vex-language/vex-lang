@@ -286,7 +286,7 @@ func (c *checker) copyCall(e *ast.CallExpr, m *ast.MemberExpr, s *Struct) Type {
 				continue
 			}
 			if f := s.Field(a.Name.Name); f != nil && f.Decl != nil && !c.reach(f.Decl.Pub, f.Decl.Internal, s.Module) {
-				c.errorAt(a.Name, fmt.Sprintf("mark it pub in %s to set it from other modules", s.Module), "field '%s' of %s is private to %s", f.Name, s, s.Module)
+				c.hiddenArg(a.Name, slot{name: f.Name, hiddenIn: s}, "copy")
 			}
 		}
 	}

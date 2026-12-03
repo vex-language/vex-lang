@@ -19,6 +19,12 @@ type slot struct {
 
 	// Set for built-in arguments that may be left out.
 	optional bool
+
+	// The struct whose field this slot stands for when the field can't be
+	// set from here: a private field outside its module, or an internal
+	// one outside its package. Such a slot isn't a parameter, and always
+	// takes the field's default.
+	hiddenIn *Struct
 }
 
 // The signature of a built-in list or string member.
@@ -99,8 +105,50 @@ func (c *checker) construct(e *ast.CallExpr, s *Struct) Type {
 		c.checkArgs(e)
 		return s
 	}
-	c.info.Calls[e] = &Call{Kind: ConstructorCall, Struct: s, Args: c.bind(e, fieldSlots(s), s.String())}
+	c.info.Calls[e] = &Call{Kind: ConstructorCall, Struct: s, Args: c.bind(e, c.ctorSlots(s), s.String())}
 	return s
+}
+
+// Returns the parameters of the memberwise initializer of [s] as seen
+// from here, with the fields that can't be set from here hidden.
+func (c *checker) ctorSlots(s *Struct) []slot {
+	slots := fieldSlots(s)
+	if s.Module == nil || s.Module == c.mod {
+		return slots
+	}
+	for i := range slots {
+		if f := s.Field(slots[i].name); f != nil && f.Decl != nil && !c.reach(f.Decl.Pub, f.Decl.Internal, s.Module) {
+			slots[i].hiddenIn = s
+		}
+	}
+	return slots
+}
+
+// Reports that the field of the hidden slot [s] can't be set from here, at
+// the argument name [at] of a call of [callee], such as "the initializer".
+func (c *checker) hiddenArg(at ast.Node, s slot, callee string) {
+	st := s.hiddenIn
+	if f := st.Field(s.name); f.Decl.Internal {
+		c.errorAt(at, "leave it out: only code in its own package can set it", "field '%s' of %s is internal to its package, so it isn't a parameter of %s here", s.name, st, callee)
+		return
+	}
+	c.errorAt(at, fmt.Sprintf("mark it pub in %s to set it from other modules", st.Module), "field '%s' of %s is private to %s", s.name, st, st.Module)
+}
+
+// Reports that struct [st] can't be created here because the field of the
+// hidden slot [s] has no default.
+func (c *checker) hiddenNoDefault(e *ast.CallExpr, s slot) {
+	st := s.hiddenIn
+	what, outside := "private", st.Module.String()
+	hint := fmt.Sprintf("give '%s' a default or mark it pub, or add a pub static fn that creates it", s.name)
+	if st.Field(s.name).Decl.Internal {
+		what, outside = "internal and has no default", "its package"
+		hint = fmt.Sprintf("give '%s' a default, or add a pub static fn to %s that creates it", s.name, st.Module)
+	}
+	if strings.HasPrefix(st.Module.Path, "vex:") {
+		hint = fmt.Sprintf("use a function of %s that makes one", st.Module)
+	}
+	c.errorAt(e.Fn, hint, "%s can't be created outside %s because field '%s' is %s", st, outside, s.name, what)
 }
 
 // Checks the arguments of a call that has already failed, so mistakes
@@ -285,10 +333,7 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 		}
 	}
 	if _, t := c.aliasedNominal(c.mod, name); t != nil && c.lookupVar(name) == nil {
-		if s, ok := t.(*Struct); ok && c.constructPrivate(e, s) {
-			c.checkArgs(e)
-			return Invalid
-		} else if ok {
+		if s, ok := t.(*Struct); ok {
 			return c.construct(e, s)
 		}
 		return c.enumCall(e, t.(*Enum), id, "")
@@ -630,14 +675,23 @@ func (c *checker) bind(e *ast.CallExpr, slots []slot, callee string) []ast.Expr 
 	// Set when an argument is misplaced or misnamed, so the same mistake
 	// isn't also reported as a missing argument.
 	next, named, misplaced := 0, false, false
+	visible := 0
+	for _, s := range slots {
+		if s.hiddenIn == nil {
+			visible++
+		}
+	}
 	for _, a := range e.Args {
+		for next < len(slots) && slots[next].hiddenIn != nil {
+			next++
+		}
 		i := -1
 		switch {
 		case a.Name == nil && named:
 			c.errorAt(a, "put unnamed arguments first", "unnamed argument after a named one")
 			misplaced = true
 		case a.Name == nil && next >= len(slots):
-			c.errorAt(a, "", "too many arguments: %s takes %s", callee, plural(len(slots), "argument"))
+			c.errorAt(a, "", "too many arguments: %s takes %s", callee, plural(visible, "argument"))
 		case a.Name == nil:
 			i = next
 			next++
@@ -651,10 +705,15 @@ func (c *checker) bind(e *ast.CallExpr, slots []slot, callee string) []ast.Expr 
 			if i < 0 {
 				var names []string
 				for _, s := range slots {
-					names = append(names, s.name)
+					if s.hiddenIn == nil {
+						names = append(names, s.name)
+					}
 				}
 				c.errorAt(a.Name, didYouMean(a.Name.Name, names), "%s has no parameter '%s'", callee, a.Name.Name)
 				misplaced = true
+			} else if slots[i].hiddenIn != nil {
+				c.hiddenArg(a.Name, slots[i], "the initializer")
+				i, misplaced = -1, true
 			} else if set[i] {
 				c.errorAt(a.Name, "", "argument '%s' is given twice", a.Name.Name)
 				i = -1
@@ -684,6 +743,11 @@ func (c *checker) bind(e *ast.CallExpr, slots []slot, callee string) []ast.Expr 
 		case set[i]:
 		case s.def != nil:
 			out[i] = c.defaultArg(e, s.def)
+		case s.hiddenIn != nil:
+			if !misplaced {
+				c.hiddenNoDefault(e, s)
+			}
+			misplaced = true
 		case !s.optional:
 			missing = append(missing, s.name)
 		}
@@ -707,10 +771,13 @@ func (s slot) describe() string {
 	return "argument '" + s.name + "'"
 }
 
-// Returns the slot a trailing block fills: the last one, which must take a
-// function without parameters. Reports an error and returns -1 otherwise.
+// Returns the slot a trailing block fills: the last one the call can set,
+// which must take a function or a list. Reports an error and returns -1 otherwise.
 func (c *checker) trailing(e *ast.CallExpr, slots []slot, set []bool, callee string) int {
 	i := len(slots) - 1
+	for i >= 0 && slots[i].hiddenIn != nil {
+		i--
+	}
 	if i < 0 {
 		c.errorAt(e.Trailing, "", "%s takes no arguments, so it can't take a trailing block", callee)
 		return -1
