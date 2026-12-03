@@ -323,6 +323,7 @@ type conformer struct {
 
 // Resolves the interfaces [s] declares and checks that it implements them.
 func (c *checker) conformances(s *Struct) {
+	defer c.enter(s.Decl)()
 	decls := s.Decl.Interfaces
 	if s.Decl.Extension {
 		c.extensionMarkers(s)
