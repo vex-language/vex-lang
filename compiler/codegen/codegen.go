@@ -380,6 +380,10 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	if info.Testing {
 		g.testWrappers()
 	}
+	if opts.Library && info.Testing {
+		g.testLibraryMain(vars != "", consts != "")
+		return g.finish(info)
+	}
 	if opts.Library {
 		g.libraryStart(info, vars != "", consts != "")
 		return g.finish(info)

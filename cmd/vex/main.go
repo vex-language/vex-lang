@@ -145,8 +145,15 @@ func init() {
 				"                    tests write what they see instead of comparing it\n" +
 				"  --release         build the tests as vex build builds a program: os.isDebug\n" +
 				"                    is false and stack traces are left out; can't be combined\n" +
-				"                    with --debug\n" + modeHelp +
-				"\nWithout --release, os.isDebug is true and runtime errors list the calls that\nled to them. A failing expect shows its own file and line and the compared\nvalues in both modes; with --release, a runtime error in a test shows the\nline it happened on but not the calls that led there.\n"},
+				"                    with --debug\n" +
+				"  --archive         build the tests into a static library and header for a\n" +
+				"                    host app instead of running them\n" +
+				"  --target os-arch  the system to build the library for, such as\n" +
+				"                    ios-sim-arm64 (default: this one); needs --archive\n" +
+				"  --min-os version  the oldest iOS or macOS version the library runs on\n" +
+				"  -o output         the library to write, or the folder for several\n" + modeHelp +
+				"\nWithout --release, os.isDebug is true and runtime errors list the calls that\nled to them. A failing expect shows its own file and line and the compared\nvalues in both modes; with --release, a runtime error in a test shows the\nline it happened on but not the calls that led there.\n" +
+				"\nWith --archive, the library's int vex_test_main(int argc, char **argv) starts\nthe runtime, runs the tests, prints what vex test prints and returns its exit\nstatus, so a host's main is return vex_test_main(argc, argv);. It reads\n-filter, -timeout and --update-snapshots from argv; vex test --archive takes\nnone of them. iOS can't fork, so the tests run one after another in the\nhost's process: a runtime error, crash or timeout ends the run after naming\nthe test. testing.testFile is the path the file had at build time. A project\nwith tests in several modules builds a library for each.\n"},
 		{"bind", "c <header> [flags]", "Write Vex declarations for a C header", runBind, bindHelp},
 		{"get", "[flags] [repo[@version]]...", "Add dependencies and lock their versions", runGet, getHelp},
 		{"clean", "[--build] [--packages]", "Remove the build cache and downloaded packages", runClean, cleanHelp},

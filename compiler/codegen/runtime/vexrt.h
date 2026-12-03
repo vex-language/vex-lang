@@ -8753,6 +8753,8 @@ static const char *vx_testing_name(void) { return vx_test_name ? vx_test_name : 
 __attribute__((unused))
 static const char *vx_testing_file(void) { return vx_test_file ? vx_test_file : ""; }
 
+static int vx_test_all(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *filter, int64_t secs, bool here);
+
 // Runs the [n] tests [fns], named [names] and declared in the files
 // [files], whose names contain the text given as the program's first
 // argument, and prints a summary. A test that runs longer than the seconds
@@ -8779,14 +8781,120 @@ static int vx_test_run(int n, const char *const names[], const char *const files
         fflush(stdout);
         _exit(*vx_test_marked ? 1 : 0);
     }
-    SECURITY_ATTRIBUTES inherit = {.nLength = sizeof inherit, .bInheritHandle = TRUE};
-    HANDLE shared = CreateFileMappingW(INVALID_HANDLE_VALUE, &inherit, PAGE_READWRITE, 0, 2 * sizeof(int), NULL);
-    vx_test_marked = shared ? MapViewOfFile(shared, FILE_MAP_ALL_ACCESS, 0, 0, 2 * sizeof(int)) : NULL;
-    if (!vx_test_marked) vx_out_of_memory();
-#else
-    vx_test_marked = mmap(NULL, 2 * sizeof(int), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
-    if (vx_test_marked == MAP_FAILED) vx_out_of_memory();
 #endif
+    return vx_test_all(n, names, files, fns, filter, secs, false);
+}
+
+// When a test running in the process itself passes its time, in
+// [vx_time_ns] nanoseconds, or 0 while none runs.
+static int64_t vx_test_deadline;
+static int64_t vx_test_secs;
+
+// Watches the tests run in the process itself, ending the run when one
+// passes its deadline, since nothing else can stop it.
+#ifdef _WIN32
+static unsigned __stdcall vx_test_watch(void *arg) {
+#else
+static void *vx_test_watch(void *arg) {
+#endif
+    (void)arg;
+    for (;;) {
+#ifdef _WIN32
+        Sleep(50);
+#else
+        struct timespec ts = {0, 50000000};
+        nanosleep(&ts, NULL);
+#endif
+        int64_t at = __atomic_load_n(&vx_test_deadline, __ATOMIC_RELAXED);
+        if (at == 0 || vx_time_ns() < at) continue;
+        vx_end_line();
+        if (!*vx_test_marked && vx_test_name) printf("\u2717 %s\n", vx_test_name);
+        printf("  timed out after %lld second%s; the tests after it didn't run\n", (long long)vx_test_secs, vx_test_secs == 1 ? "" : "s");
+        fflush(stdout);
+        _exit(1);
+    }
+    return 0;
+}
+
+// Starts the watch of [vx_test_watch], returning false when it can't.
+static bool vx_test_watch_start(void) {
+#ifdef _WIN32
+    HANDLE t = (HANDLE)_beginthreadex(NULL, 0, vx_test_watch, NULL, 0, NULL);
+    if (!t) return false;
+    CloseHandle(t);
+    return true;
+#else
+    pthread_t t;
+    if (pthread_create(&t, NULL, vx_test_watch, NULL) != 0) return false;
+    pthread_detach(t);
+    return true;
+#endif
+}
+
+// Runs the tests as [vx_test_run] does, for the vex_test_main of a test
+// library, reading vex test's flags from the host's [vx_argv]. A host
+// can't count on fork, so the tests run one after another in this
+// process. Returns the exit status: 1 when a test failed, 2 for bad
+// arguments.
+static int vx_test_main_run(int n, const char *const names[], const char *const files[], void (*const fns[])(void)) {
+    const char *filter = "";
+    int64_t secs = 30;
+    for (int i = 1; i < vx_argc; i++) {
+        const char *a = vx_argv[i];
+        if (a[0] != '-') goto usage;
+        const char *name = a + 1 + (a[1] == '-');
+        const char *eq = strchr(name, '=');
+        size_t len = eq ? (size_t)(eq - name) : strlen(name);
+        if (len == 16 && strncmp(name, "update-snapshots", len) == 0 && !eq) {
+            vx_test_update = true;
+            continue;
+        }
+        bool is_filter = len == 6 && strncmp(name, "filter", len) == 0;
+        bool is_timeout = len == 7 && strncmp(name, "timeout", len) == 0;
+        if (!is_filter && !is_timeout) goto usage;
+        const char *value = eq ? eq + 1 : (i + 1 < vx_argc ? vx_argv[++i] : NULL);
+        if (!value) goto usage;
+        if (is_filter) {
+            filter = value;
+            continue;
+        }
+        char *end;
+        secs = strtoll(value, &end, 10);
+        if (*end || secs <= 0) goto usage;
+    }
+    vx_test_secs = secs;
+    if (!vx_test_watch_start()) {
+        fputs("error: can't start the thread that times tests\n", stderr);
+        return 1;
+    }
+    return vx_test_all(n, names, files, fns, filter, secs, true);
+usage:
+    fflush(stdout);
+    fputs("usage: vex_test_main [-filter text] [-timeout seconds] [--update-snapshots]\n", stderr);
+    return 2;
+}
+
+// Runs the tests [fns] whose names contain [filter], each in a child
+// process, or one after another in this one when [here] is set, failing
+// one that runs longer than [secs] seconds, and prints a summary. Returns the exit status: 1 when a test failed.
+static int vx_test_all(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *filter, int64_t secs, bool here) {
+    static int here_marked[2];
+#ifdef _WIN32
+    HANDLE shared = NULL;
+#endif
+    if (here) {
+        vx_test_marked = here_marked;
+    } else {
+#ifdef _WIN32
+        SECURITY_ATTRIBUTES inherit = {.nLength = sizeof inherit, .bInheritHandle = TRUE};
+        shared = CreateFileMappingW(INVALID_HANDLE_VALUE, &inherit, PAGE_READWRITE, 0, 2 * sizeof(int), NULL);
+        vx_test_marked = shared ? MapViewOfFile(shared, FILE_MAP_ALL_ACCESS, 0, 0, 2 * sizeof(int)) : NULL;
+        if (!vx_test_marked) vx_out_of_memory();
+#else
+        vx_test_marked = mmap(NULL, 2 * sizeof(int), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
+        if (vx_test_marked == MAP_FAILED) vx_out_of_memory();
+#endif
+    }
     vx_out_open = vx_test_marked + 1;
     int ran = 0, failed = 0;
     for (int i = 0; i < n; i++) {
@@ -8795,6 +8903,25 @@ static int vx_test_run(int n, const char *const names[], const char *const files
         vx_test_marked[0] = vx_test_marked[1] = 0;
         fflush(stdout);
         fflush(stderr);
+        if (here) {
+            vx_test_name = names[i];
+            vx_test_file = files[i];
+            __atomic_store_n(&vx_test_deadline, vx_time_ns() + secs * 1000000000, __ATOMIC_RELAXED);
+            fns[i]();
+            vx_loop();
+            __atomic_store_n(&vx_test_deadline, 0, __ATOMIC_RELAXED);
+            vx_test_name = NULL;
+#ifdef VX_TEST_CLOCK
+            vx_clock_on = false;
+#endif
+            vx_end_line();
+            if (*vx_test_marked) {
+                failed++;
+            } else {
+                printf("\u2713 %s\n", names[i]);
+            }
+            continue;
+        }
 #ifdef _WIN32
         int64_t code = vx_test_child(i, shared, secs);
         if (code == -2) {

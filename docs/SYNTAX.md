@@ -3589,11 +3589,31 @@ ui/
 
 - `expect(cond)` reports a failure and lets the test go on, so one run shows every problem. When `cond` compares two values (`==`, `!=`, `<`, `<=`, `>`, `>=`), the failure shows both; an optional second argument adds a message. `expect` only works in tests.
 - A test with `throws` may use `try`; an error passed up out of it fails the test.
-- Each test runs in its own process, so a runtime error or crash fails that test and the others still run. `vex test -filter parse` runs only the tests whose names contain `parse`. A test that runs longer than 30 seconds fails, and the others still run; `vex test -timeout 120` sets another limit.
+- Each test runs in its own process, so a runtime error or crash fails that test and the others still run (a test library run by a host app is the exception; see below). `vex test -filter parse` runs only the tests whose names contain `parse`. A test that runs longer than 30 seconds fails, and the others still run; `vex test -timeout 120` sets another limit.
 - A test can't await; use `run(future)` to wait for async work.
 - The exit status is 1 when a test fails.
 - `vex test --release` builds the tests as a plain `vex build` builds a program: `os.isDebug` is `false`, so `if os.isDebug { ... }` code is left out, and stack traces are left out too (tests are optimized with `-O3` in both modes). It works with every target, a file, a module folder, a project and `./...`, and with `-filter`, `--update-snapshots` and `--sanitize`, which adds the flags the sanitizers need but keeps `os.isDebug` `false`; with `--debug` it is a usage error. A failing test is still reported by name, and a failing `expect` still shows its own file and line and both compared values, since those are built into the test rather than read from a stack trace. A runtime error in a test shows the line it happened on, without the `at` lines of the calls that led there, so an `expect` or error inside a helper names the helper's line, not the test's.
 - `vex test ./...` runs the tests of every project folder under the current one, each with its own `package.toml`, such as a package and the examples inside it, and of every module with tests in each, one at a time, then lists each as `ok`, `FAIL`, or `-` when a project has no tests, with a count. With `-filter`, a module where no test matches is listed with `-` rather than failing. `vex test packages/...` starts from another folder. Folders starting with `.` or `_` and `testdata` folders are skipped, and the exit status is 1 when any folder fails.
+
+**Tests in a host app.** On iOS, where vex can't start programs, tests run inside an app. `vex test --target ios-sim-arm64 --archive` builds them into a static library and a header, as `vex build --archive` builds a program, with `int vex_test_main(int argc, char **argv)` in place of `main`; `vex test --target ios-arm64` without `--archive` is an error suggesting it. Without `--target`, it builds a library for this system, and any `--target` with an operating system works as it does for `vex build`, with `--min-os`, `--release`, `--debug` and `-o`:
+
+```text
+$ vex test --target ios-sim-arm64 --archive calc_test.vx
+Built libcalc_test.a and its header calc_test.h
+Link it with: -lm
+```
+
+```c
+#include "calc_test.h"
+
+int main(int argc, char **argv) { return vex_test_main(argc, argv); }
+```
+
+- `vex_test_main` does everything itself: it starts the runtime, so the host calls neither `vex_start` nor `vex_poll`, runs the tests on the calling thread, prints what `vex test` prints, the summary included, and returns the exit status `vex test` would: 0 when every test passed, 1 when one failed, 2 for bad arguments. A host's `main` is that one line; call it once.
+- It reads `vex test`'s flags from its arguments: `-filter text`, `-timeout seconds` and `--update-snapshots`, with one dash or two and the value after a space or `=`. `vex test --archive` itself takes none of them, since they choose how a run goes, not how the library is built.
+- iOS can't fork, so the tests run one after another in the host's process, not each in its own. A failing `expect` or an error thrown out of a test fails that test and the run goes on, but a runtime error or crash ends the whole run: the failing test is named and the error printed, the tests after it don't run and no summary follows, and the exit status is 1. A test past its timeout ends the run the same way. Tests share the process, so variables outside functions keep what earlier tests set.
+- The library's name comes from the file or project, `libcalc_test.a` for `calc_test.vx`, or from `-o`. A project with tests in several modules, or `./...`, builds a library for each module, each with its own `vex_test_main`, into the current folder or the folder `-o` names, such as `libui_test.a` and `libui_lib_src_state_test.a`; a host links one of them.
+- `testing.testFile` is the path the test file had when the library was built. The iOS Simulator sees the Mac's files, so snapshot helpers compare and, with `--update-snapshots`, write there as on the Mac; on a device that path doesn't exist, and reading or writing it throws as for any missing file.
 
 **Test clock.** Code that sleeps, sets timeouts or reads the time can be tested without waiting. `time.testClock()` gives the test a clock that moves only when told to; `advance(ms)` moves it forward:
 
@@ -3643,7 +3663,7 @@ $ vex test                        # compares with them
 ```
 
 - `testing.updateSnapshots` is `true` when the tests run with `--update-snapshots`, which works with every target: a file, a module folder, a project and `./...`, and with `-filter`.
-- `testing.testFile` is the absolute path of the source file that declares the running test, whether it sits beside the module or under `test/`. It has the system's own separators, `\` on Windows, so it can go straight to `vex:fs`.
+- `testing.testFile` is the absolute path of the source file that declares the running test, whether it sits beside the module or under `test/`; in a test library, the path it had when the library was built. It has the system's own separators, `\` on Windows, so it can go straight to `vex:fs`.
 - `testing.testName` is the running test's name, as written after `test`.
 - Only code that `vex test` builds can import `vex:testing`: test files and modules under `test/` such as `test/support`. A public module of a package, such as `package:ui/testing`, may import it too, which makes that module test support: tests and the package's `bench/` programs can import it, `vex check` of the package accepts it, and importing it from other code is an error, `package:ui/testing uses vex:testing, so only tests can import it`. Bench programs may import `vex:testing` directly too; outside a test, `updateSnapshots` is false and `testFile` and `testName` are empty. Anywhere else, such as the root module or `lib/src`, importing it is an error, `vex:testing is only for tests`.
 
