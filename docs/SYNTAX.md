@@ -2253,7 +2253,7 @@ println(p.rgba[1])              // 128
 - Values cross into C by copy, as C passes structs: changes C makes come back only in the struct it returns. In Vex code an extern struct is a struct like any other, shared rather than copied, with methods, `copy`, printing and its place in lists and optionals.
 - Extern structs compare their fields with `==`. Listing `Hashable` makes them map keys.
 - A list fills a fixed-size array the way a C initializer does: items past its length are left out, and missing ones are zero. An array read back from C is a new list.
-- `export fn` can take and return extern structs too. Callbacks can't yet, and `Point?` can't cross into C, since a C struct has no `nil`.
+- `export fn` and callbacks can take and return extern structs too. `Point?` can't cross into C, since a C struct has no `nil`.
 
 **C enums, unions and bitfields.** `extern enum` declares a C enum: its cases are raw values that cross into C as integers, `int32` (C's `int`) unless the enum names another C integer type. `extern union` declares a C union, whose fields share their storage, and a field written `: 3` after its type is a C bitfield of that many bits.
 
