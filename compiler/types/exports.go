@@ -217,9 +217,9 @@ func (c *checker) reexport(final bool) {
 					if final && (own[m][p.name] || cur != nil) {
 						c.file = ex.file
 						if own[m][p.name] {
-							c.errorAt(ex.decl, fmt.Sprintf("rename one, or leave it out with: export %q hide %s", ex.decl.Path, p.name), "'%s' from %s clashes with the '%s' declared in this module", p.name, ex.mod, p.name)
+							c.errorAt(ex.decl, fmt.Sprintf("add hide %s to the export, or rename one", p.name), "'%s' from %s clashes with the '%s' declared in this module", p.name, ex.mod, p.name)
 						} else if o := m.exportedFrom[p.name]; o != nil {
-							c.errorAt(ex.decl, fmt.Sprintf("leave one out with: export %q hide %s", ex.decl.Path, p.name), "'%s' from %s clashes with the '%s' exported from %s", p.name, ex.mod, p.name, o.mod)
+							c.errorAt(ex.decl, fmt.Sprintf("add hide %s to one of the exports, or rename one", p.name), "'%s' from %s clashes with the '%s' exported from %s", p.name, ex.mod, p.name, o.mod)
 						}
 						continue
 					}

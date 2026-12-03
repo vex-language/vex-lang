@@ -143,3 +143,16 @@ func TestCheckLibrary(t *testing.T) {
 		t.Errorf("run: code %d, stderr %q", code, errOut)
 	}
 }
+
+func TestExportClashHint(t *testing.T) {
+	base := t.TempDir()
+	writeProject(t, base, map[string]string{
+		"ui/package.toml":          "[package]\nname = \"ui\"\n",
+		"ui/lib/ui.vx":             "export \"src/render\"\n\nstruct NativeEnvironment {}\n",
+		"ui/lib/src/render/env.vx": "pub struct NativeEnvironment {}\n",
+	})
+	code, _, errOut := runCLI("check", filepath.Join(base, "ui"))
+	if code == exitOK || !strings.Contains(errOut, "'NativeEnvironment' from src/render clashes with the 'NativeEnvironment' declared in this module") || !strings.Contains(errOut, "add hide NativeEnvironment to the export, or rename one") {
+		t.Errorf("code %d, stderr %q", code, errOut)
+	}
+}
