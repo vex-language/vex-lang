@@ -18,6 +18,8 @@
 - Semantic highlighting, inlay hints for inferred types, highlights of the name under the cursor and Go to Symbol in Workspace, from the language server.
 - Debug Test links and a debug profile in the Testing view, with the `test` launch attribute.
 - A run target in the status bar: this computer or a board over SSH, picked with Select Run Target.
+- App projects are left to the Vex UI extension when it is installed: the run target and the Run and Debug links above `fn main` are hidden for them.
+- An API for other extensions: `activeProject()`, `vexPath()` and `client()`.
 - The licenses in the package, and a release workflow for the VS Code Marketplace and Open VSX.
 
 ### Changed

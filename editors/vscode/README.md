@@ -23,6 +23,7 @@ The extension is a thin client of the `vex` command. The compiler, the language 
 - [Security and privacy](#security-and-privacy)
 - [Troubleshooting](#troubleshooting)
 - [Known limits](#known-limits)
+- [API for other extensions](#api-for-other-extensions)
 - [Development](#development)
 - [Support](#support)
 - [License](#license)
@@ -92,6 +93,8 @@ The Outline view, breadcrumbs and **Go to Symbol in Editor** list structs, enums
 | Check without building | **Vex: Check for Errors** |
 
 **Run target.** The status bar shows where Run starts the program: **This computer**, or a board. **Vex: Select Run Target...** lists this computer, the board the `[deploy]` section of `package.toml` names, and the boards you added. With a board picked, Run builds for the board's system, copies the program there over SSH and runs it with `vex deploy`, showing its output in the terminal.
+
+**App projects.** A project whose `package.toml` has an `[app]` section, or with `ios` or `android` folders beside it, is an app. When the **Vex UI** extension (`vex-language.vex-ui`) is installed, it picks the device and runs and debugs the app, so for such a project this extension hides its run target and the Run and Debug links above `fn main`. Test links, the Testing view and everything else stay.
 
 A file inside a project (a folder with `package.toml`) runs and builds the project; a lone `.vx` file runs by itself. Compiler errors land in the **Problems** view through the `$vex` problem matcher.
 
@@ -369,8 +372,20 @@ When reporting a problem, include the output of **Vex: Show Version**, `vex doct
 
 - Semantic highlighting, inlay hints, the server's outline and debugging a test need a `vex` that has them; with an older one the extension falls back to grammar highlighting and its own outline, and says so when a test can't be debugged.
 - Pausing a running program in the debugger isn't supported on Windows.
-- The run target is this computer or a board over SSH. Simulators, emulators and phones come with the UI framework.
+- The run target is this computer or a board over SSH. Simulators, emulators and phones are picked in the Vex UI extension.
 - Debugging runs on the computer the editor runs on, not on a board.
+
+## API for other extensions
+
+`activate` returns an API that other extensions, such as Vex UI, use to share this extension's `vex` and language server instead of starting their own:
+
+```ts
+const vex = vscode.extensions.getExtension("vex-language.vex");
+const api = await vex?.activate();
+api.activeProject(); // the project folder of the active editor, or of the first workspace folder, or undefined
+api.vexPath();       // the vex executable the extension runs, after vex.path and the install folders
+api.client();        // the LanguageClient of the running vex lsp, or undefined when it doesn't run
+```
 
 ## Development
 
@@ -398,7 +413,7 @@ Press `F5` with this folder open to start an Extension Development Host. Install
 | `src/testing.ts`, `src/testParse.ts` | The Testing view and the parser of `vex test` output |
 | `src/editor.ts`, `src/outline.ts` | The outline and the Run, Debug and Run Test links |
 | `src/status.ts` | The status bar item |
-| `src/target.ts` | The run target picker |
+| `src/target.ts`, `src/app.ts` | The run target picker, and the app projects it leaves to Vex UI |
 | `syntaxes/` | The TextMate grammars for Vex and for Vex code blocks in Markdown |
 | `walkthrough/` | The pages of the getting-started walkthrough |
 | `test/` | Unit tests and grammar snapshots |
