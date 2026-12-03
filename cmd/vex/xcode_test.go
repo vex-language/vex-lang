@@ -159,7 +159,7 @@ fn main() {
 func TestXcodeBuildFromEnvironment(t *testing.T) {
 	needIOSSDK(t, "iphonesimulator")
 	dir := t.TempDir()
-	writeProject(t, dir, map[string]string{"package.toml": "[package]\nname = \"hello\"\n", "main.vx": xcodeHello, "ios/.keep": ""})
+	writeProject(t, dir, map[string]string{"package.toml": "[package]\nname = \"hello\"\nversion = \"1.2.0+7\"\n\n[app]\nios = \"16.0\"\n", "main.vx": xcodeHello, "ios/.keep": ""})
 	ios := filepath.Join(dir, "ios")
 	for k, v := range map[string]string{
 		"PLATFORM_NAME": "iphonesimulator", "ARCHS": "arm64 x86_64", "CONFIGURATION": "Debug",
@@ -191,6 +191,7 @@ func TestXcodeBuildFromEnvironment(t *testing.T) {
 	for _, want := range []string{
 		"VEX_ROOT = " + cc.SDKRoot(exe) + "\n", "VEX_PROJECT = " + dir + "\n", "OTHER_LDFLAGS = $(inherited) -lhello -lm\n",
 		"LIBRARY_SEARCH_PATHS = $(inherited) \"" + out + "\"\n", "HEADER_SEARCH_PATHS = $(inherited) \"" + out + "\"\n",
+		"MARKETING_VERSION = 1.2.0\n", "CURRENT_PROJECT_VERSION = 7\n", "VEX_IOS_DEPLOYMENT_TARGET = 16.0\n",
 	} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("Generated.xcconfig lacks %q:\n%s", want, data)
@@ -216,6 +217,8 @@ func TestXcodeBuildFromEnvironment(t *testing.T) {
 	}
 	before := stat()
 	t.Setenv("OTHER_LDFLAGS", "-lhello -lm")
+	t.Setenv("MARKETING_VERSION", "1.2.0")
+	t.Setenv("CURRENT_PROJECT_VERSION", "7")
 	code, stdout, errOut = runCLI("build", "--xcode")
 	if code != exitOK || !strings.Contains(stdout, "is up to date") || errOut != "" {
 		t.Fatalf("second build: code %d, stdout %q, stderr %q", code, stdout, errOut)
@@ -227,6 +230,25 @@ func TestXcodeBuildFromEnvironment(t *testing.T) {
 	t.Setenv("CONFIGURATION", "Release")
 	if code, stdout, errOut = runCLI("build", "--xcode", dir); code != exitOK || !strings.Contains(stdout, "Built ") || !strings.Contains(stdout, "(release)") {
 		t.Fatalf("release build: code %d, stdout %q, stderr %q", code, stdout, errOut)
+	}
+
+	// Without Xcode's deployment target the app's own is used, and new
+	// version settings need another build, as link flags do.
+	t.Setenv("IPHONEOS_DEPLOYMENT_TARGET", "")
+	code, _, errOut = runCLI("build", "--xcode", "--build-name", "2.0.0", "--build-number", "9")
+	if code != exitError || !strings.Contains(errOut, "build again") {
+		t.Fatalf("new version: code %d, stderr %q", code, errOut)
+	}
+	if platform, minos := buildVersion(t, lib); platform != "7" || minos != "16.0" {
+		t.Errorf("default deployment target: platform %s, minos %s", platform, minos)
+	}
+	if data, err := os.ReadFile(config); err != nil || !strings.Contains(string(data), "MARKETING_VERSION = 2.0.0\nCURRENT_PROJECT_VERSION = 9\n") {
+		t.Errorf("new version: %v\n%s", err, data)
+	}
+	t.Setenv("MARKETING_VERSION", "2.0.0")
+	t.Setenv("CURRENT_PROJECT_VERSION", "9")
+	if code, stdout, errOut = runCLI("build", "--xcode", "--build-name", "2.0.0", "--build-number", "9"); code != exitOK || !strings.Contains(stdout, "is up to date") {
+		t.Errorf("same version: code %d, stdout %q, stderr %q", code, stdout, errOut)
 	}
 }
 

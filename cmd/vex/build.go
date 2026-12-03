@@ -185,10 +185,16 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	platform := fs.String("platform", "", "the Xcode platform, with --xcode: iphoneos, iphonesimulator or macosx")
 	archs := fs.String("archs", "", "the architectures, with --xcode, such as \"arm64 x86_64\"")
 	configuration := fs.String("configuration", "", "the Xcode build configuration, with --xcode, such as Debug")
+	var version versionFlags
+	fs.StringVar(&version.name, "build-name", "", "the app's version name, in place of package.toml's, such as 1.2.0")
+	fs.StringVar(&version.number, "build-number", "", "the app's build number, in place of the +N of package.toml's version")
+	printInfo := fs.Bool("print-app-info", false, "print the app's version and platforms, with --json, and build nothing")
+	jsonOut := fs.Bool("json", false, "print the app info as JSON")
 	mode := addModeFlags(fs)
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--archive | --shared] [--target os-arch] [--min-os version] [--sysroot dir] [--heap size] [--traces] [--debug] [--sanitize=list]")
-		fmt.Fprintln(stderr, "       vex build --xcode [project folder] [--platform name] [--archs list] [--configuration name] [--min-os version] [--traces]")
+		fmt.Fprintln(stderr, "       vex build --xcode [project folder] [--platform name] [--archs list] [--configuration name] [--min-os version] [--build-name version] [--build-number n] [--traces]")
+		fmt.Fprintln(stderr, "       vex build --print-app-info --json [project folder] [--build-name version] [--build-number n]")
 	}
 	// Accept the flag after the file name too: vex build app.vx -o app.
 	var files []string
@@ -208,6 +214,23 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	}
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if msg := version.check(); msg != "" {
+		fmt.Fprintf(stderr, "vex: %s\n", msg)
+		return exitUsage
+	}
+	if *printInfo || *jsonOut {
+		if !*printInfo || !*jsonOut {
+			fmt.Fprintln(stderr, "vex: --print-app-info prints JSON; give both --print-app-info and --json")
+			return exitUsage
+		}
+		for _, name := range []string{"o", "archive", "shared", "target", "sysroot", "heap", "debug", "sanitize", "xcode", "platform", "archs", "configuration", "min-os", "traces"} {
+			if set[name] {
+				fmt.Fprintf(stderr, "vex: --print-app-info builds nothing, so it takes only a project folder, --build-name and --build-number\n")
+				return exitUsage
+			}
+		}
+		return printAppInfo(target(files), version, stdout, stderr)
+	}
 	if *xcode {
 		for _, name := range []string{"o", "archive", "shared", "target", "sysroot", "heap", "debug", "sanitize"} {
 			if set[name] {
@@ -236,7 +259,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		if len(files) == 1 {
 			arg = files[0]
 		}
-		return runXcode(arg, s, *traces, stdout, stderr)
+		return runXcode(arg, s, version, *traces, stdout, stderr)
 	}
 	for _, name := range []string{"platform", "archs", "configuration"} {
 		if set[name] {

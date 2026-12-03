@@ -5,6 +5,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/cc"
@@ -14,8 +15,17 @@ import (
 
 // The contents of a project file.
 type Project struct {
-	Name    string
+	Name string
+
+	// The version as written, such as "1.2.0+7".
 	Version string
+
+	// The version without its build number, such as "1.2.0".
+	VersionName string
+
+	// The app's build number, the N of a version written `1.2.0+N`; 1
+	// when the version has none.
+	BuildNumber int
 
 	// The Vex version the package needs, such as "0.2".
 	Vex string
@@ -48,6 +58,59 @@ type Project struct {
 	// framework, by section name such as "app" or "app.ios", each from
 	// key to the value's text. Only their syntax is checked.
 	App map[string]map[string]string
+
+	// The oldest systems the package needs, from its [platforms] section.
+	Platforms Platforms
+
+	// The systems an app chooses for itself in its [app] table, which
+	// override those its packages ask for.
+	AppPlatforms Platforms
+}
+
+// The system versions a package needs, or an app is built for. Zero
+// values are unset.
+type Platforms struct {
+	// The oldest iOS version, such as "18.0".
+	IOS string
+
+	// Android's minimum, target and compile SDK levels.
+	AndroidMin, AndroidTarget, AndroidCompile int
+}
+
+// The largest build number an app may have, the most both app stores
+// accept.
+const MaxBuildNumber = 2100000000
+
+// Sets the platform [key] of [p] to the value text [val], or returns
+// why it can't. [known] reports whether [key] is a platform key at all.
+func (p *Platforms) set(key, val string) (msg string, known bool) {
+	switch key {
+	case "ios":
+		s := ""
+		if validTOMLString(val) {
+			s = val[1 : len(val)-1]
+		}
+		if cc.ParseMinOS(s) != nil {
+			return "the value of 'ios' must be a version in quotes, such as \"18.0\"", true
+		}
+		p.IOS = s
+	case "android-min", "android-target", "android-compile":
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 1 || n > 1000 {
+			return fmt.Sprintf("the value of '%s' must be an SDK level such as 24, without quotes", key), true
+		}
+		switch key {
+		case "android-min":
+			p.AndroidMin = n
+		case "android-target":
+			p.AndroidTarget = n
+		default:
+			p.AndroidCompile = n
+		}
+	default:
+		return "", false
+	}
+	return "", true
 }
 
 // Reports whether [name] can follow `c.` in a section of the project
@@ -169,7 +232,7 @@ func cFlagAllowed(flag string) bool {
 // where a value is a string in quotes or a list of them, with `#`
 // comments.
 func ParseProject(f *diag.File) (*Project, diag.List) {
-	proj := &Project{}
+	proj := &Project{BuildNumber: 1}
 	var errs diag.List
 	start := 0
 	fail := func(col int, length int, hint, format string, args ...any) {
@@ -202,7 +265,7 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 			}
 			section = strings.TrimSpace(line[1 : len(line)-1])
 			switch {
-			case section == "package", section == "c", section == "deploy", section == "dependencies", section == "dev-dependencies":
+			case section == "package", section == "c", section == "deploy", section == "dependencies", section == "dev-dependencies", section == "platforms":
 			case section == "app", strings.HasPrefix(section, "app."):
 				if !tomlKey.MatchString(section) {
 					fail(col, len(line), "name it like [app.ios]", "invalid section name [%s]", section)
@@ -219,7 +282,7 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 					fail(col, len(line), "use [c."+strings.Join(Targets, "], [c.")+"], or a target such as [c.ios-arm64]", "unknown target '%s'", section[2:])
 				}
 			default:
-				fail(col, len(line), "use [package], [c], [deploy], [dependencies], [dev-dependencies] or [app]", "unknown section [%s]", section)
+				fail(col, len(line), "use [package], [c], [deploy], [dependencies], [dev-dependencies], [platforms] or [app]", "unknown section [%s]", section)
 			}
 			continue
 		}
@@ -253,7 +316,26 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 				fail(vcol, len(strings.SplitN(val, " ", 2)[0]), `use a string in quotes, a number, true or false, a list or a table`, "invalid value for '%s'", key)
 				continue
 			}
+			if section == "app" {
+				if msg, _ := proj.AppPlatforms.set(key, val); msg != "" {
+					fail(vcol, len(val), "", "%s", msg)
+					continue
+				}
+			}
 			table[key] = val
+			continue
+		}
+		if section == "platforms" {
+			if prev, ok := seen[section+"."+key]; ok {
+				fail(col, len(key), "", "'%s' is already set on line %d", key, prev)
+				continue
+			}
+			seen[section+"."+key] = n
+			if msg, known := proj.Platforms.set(key, val); !known {
+				fail(col, len(key), "known keys are ios, android-min, android-target and android-compile", "unknown key '%s' in [platforms]", key)
+			} else if msg != "" {
+				fail(vcol, len(val), "", "%s", msg)
+			}
 			continue
 		}
 		cSection := section == "c" || strings.HasPrefix(section, "c.")
@@ -364,7 +446,16 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 			}
 			proj.Name = s
 		case "version":
-			proj.Version = s
+			name, build, hasBuild := strings.Cut(s, "+")
+			n, err := strconv.Atoi(build)
+			if hasBuild && (err != nil || n < 1 || n > MaxBuildNumber || build[0] == '+' || build[0] == '-') {
+				fail(vcol, len(val), `write the app's build number after +, such as "1.2.0+7"`, "the build number in '%s' must be a whole number from 1 to %d", s, MaxBuildNumber)
+				continue
+			}
+			if !hasBuild {
+				n = 1
+			}
+			proj.Version, proj.VersionName, proj.BuildNumber = s, name, n
 		case "vex":
 			proj.Vex = s
 		case "description", "repository", "license", "homepage":
