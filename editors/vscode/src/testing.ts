@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { debugTest } from "./debug";
 import { findTests, parseResults, TestResult } from "./testParse";
-import { projectRoot, vexPath } from "./vex";
+import { projectRoot, vexEnv, vexPath } from "./vex";
 
 const exclude = "**/{node_modules,.git,build,out}/**";
 
@@ -10,6 +11,8 @@ const exclude = "**/{node_modules,.git,build,out}/**";
 export class VexTests implements vscode.Disposable {
   private readonly controller = vscode.tests.createTestController("vex", "Vex Tests");
   private readonly disposables: vscode.Disposable[] = [this.controller];
+  // How each test ended in the last run, by name.
+  private readonly outcomes = new Map<string, string>();
 
   constructor() {
     this.controller.resolveHandler = async (item) => {
@@ -20,6 +23,12 @@ export class VexTests implements vscode.Disposable {
       "Run",
       vscode.TestRunProfileKind.Run,
       (request, token) => this.run(request, token),
+      true,
+    );
+    this.controller.createRunProfile(
+      "Debug",
+      vscode.TestRunProfileKind.Debug,
+      (request, token) => this.debug(request, token),
       true,
     );
 
@@ -113,6 +122,23 @@ export class VexTests implements vscode.Disposable {
       }
     }
 
+    // Several jobs of one project become a single run of the whole project.
+    const merged: typeof jobs = [];
+    const byProject = new Map<string, (typeof jobs)[number]>();
+    for (const job of jobs) {
+      const project = projectRoot(path.dirname(job.uri.fsPath));
+      const first = project ? byProject.get(project) : undefined;
+      if (first) {
+        first.tests.push(...job.tests);
+        first.filter = undefined;
+      } else {
+        merged.push(job);
+        if (project) byProject.set(project, job);
+      }
+    }
+    jobs.length = 0;
+    jobs.push(...merged);
+
     for (const job of jobs) for (const t of job.tests) run.enqueued(t);
     for (const job of jobs) {
       if (token.isCancellationRequested) break;
@@ -120,6 +146,70 @@ export class VexTests implements vscode.Disposable {
       await this.runJob(run, job.uri, job.tests, job.filter, token);
     }
     run.end();
+  }
+
+  /** Debugs the tests of [request]: one session per file, or per test when single tests are picked. */
+  private async debug(request: vscode.TestRunRequest, token: vscode.CancellationToken): Promise<void> {
+    const run = this.controller.createTestRun(request);
+    const roots: vscode.TestItem[] = [];
+    if (request.include) {
+      roots.push(...request.include);
+    } else {
+      this.controller.items.forEach((item) => roots.push(item));
+    }
+    for (const item of roots) {
+      if (token.isCancellationRequested || !item.uri) break;
+      const tests: vscode.TestItem[] = [];
+      if (item.parent) tests.push(item);
+      else item.children.forEach((t) => tests.push(t));
+      for (const t of tests) run.started(t);
+      const output: string[] = [];
+      const tracker = vscode.debug.registerDebugAdapterTrackerFactory("vex", {
+        createDebugAdapterTracker: () => ({
+          onDidSendMessage: (m: { type?: string; event?: string; body?: { output?: string } }) => {
+            if (m.type === "event" && m.event === "output" && m.body?.output) output.push(m.body.output);
+          },
+        }),
+      });
+      const ended = new Promise<void>((resolve) => {
+        const sub = vscode.debug.onDidTerminateDebugSession((session) => {
+          if (session.configuration.program === item.uri?.fsPath) {
+            sub.dispose();
+            resolve();
+          }
+        });
+        token.onCancellationRequested(() => {
+          sub.dispose();
+          resolve();
+        });
+      });
+      const started = await debugTest(item.uri.fsPath, item.parent ? item.label : "", { testRun: run });
+      if (started) await ended;
+      tracker.dispose();
+      const text = output.join("");
+      run.appendOutput(text.replace(/\r?\n/g, "\r\n"));
+      const results = new Map<string, TestResult>();
+      for (const r of parseResults(text)) results.set(r.name, r);
+      for (const t of tests) {
+        const r = results.get(t.label);
+        if (!started) run.errored(t, new vscode.TestMessage("the debugger didn't start"));
+        else if (!r) run.skipped(t);
+        else if (r.passed) run.passed(t);
+        else run.failed(t, new vscode.TestMessage(r.output.join("\n") || "failed"));
+      }
+    }
+    run.end();
+  }
+
+  /**
+   * Runs every test of the workspace as the Testing view does and returns
+   * each one's outcome by name, for the extension's own tests.
+   */
+  async runAllForTest(): Promise<Record<string, string>> {
+    await this.discover();
+    this.outcomes.clear();
+    await this.run(new vscode.TestRunRequest(), new vscode.CancellationTokenSource().token);
+    return Object.fromEntries(this.outcomes);
   }
 
   private async runJob(
@@ -130,8 +220,16 @@ export class VexTests implements vscode.Disposable {
     token: vscode.CancellationToken,
   ): Promise<void> {
     const file = uri.fsPath;
-    const cwd = projectRoot(path.dirname(file)) ?? path.dirname(file);
-    const args = ["test", file, ...(filter !== undefined ? ["-filter", filter] : [])];
+    // A file of a project is tested through the project, so that it sees the rest of its module.
+    const project = projectRoot(path.dirname(file));
+    const cwd = project ?? path.dirname(file);
+    const timeout = vscode.workspace.getConfiguration("vex").get<number>("test.timeout", 30);
+    const args = [
+      "test",
+      project ?? file,
+      ...(filter !== undefined ? ["-filter", filter] : []),
+      ...(timeout !== 30 ? ["-timeout", String(timeout)] : []),
+    ];
     const started = Date.now();
     const { output, error } = await runVex(args, cwd, token);
     const duration = Date.now() - started;
@@ -141,6 +239,7 @@ export class VexTests implements vscode.Disposable {
     for (const r of parseResults(output)) results.set(r.name, r);
     for (const item of tests) {
       const r = results.get(item.label);
+      this.outcomes.set(item.label, token.isCancellationRequested ? "skipped" : !r ? "errored" : r.passed ? "passed" : "failed");
       if (token.isCancellationRequested) {
         run.skipped(item);
       } else if (!r) {
@@ -174,7 +273,7 @@ function runVex(
 ): Promise<{ output: string; error?: string }> {
   return new Promise((resolve) => {
     const vex = vexPath();
-    const child = spawn(vex, args, { cwd });
+    const child = spawn(vex, args, { cwd, env: vexEnv() });
     let output = "";
     child.stdout.setEncoding("utf8").on("data", (s: string) => (output += s));
     child.stderr.setEncoding("utf8").on("data", (s: string) => (output += s));

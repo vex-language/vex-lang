@@ -297,7 +297,7 @@ func TestInitializeCapabilities(t *testing.T) {
 		Capabilities map[string]any `json:"capabilities"`
 	}
 	json.Unmarshal(m.Result, &res)
-	for _, k := range []string{"hoverProvider", "definitionProvider", "referencesProvider", "renameProvider", "completionProvider", "signatureHelpProvider", "codeActionProvider", "textDocumentSync"} {
+	for _, k := range []string{"hoverProvider", "definitionProvider", "referencesProvider", "renameProvider", "completionProvider", "signatureHelpProvider", "codeActionProvider", "textDocumentSync", "documentSymbolProvider", "documentHighlightProvider", "workspaceSymbolProvider", "inlayHintProvider", "semanticTokensProvider"} {
 		if res.Capabilities[k] == nil {
 			t.Errorf("missing capability %s", k)
 		}
@@ -862,5 +862,216 @@ func TestFormatting(t *testing.T) {
 	decodeInto(t, c.request("textDocument/formatting", req), &edits)
 	if len(edits) != 0 {
 		t.Errorf("edits for broken text: %+v", edits)
+	}
+}
+
+const outlineSrc = `const limit = 3
+var visits = 0
+typedef Names = [string]
+
+pub struct User: Equatable {
+    let id: int
+    name: string
+    static const root = 0
+
+    init {
+        visits += 1
+    }
+
+    fn greet() -> string => "hi {name}"
+    get label -> string => name
+    operator ==(other: User) -> bool => id == other.id
+}
+
+enum Shape {
+    circle(radius: float)
+    empty
+
+    fn area() -> float => 0.0
+}
+
+interface Sized {
+    fn size() -> int
+}
+
+extension User {
+    fn shout() -> string => name
+}
+
+fn pair() -> (int, string) => (1, "a")
+
+fn main() {
+    let u = User(id: 1, name: "ann")
+    let n = 5
+    let text = u.greet()
+    let p = pair()
+    for x in [1, 2] {
+        println(x + n)
+    }
+    println(text, p, limit, Shape.empty)
+}
+
+test "works" {
+    expect(limit == 3)
+}
+`
+
+// Returns the outline as indented lines of `kind name`.
+func showSymbols(syms []documentSymbol, indent string) []string {
+	var out []string
+	for _, s := range syms {
+		out = append(out, fmt.Sprintf("%s%d %s", indent, s.Kind, s.Name))
+		out = append(out, showSymbols(s.Children, indent+"  ")...)
+	}
+	return out
+}
+
+func TestDocumentSymbols(t *testing.T) {
+	dir := writeFiles(t, map[string]string{"main.vx": outlineSrc})
+	c := start(t)
+	uri := c.open(filepath.Join(dir, "main.vx"))
+	var syms []documentSymbol
+	decodeInto(t, c.request("textDocument/documentSymbol", documentParams{TextDocument: textDocumentIdentifier{URI: uri}}), &syms)
+	want := []string{
+		"14 limit", "13 visits", "26 Names",
+		"23 User", "  8 id", "  8 name", "  14 root", "  9 init", "  6 greet", "  7 label", "  25 operator ==",
+		"10 Shape", "  22 circle", "  22 empty", "  6 area",
+		"11 Sized", "  6 size",
+		"3 User", "  6 shout",
+		"12 pair", "12 main", "24 works",
+	}
+	if got := showSymbols(syms, ""); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("outline:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if len(syms) > 3 {
+		user := syms[3]
+		if user.Range.Start.Line != 4 || user.Range.End.Line != 16 || user.SelectionRange.Start.Character != 11 {
+			t.Errorf("User ranges: %+v, %+v", user.Range, user.SelectionRange)
+		}
+	}
+	// A file that doesn't parse still answers.
+	c.change(uri, 2, "fn main() {\n    let x = \n")
+	if r := c.request("textDocument/documentSymbol", documentParams{TextDocument: textDocumentIdentifier{URI: uri}}); !strings.HasPrefix(string(r), "[") {
+		t.Errorf("broken file: %s", r)
+	}
+}
+
+func TestSemanticTokens(t *testing.T) {
+	dir := writeFiles(t, map[string]string{"main.vx": outlineSrc})
+	c := start(t)
+	uri := c.open(filepath.Join(dir, "main.vx"))
+	var res struct {
+		Data []int `json:"data"`
+	}
+	decodeInto(t, c.request("textDocument/semanticTokens/full", documentParams{TextDocument: textDocumentIdentifier{URI: uri}}), &res)
+	if len(res.Data) == 0 || len(res.Data)%5 != 0 {
+		t.Fatalf("token data has %d numbers", len(res.Data))
+	}
+	lines := strings.Split(outlineSrc, "\n")
+	got := map[string]bool{}
+	line, col := 0, 0
+	for i := 0; i < len(res.Data); i += 5 {
+		if res.Data[i] > 0 {
+			line += res.Data[i]
+			col = 0
+		}
+		col += res.Data[i+1]
+		if line >= len(lines) || col+res.Data[i+2] > len(lines[line]) {
+			t.Fatalf("token %d is outside the text: line %d, column %d", i/5, line, col)
+		}
+		text := lines[line][col : col+res.Data[i+2]]
+		kind := tokenTypes[res.Data[i+3]]
+		var mods []string
+		for m, name := range tokenModifiers {
+			if res.Data[i+4]&(1<<m) != 0 {
+				mods = append(mods, name)
+			}
+		}
+		got[fmt.Sprintf("%d %s %s %s", line+1, text, kind, strings.Join(mods, ","))] = true
+	}
+	for _, w := range []string{
+		"1 limit variable declaration,readonly",
+		"2 visits variable declaration",
+		"5 User struct declaration",
+		"6 id property declaration,readonly",
+		"7 name property declaration",
+		"14 greet method declaration",
+		"15 label property declaration",
+		"19 Shape enum declaration",
+		"20 circle enumMember declaration,readonly",
+		"26 Sized interface declaration",
+		"36 main function declaration",
+		"37 u variable declaration,readonly",
+		"37 User struct ",
+		"39 greet method ",
+		"42 x variable readonly",
+		"44 limit variable readonly",
+		"44 empty enumMember readonly",
+	} {
+		if !got[w] {
+			t.Errorf("missing token %q", w)
+		}
+	}
+	if t.Failed() {
+		var all []string
+		for k := range got {
+			all = append(all, k)
+		}
+		sort.Strings(all)
+		t.Logf("tokens:\n%s", strings.Join(all, "\n"))
+	}
+}
+
+func TestInlayHints(t *testing.T) {
+	dir := writeFiles(t, map[string]string{"main.vx": outlineSrc})
+	c := start(t)
+	uri := c.open(filepath.Join(dir, "main.vx"))
+	var hints []inlayHint
+	p := inlayHintParams{TextDocument: textDocumentIdentifier{URI: uri}, Range: Range{End: Position{Line: 100}}}
+	decodeInto(t, c.request("textDocument/inlayHint", p), &hints)
+	var got []string
+	for _, h := range hints {
+		got = append(got, fmt.Sprintf("%d:%d%s", h.Position.Line+1, h.Position.Character, h.Label))
+	}
+	// A number and a constructor say their type; the others get a hint.
+	want := "39:12: string\n40:9: (int, string)\n41:9: int"
+	if strings.Join(got, "\n") != want {
+		t.Errorf("hints:\n%s\nwant:\n%s", strings.Join(got, "\n"), want)
+	}
+	p.Range = Range{Start: Position{Line: 39}, End: Position{Line: 40}}
+	decodeInto(t, c.request("textDocument/inlayHint", p), &hints)
+	if len(hints) != 1 || hints[0].Label != ": (int, string)" {
+		t.Errorf("hints of one line: %+v", hints)
+	}
+}
+
+func TestDocumentHighlight(t *testing.T) {
+	dir := writeFiles(t, map[string]string{"main.vx": outlineSrc})
+	c := start(t)
+	uri := c.open(filepath.Join(dir, "main.vx"))
+	var hs []documentHighlight
+	decodeInto(t, c.request("textDocument/documentHighlight", params(uri, at(t, outlineSrc, "let n = 5", 0, 4))), &hs)
+	if len(hs) != 2 || hs[0].Kind != 3 || hs[0].Range.Start.Line != 37 || hs[1].Kind != 2 || hs[1].Range.Start.Line != 41 {
+		t.Errorf("highlights of n: %+v", hs)
+	}
+}
+
+func TestWorkspaceSymbols(t *testing.T) {
+	_, main, _ := shopProject(t)
+	c := start(t)
+	c.open(main)
+	var syms []symbolInformation
+	decodeInto(t, c.request("workspace/symbol", workspaceSymbolParams{Query: "lbl"}), &syms)
+	if len(syms) != 1 || syms[0].Name != "label" || syms[0].Kind != skMethod || !strings.HasSuffix(syms[0].Location.URI, "models/models.vx") {
+		t.Errorf("symbols matching lbl: %+v", syms)
+	}
+	decodeInto(t, c.request("workspace/symbol", workspaceSymbolParams{Query: ""}), &syms)
+	var names []string
+	for _, s := range syms {
+		names = append(names, s.Name)
+	}
+	sort.Strings(names)
+	if got := strings.Join(names, " "); got != "Item label main name price total" {
+		t.Errorf("every symbol: %s", got)
 	}
 }

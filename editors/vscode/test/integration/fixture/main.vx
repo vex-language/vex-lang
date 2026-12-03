@@ -1,0 +1,18 @@
+/// Returns a greeting for [name].
+fn greet(name: string) -> string => "Hello, {name}!"
+
+struct Counter {
+    count: int = 0
+
+    fn tap() {
+        count += 1
+    }
+}
+
+fn main() {
+    let counter = Counter()
+    counter.tap()
+    println(greet("world"))
+    let message = greet("again")
+    println(message)
+}

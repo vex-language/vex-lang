@@ -1,3 +1,7 @@
 node_modules/
 out/
 *.vsix
+.vscode-test/
+LICENSE.md
+LICENSE-MIT
+LICENSE-APACHE

@@ -7,3 +7,4 @@ tsconfig.json
 eslint.config.mjs
 .gitignore
 node_modules/.bin/**
+.vscode-test/**

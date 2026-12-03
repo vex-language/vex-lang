@@ -21,7 +21,8 @@ type Options struct {
 	// with debug information into the folder [dir], writing compile errors
 	// to [log]. Returns the executable and what the debugger needs to know
 	// about its functions and variables.
-	Build func(program, dir string, log io.Writer) (exe string, info *codegen.DebugInfo, err error)
+	// With [tests], the program is built to run its tests.
+	Build func(program, dir string, tests bool, log io.Writer) (exe string, info *codegen.DebugInfo, err error)
 
 	// The lldb to run; by default $VEX_LLDB, then lldb on the PATH.
 	LLDB string
@@ -96,6 +97,10 @@ type launchArgs struct {
 	Cwd         string            `json:"cwd"`
 	Env         map[string]string `json:"env"`
 	StopOnEntry bool              `json:"stopOnEntry"`
+
+	// Debugs the program's tests instead of its main: the tests whose
+	// names contain this text, or all of them when it is empty.
+	Test *string `json:"test"`
 }
 
 // What lldb reports about the program after a command.
@@ -200,7 +205,7 @@ func (s *session) handleLaunch(m *message) {
 	}
 	s.dir = dir
 	var log bytes.Buffer
-	exe, info, err := s.opts.Build(program, dir, &log)
+	exe, info, err := s.opts.Build(program, dir, s.launch.Test != nil, &log)
 	if log.Len() > 0 {
 		s.output("stderr", log.String())
 	}
@@ -339,7 +344,17 @@ func (s *session) handleConfigurationDone(m *message) {
 		return
 	}
 	s.out = out
-	req := map[string]any{"cmd": "launch", "args": s.launch.Args, "cwd": s.launch.Cwd, "env": s.launch.Env, "stdout": stdout, "stderr": stderr, "stopAtMain": s.launch.StopOnEntry}
+	args, env := s.launch.Args, s.launch.Env
+	if s.launch.Test != nil {
+		// A test program takes the filter and the time limit, and runs
+		// its tests in the process being debugged.
+		args = []string{*s.launch.Test, "0"}
+		env = map[string]string{"VEX_TEST_INLINE": "1"}
+		for k, v := range s.launch.Env {
+			env[k] = v
+		}
+	}
+	req := map[string]any{"cmd": "launch", "args": args, "cwd": s.launch.Cwd, "env": env, "stdout": stdout, "stderr": stderr, "stopAtMain": s.launch.StopOnEntry}
 	var st status
 	if err := s.db.call(req, &st); err != nil {
 		s.w.respond(m, nil, "can't start the program: "+err.Error())

@@ -37,7 +37,7 @@
 #     ^^^^^ source.vex entity.name.type.vex
 #          ^ source.vex punctuation.separator.colon.vex
 #           ^ source.vex
-#            ^^^^^^^^^ source.vex entity.name.type.vex
+#            ^^^^^^^^^ source.vex support.type.vex
 #                     ^^^ source.vex
 >    circle(radius: float)
 #^^^^ source.vex
