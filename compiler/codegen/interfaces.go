@@ -39,10 +39,10 @@ func prefixed(cs []string) string {
 	return s
 }
 
-// Writes the descriptor type, sized for the program's interfaces.
+// Writes the descriptor type, sized for the program's interfaces, with the
+// other types of dynamic values.
 func (g *gen) descType() {
-	n := max(1, len(g.info.Interfaces))
-	g.line("typedef struct { void (*wr)(vx_buf *, void *); void *const *itabs[%d]; } vx_desc;", n)
+	g.dynamicTypes(max(1, len(g.info.Interfaces)))
 }
 
 // A struct or enum that implements interfaces, as its descriptor needs it.
@@ -147,7 +147,7 @@ func (g *gen) descriptor(t implementer) {
 		g.line("static void *const %s[] = { %s };", table, strings.Join(entries, ", "))
 		tables = append(tables, fmt.Sprintf("[%d] = %s", i.Index, table))
 	}
-	g.line("static const vx_desc desc_%s = { wrv_%s, { %s } };", t.ident, t.ident, strings.Join(tables, ", "))
+	g.line("static const vx_desc desc_%s = { wrv_%s, %s, { %s } };", t.ident, t.ident, g.tyinfo(t.t), strings.Join(tables, ", "))
 }
 
 // Writes a table entry called [name] with the signature of [m], taking

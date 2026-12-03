@@ -36,6 +36,16 @@ var (
 	// struct, enum or interface called Bytes hides.
 	Bytes = &Basic{"Bytes"}
 
+	// The identity of a type, which `x.runtimeType` gives: equatable,
+	// hashable and printed as the type's name. A struct, enum or interface
+	// called Type hides it.
+	TypeType = &Basic{"Type"}
+
+	// Any hashable value with its type erased, compared and hashed as the
+	// value it holds. A struct, enum or interface called AnyHashable
+	// hides it.
+	AnyHashable = &Basic{"AnyHashable"}
+
 	// The result type of a function that returns nothing.
 	Void = &Basic{"void"}
 
@@ -43,6 +53,25 @@ var (
 	// type, so one mistake doesn't cause a chain of follow-up errors.
 	Invalid = &Basic{"invalid"}
 )
+
+// A generic struct or enum written without type arguments in `x is Name`,
+// which holds for any of its instances.
+type AnyInstance struct {
+	Name   string
+	Module *Module
+
+	// The generic type's template, a [Struct] or [Enum], and example
+	// type arguments for hints.
+	tmpl    Type
+	example string
+}
+
+// Returns the generic type's template, a [Struct] or [Enum] whose type
+// arguments are its own type parameters.
+func (a *AnyInstance) Template() Type { return a.tmpl }
+
+// Returns the generic type's name.
+func (a *AnyInstance) String() string { return a.Name }
 
 // A list type such as `[int]`.
 type List struct{ Elem Type }

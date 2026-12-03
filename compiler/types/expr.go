@@ -606,6 +606,9 @@ func (c *checker) binary(e *ast.BinaryExpr, want Type) Type {
 	if r, ok := x.(*Record); ok && (e.Op == lexer.Eq || e.Op == lexer.NotEq) {
 		operandWant = r
 	}
+	if x == AnyHashable && equality {
+		operandWant = AnyHashable
+	}
 	y := c.expr(e.Y, operandWant)
 	if x == Int && y == Float && isIntConst(e.X) {
 		c.toFloat(e.X)
@@ -826,7 +829,7 @@ func comparable(t Type) bool {
 	case *Handle, *Pointer:
 		return true
 	}
-	return t == Int || t == Float || t == Bool || t == String || t == Range || t == Bytes
+	return t == Int || t == Float || t == Bool || t == String || t == Range || t == Bytes || t == TypeType || t == AnyHashable
 }
 
 func (c *checker) index(e *ast.IndexExpr) Type {
@@ -995,6 +998,9 @@ func (c *checker) member(e *ast.MemberExpr) Type {
 		return c.genericTearOff(e, names, want, written(e.X)+".new", func(x ast.Expr) ast.Expr { return x })
 	}
 	x := c.recv(e)
+	if t := c.typeMember(e, x, writing); t != nil {
+		return t
+	}
 	switch x := x.(type) {
 	case *Record:
 		ft := x.Field(name)

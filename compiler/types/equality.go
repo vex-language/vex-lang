@@ -76,7 +76,12 @@ func hashMethod(ms []*Func) *Func {
 
 // Reports whether [t] can be a field of a struct that hashes its fields:
 // a map key type, or a float.
-func hashableField(t Type) bool { return t == Float || mapKeyType(t) }
+func hashableField(t Type) bool {
+	if o, ok := t.(*Optional); ok {
+		return hashableField(o.Elem)
+	}
+	return t == Float || mapKeyType(t)
+}
 
 // Checks the structs and enums that list `Equatable` or `Hashable`: their
 // fields must have == and hash, unless they write their own.
@@ -138,7 +143,7 @@ func (c *checker) checkEqualFields(name string, at ast.Node, fields []*Field, ow
 			where = f.Decl.Type
 		}
 		switch {
-		case !ownEq && !comparable(f.Type):
+		case !ownEq && !equatableField(f.Type):
 			c.errorAt(where, equalHint(f.Type, "Equatable"), "field '%s' is %s, which has no ==, so %s can't be Equatable", f.Name, f.Type, name)
 		case hashable && !ownEq && own == nil && !hashableField(f.Type):
 			c.errorAt(where, equalHint(f.Type, "Hashable"), "field '%s' is %s, which can't be hashed, so %s can't be Hashable", f.Name, f.Type, name)
@@ -194,12 +199,27 @@ func (c *checker) ownHashWithParams() bool {
 	return m != nil && len(m.Params) > 0
 }
 
+// Reports whether [t] can be a field of a type that compares its fields:
+// a type with ==, or a function, which compares by identity as `===`
+// does, so a closure made anew is never equal to the old one.
+func equatableField(t Type) bool {
+	switch t := t.(type) {
+	case *FuncType:
+		return true
+	case *Optional:
+		return equatableField(t.Elem)
+	}
+	return comparable(t)
+}
+
 // Reports whether values of [t] are references, which `===` can compare.
+// A function value compares the code and the variables it captured, so a
+// copy is identical to the original.
 func reference(t Type) bool {
 	switch t := t.(type) {
 	case *Struct:
 		return t.Underlying() == nil
-	case *List, *Map, *Set, *Interface, *Handle:
+	case *List, *Map, *Set, *Interface, *Handle, *FuncType:
 		return true
 	case *Enum:
 		return !t.Simple()
