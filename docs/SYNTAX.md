@@ -1276,7 +1276,7 @@ fn helper() {}                          // private to models
 - `vex:` modules come with the compiler:
   - `vex:math`: `abs`, `min`, `max`, `clamp`, `pow` and `gcd` for integers and comparable values; `sqrt`, `cbrt`, `powf`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `floor`, `ceil`, `round`, `trunc`, `absf` and `pi()` for floats
   - `vex:strings`: `repeat`, `join`, `padLeft`, `padRight`, which are also the methods `s.repeat(n)`, `parts.join(sep)`, `s.padStart(width, with: fill)` and `s.padEnd(width, with: fill)`
-  - `vex:time`: `nanos()` for measuring, `unix()` for the date, `sleep(ms)`, a future that completes after `ms` milliseconds, and `timeout(future, ms)` (see [Cancellation](#cancellation-and-timeouts))
+  - `vex:time`: `nanos()` for measuring, `unix()` for the date, `sleep(ms)`, a future that completes after `ms` milliseconds, and `timeout(future, ms)` (see [Cancellation](#cancellation-and-timeouts)), and `testClock()` for [tests](#tests)
   - `vex:datetime`: `now()`, `DateTime` and `Duration`, calendar fields in UTC and local time, and ISO 8601 with `toIso()` and `parse` (see [Dates and times](#dates-and-times))
   - `vex:fs`: `read`, `write`, `append`, `exists`, `isDir`, `size`, `remove`, `makeDir`, `list`; files are text, or [`Bytes`](#bytes) with `readBytes`, `writeBytes` and `appendBytes`, and failures throw an `Error` naming the path and the reason
   - `vex:json`: `encode`, `decode`, `parse` and `write`, and the `Json` and `JsonError` enums (see [JSON](#json))
@@ -3226,6 +3226,28 @@ $ vex test
 - A test can't await; use `run(future)` to wait for async work.
 - The exit status is 1 when a test fails.
 - `vex test ./...` runs the tests of every project folder under the current one, each with its own `package.toml`, such as a package and the examples inside it, one at a time, then lists each as `ok`, `FAIL`, or `-` when it has no tests, with a count. `vex test packages/...` starts from another folder. Folders starting with `.` or `_` and `testdata` folders are skipped, and the exit status is 1 when any folder fails.
+
+**Test clock.** Code that sleeps, sets timeouts or reads the time can be tested without waiting. `time.testClock()` gives the test a clock that moves only when told to; `advance(ms)` moves it forward:
+
+```swift
+import "vex:time"
+
+test "retries after a second" {
+    let clock = time.testClock()
+    let job = fetchWithRetry()      // sleeps 1000 ms after a failure
+    clock.advance(999)
+    expect(attempts == 1)
+    clock.advance(1)                // the sleep ends, and the retry runs
+    expect(attempts == 2)
+    expect(run(job) == "ok")
+}
+```
+
+- From then on `time.nanos()`, `time.unix()`, `time.sleep`, `time.timeout` and `datetime.now()` read the test clock. It starts at 2000-01-01 00:00 UTC, so dates are the same on every run; `time.testClock(unix: 1700000000)` starts it elsewhere. The time zone stays the system's.
+- `clock.advance(ms)` completes each timer due by then in order, and runs the tasks it wakes before moving on to the next, all without real waiting.
+- When nothing can run and only timers are left, as in `run(future)` or at the end of the test, the clock jumps to the next timer, as Kotlin's `runTest` does. A test waiting for a file, the network or another isolate keeps its time until that comes.
+- A test starts its clock once. Timers set before it keep the time left until they are due. Async code can't call `advance`, and other isolates keep the real clock.
+- The clock only works in tests run by `vex test`; elsewhere `testClock()` stops the program. Other builds leave its code out, so it costs normal programs nothing.
 
 ## Documentation
 

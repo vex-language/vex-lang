@@ -261,6 +261,9 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	if g.traces {
 		g.line("#define VX_TRACES 1")
 	}
+	if info.Testing {
+		g.line("#define VX_TEST_CLOCK 1")
+	}
 	g.b.WriteString(runtime)
 	for _, m := range info.Modules {
 		if m.Path == "vex:crypto" {
