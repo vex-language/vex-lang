@@ -352,6 +352,30 @@ test "crashes" {
 	}
 }
 
+// A test file of a project is tested with the rest of its module, and
+// only its own tests run.
+func TestTestOneFileOfProject(t *testing.T) {
+	needCC(t)
+	dir := t.TempDir()
+	writeProject(t, dir, map[string]string{
+		"package.toml":  "[package]\nname = \"calc\"\n",
+		"main.vx":       "fn add(a: int, b: int) -> int => a + b\n\nfn main() {}\n\ntest \"in main\" {\n    expect(add(1, 1) == 2)\n}\n",
+		"main_test.vx":  "test \"adds\" {\n    expect(add(2, 3) == 5)\n}\n",
+		"other_test.vx": "test \"other\" {\n    expect(add(0, 0) == 0)\n}\n",
+	})
+	code, out, errOut := runCLI("test", filepath.Join(dir, "main_test.vx"))
+	if code != exitOK || out != "✓ adds\n\n1 test: 1 passed, 0 failed\n" {
+		t.Errorf("test file: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	code, out, errOut = runCLI("test", filepath.Join(dir, "main.vx"))
+	if code != exitOK || out != "✓ in main\n\n1 test: 1 passed, 0 failed\n" {
+		t.Errorf("main file: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, _ := runCLI("test", dir); code != exitOK || !strings.HasSuffix(out, "3 tests: 3 passed, 0 failed\n") {
+		t.Errorf("project: code %d, stdout %q", code, out)
+	}
+}
+
 // A build leaves stack traces out unless asked; vex run keeps them.
 func TestTestTimeout(t *testing.T) {
 	needCC(t)
