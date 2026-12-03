@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"io/fs"
@@ -58,14 +59,22 @@ func runTests(args []string, stdout, stderr io.Writer) int {
 	}
 	var results []result
 	failed := 0
+	unmatched := map[string]bool{}
 	for _, dir := range dirs {
 		shown := shownFolder(root, dir)
 		fmt.Fprintf(stdout, "=== %s\n", shown)
-		code := runTest(append(append([]string{}, rest...), dir), stdout, stderr)
+		w := &startWriter{w: stdout}
+		code := runTest(append(append([]string{}, rest...), dir), w, stderr)
 		if code == exitUsage || code >= 128 {
 			// Bad flags fail every folder alike, and an interrupt stops
 			// the whole run.
 			return code
+		}
+		if code == exitError && bytes.HasPrefix(w.start, []byte("no tests match")) {
+			// A filter needn't match in every folder.
+			unmatched[shown] = true
+			fmt.Fprintln(stdout)
+			continue
 		}
 		if code != exitOK {
 			failed++
@@ -76,12 +85,18 @@ func runTests(args []string, stdout, stderr io.Writer) int {
 	for _, dir := range untested {
 		results = append(results, result{shownFolder(root, dir), true})
 	}
+	for dir := range unmatched {
+		results = append(results, result{dir, true})
+	}
 	sort.Slice(results, func(i, j int) bool { return results[i].dir < results[j].dir })
 	ran := 0
 	for _, r := range results {
 		switch {
 		case skipped[r.dir]:
 			fmt.Fprintf(stdout, "-     %s (no tests)\n", r.dir)
+			continue
+		case unmatched[r.dir]:
+			fmt.Fprintf(stdout, "-     %s (no tests match)\n", r.dir)
 			continue
 		case r.ok:
 			fmt.Fprintf(stdout, "ok    %s\n", r.dir)
@@ -95,10 +110,23 @@ func runTests(args []string, stdout, stderr io.Writer) int {
 		noun = "folder"
 	}
 	fmt.Fprintf(stdout, "\n%d %s: %d passed, %d failed\n", ran, noun, ran-failed, failed)
-	if failed > 0 {
+	if failed > 0 || ran == 0 && len(unmatched) > 0 {
 		return exitError
 	}
 	return exitOK
+}
+
+// A writer that passes everything on to [w] and keeps the first bytes.
+type startWriter struct {
+	w     io.Writer
+	start []byte
+}
+
+func (s *startWriter) Write(p []byte) (int, error) {
+	if n := 64 - len(s.start); n > 0 {
+		s.start = append(s.start, p[:min(n, len(p))]...)
+	}
+	return s.w.Write(p)
 }
 
 // Returns the index of the first argument of `vex test` that isn't a

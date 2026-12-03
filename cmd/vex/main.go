@@ -108,7 +108,8 @@ func init() {
 		{"emit-c", "[file or folder]", "Print the generated C code", runEmitC, ""},
 		{"check", "[file or folder]", "Check a program for errors", runCheck, ""},
 		{"test", "[file or folder | dir/...] [flags]", "Run the program's tests", runTests,
-			"A target ending in /... runs the tests of every project folder under it, as\nGo does for packages: vex test ./... tests each folder with a package.toml,\none at a time, as vex test <folder> would, then prints ok or FAIL for each,\nor - for a project without tests. Folders starting with . or _ and testdata\nfolders are skipped. The exit status is 1 when any folder fails.\n\n" +
+			"Each module folder with tests runs on its own, seeing that module's private\nnames: a project's root module, its module folders, and tests in test/ that\nmirror them (test/src/state/x_test.vx tests lib/src/state). vex test <module\nfolder> runs one module's tests; vex test <project> runs them all.\n\n" +
+				"A target ending in /... runs the tests of every project folder under it, as\nGo does for packages: vex test ./... tests each folder with a package.toml,\none at a time, as vex test <folder> would, then prints ok or FAIL for each\nmodule, or - for a project without tests. Folders starting with . or _ and\ntestdata folders are skipped. The exit status is 1 when any folder fails.\n\n" +
 				"Flags:\n  -filter text      run only the tests whose names contain text\n" +
 				"  -timeout seconds  fail a test that runs longer (default 30)\n" + modeHelp},
 		{"bind", "c <header> [flags]", "Write Vex declarations for a C header", runBind, bindHelp},
