@@ -157,3 +157,48 @@ func TestCleanCache(t *testing.T) {
 		t.Errorf("clean extra: code %d, stderr %q", code, errOut)
 	}
 }
+
+func TestPathDependencyRun(t *testing.T) {
+	needCC(t)
+	useCache(t)
+	// An example inside the ui package uses it by path, and ui uses
+	// widgets, a folder next to it, by path too.
+	base := t.TempDir()
+	writeProject(t, base, map[string]string{
+		"ui/package.toml":                  "[package]\nname = \"ui\"\nversion = \"0.1.0\"\n\n[dependencies]\nwidgets = { path = \"../widgets\" }\n",
+		"ui/ui.vx":                         "import \"package:widgets\"\n\npub fn greet(name: string) -> string => widgets.boxed(\"Hello, {name}!\")\n",
+		"ui/state/state.vx":                "pub fn count() -> int => 3\n",
+		"widgets/package.toml":             "[package]\nname = \"widgets\"\nversion = \"0.1.0\"\n",
+		"widgets/widgets.vx":               "pub fn boxed(s: string) -> string => \"[\" + s + \"]\"\n",
+		"ui/examples/counter/package.toml": "[package]\nname = \"counter\"\nversion = \"0.1.0\"\n\n[dependencies]\nui = { path = \"../..\" }\n",
+		"ui/examples/counter/main.vx":      "import \"package:ui\"\nimport \"package:ui/state\"\n\nfn main() {\n    println(ui.greet(\"x\"), state.count())\n}\n",
+	})
+	counter := filepath.Join(base, "ui", "examples", "counter")
+	code, out, errOut := runCLI("run", counter)
+	if code != exitOK || out != "[Hello, x!] 3\n" {
+		t.Fatalf("run: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+
+	// Edits in a path package show up in the next build.
+	writeProject(t, base, map[string]string{"widgets/widgets.vx": "pub fn boxed(s: string) -> string => \"<\" + s + \">\"\n"})
+	code, out, errOut = runCLI("run", counter)
+	if code != exitOK || out != "<Hello, x!> 3\n" {
+		t.Fatalf("run after an edit: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+
+	wd, _ := os.Getwd()
+	if err := os.Chdir(counter); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(wd)
+	if code, _, errOut := runCLI("get"); code != exitOK {
+		t.Fatalf("get: code %d, stderr %q", code, errOut)
+	}
+	lock, _ := os.ReadFile("package.lock")
+	if !strings.Contains(string(lock), "name = \"ui\"\npath = \"../..\"\n") || !strings.Contains(string(lock), "name = \"widgets\"\npath = \"../../../widgets\"\n") {
+		t.Errorf("lock file:\n%s", lock)
+	}
+	if code, _, errOut := runCLI("check"); code != exitOK {
+		t.Errorf("check: code %d, stderr %q", code, errOut)
+	}
+}
