@@ -197,16 +197,16 @@ Goal: wrapping a large C library is mostly generated, not written by hand, and t
 
 Goal: declarative UI that works and can be tested on the Mac before any phone.
 
-Phases 3 to 5 are built in the separate `vex-ui` repo, created once Phase 2 is complete. The framework is plain Vex code: no UI keywords in the compiler ([architecture](docs/design/architecture.md)).
+Tasks marked "moved to vex-ui" live in that repo's backlog now (decided 2026-12-03); V-300, V-306, V-400 and V-405 stay here. Phases 3 to 5 are built in the separate `vex-ui` repo, created once Phase 2 is complete. The framework is plain Vex code: no UI keywords in the compiler ([architecture](docs/design/architecture.md)).
 
-- [ ] **V-200** Design doc: component interface, state model, view tree, diffing (M)
-- [ ] **V-201** `View` interface and `body()`, written as a Vex library on top of V-117 and V-118 (L)
-- [ ] **V-202** Reactive state: `State<T>` whose setter schedules a re-render (V-119) (L)
-- [ ] **V-203** C UI runtime: virtual view tree plus diff into minimal patch operations (XL)
-- [ ] **V-204** Core widgets API: `Text`, `Button`, `Column`, `Row`, `Image`, `TextField`, `List`, `Spacer` (L)
-- [ ] **V-205** Modifiers: `.size()`, `.color()`, `.padding()`, `.onTap {}` (M)
-- [ ] **V-206** Layout model (flex-style) shared by both platforms (L)
-- [ ] **V-207** Headless test backend: render the tree to text so UI can be unit-tested (M)
+- **V-200** Design doc: component interface, state model, view tree, diffing (M) (moved to vex-ui as U-101 to U-111)
+- **V-201** `View` interface and `body()`, written as a Vex library on top of V-117 and V-118 (L) (moved to vex-ui as U-201)
+- **V-202** Reactive state: `State<T>` whose setter schedules a re-render (V-119) (L) (moved to vex-ui as U-203)
+- **V-203** C UI runtime: virtual view tree plus diff into minimal patch operations (XL) (moved to vex-ui as U-205)
+- **V-204** Core widgets API: `Text`, `Button`, `Column`, `Row`, `Image`, `TextField`, `List`, `Spacer` (L) (moved to vex-ui as U-214)
+- **V-205** Modifiers: `.size()`, `.color()`, `.padding()`, `.onTap {}` (M) (moved to vex-ui as U-215)
+- **V-206** Layout model (flex-style) shared by both platforms (L) (moved to vex-ui as U-210)
+- **V-207** Headless test backend: render the tree to text so UI can be unit-tested (M) (moved to vex-ui as U-216)
 
 ---
 
@@ -215,11 +215,11 @@ Phases 3 to 5 are built in the separate `vex-ui` repo, created once Phase 2 is c
 Goal: a Vex app running on the iOS Simulator with real UIKit widgets.
 
 - [ ] **V-300** Cross-compile the C output for `arm64-apple-ios` and the simulator (M)
-- [ ] **V-301** Objective-C platform layer: map patch operations to `UILabel`, `UIButton`, `UIStackView`, … (XL)
-- [ ] **V-302** Event path: UIKit tap → C runtime → handler → re-render (M)
-- [ ] **V-303** `vex build --ios`: produce a `.app`, install on the simulator, launch (L)
-- [ ] **V-304** Demo app: counter + todo list; measure app size and startup time (M)
-- [ ] **V-305** Real device build, signing, `.ipa` (L)
+- **V-301** Objective-C platform layer: map patch operations to `UILabel`, `UIButton`, `UIStackView`, … (XL) (moved to vex-ui as U-302)
+- **V-302** Event path: UIKit tap → C runtime → handler → re-render (M) (moved to vex-ui as U-305)
+- **V-303** `vex build --ios`: produce a `.app`, install on the simulator, launch (L) (moved to vex-ui as U-307)
+- **V-304** Demo app: counter + todo list; measure app size and startup time (M) (moved to vex-ui as U-310)
+- **V-305** Real device build, signing, `.ipa` (L) (moved to vex-ui as U-308)
 - [ ] **V-306** `vex bind ios`: Vex declarations from Objective-C framework headers, and from Swift through generated `@objc` shims, with Swift Package Manager and CocoaPods dependencies in `package.toml`, so packages can wrap native SDKs such as Firebase (L)
 
 ---
@@ -229,10 +229,10 @@ Goal: a Vex app running on the iOS Simulator with real UIKit widgets.
 Goal: the same Vex app running on Android with real Android views.
 
 - [ ] **V-400** Cross-compile with the Android NDK into `libapp.so` (M)
-- [ ] **V-401** Kotlin + JNI platform layer: patch operations to `TextView`, `Button`, `LinearLayout`, … (XL)
-- [ ] **V-402** Event path: Android → JNI → C runtime (M)
-- [ ] **V-403** `vex build --android`: build an APK with no Gradle setup for the user (L)
-- [ ] **V-404** Same demo app on both platforms; compare size and startup with Flutter (M)
+- **V-401** Kotlin + JNI platform layer: patch operations to `TextView`, `Button`, `LinearLayout`, … (XL) (moved to vex-ui as U-402)
+- **V-402** Event path: Android → JNI → C runtime (M) (moved to vex-ui as U-404)
+- **V-403** `vex build --android`: build an APK with no Gradle setup for the user (L) (moved to vex-ui as U-406)
+- **V-404** Same demo app on both platforms; compare size and startup with Flutter (M) (moved to vex-ui as U-409)
 - [ ] **V-405** `vex bind android`: Vex declarations from `.jar` and `.aar` libraries through generated JNI glue, with Gradle and Maven dependencies in `package.toml` (L)
 
 ---
@@ -263,7 +263,7 @@ Goal: editor support and a debugger on par with Flutter's. Tools that inspect ru
 
 ## Phase 7: App essentials (v0.7+)
 
-- [ ] **V-600** Navigation and routing (L)
+- **V-600** Navigation and routing (L) (moved to vex-ui as U-601 to U-609)
 - [x] **V-608** `vex:net`: TCP and UDP sockets and TLS clients and servers on the event loop, using each system's own stack (Network.framework, SChannel, OpenSSL); needed by V-601 and V-805 (L)
 - [x] **V-813** TLS servers in `vex:net`: `net.listenTls` with a PEM certificate chain and key, on OpenSSL, Secure Transport and SChannel, and close waking the tasks that wait on a socket (S)
 - [x] **V-601** HTTP client with async/await or tasks, on V-608 (XL)
@@ -272,7 +272,7 @@ Goal: editor support and a debugger on par with Flutter's. Tools that inspect ru
 - [ ] **V-604** Direct native API calls from Vex (Objective-C / JNI) without bridges (XL)
 - [ ] **V-605** Package website: searchable index of packages in public git repos, with docs and scores (XL)
 - [x] **V-607** Package cache and public checksum log ([design](docs/design/checksum-log.md)) (L)
-- [ ] **V-606** Accessibility checks (L)
+- **V-606** Accessibility checks (L) (moved to vex-ui as U-811)
 - [x] **V-609** `vex:compress`: gzip, zlib and raw deflate, whole and in pieces; `vex:http` asks for gzip and decodes it, whole and streamed, as Go and Dart do, with an opt-out (M)
 - [x] **V-610** `vex clean` empties the build cache of compiled C libraries too, with `--build` and `--packages` to choose, and the build cache trims objects no build has used for days (S)
 
@@ -284,12 +284,12 @@ Goal: what Flutter apps do beyond standard widgets (animation, custom drawing, s
 
 ### Animation
 
-- [ ] **V-700** Design doc: implicit and explicit animations, the frame clock, and how animations drive `State` (M)
-- [ ] **V-701** Frame clock: `CADisplayLink` and `Choreographer` tick a `frames()` stream at the display's rate, 60 to 120 Hz (M)
-- [ ] **V-702** Implicit animations: `.animate(duration:curve:)` on opacity, position, size, scale, rotation and colour, run by the platform's own animators (L)
-- [ ] **V-703** Explicit animations: `AnimationController`, tweens, curves, springs, sequences and repeats, in Vex on the frame clock (L)
-- [ ] **V-704** Transitions: animated insert and removal of views, page transitions for navigation (V-600), shared-element (hero) transitions (L)
-- [ ] **V-705** Gesture-driven animation: drag, swipe, pinch and rotate with velocity, flings and springs (L)
+- **V-700** Design doc: implicit and explicit animations, the frame clock, and how animations drive `State` (M) (moved to vex-ui as U-901)
+- **V-701** Frame clock: `CADisplayLink` and `Choreographer` tick a `frames()` stream at the display's rate, 60 to 120 Hz (M) (moved to vex-ui as U-904)
+- **V-702** Implicit animations: `.animate(duration:curve:)` on opacity, position, size, scale, rotation and colour, run by the platform's own animators (L) (moved to vex-ui as U-905)
+- **V-703** Explicit animations: `AnimationController`, tweens, curves, springs, sequences and repeats, in Vex on the frame clock (L) (moved to vex-ui as U-906)
+- **V-704** Transitions: animated insert and removal of views, page transitions for navigation (V-600), shared-element (hero) transitions (L) (moved to vex-ui as U-907)
+- **V-705** Gesture-driven animation: drag, swipe, pinch and rotate with velocity, flings and springs (L) (moved to vex-ui as U-908)
 - [ ] **V-706** Vector animations: play Lottie files natively (L)
 
 ### Custom drawing
@@ -312,7 +312,7 @@ Goal: what Flutter apps do beyond standard widgets (animation, custom drawing, s
 
 ### Tools
 
-- [ ] **V-740** Performance overlay: frame times, dropped frames and GPU time, like Flutter's (M)
+- **V-740** Performance overlay: frame times, dropped frames and GPU time, like Flutter's (M) (moved to vex-ui as U-1010)
 - [ ] **V-741** Demo gallery app: animations, canvas, shaders and 3D on both platforms, compared with Flutter for size and frame rate (M)
 
 ---
@@ -459,6 +459,7 @@ Goal: Vex programs on single-board computers such as the Raspberry Pi, talking t
 | 2026-12-01 | `vex clean` (V-610) empties both caches, and `--build` or `--packages` picks one, named after what each holds; `--cache`, V-607's flag, still means the packages, now that "cache" alone no longer says which. Go's `-cache`/`-modcache` names were the alternative, but there `-cache` is the build cache, the opposite of V-607's meaning. The build cache moves under `VEX_BUILD_CACHE` when set, as `GOCACHE` does, which tests use. It trims itself as Go's build cache does: a build that uses an object brings its time up to date when it is more than an hour old, and at most once a day, the first build removes objects unused for five days and temporary files older than one, which covers objects of an older compiler, a replaced library version and targets no longer built for. Keeping only the current compiler's objects was the alternative, but two installed toolchains, or a native and a cross build, would then keep compiling over each other |
 | 2026-12-01 | The RP2040's peripherals (V-814) extend `vex:rp2040` in the style of its pins: `rp2040.analogPin(26)` gives an `AnalogPin` (channel 0 to 4, 4 being the temperature sensor) with `read()` (0 to 4095), `voltage()` and `samples(perSecond:)`, a `Stream<int>` paced by the ADC's clock that the FIFO interrupt wakes, plus `rp2040.temperature()`; `read()` stays synchronous, since a conversion takes 2 µs and an `await` would cost more than it saves, as the Pico SDK's `adc_read` polls. `rp2040.pwmPin(25, frequency:, duty:)` gives a `PwmPin` with `setFrequency(hz)`, `setDuty(fraction)`, `frequency()`, `duty()`, `enable()`, `disable()`, `slice()` and `channel()`, named as `vex:gpio`'s `Pwm` (`setFrequency`, `setDuty` with a 0.0 to 1.0 fraction) and choosing the divider and wrap itself. Console input is `rp2040.Uart(number: 0)` with `await readByte()`, `read(max:)` (`Bytes`), `readLine(echo: true)` and `lines()`, named as `vex:serial`'s `Port`, an extension type numbered as `Alarm` is; its interrupt moves bytes to a 256-byte buffer so typing isn't lost while no task reads, and `readLine` echoes and handles backspace by default, since `vex monitor` doesn't echo locally. `vex:random` seeds from the ring oscillator's random bit through the board (`vx_board_random_seed`). Rejected: `rp2040.adcRead(channel)` and `pwmSet(slice, ...)` free functions (the Pico SDK's style, repeating the channel at each call), PWM by slice and channel rather than pin (the pin is what a user wires), a `Console` singleton or module-level `readLine()` (UART1 would need another name later), and making `input()` work on the board (it would block every task) |
 | 2026-12-03 | Decompression takes an optional size limit: `compress.decode(data, format:, maxBytes:)`, `compress.Decoder(format:, maxBytes:)` and `http.Client(maxDecompressedBytes:)`, throwing the new `CompressError.tooLarge(limit:)` (inside `HttpError.decompression` for HTTP) once the output would pass it. `maxBytes` is named like `maxRedirects` in `vex:http` and Go's `http.MaxBytesReader`; `limit:` and `maxSize:` were the alternatives, and the client's name says what it limits next to `decompress:`. The default stays unlimited, as Go's `gzip.Reader` and Dart's `HttpClient` are, and the docs say so. zlib's sources are now kept as one `.gz` per file, as SQLite's amalgamation is, unpacked only when the build cache misses, which takes about 660 KiB off the `vex` binary; `tools/zlib.sh` rebuilds them from the release `VERSION` names after checking its SHA-256, so a clean `git status` after it shows they match upstream. One tarball was the alternative, but per-file gzip needs no tar tooling and `gzip -dc` diffs any one file |
+| 2026-12-03 | The UI framework's tasks move to the `vex-ui` backlog: V-200 to V-207, V-301 to V-305, V-401 to V-404, navigation (V-600), accessibility checks (V-606), animation (V-700 to V-705) and the performance overlay (V-740). The language keeps what the framework builds on: iOS and Android cross-compilation (V-300, V-400), the Objective-C, Swift and Java bindings (V-306, V-405), direct native calls (V-604), hot reload (V-500), the device picker (V-513) and graphics (V-710 to V-732). The compiler stays free of UI keywords, and gaps the framework finds are filed here |
 | 2026-11-28 | The SDK bundles LLVM-MinGW (UCRT) on Windows, and on Linux clang 23 with a musl sysroot and a static OpenSSL 3.5 libcrypto, so programs are static and `vex:crypto` needs no `libssl-dev`; macOS bundles no toolchain and uses the Xcode Command Line Tools. `vex` looks for `$CC`, then the toolchain next to its own binary, then the PATH. |
 | 2026-11-28 | Empty heap pages go back to the system only after a major collection, keeping the most pages needed since the previous one (`madvise` on macOS and Linux, `MEM_DECOMMIT` on Windows); objects of 1 MB or more get their own mapping. |
 | 2026-11-28 | The collector scans heap objects, globals and runtime roots precisely from per-type layouts emitted by the compiler, kept once per page by grouping pages by size class and layout, but scans thread stacks conservatively: a shadow stack cost 13 to 27% for no gain in a collector that never moves objects. |
