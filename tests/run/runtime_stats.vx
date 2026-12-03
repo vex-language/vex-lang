@@ -1,3 +1,4 @@
+// stress: 500
 import "vex:runtime"
 
 struct Node {
