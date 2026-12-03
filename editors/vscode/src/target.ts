@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { isAppProject, vexUiExtension } from "./app";
 import { activeProject } from "./vex";
 
 /** Where Run starts the program: this computer, or a board reached over SSH. */
@@ -29,6 +30,15 @@ export function projectBoard(project: string | undefined): { host: string; syste
   return { host: dir ? `${host}:${dir}` : host, system: value("target") ?? "linux-arm64" };
 }
 
+/**
+ * Reports whether the Vex UI extension runs the project around [uri] or the
+ * active editor, so that this extension leaves its run target and its Run
+ * and Debug lenses for `main` out.
+ */
+export function appRunsElsewhere(uri?: vscode.Uri): boolean {
+  return vscode.extensions.getExtension(vexUiExtension) !== undefined && isAppProject(activeProject(uri));
+}
+
 /** Keeps the run target of the workspace and shows it in the status bar. */
 export class RunTargets implements vscode.Disposable {
   private readonly item = vscode.window.createStatusBarItem("vex.target", vscode.StatusBarAlignment.Right, 89);
@@ -37,7 +47,11 @@ export class RunTargets implements vscode.Disposable {
   constructor(private readonly state: vscode.Memento) {
     this.item.name = "Vex Run Target";
     this.item.command = "vex.selectTarget";
-    this.disposables = [this.item, vscode.window.onDidChangeActiveTextEditor(() => this.show())];
+    this.disposables = [
+      this.item,
+      vscode.window.onDidChangeActiveTextEditor(() => this.show()),
+      vscode.extensions.onDidChange(() => this.show()),
+    ];
     this.show();
   }
 
@@ -102,7 +116,9 @@ export class RunTargets implements vscode.Disposable {
       t.kind === "local"
         ? "Run starts the program on this computer. Click to pick a board."
         : `Run builds for ${t.system}, copies the program to ${t.host} and runs it there. Click to change.`;
-    if (vscode.window.activeTextEditor?.document.languageId === "vex") this.item.show();
+    const elsewhere = appRunsElsewhere();
+    void vscode.commands.executeCommand("setContext", "vex.appRunsElsewhere", elsewhere);
+    if (vscode.window.activeTextEditor?.document.languageId === "vex" && !elsewhere) this.item.show();
     else this.item.hide();
   }
 

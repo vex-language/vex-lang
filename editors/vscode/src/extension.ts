@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import type { LanguageClient } from "vscode-languageclient/node";
 import { Server } from "./client";
 import * as commands from "./commands";
 import { debugActive, debugTest, VexDebugAdapterFactory, VexDebugConfigurationProvider } from "./debug";
@@ -7,7 +8,7 @@ import { VexStatus } from "./status";
 import { RunTargets } from "./target";
 import { runActive, runVexTask, VexTaskProvider } from "./tasks";
 import { VexTests } from "./testing";
-import { activeVexFile, forgetVex, runTarget } from "./vex";
+import { activeProject, activeVexFile, forgetVex, runTarget, vexPath } from "./vex";
 
 let server: Server | undefined;
 
@@ -16,8 +17,18 @@ const selector: vscode.DocumentSelector = [
   { scheme: "untitled", language: "vex" },
 ];
 
-/** What the extension's own tests reach into. */
-export interface Internals {
+/** What other extensions, such as Vex UI, get from this one. */
+export interface VexApi {
+  /** Returns the project of the active editor, or of the first workspace folder. */
+  activeProject(): string | undefined;
+  /** Returns the `vex` executable that the extension runs. */
+  vexPath(): string;
+  /** Returns the client of the running language server, if it runs. */
+  client(): LanguageClient | undefined;
+}
+
+/** What the extension's own tests reach into, besides [VexApi]. */
+export interface Internals extends VexApi {
   runAllTests(): Promise<Record<string, string>>;
   createProject(parent: string, name: string, lib: boolean): Promise<string | undefined>;
   serverHasOutline(): boolean;
@@ -92,6 +103,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Intern
       }
       if (e.affectsConfiguration("vex.codeLens")) lenses.refresh();
     }),
+    vscode.extensions.onDidChange(() => lenses.refresh()),
   );
   // In an untrusted folder nothing runs vex until the user trusts it.
   let tests: VexTests | undefined;
@@ -109,6 +121,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<Intern
     context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(() => void startTools()));
   }
   return {
+    activeProject: () => activeProject(),
+    vexPath,
+    client: () => server?.languageClient,
     runAllTests: async () => (tests ? tests.runAllForTest() : {}),
     createProject: commands.createProject,
     serverHasOutline: () => server?.hasOutline ?? false,

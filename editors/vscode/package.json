@@ -463,6 +463,10 @@
       ],
       "commandPalette": [
         {
+          "command": "vex.selectTarget",
+          "when": "!vex.appRunsElsewhere"
+        },
+        {
           "command": "vex.run",
           "when": "editorLangId == vex"
         },

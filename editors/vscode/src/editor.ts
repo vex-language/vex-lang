@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { findMains, outline, OutlineItem, OutlineKind } from "./outline";
+import { appRunsElsewhere } from "./target";
 import { findTests } from "./testParse";
 
 const symbolKinds: Record<OutlineKind, vscode.SymbolKind> = {
@@ -53,7 +54,10 @@ export class VexSymbolProvider implements vscode.DocumentSymbolProvider {
   }
 }
 
-/** Shows Run and Debug above `fn main`, and Run Test above each test. */
+/**
+ * Shows Run and Debug above `fn main`, unless the Vex UI extension runs the
+ * app, and Run Test and Debug Test above each test.
+ */
 export class VexCodeLensProvider implements vscode.CodeLensProvider {
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChangeCodeLenses = this.changed.event;
@@ -68,7 +72,8 @@ export class VexCodeLensProvider implements vscode.CodeLensProvider {
     if (!vscode.workspace.getConfiguration("vex").get<boolean>("codeLens.enabled", true)) return [];
     const text = document.getText();
     const lenses: vscode.CodeLens[] = [];
-    for (const main of findMains(text)) {
+    const mains = appRunsElsewhere(document.uri) ? [] : findMains(text);
+    for (const main of mains) {
       const range = new vscode.Range(main.line, main.column, main.line, main.column + 2);
       lenses.push(
         new vscode.CodeLens(range, { title: "$(play) Run", command: "vex.run", tooltip: "Run this program" }),

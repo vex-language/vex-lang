@@ -46,6 +46,11 @@ export class Server implements vscode.Disposable {
     await this.start();
   }
 
+  /** The client of the running server, if it runs. */
+  get languageClient(): LanguageClient | undefined {
+    return this.client;
+  }
+
   /** Reports whether the running server lists a file's declarations itself. */
   get hasOutline(): boolean {
     return Boolean(this.client?.initializeResult?.capabilities.documentSymbolProvider);
