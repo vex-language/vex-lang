@@ -355,6 +355,7 @@ let a = ages["ann"]            // int?, nil when the key is missing
 let z = ages["zoe"] ?? 0
 if let b = ages["bob"] { println(b) }
 ages.remove("bob")             // returns the removed value, an int?
+ages.clear()                   // removes every entry
 let backup = ages.copy()       // a separate map with the same entries
 println(ages.len, ages.contains("cat"), ages.keys, ages.values)
 
@@ -396,7 +397,7 @@ for e in stock.entries { println(e.key, e.value) }
 | `.mapValues { v in ... }` | A new map with the same keys, in the same order, and what the function returns as values. The function can't return an optional |
 | `.entries` | The entries as a list of `({K key, V value})` records, in order |
 
-- `getOrPut` and `update` change the map, so they can't be used on a constant map. `filter`, `mapValues` and `entries` leave it as it is.
+- `getOrPut`, `update`, `remove` and `clear` change the map, so they can't be used on a constant map. `filter`, `mapValues` and `entries` leave it as it is.
 - `filter` and `mapValues` visit the entries there were at the start, as a `for` loop does.
 - `update` never adds a key. To count with it, add the key when the result is `nil`: `if m.update(k, fn(n) => n + 1) == nil { m[k] = 1 }`. In an `if` condition the function goes in the parentheses, since a `{` there starts the body.
 
@@ -426,6 +427,7 @@ let list = primes.toList()
 | `.len`, `.isEmpty` | Properties |
 | `.contains(x)` | Whether `x` is in the set |
 | `.insert(x)`, `.remove(x)` | Change the set in place; they give whether it changed |
+| `.clear()` | Removes every item |
 | `.union(other)`, `.intersection(other)`, `.subtracting(other)` | New sets; `other` is a set or a list of the same items |
 | `.isSubset(of: other)` | Whether every item is in `other`, a set or a list |
 | `.toList()`, `.copy()` | A new list or set with the same items |
@@ -833,6 +835,7 @@ let grid: [(int, int): string] = [(0, 0): "origin"]
 - `hash(a, b, ...)` combines the hashes of its arguments into an `int`. Inside a type whose `hash` method takes parameters, `hash(x)` calls that method.
 - Lists compare element by element, maps entry by entry and sets item by item whatever their order, optionals by their value or both `nil`, and records field by field. Each works when its elements have `==`.
 - `===` and `!==` tell whether two references are the same object: structs, lists, maps, sets, `Bytes`, interface values, C handles, enums whose cases carry values, and functions. They don't apply to ints, strings and other values.
+- They work on optionals of these too, as in Swift: two `nil`s are identical and `nil` is never identical to an object, so `old === new` with `old: Element?` and `new: Element` tells whether `old` holds that same element, and `child === nil` whether there is none.
 - Function values are identical when they are copies of one value: `let g = f` gives `f === g`. Two closures made separately are different, even from the same code, since each has its own captured variables; closures that capture nothing and tear-offs of the same function are one value wherever they are made.
 - A field holding a function, or an optional one, compares by identity in a derived `==`, so `struct Button: Equatable { label: string; action: fn() }` works. A closure made anew each time makes the struct unequal to the old one, which errs on the side of "changed". Such a struct can't be `Hashable`.
 - Records of key types are hashable, so they can be map keys without declaring anything.

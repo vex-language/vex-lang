@@ -3580,6 +3580,17 @@ static bool vx_map_remove(vx_map *m, const void *key, void *out) {
     return true;
 }
 
+// Removes every entry of [m], keeping its capacity. A loop over it then
+// ends, since the entries it would visit are gone.
+static void vx_map_clear(vx_map *m) {
+    if (m->used == 0) return;
+    memset(m->entries, 0, (size_t)(m->used * m->esz));
+    memset(m->index, 0xff, (size_t)(m->mask + 1) * sizeof(int32_t));
+    m->used = 0;
+    m->len = 0;
+    m->epoch++;
+}
+
 // The position of a loop over a map. It visits the entries that existed
 // when the loop started, in order, skipping ones removed since.
 typedef struct {

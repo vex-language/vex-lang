@@ -1,0 +1,36 @@
+/// An optional converts to an AnyHashable? as a whole, so nil stays nil.
+struct Box { key: AnyHashable? = nil }
+struct G<T> { v: T }
+fn isNil(key: AnyHashable?) -> bool => key == nil
+fn pass(key: AnyHashable?) -> AnyHashable? => key
+fn fromInt(x: int?) -> AnyHashable? => x
+fn main() {
+    let k: AnyHashable? = nil
+    let ah0: AnyHashable = "x"
+    let n: int? = nil
+    let s: int? = 5
+    println(isNil(n), isNil(s), isNil(k), pass(k) == nil, fromInt(n) == nil, fromInt(s) == nil)
+    let b = Box(key: k)
+    println(b.key == nil)
+    b.key = n
+    println(b.key == nil)
+    b.key = s
+    println(b.key == nil, b.key == 5)
+    let l: [AnyHashable?] = [k, n, s, nil, 3]
+    for x in l { print(x == nil, " ") }
+    println()
+    let m: [AnyHashable: int] = [ah0: 1]
+    println(m[ah0] == 1)
+    let ah: AnyHashable = 7
+    let ah2: AnyHashable = ah
+    let ah3: AnyHashable? = ah
+    println(ah2 == 7, ah3 == 7, ah3 == nil)
+    let li: [int?] = [nil, 1]
+    let la: [AnyHashable?] = li
+    println(la[0] == nil, la[1] == nil)
+    let g = G<AnyHashable?>(v: k)
+    println(g.v == nil)
+    var opt2: AnyHashable? = s
+    opt2 = k
+    println(opt2 == nil)
+}

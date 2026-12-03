@@ -288,6 +288,7 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	for _, e := range info.Enums {
 		g.line("typedef struct %s %s;", enumName(e), enumName(e))
 	}
+	g.tyinfoType()
 	g.valueTypedefs()
 	g.descType()
 	g.writeTypeInfos()
@@ -2278,10 +2279,7 @@ func (g *gen) value(e ast.Expr) string {
 				cmp = "!="
 			}
 			return g.ordered([]ast.Expr{e.X, e.Y}, func(cs []string) string {
-				if _, ok := operand.(*types.FuncType); ok {
-					return fmt.Sprintf("(%svx_fn_same(%s, %s))", map[string]string{"!=": "!"}[cmp], cs[0], cs[1])
-				}
-				return fmt.Sprintf("((void *)(%s) %s (void *)(%s))", cs[0], cmp, cs[1])
+				return g.identity(e, cmp, cs[0], cs[1])
 			})
 		}
 		if (e.Op == lexer.Eq || e.Op == lexer.NotEq) && g.info.Operators[e] == nil && needsEqFunc(operand) {
@@ -2852,6 +2850,8 @@ func (g *gen) memberBuiltin(e *ast.CallExpr, c *types.Call, line int) string {
 					decl(m.Key, k), cs[1], ctype(o), r, decl(m.Value, v), cs[0], line, k, v, r, wrapOpt(o, v), r)
 			case "copy":
 				return "vx_map_copy(" + cs[0] + ")"
+			case "clear":
+				return fmt.Sprintf("vx_map_clear(vx_map_mut(%s, %d))", cs[0], line)
 			}
 			return g.mapMember(e, c, m, cs, line)
 		}
