@@ -2274,10 +2274,7 @@ func (g *gen) value(e ast.Expr) string {
 				cmp = "!="
 			}
 			return g.ordered([]ast.Expr{e.X, e.Y}, func(cs []string) string {
-				if _, ok := operand.(*types.FuncType); ok {
-					return fmt.Sprintf("(%svx_fn_same(%s, %s))", map[string]string{"!=": "!"}[cmp], cs[0], cs[1])
-				}
-				return fmt.Sprintf("((void *)(%s) %s (void *)(%s))", cs[0], cmp, cs[1])
+				return g.identity(e, cmp, cs[0], cs[1])
 			})
 		}
 		if (e.Op == lexer.Eq || e.Op == lexer.NotEq) && g.info.Operators[e] == nil && needsEqFunc(operand) {

@@ -1,0 +1,22 @@
+struct Plain {
+    v: int
+}
+
+struct Other {
+    v: int
+}
+
+fn main() {
+    let p: Plain? = Plain(v: 1)
+    let o: Other? = nil
+    let n: int? = 1
+    let a = p === o
+    let b = n === nil
+    let c = nil === nil
+    let d = p === Other(v: 2)
+}
+
+// error: 13:13: can't compare Plain? and Other? with '==='
+// error: 14:13: '===' compares references, but an int? is a value
+// error: 15:21: can't tell the type of nil
+// error: 16:13: can't compare Plain? and Other with '==='
