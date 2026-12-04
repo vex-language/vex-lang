@@ -128,7 +128,7 @@ func (g *gen) mapMember(e *ast.CallExpr, c *types.Call, m *types.Map, cs []strin
 		out, u := g.temp(), g.temp()
 		res := g.info.Types[e].(*types.Map)
 		return fmt.Sprintf("({ vx_map *%s = %s; vx_fn %s = %s; vx_map *%s = %s; %s%s = %s; *(%s*)vx_map_set(%s, &%s) = %s; } %s; })",
-			mv, cs[0], f, cs[1], out, g.newMap(res), loop(), decl(res.Value, u), call(c.Args[0], v), ctype(res.Value), out, k, u, out)
+			mv, cs[0], f, cs[1], out, "vx_map_room("+g.newMap(res)+", "+mv+"->len)", loop(), decl(res.Value, u), call(c.Args[0], v), ctype(res.Value), out, k, u, out)
 	}
 	return ""
 }

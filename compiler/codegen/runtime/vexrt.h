@@ -3982,7 +3982,7 @@ VX_FN vx_list *vx_bytes_from_base64(vx_str s) {
 }
 
 VX_FN vx_list *vx_str_chars(vx_str s) {
-    vx_list *l = vx_list_new(sizeof(vx_str), VX_PM_STR, 0, NULL);
+    vx_list *l = vx_list_make(sizeof(vx_str), 0, vx_str_len(s), NULL, VX_PM_STR);
     int64_t i = 0;
     while (i < s.len) {
         int64_t j = i + vx_utf8_width(s, i);
@@ -4152,10 +4152,9 @@ VX_FN int64_t vx_map_slot(vx_map *m, const void *key, uint64_t h) {
     }
 }
 
-// Makes room for one more entry: compacts away holes, and doubles the
-// capacity unless compaction alone frees enough.
-VX_FN void vx_map_grow(vx_map *m) {
-    int64_t cap = m->cap == 0 ? 8 : (m->len * 2 > m->cap ? m->cap * 2 : m->cap);
+// Gives [m] room for [cap] entries, at least its live ones: compacts away
+// holes and rebuilds the index.
+VX_FN void vx_map_resize(vx_map *m, int64_t cap) {
     if (cap > INT32_MAX / 2) vx_fail(0, "map is too big");
     char *entries = cap == m->cap ? m->entries : vx_alloc_t((size_t)(cap * m->esz), m->emask, (size_t)m->esz);
     int64_t n = 0;
@@ -4182,6 +4181,19 @@ VX_FN void vx_map_grow(vx_map *m) {
         m->index[s] = (int32_t)i;
     }
     vx_remember(m);
+}
+
+// Makes room for one more entry: compacts away holes, and doubles the
+// capacity unless compaction alone frees enough.
+VX_FN void vx_map_grow(vx_map *m) {
+    vx_map_resize(m, m->cap == 0 ? 8 : (m->len * 2 > m->cap ? m->cap * 2 : m->cap));
+}
+
+// Returns the new, empty map [m] with room for [n] entries, so filling it
+// allocates nothing more.
+VX_FN vx_map *vx_map_room(vx_map *m, int64_t n) {
+    if (n > 0) vx_map_resize(m, n < 8 ? 8 : n);
+    return m;
 }
 
 // Returns a pointer to the value of [key], or NULL if it is missing.
@@ -4272,7 +4284,7 @@ VX_FN vx_list *vx_map_list(vx_map *m, bool values) {
     uint64_t mask = m->esz > 512 ? ~(uint64_t)0 : m->emask >> ((values ? m->voff : VX_MAP_KEY) / 8);
     int64_t esz = values ? m->vsz : m->ksz;
     if (esz <= 512) mask &= VX_ONES(esz);
-    vx_list *l = vx_list_new(esz, mask, 0, NULL);
+    vx_list *l = vx_list_make(esz, 0, m->len, NULL, mask);
     for (int64_t i = 0; i < m->used; i++) {
         char *e = VX_MAP_ENTRY(m, i);
         if (VX_MAP_SEQ(e) != 0) vx_list_push(l, e + (values ? m->voff : VX_MAP_KEY));
