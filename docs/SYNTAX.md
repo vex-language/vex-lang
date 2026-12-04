@@ -1520,7 +1520,7 @@ warning: 'draw' is deprecated: use render() instead
 - It goes on functions, structs, enums, interfaces, type aliases, extern types, constants, fields, methods, getters, setters, enum cases and interface requirements. On an extension it marks every member the extension adds. The message is optional: `@deprecated` alone warns without one.
 - Each use from another module is a warning at the use, in `vex build`, `vex run`, `vex check` and the editor. Uses inside the declaring module don't warn, as in Dart, so a library can keep calling its own deprecated code. A type that implements a deprecated interface requirement doesn't warn; calls through the interface do.
 - `vex doc` shows the message above the declaration's doc comment.
-- `@deprecated` is the only attribute.
+- `@deprecated` and [`@expectFatal`](#tests), which goes before a test, are the only attributes.
 - `vex:` modules come with the compiler:
   - `vex:math`: `abs`, `min`, `max`, `clamp`, `pow` and `gcd` for integers and comparable values; `sqrt`, `cbrt`, `powf`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `floor`, `ceil`, `round`, `trunc`, `absf` and `pi()` for floats
   - `vex:strings`: `repeat`, `join`, `padLeft`, `padRight`, which are also the methods `s.repeat(n)`, `parts.join(sep)`, `s.padStart(width, with: fill)` and `s.padEnd(width, with: fill)`
@@ -3786,6 +3786,21 @@ app/
 
 - `expect(cond)` reports a failure and lets the test go on, so one run shows every problem. When `cond` compares two values (`==`, `!=`, `<`, `<=`, `>`, `>=`), the failure shows both; an optional second argument adds a message. `expect` only works in tests.
 - A test with `throws` may use `try`; an error passed up out of it fails the test.
+- `@expectFatal("text")` on the line before a test makes it pass only when it stops with a fatal runtime error whose message contains the text, as Rust's `#[should_panic(expected = ...)]` does: an index out of range, a `panic`, a failed `assert`, an integer overflow or division by zero, running out of memory, in the test's own code or in an isolate it started. `@expectFatal` alone accepts any fatal error. The test fails when it ends without one, when the message doesn't contain the text (the error is shown below what was expected), or when an `expect` failed before it. An error thrown out of a `throws` test isn't a fatal error, and a crash in C code or a stack overflow fails the test as before. The error's hooks (`os.onFatalError`) don't run.
+
+```swift
+@expectFatal("out of range")
+test "rejects an index past the end" {
+    let xs = [1, 2, 3]
+    println(xs[5])
+}
+```
+
+```text
+✓ rejects an index past the end
+✗ pops an empty stack
+  expected a fatal error containing "empty stack", but the test ended without one
+```
 - Each test runs in its own process, so a runtime error or crash fails that test and the others still run (a test library run by a host app is the exception; see below). `vex test -filter parse` runs only the tests whose names contain `parse`. A test that runs longer than 30 seconds fails, and the others still run; `vex test -timeout 120` sets another limit.
 - A test can't await; use `run(future)` to wait for async work.
 - The exit status is 1 when a test fails.
@@ -3809,6 +3824,7 @@ int main(int argc, char **argv) { return vex_test_main(argc, argv); }
 - `vex_test_main` does everything itself: it starts the runtime, so the host calls neither `vex_start` nor `vex_poll`, runs the tests on the calling thread, prints what `vex test` prints, the summary included, and returns the exit status `vex test` would: 0 when every test passed, 1 when one failed, 2 for bad arguments. A host's `main` is that one line; call it once.
 - It reads `vex test`'s flags from its arguments: `-filter text`, `-timeout seconds` and `--update-snapshots`, with one dash or two and the value after a space or `=`. `vex test --archive` itself takes none of them, since they choose how a run goes, not how the library is built.
 - iOS can't fork, so the tests run one after another in the host's process, not each in its own. A failing `expect` or an error thrown out of a test fails that test and the run goes on, but a runtime error or crash ends the whole run: the failing test is named and the error printed, the tests after it don't run and no summary follows, and the exit status is 1. A test past its timeout ends the run the same way. Tests share the process, so variables outside functions keep what earlier tests set.
+- For the same reason a test marked `@expectFatal` is skipped there, since the error it waits for would end the run: it prints `- name (skipped: it expects a fatal error, which would end this process)`, the summary counts it, as in `3 tests: 2 passed, 0 failed, 1 skipped`, and it doesn't change the exit status. Run it with `vex test` on the Mac. Tests run under the debugger, all in one process too, skip it the same way.
 - The library's name comes from the file or project, `libcalc_test.a` for `calc_test.vx`, or from `-o`. A project with tests in several modules, or `./...`, builds a library for each module, each with its own `vex_test_main`, into the current folder or the folder `-o` names, such as `libui_test.a` and `libui_lib_src_state_test.a`; a host links one of them.
 - `testing.testFile` is the path the test file had when the library was built. The iOS Simulator sees the Mac's files, so snapshot helpers compare and, with `--update-snapshots`, write there as on the Mac; on a device that path doesn't exist, and reading or writing it throws as for any missing file.
 
