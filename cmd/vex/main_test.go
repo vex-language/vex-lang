@@ -250,7 +250,7 @@ func TestBuild(t *testing.T) {
 func TestEmitC(t *testing.T) {
 	path := writeFile(t, "fn main() {\n    println(\"hi\")\n}\n")
 	code, out, _ := runCLI("emit-c", path)
-	if code != exitOK || !strings.Contains(out, "static void fn_main(void)") || !strings.Contains(out, "int main(int argc, char **argv)") {
+	if code != exitOK || !strings.Contains(out, "VX_PFN void fn_main(void)") || !strings.Contains(out, "int main(int argc, char **argv)") {
 		t.Errorf("code %d, output:\n%s", code, out)
 	}
 }
@@ -499,8 +499,8 @@ func TestBuildModes(t *testing.T) {
 	}
 }
 
-// A debug build points the C of each statement at its Vex line, and the
-// rest back at the kept C file.
+// A debug build points the C of each statement at its Vex line, and any
+// C after them from no Vex source back at the kept C file.
 func TestBuildLineInfo(t *testing.T) {
 	needCC(t)
 	path := writeFile(t, "fn half(n: int) -> int {\n    let x = 10\n    return x / n\n}\n\nfn main() {\n    for i in 0..2 {\n        println(half(i + 1))\n    }\n    println(\"done\")\n}\n")
@@ -521,10 +521,10 @@ func TestBuildLineInfo(t *testing.T) {
 		code string
 		line int
 	}{
-		{"static int64_t fn_half(", 1},
+		{"VX_PFN int64_t fn_half(", 1},
 		{"int64_t v_x = INT64_C(10);", 2},
 		{"vx_div(v_x, v_n", 3},
-		{"static void fn_main(", 6},
+		{"VX_PFN void fn_main(", 6},
 		{"vx_int_str(", 8},
 		{`VX_LIT("done")`, 10},
 	} {
@@ -549,18 +549,13 @@ func TestBuildLineInfo(t *testing.T) {
 			t.Errorf("no C line holds %s", tt.code)
 		}
 	}
-	back := 0
+	// The program's own units come last and are mapped to the end, so
+	// directives pointing back may be few or none.
 	for i, l := range lines {
 		var n int
-		if _, err := fmt.Sscanf(l, "#line %d "+strconv.Quote(out+".c"), &n); err == nil {
-			back++
-			if n != i+2 {
-				t.Errorf("line %d points back at line %d, want %d", i+1, n, i+2)
-			}
+		if _, err := fmt.Sscanf(l, "#line %d "+strconv.Quote(out+".c"), &n); err == nil && n != i+2 {
+			t.Errorf("line %d points back at line %d, want %d", i+1, n, i+2)
 		}
-	}
-	if back == 0 {
-		t.Error("no directive points back at the C file")
 	}
 	if got, err := exec.Command(out).Output(); err != nil || string(got) != "10\n5\ndone\n" {
 		t.Errorf("debug program: %q, %v", got, err)

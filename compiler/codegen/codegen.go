@@ -87,12 +87,21 @@ type gen struct {
 	// Lists and structs that need a function to show their values.
 	reprs map[string]types.Type
 
-	// Closures: environment structs and prototypes, and their bodies, with
-	// the C function of each.
-	lamDecls strings.Builder
-	lams     strings.Builder
-	nlams    int
+	// The C function of each closure.
 	litNames map[*ast.FuncLit]string
+
+	// The prototypes of the wrappers of functions used as values.
+	wrapDecls strings.Builder
+
+	// The wrappers of extern functions, which every unit that calls one
+	// compiles, so a C function that this target lacks is only named by
+	// the units that call it.
+	externDefs strings.Builder
+
+	// The translation units the code is written into, by name, and the
+	// one being written.
+	units map[string]*unit
+	cur   *unit
 
 	// Encoders and decoders of values sent between isolates, by mangled
 	// type, the entry functions of new isolates, and the comparisons that
@@ -104,7 +113,6 @@ type gen struct {
 	// its branches are written.
 	ifResults map[*ast.IfExpr]string
 	codecDefs strings.Builder
-	nisos     int
 
 	// The C variable each collection being built adds its elements to.
 	builds map[ast.Expr]string
@@ -138,7 +146,6 @@ type gen struct {
 
 	// The loops being generated, by body.
 	loopBodies map[*ast.Block]*loopInfo
-	nloops     int
 
 	// The value type of the stream function being generated.
 	yields types.Type
@@ -196,6 +203,61 @@ func Generate(info *types.Info, srcName string) string {
 
 // Like [Generate], with the choices in [opts].
 func GenerateWith(info *types.Info, srcName string, opts Options) string {
+	return GenerateUnits(info, srcName, opts).Join(opts.CFile)
+}
+
+// A program's C split into translation units that compile on their own,
+// so a build can reuse the objects of units whose text hasn't changed.
+// Each unit is compiled with VX_SPLIT defined, after [Prelude], [Runtime]
+// and [Header]; the runtime is compiled once more on its own, with
+// VX_RT_DEFINE also defined, to hold its definitions.
+type Split struct {
+	// The macros the runtime reads, such as VX_TRACES.
+	Prelude string
+
+	// The runtime, the same for every program with the same prelude.
+	Runtime string
+
+	// The program's declarations, which every unit includes.
+	Header string
+
+	// The program's units in a stable order. The first is compiled with
+	// VX_PROG_DEFINE defined, so it holds the definitions of the
+	// functions and data that [Header] defines.
+	Units []Unit
+}
+
+// A translation unit of a program.
+type Unit struct {
+	// Tells the unit apart from the program's others, such as "main" or
+	// "mod3net" for the module `net`.
+	Name string
+	Text string
+
+	// Set when the unit includes C headers from outside the program,
+	// whose changes don't show in [Text].
+	External bool
+}
+
+// Returns the C of [s] as one translation unit. When [cfile], the file
+// the C compiler reads it from, is set, a `#line` directive points back
+// at it after each run of lines from Vex source.
+func (s *Split) Join(cfile string) string {
+	var b strings.Builder
+	b.WriteString(s.Prelude)
+	b.WriteString(s.Runtime)
+	b.WriteString(s.Header)
+	for _, u := range s.Units {
+		b.WriteString(u.Text)
+	}
+	if cfile != "" {
+		return PointBack(b.String(), cfile)
+	}
+	return b.String()
+}
+
+// Like [GenerateWith], split into translation units.
+func GenerateUnits(info *types.Info, srcName string, opts Options) *Split {
 	g := &gen{traces: opts.Traces, info: info, reprs: map[string]types.Type{}, fnValues: map[*types.Func]bool{}, throwingValues: map[*types.Func]bool{},
 		opts: map[string]*types.Optional{}, recs: map[string]*types.Record{}, recvs: map[ast.Expr]string{}, chaining: map[ast.Expr]bool{},
 		builds: map[ast.Expr]string{}, fills: map[ast.Expr]fill{}, litNames: map[*ast.FuncLit]string{}, localNames: map[*ast.FuncLit]string{}, codecs: map[string]bool{},
@@ -231,9 +293,12 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	}
 
 	// Function bodies come first, since they discover the closures and
-	// function values whose declarations must precede them.
-	var defs strings.Builder
-	g.b = &defs
+	// function values whose declarations must precede them. Each goes
+	// into a translation unit: its module's, or one of those the modules
+	// share.
+	g.units = map[string]*unit{}
+	mainUnit := g.unit("main", "m", 0, 0)
+	g.use(g.unit("types", "t", 1, 0))
 	for _, s := range heapStructs(info) {
 		g.constructor(s)
 	}
@@ -250,13 +315,22 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 			g.caseConstructor(cs)
 		}
 	}
+	g.use(g.unit("reprs", "p", 2, 0))
 	for _, name := range g.reprNames() {
 		g.repr(name, g.reprs[name])
 	}
+	copies := map[*types.Func]bool{}
 	for _, f := range info.Funcs {
+		for _, c := range f.Copies {
+			copies[c] = true
+		}
+	}
+	for _, f := range info.Funcs {
+		g.use(g.funcUnit(f, copies[f]))
 		g.function(f)
 	}
 	for _, f := range info.Funcs {
+		g.use(g.funcUnit(f, copies[f]))
 		if g.fnValues[f] {
 			g.fnValueWrapper(f, false)
 		}
@@ -267,26 +341,30 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 			g.spawnWrapper(f)
 		}
 	}
+	g.use(mainUnit)
 	consts := g.constsInit(info)
 	vars := g.varsInit(info)
 
-	var out strings.Builder
-	g.b, g.ind = &out, 0
+	var prelude strings.Builder
 	if g.traces {
-		g.line("#define VX_TRACES 1")
+		prelude.WriteString("#define VX_TRACES 1\n")
 	}
 	if info.Testing {
-		g.line("#define VX_TEST_CLOCK 1")
+		prelude.WriteString("#define VX_TEST_CLOCK 1\n")
 	}
-	g.b.WriteString(runtime)
+	rt := runtime
 	for _, m := range info.Modules {
 		if m.Path == "vex:crypto" {
-			g.b.WriteString(cryptoRuntime)
+			rt += cryptoRuntime
 		}
 	}
+
+	var out strings.Builder
+	g.b, g.ind = &out, 0
 	g.line("")
 	g.line("// --- Program ---")
 	g.line("")
+	g.b.WriteString(programLinkage)
 	for _, s := range heapStructs(info) {
 		g.line("typedef struct %s %s;", structName(s), structName(s))
 	}
@@ -323,30 +401,34 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	}
 	g.line("")
 	for _, s := range heapStructs(info) {
-		g.line("static %s;", constructorSig(s))
+		g.line("VX_PFN %s;", constructorSig(s))
 	}
 	for _, e := range info.Enums {
 		for _, cs := range e.Cases {
-			g.line("static %s;", caseSig(cs))
+			g.line("VX_PFN %s;", caseSig(cs))
 		}
 	}
 	for _, name := range g.reprNames() {
-		g.line("static vx_str repr_%s(%s);", name, decl(g.reprs[name], "v"))
-		g.line("static void wr_%s(vx_buf *b, %s);", name, decl(g.reprs[name], "v"))
+		g.line("VX_PFN vx_str repr_%s(%s);", name, decl(g.reprs[name], "v"))
+		g.line("VX_PFN void wr_%s(vx_buf *b, %s);", name, decl(g.reprs[name], "v"))
 		if showsInline(g.reprs[name]) {
-			g.line("static vx_str show_%s(%s);", name, decl(g.reprs[name], "v"))
+			g.line("VX_PFN vx_str show_%s(%s);", name, decl(g.reprs[name], "v"))
 		}
 	}
 	for _, f := range info.Funcs {
 		if f.Decl.Variadic {
 			continue
 		}
-		g.line("static %s;", g.signature(f, false))
+		if f.Decl.Extern {
+			g.line("static inline %s;", g.signature(f, false))
+			continue
+		}
+		g.line("VX_PFN %s;", g.signature(f, false))
 		if f.Async && !f.Streams() {
-			g.line("static %s;", spawnSig(f))
+			g.line("VX_PFN %s;", spawnSig(f))
 		}
 	}
-	g.b.WriteString(g.lamDecls.String())
+	g.b.WriteString(g.wrapDecls.String())
 	for _, s := range info.Structs {
 		if len(s.Interfaces) > 0 {
 			g.structDescriptor(s)
@@ -359,11 +441,13 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	}
 	g.b.WriteString(g.codecDecls.String())
 	g.b.WriteString(g.codecDefs.String())
+	g.b.WriteString(g.externDefs.String())
 	g.constsStruct(info)
 	g.varsStruct(info)
 	g.b.WriteString(g.jsonDefs.String())
-	g.b.WriteString(defs.String())
-	g.b.WriteString(g.lams.String())
+	header := out.String()
+
+	g.enter(&mainUnit.defs)
 	g.b.WriteString(consts)
 	g.b.WriteString(vars)
 	g.keepReprs()
@@ -380,24 +464,46 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	if info.Testing {
 		g.testWrappers()
 	}
-	if opts.Library && info.Testing {
+	switch {
+	case opts.Library && info.Testing:
 		g.testLibraryMain(vars != "", consts != "")
-		return g.finish(info)
-	}
-	if opts.Library {
+	case opts.Library:
 		g.libraryStart(info, vars != "", consts != "")
-		return g.finish(info)
+	default:
+		g.programMain(info, vars != "", consts != "")
 	}
+	// The functions giving extern constants include the program's C
+	// headers, which the build can't see change, so they have a unit of
+	// their own.
+	cheaders := g.unit("cheaders", "h", 4, 0)
+	cheaders.external = true
+	g.enter(&cheaders.defs)
+	g.externConsts(info)
+
+	split := &Split{Prelude: prelude.String(), Runtime: rt, Header: header}
+	for _, u := range g.sortedUnits() {
+		text := u.decls.String() + u.defs.String() + u.lams.String()
+		if u != mainUnit && strings.TrimSpace(text) == "" {
+			continue
+		}
+		split.Units = append(split.Units, Unit{Name: u.name, Text: text, External: u.external})
+	}
+	return split
+}
+
+// Writes the C main of the program described by [info]. [vars] and
+// [consts] tell whether it has variables and constants kept in globals.
+func (g *gen) programMain(info *types.Info, vars, consts bool) {
 	g.line("int main(int argc, char **argv) {")
 	g.line("    vx_argc = argc;")
 	g.line("    vx_argv = argv;")
 	g.line("    vx_init(__builtin_frame_address(0));")
 	g.line("    vx_files = vx_srcs;")
-	if vars != "" {
+	if vars {
 		g.line("    vx_vars_parts = vx_v_parts;")
 		g.line("    vx_vars_len = vx_v_len;")
 	}
-	if consts != "" {
+	if consts {
 		g.line("    vx_consts_init();")
 	}
 	switch main := mainFunc(info); {
@@ -428,22 +534,12 @@ func GenerateWith(info *types.Info, srcName string, opts Options) string {
 	}
 	g.line("    return 0;")
 	g.line("}")
-	return g.finish(info)
-}
-
-// Ends the C of the program described by [info] and returns all of it.
-func (g *gen) finish(info *types.Info) string {
-	g.externConsts(info)
-	if g.lines != nil {
-		return pointBack(g.b.String(), g.lines.CFile)
-	}
-	return g.b.String()
 }
 
 // Returns the C source [src] with a `#line` directive pointing back at
 // [cfile] before each run of lines that follows lines from Vex source. A
 // directive naming the file the one before it named leaves the name out.
-func pointBack(src, cfile string) string {
+func PointBack(src, cfile string) string {
 	var b strings.Builder
 	b.Grow(len(src))
 	n, mapped, after, file := 0, false, false, ""
@@ -898,7 +994,7 @@ func constructorSig(s *types.Struct) string {
 
 func (g *gen) constructor(s *types.Struct) {
 	g.line("")
-	g.line("static %s {", constructorSig(s))
+	g.line("VX_PFN %s {", constructorSig(s))
 	if s.ByValue() {
 		g.line("    %s o;", structName(s))
 		for _, f := range s.Fields {
@@ -1005,8 +1101,10 @@ func (g *gen) function(f *types.Func) {
 		return
 	}
 	if f.Decl.Extern {
-		g.enter(g.b)
+		outer := g.b
+		g.enter(&g.externDefs)
 		g.externFunction(f)
+		g.b = outer
 		return
 	}
 	if f.Decl.Export {
@@ -1035,7 +1133,7 @@ func (g *gen) function(f *types.Func) {
 	}
 	g.line("")
 	g.srcLine = g.directive(f.Decl)
-	g.line("static %s {", g.signature(f, true))
+	g.line("VX_PFN %s {", g.signature(f, true))
 	defer g.recordDebug(funcName(f), traceName(f))
 	g.ind++
 	g.enterFrame(traceName(f))
@@ -1205,7 +1303,7 @@ func showsInline(t types.Type) bool {
 // repr_NAME returns it as a string.
 func (g *gen) repr(name string, t types.Type) {
 	g.line("")
-	g.line("static vx_str repr_%s(%s) {", name, decl(t, "v"))
+	g.line("VX_PFN vx_str repr_%s(%s) {", name, decl(t, "v"))
 	m := types.ToString(t)
 	if m != nil {
 		g.line("    return %s(v);", funcName(m))
@@ -1217,12 +1315,12 @@ func (g *gen) repr(name string, t types.Type) {
 	g.line("}")
 	if showsInline(t) {
 		g.line("")
-		g.line("static vx_str show_%s(%s) {", name, decl(t, "v"))
+		g.line("VX_PFN vx_str show_%s(%s) {", name, decl(t, "v"))
 		g.line("    return v.has ? v.v : VX_LIT(\"nil\");")
 		g.line("}")
 	}
 	g.line("")
-	g.line("static void wr_%s(vx_buf *b, %s) {", name, decl(t, "v"))
+	g.line("VX_PFN void wr_%s(vx_buf *b, %s) {", name, decl(t, "v"))
 	if m != nil {
 		g.line("    vx_buf_add(b, %s(v));", funcName(m))
 		g.line("}")
@@ -1939,8 +2037,8 @@ func (g *gen) setProperty(s *ast.AssignStmt, recv string, rt types.Type, p *type
 func (g *gen) funcLit(e *ast.FuncLit) string {
 	ft := g.info.Types[e].(*types.FuncType)
 	caps := g.info.Captures[e]
-	g.nlams++
-	name := fmt.Sprintf("lam%d", g.nlams)
+	g.cur.nlams++
+	name := fmt.Sprintf("lam%s_%d", g.cur.tag, g.cur.nlams)
 	env := "env_" + name
 	g.litNames[e] = name
 
@@ -2020,7 +2118,7 @@ func (g *gen) funcLit(e *ast.FuncLit) string {
 	g.root, g.srcLine = root, srcLine
 
 	if len(caps) > 0 {
-		fmt.Fprintf(&g.lamDecls, "struct %s {", env)
+		fmt.Fprintf(&g.cur.decls, "struct %s {", env)
 		var fields []string
 		for i, v := range caps {
 			field := fmt.Sprintf("c%d", i)
@@ -2029,13 +2127,13 @@ func (g *gen) funcLit(e *ast.FuncLit) string {
 			} else {
 				fields = append(fields, decl(v.Type, field))
 			}
-			fmt.Fprintf(&g.lamDecls, " %s;", fields[i])
+			fmt.Fprintf(&g.cur.decls, " %s;", fields[i])
 		}
-		g.lamDecls.WriteString(" };\n")
-		fmt.Fprintf(&g.lamDecls, "#define VXPM_%s %s\n", env, structLayout("struct "+env, cFields(fields)))
+		g.cur.decls.WriteString(" };\n")
+		fmt.Fprintf(&g.cur.decls, "#define VXPM_%s %s\n", env, structLayout("struct "+env, cFields(fields)))
 	}
-	fmt.Fprintf(&g.lamDecls, "static %s;\n", sig)
-	g.lams.WriteString(body.String())
+	fmt.Fprintf(&g.cur.decls, "static %s;\n", sig)
+	g.cur.lams.WriteString(body.String())
 
 	if len(caps) == 0 {
 		return fmt.Sprintf("((vx_fn){(void *)%s, NULL})", name)
@@ -2075,12 +2173,12 @@ func (g *gen) fnValueWrapper(f *types.Func, throwing bool) {
 		name = "fntv_"
 	}
 	sig := decl(f.Result, name+funcName(f)+"("+strings.Join(params, ", ")+")")
-	fmt.Fprintf(&g.lamDecls, "static %s;\n", sig)
+	fmt.Fprintf(&g.wrapDecls, "VX_PFN %s;\n", sig)
 	call := funcName(f) + "(" + strings.Join(args, ", ") + ")"
 	if f.Result != types.Void {
 		call = "return " + call
 	}
-	fmt.Fprintf(&g.lams, "\nstatic %s {\n    %s;\n}\n", sig, call)
+	fmt.Fprintf(&g.cur.defs, "\nVX_PFN %s {\n    %s;\n}\n", sig, call)
 }
 
 // Writes `fntv_NAME` for the top-level function [f], which throws an
@@ -2096,7 +2194,7 @@ func (g *gen) errorValueWrapper(f *types.Func) {
 	params = append(params, "void **vx_err")
 	args = append(args, "vx_err")
 	sig := decl(f.Result, "fntv_"+funcName(f)+"("+strings.Join(params, ", ")+")")
-	fmt.Fprintf(&g.lamDecls, "static %s;\n", sig)
+	fmt.Fprintf(&g.wrapDecls, "VX_PFN %s;\n", sig)
 	conv := fmt.Sprintf("new_%s(%s)", structName(g.info.Error), errorMessage(g.info, f.Throws, "*vx_err"))
 	if g.traces {
 		conv = fmt.Sprintf("vx_rethrow(*vx_err, %s)", conv)
@@ -2104,10 +2202,10 @@ func (g *gen) errorValueWrapper(f *types.Func) {
 	call := funcName(f) + "(" + strings.Join(args, ", ") + ")"
 	fix := fmt.Sprintf("if (*vx_err != NULL) *vx_err = %s;", conv)
 	if f.Result == types.Void {
-		fmt.Fprintf(&g.lams, "\nstatic %s {\n    %s;\n    %s\n}\n", sig, call, fix)
+		fmt.Fprintf(&g.cur.defs, "\nVX_PFN %s {\n    %s;\n    %s\n}\n", sig, call, fix)
 		return
 	}
-	fmt.Fprintf(&g.lams, "\nstatic %s {\n    %s = %s;\n    %s\n    return r;\n}\n", sig, decl(f.Result, "r"), call, fix)
+	fmt.Fprintf(&g.cur.defs, "\nVX_PFN %s {\n    %s = %s;\n    %s\n    return r;\n}\n", sig, decl(f.Result, "r"), call, fix)
 }
 
 // --- Expressions ---

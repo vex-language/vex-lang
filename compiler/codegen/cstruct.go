@@ -86,13 +86,13 @@ func (g *gen) externLayouts(info *types.Info) {
 			}
 		}
 		g.line("} %s;", cStructName(s))
-		g.line("static inline %s vx_to_c_%s(%s *v);", cStructName(s), structIdent(s), structName(s))
-		g.line("static inline %s *vx_from_c_%s(%s c);", structName(s), structIdent(s), cStructName(s))
+		g.line("VX_PFN %s vx_to_c_%s(%s *v);", cStructName(s), structIdent(s), structName(s))
+		g.line("VX_PFN %s *vx_from_c_%s(%s c);", structName(s), structIdent(s), cStructName(s))
 	}
 	for _, e := range info.Enums {
 		if types.IsExternEnum(e) {
-			g.line("static inline %s vx_to_c_%s(%s *v);", e.CRaw, enumIdent(e), enumName(e))
-			g.line("static inline %s *vx_from_c_%s(int64_t v, bool nil);", enumName(e), enumIdent(e))
+			g.line("VX_PFN %s vx_to_c_%s(%s *v);", e.CRaw, enumIdent(e), enumName(e))
+			g.line("VX_PFN %s *vx_from_c_%s(int64_t v, bool nil);", enumName(e), enumIdent(e))
 		}
 	}
 }
@@ -103,7 +103,7 @@ func (g *gen) externLayouts(info *types.Info) {
 func (g *gen) externEnumConverters(e *types.Enum) {
 	id, en := enumIdent(e), enumName(e)
 	g.line("")
-	g.line("static inline %s vx_to_c_%s(%s *v) {", e.CRaw, id, en)
+	g.line("VX_PFN %s vx_to_c_%s(%s *v) {", e.CRaw, id, en)
 	g.line("    switch (v->tag) {")
 	for _, cs := range e.Cases {
 		g.line("    case %d: return (%s)%s;", cs.Index, e.CRaw, rawLit(cs.Raw))
@@ -112,7 +112,7 @@ func (g *gen) externEnumConverters(e *types.Enum) {
 	g.line("    return 0;")
 	g.line("}")
 	g.line("")
-	g.line("static inline %s *vx_from_c_%s(int64_t v, bool nil) {", en, id)
+	g.line("VX_PFN %s *vx_from_c_%s(int64_t v, bool nil) {", en, id)
 	g.line("    switch (v) {")
 	for _, cs := range e.Cases {
 		g.line("    case %s: return %s();", rawLit(cs.Raw), caseFunc(cs))
@@ -129,7 +129,7 @@ func (g *gen) unionAccessor(f *types.Func) {
 	m := f.Member
 	dst := "self->u.f_" + m.Name
 	g.line("")
-	g.line("static %s {", g.signature(f, false))
+	g.line("VX_PFN %s {", g.signature(f, false))
 	if f.Decl.Accessor == ast.Getter {
 		g.line("    return %s;", fromCField(dst, m.Type, m.C, 0))
 	} else {
@@ -147,9 +147,9 @@ func (g *gen) externConverters(s *types.Struct) {
 	id, cs, vs := structIdent(s), cStructName(s), structName(s)
 	if s.Decl.Union {
 		g.line("")
-		g.line("static inline %s vx_to_c_%s(%s *v) { return v->u; }", cs, id, vs)
+		g.line("VX_PFN %s vx_to_c_%s(%s *v) { return v->u; }", cs, id, vs)
 		g.line("")
-		g.line("static inline %s *vx_from_c_%s(%s c) {", vs, id, cs)
+		g.line("VX_PFN %s *vx_from_c_%s(%s c) {", vs, id, cs)
 		g.line("    %s *o = vx_alloc_obj(sizeof(%s), VXPM_%s);", vs, vs, vs)
 		if len(s.Interfaces) > 0 {
 			g.line("    o->vx_t = &desc_%s;", id)
@@ -160,7 +160,7 @@ func (g *gen) externConverters(s *types.Struct) {
 		return
 	}
 	g.line("")
-	g.line("static inline %s vx_to_c_%s(%s *v) {", cs, id, vs)
+	g.line("VX_PFN %s vx_to_c_%s(%s *v) {", cs, id, vs)
 	g.line("    %s c;", cs)
 	g.line("    memset(&c, 0, sizeof c);")
 	for _, f := range s.Fields {
@@ -171,7 +171,7 @@ func (g *gen) externConverters(s *types.Struct) {
 	g.line("    return c;")
 	g.line("}")
 	g.line("")
-	g.line("static inline %s *vx_from_c_%s(%s c) {", vs, id, cs)
+	g.line("VX_PFN %s *vx_from_c_%s(%s c) {", vs, id, cs)
 	// The fields are made before the struct, so storing them needs no
 	// write barrier.
 	for _, f := range s.Fields {

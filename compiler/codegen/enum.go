@@ -77,7 +77,7 @@ func (g *gen) enumStruct(e *types.Enum) {
 func (g *gen) caseConstructor(cs *types.Case) {
 	e := enumName(cs.Enum)
 	g.line("")
-	g.line("static %s {", caseSig(cs))
+	g.line("VX_PFN %s {", caseSig(cs))
 	if len(cs.Fields) == 0 {
 		init := fmt.Sprintf(".tag = %d", cs.Index)
 		if len(cs.Enum.Interfaces) > 0 {
@@ -267,8 +267,8 @@ func (g *gen) enumHelper(kind string, e *types.Enum, sig string, body func() str
 	}
 	g.codecs[name] = true
 	s := fmt.Sprintf(sig, name)
-	fmt.Fprintf(&g.codecDecls, "static %s;\n", s)
-	fmt.Fprintf(&g.codecDefs, "static %s { %s }\n", s, body())
+	fmt.Fprintf(&g.codecDecls, "VX_FN %s;\n", s)
+	fmt.Fprintf(&g.codecDefs, "VX_FN %s { %s }\n", s, body())
 	return name
 }
 

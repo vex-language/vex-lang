@@ -74,11 +74,11 @@ func (g *gen) writeTypeInfos() {
 		t := g.dyn.infos[m]
 		at := ""
 		if loc := g.typeLocation(t); loc != nil {
-			g.line("static const void *tyat_%s(void);", m)
-			fmt.Fprintf(&g.codecDefs, "static const void *tyat_%s(void) { return %s; }\n", m, g.staticLocation(loc))
+			g.line("VX_FN const void *tyat_%s(void);", m)
+			fmt.Fprintf(&g.codecDefs, "VX_FN const void *tyat_%s(void) { return %s; }\n", m, g.staticLocation(loc))
 			at = ", tyat_" + m
 		}
-		g.line("static const vx_tyinfo ty_%s = { VX_LIT(%s), %s, %s%s };", m, cQuote(typeName(t)), typeID(canonical(t)), typeID(familyName(t)), at)
+		g.line("VX_DATA const vx_tyinfo ty_%s VX_INIT({ VX_LIT(%s), %s, %s%s });", m, cQuote(typeName(t)), typeID(canonical(t)), typeID(familyName(t)), at)
 	}
 }
 
@@ -262,11 +262,11 @@ func (g *gen) hdesc(t types.Type) string {
 	b := &g.codecDefs
 	fmt.Fprintf(b, "typedef struct { const vx_hdesc *d; %s; } ah_%s;\n", decl(t, "v"), m)
 	fmt.Fprintf(b, "#define VXPM_ah_%s %s\n", m, structLayout("ah_"+m, cFields([]string{"const vx_hdesc *d;", decl(t, "v") + ";"})))
-	fmt.Fprintf(b, "static bool ahe_%s(void *a, void *b) { return %s; }\n", m, g.eq(t, fmt.Sprintf("(((ah_%s *)a)->v)", m), fmt.Sprintf("(((ah_%s *)b)->v)", m)))
-	fmt.Fprintf(b, "static uint64_t ahh_%s(void *v) { return %s; }\n", m, g.hashOf(t, val))
-	fmt.Fprintf(b, "static void ahw_%s(vx_buf *b, void *v) { %s }\n", m, write(t, "b", val))
-	fmt.Fprintf(b, "static vx_str ahs_%s(void *v) { return %s; }\n", m, show(t, val))
-	fmt.Fprintf(b, "static const vx_hdesc %s = { %s, ahe_%s, ahh_%s, ahw_%s, ahs_%s };\n", name, ty, m, m, m, m)
+	fmt.Fprintf(b, "VX_FN bool ahe_%s(void *a, void *b) { return %s; }\n", m, g.eq(t, fmt.Sprintf("(((ah_%s *)a)->v)", m), fmt.Sprintf("(((ah_%s *)b)->v)", m)))
+	fmt.Fprintf(b, "VX_FN uint64_t ahh_%s(void *v) { return %s; }\n", m, g.hashOf(t, val))
+	fmt.Fprintf(b, "VX_FN void ahw_%s(vx_buf *b, void *v) { %s }\n", m, write(t, "b", val))
+	fmt.Fprintf(b, "VX_FN vx_str ahs_%s(void *v) { return %s; }\n", m, show(t, val))
+	fmt.Fprintf(b, "VX_DATA const vx_hdesc %s VX_INIT({ %s, ahe_%s, ahh_%s, ahw_%s, ahs_%s });\n", name, ty, m, m, m, m)
 	return name
 }
 

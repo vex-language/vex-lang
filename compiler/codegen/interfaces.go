@@ -81,7 +81,7 @@ func (g *gen) enumDescriptor(e *types.Enum) {
 // thunks, while interface defaults already take `void *`.
 func (g *gen) descriptor(t implementer) {
 	g.line("")
-	g.line("static void wrv_%s(vx_buf *b, void *v) { %s }", t.ident, write(t.t, "b", "v"))
+	g.line("VX_FN void wrv_%s(vx_buf *b, void *v) { %s }", t.ident, write(t.t, "b", "v"))
 	var tables []string
 	for _, i := range t.ifaces {
 		var entries []string
@@ -144,10 +144,10 @@ func (g *gen) descriptor(t implementer) {
 			entries = []string{"NULL"}
 		}
 		table := fmt.Sprintf("itab_%s_%s", t.ident, ifaceName(i))
-		g.line("static void *const %s[] = { %s };", table, strings.Join(entries, ", "))
+		g.line("VX_DATA void *const %s[] VX_INIT({ %s });", table, strings.Join(entries, ", "))
 		tables = append(tables, fmt.Sprintf("[%d] = %s", i.Index, table))
 	}
-	g.line("static const vx_desc desc_%s = { wrv_%s, %s, { %s } };", t.ident, t.ident, g.tyinfo(t.t), strings.Join(tables, ", "))
+	g.line("VX_DATA const vx_desc desc_%s VX_INIT({ wrv_%s, %s, { %s } });", t.ident, t.ident, g.tyinfo(t.t), strings.Join(tables, ", "))
 }
 
 // Writes a table entry called [name] with the signature of [m], taking
@@ -163,7 +163,7 @@ func (g *gen) thunk(name string, m *types.Func, body func(args []string) string)
 		params = append(params, "void **vx_err")
 		args = append(args, "vx_err")
 	}
-	g.line("static %s { %s }", decl(m.Result, name+"("+strings.Join(params, ", ")+")"), body(args))
+	g.line("VX_FN %s { %s }", decl(m.Result, name+"("+strings.Join(params, ", ")+")"), body(args))
 }
 
 // Returns a call of method or accessor [f] on [recv], whose static type is
@@ -216,7 +216,7 @@ func (g *gen) perTypeDispatch(f *types.Func) {
 		args = append(args, "vx_err")
 	}
 	g.line("")
-	g.line("static %s {", g.signature(f, false))
+	g.line("VX_PFN %s {", g.signature(f, false))
 	g.line("    const vx_desc *d = *(const vx_desc **)self;")
 	for _, cp := range f.Copies {
 		var desc, recv string

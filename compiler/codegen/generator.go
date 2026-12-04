@@ -59,7 +59,7 @@ func (g *gen) generatorFunction(f *types.Func) {
 	g.line("static void wrv_gi_%s(vx_buf *b, void *v) { (void)v; %s }", name, writeLit("b", it.String()))
 	g.line("static void *const itab_gi_%s[] = { %s };", name, tableOf(it, map[string]string{"iterator": "git_" + name}))
 	g.line("static const vx_desc desc_gi_%s = { wrv_gi_%s, %s, { [%d] = itab_gi_%s } };", name, name, g.tyinfo(it), it.Index, name)
-	g.line("static void *%s(%s) {", name, strings.Join(sig, ", "))
+	g.line("VX_PFN void *%s(%s) {", name, strings.Join(sig, ", "))
 	g.line("    gi_%s *a = vx_alloc_obj(sizeof(gi_%s), VXPM_gi_%s);", name, name, name)
 	g.line("    a->vx_t = &desc_gi_%s;", name)
 	for _, n := range ns {
@@ -85,14 +85,14 @@ func (g *gen) iteratorDesc(iter *types.Interface, elem types.Type) {
 	if !nullable(opt) {
 		none = fmt.Sprintf("((%s){0})", ctype(opt))
 	}
-	g.line("")
-	g.line("static %s {", decl(opt, "gnx_"+id+"(void *self)"))
-	g.line("    %s;", decl(elem, "v"))
-	g.line("    return vx_gen_next(self, &v) ? %s : %s;", wrapOpt(opt, "v"), none)
-	g.line("}")
-	g.line("static void wrv_gen_%s(vx_buf *b, void *v) { (void)v; %s }", id, writeLit("b", iter.String()))
-	g.line("static void *const itab_gen_%s[] = { %s };", id, tableOf(iter, map[string]string{"next": "gnx_" + id}))
-	g.line("static const vx_desc desc_gen_%s = { wrv_gen_%s, %s, { [%d] = itab_gen_%s } };", id, id, g.tyinfo(iter), iter.Index, id)
+	b := &g.codecDefs
+	fmt.Fprintf(b, "VX_FN %s {\n", decl(opt, "gnx_"+id+"(void *self)"))
+	fmt.Fprintf(b, "    %s;\n", decl(elem, "v"))
+	fmt.Fprintf(b, "    return vx_gen_next(self, &v) ? %s : %s;\n", wrapOpt(opt, "v"), none)
+	b.WriteString("}\n")
+	fmt.Fprintf(b, "VX_FN void wrv_gen_%s(vx_buf *b, void *v) { (void)v; %s }\n", id, writeLit("b", iter.String()))
+	fmt.Fprintf(b, "VX_DATA void *const itab_gen_%s[] VX_INIT({ %s });\n", id, tableOf(iter, map[string]string{"next": "gnx_" + id}))
+	fmt.Fprintf(b, "VX_DATA const vx_desc desc_gen_%s VX_INIT({ wrv_gen_%s, %s, { [%d] = itab_gen_%s } });\n", id, id, g.tyinfo(iter), iter.Index, id)
 }
 
 // Returns the entries of the method table of [i], filled from [fns], the

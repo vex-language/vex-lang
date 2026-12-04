@@ -42,7 +42,7 @@ fn main() {
 
 // Matches the type identity of one type in the generated C: its name,
 // id and family id.
-var tyinfoLine = regexp.MustCompile(`static const vx_tyinfo ty_\w+ = \{ VX_LIT\("([^"]*)"\), (\w+), (\w+) \};`)
+var tyinfoLine = regexp.MustCompile(`VX_DATA const vx_tyinfo ty_\w+ VX_INIT\(\{ VX_LIT\("([^"]*)"\), (\w+), (\w+) \}\);`)
 
 // Returns the type ids of the project [files] by type name, from the C
 // that vex emit-c writes.

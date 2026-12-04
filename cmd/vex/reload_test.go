@@ -46,21 +46,38 @@ int main(int argc, char **argv) {
 `
 
 // A reloadable library leaves host C out, finding it in the app that
-// loads it, which links the host library vex build writes beside it.
+// loads it, which links the host library vex build writes beside it. A
+// debug build, compiled from translation units, exports the same.
 func TestReloadableLibrary(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("reloadable libraries are for macOS and iOS")
 	}
 	needCC(t)
+	for _, debug := range []bool{false, true} {
+		t.Run(map[bool]string{false: "optimized", true: "debug"}[debug], func(t *testing.T) {
+			testReloadableLibrary(t, debug)
+		})
+	}
+}
+
+func testReloadableLibrary(t *testing.T, debug bool) {
 	useCache(t)
 	t.Setenv("VEX_BUILD_CACHE", filepath.Join(t.TempDir(), "build"))
 	base := t.TempDir()
 	writeProject(t, base, reloadProject)
 	out := t.TempDir()
-	code, stdout, errOut := runCLI("build", filepath.Join(base, "app"), "--reloadable", "-o", out)
+	args := []string{"build", filepath.Join(base, "app"), "--reloadable", "-o", out}
+	if debug {
+		args = append(args, "--debug")
+	}
+	code, stdout, errOut := runCLI(args...)
 	lib, hostLib := filepath.Join(out, "libapp.dylib"), filepath.Join(out, "libapp-host.a")
 	link := "-force_load " + hostLib + " -framework Foundation -lobjc -lm"
-	if code != exitOK || stdout != "Built "+lib+", its host library "+hostLib+" and its header "+filepath.Join(out, "app.h")+"\nLink the app with: "+link+"\n" {
+	want := "Built " + lib + ", its host library " + hostLib + " and its header " + filepath.Join(out, "app.h") + "\nLink the app with: " + link + "\n"
+	if debug {
+		want += "Kept the C code in " + filepath.Join(out, "libapp.c") + "\n"
+	}
+	if code != exitOK || stdout != want {
 		t.Fatalf("code %d, stdout %q, stderr %q", code, stdout, errOut)
 	}
 	got := symbols(t, "-gU", lib)

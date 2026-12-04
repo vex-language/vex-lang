@@ -71,7 +71,7 @@ func (g *gen) eqFunc(t types.Type) string {
 	}
 	g.codecs[name] = true
 	ct := ctype(t)
-	fmt.Fprintf(&g.codecDecls, "static bool %s(%s a, %s b);\n", name, ct, ct)
+	fmt.Fprintf(&g.codecDecls, "VX_FN bool %s(%s a, %s b);\n", name, ct, ct)
 	var body string
 	switch t := t.(type) {
 	case *types.Struct:
@@ -132,7 +132,7 @@ func (g *gen) eqFunc(t types.Type) string {
 	default:
 		panic("no equality for " + t.String())
 	}
-	fmt.Fprintf(&g.codecDefs, "static bool %s(%s a, %s b) { %s }\n", name, ct, ct, body)
+	fmt.Fprintf(&g.codecDefs, "VX_FN bool %s(%s a, %s b) { %s }\n", name, ct, ct, body)
 	return name
 }
 
@@ -181,7 +181,7 @@ func (g *gen) hashFunc(t types.Type) string {
 	}
 	g.codecs[name] = true
 	ct := ctype(t)
-	fmt.Fprintf(&g.codecDecls, "static uint64_t %s(%s v);\n", name, ct)
+	fmt.Fprintf(&g.codecDecls, "VX_FN uint64_t %s(%s v);\n", name, ct)
 	var b strings.Builder
 	add := func(ft types.Type, x string) { fmt.Fprintf(&b, "h = vx_hash_add(h, %s); ", g.hashOf(ft, x)) }
 	switch t := t.(type) {
@@ -211,13 +211,13 @@ func (g *gen) hashFunc(t types.Type) string {
 		}
 	case *types.Optional:
 		// nil hashes apart from every value, which mixes in a marker first.
-		fmt.Fprintf(&g.codecDefs, "static uint64_t %s(%s v) { return %s ? vx_hash_add(0x9e3779b97f4a7c15ULL, %s) : 0x243f6a8885a308d3ULL; }\n",
+		fmt.Fprintf(&g.codecDefs, "VX_FN uint64_t %s(%s v) { return %s ? vx_hash_add(0x9e3779b97f4a7c15ULL, %s) : 0x243f6a8885a308d3ULL; }\n",
 			name, ct, present(t, "v"), g.hashOf(t.Elem, unwrap(t, "v")))
 		return name
 	default:
 		panic("no hash for " + t.String())
 	}
-	fmt.Fprintf(&g.codecDefs, "static uint64_t %s(%s v) { uint64_t h = 0x243f6a8885a308d3ULL; %sreturn h; }\n", name, ct, b.String())
+	fmt.Fprintf(&g.codecDefs, "VX_FN uint64_t %s(%s v) { uint64_t h = 0x243f6a8885a308d3ULL; %sreturn h; }\n", name, ct, b.String())
 	return name
 }
 
@@ -238,8 +238,8 @@ func (g *gen) newTable(key types.Type, value string) string {
 	id := mangle(key)
 	if !g.codecs["khash_"+id] {
 		g.codecs["khash_"+id] = true
-		fmt.Fprintf(&g.codecDefs, "static uint64_t khash_%s(const void *k) { return %s; }\n", id, g.hashOf(key, fmt.Sprintf("(*(const %s *)k)", k)))
-		fmt.Fprintf(&g.codecDefs, "static bool keq_%s(const void *a, const void *b) { return %s; }\n", id,
+		fmt.Fprintf(&g.codecDefs, "VX_FN uint64_t khash_%s(const void *k) { return %s; }\n", id, g.hashOf(key, fmt.Sprintf("(*(const %s *)k)", k)))
+		fmt.Fprintf(&g.codecDefs, "VX_FN bool keq_%s(const void *a, const void *b) { return %s; }\n", id,
 			g.eq(key, fmt.Sprintf("(*(const %s *)a)", k), fmt.Sprintf("(*(const %s *)b)", k)))
 	}
 	return fmt.Sprintf("vx_map_new_custom(khash_%s, keq_%s, sizeof(%s), %s, %s)", id, id, k, layoutOf(key), value)
