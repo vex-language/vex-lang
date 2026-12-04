@@ -214,7 +214,11 @@ func (l *loader) packageC(p *Package, s *scope) {
 	}
 	l.source(file)
 	f := diag.NewFile(s.display(file), string(src))
-	proj, errs := ParseProject(f)
+	proj, errs := ParseProjectUnchecked(f)
+	owners, _ := l.sectionOwners(p.Deps)
+	// Sections owned by other packages of the build name them in the hint.
+	known, _ := l.sectionOwners(l.opts.Packages)
+	errs = append(errs, proj.checkSections(owners, known)...)
 	if len(errs) > 0 {
 		l.errs = append(l.errs, errs...)
 		return
