@@ -113,6 +113,45 @@ func TestIntLiteralsInFloatContext(t *testing.T) {
 	}
 }
 
+func TestTypeArgsFromExpectedType(t *testing.T) {
+	info, errs := checkMain(t, `
+interface Named {
+    fn name() -> string
+}
+struct State<T> {
+    value: T
+}
+struct Tag<T>: Named {
+    item: T
+    fn name() -> string => "tag"
+}
+fn listOf<T>(a: T, b: T) -> [T] => [a, b]
+fn sorted<T: Comparable>(a: T, b: T) -> [T] => [a, b]`, `
+    let a: State<float?> = State(1.5)
+    let b: [State<int?>] = [State(1)]
+    let c: [int?] = listOf(1, 2)
+    let g: [float?] = sorted(1.0, 2.0)
+    let d: Named = Tag(item: 2)
+    let e = State(2.5)
+    let f: State<int?> = State("x")`)
+	if len(errs) != 1 || errs[0].Message != "expected State<int?>, found State<string>" {
+		t.Fatalf("want one mismatch, got:\n%v", errs)
+	}
+	var got []string
+	for e, ty := range info.Types {
+		if call, ok := e.(*ast.CallExpr); ok {
+			if id, ok := call.Fn.(*ast.Ident); ok && slices.Contains([]string{"State", "Tag", "listOf", "sorted"}, id.Name) {
+				got = append(got, ty.String())
+			}
+		}
+	}
+	slices.Sort(got)
+	want := []string{"State<float>", "State<float?>", "State<int?>", "State<string>", "Tag<int>", "[float]", "[int?]"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
 func TestCalls(t *testing.T) {
 	src := userDecl + `
 fn greet(name: string, greeting: string = "Hi") -> string => "{greeting}, {name}!"

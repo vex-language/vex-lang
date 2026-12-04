@@ -1,0 +1,18 @@
+/// A pointer-free struct whose lazy field must be worked out afresh for
+/// each new value, even one that reuses a collected value's memory.
+struct Area {
+    let width: int
+    let height: int
+    lazy let size: int = width * height
+}
+
+fn main() {
+    var wrong = 0
+    for i in 0..300000 {
+        let a = Area(width: i, height: 2)
+        if a.size != i * 2 {
+            wrong += 1
+        }
+    }
+    println("wrong: {wrong}")
+}
