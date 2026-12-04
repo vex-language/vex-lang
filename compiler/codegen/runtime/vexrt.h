@@ -7954,10 +7954,9 @@ static void vx_enc_str(vx_enc *e, vx_str s) {
     vx_enc_put(e, s.ptr, (size_t)s.len);
 }
 
-// Writes a reference to object [p] and returns true when it was sent
-// before; otherwise writes 0, remembers it, and returns false, so the
-// caller writes its contents.
-static bool vx_enc_ref(vx_enc *e, const void *p) {
+// Returns the id of object [p] when it was written before; otherwise
+// remembers it under a new id and returns 0.
+static int64_t vx_enc_find(vx_enc *e, const void *p) {
     if ((e->seen_len + 1) * 2 > e->seen_cap) {
         size_t old_cap = e->seen_cap;
         void *old = e->seen;
@@ -7975,15 +7974,20 @@ static bool vx_enc_ref(vx_enc *e, const void *p) {
     }
     size_t j = (size_t)vx_mix((uint64_t)(uintptr_t)p) & (e->seen_cap - 1);
     for (; e->seen[j].p; j = (j + 1) & (e->seen_cap - 1)) {
-        if (e->seen[j].p == p) {
-            vx_enc_i64(e, e->seen[j].id);
-            return true;
-        }
+        if (e->seen[j].p == p) return e->seen[j].id;
     }
     e->seen[j].p = p;
     e->seen[j].id = (int64_t)++e->seen_len;
-    vx_enc_i64(e, 0);
-    return false;
+    return 0;
+}
+
+// Writes a reference to object [p] and returns true when it was sent
+// before; otherwise writes 0, remembers it, and returns false, so the
+// caller writes its contents.
+static bool vx_enc_ref(vx_enc *e, const void *p) {
+    int64_t id = vx_enc_find(e, p);
+    vx_enc_i64(e, id);
+    return id != 0;
 }
 
 // Ends encoding and returns the message, which the caller frees.
@@ -8036,6 +8040,184 @@ static void vx_dec_obj(vx_dec *d, void *o) {
     }
     d->objs[d->len++] = o;
     vx_remember(d->objs);
+}
+
+// --- Snapshots ---
+//
+// `vex:runtime/reload` writes a value graph into bytes that another build
+// of the program reads back: a header ("VXSN", the format version and the
+// root type's shape), then the value. Numbers are little-endian. Each
+// object is written once, as 0, its type's shape and its contents; later
+// uses are its 1-based id. Values that can't leave the runtime set [fail].
+
+#define VX_SNAP_VERSION 1
+
+// A snapshot being written.
+typedef struct {
+    vx_enc e;
+    bool fail;
+} vx_snp;
+
+static void vx_snp_u64(vx_snp *s, uint64_t v) {
+    unsigned char b[8];
+    for (int i = 0; i < 8; i++) b[i] = (unsigned char)(v >> (8 * i));
+    vx_enc_put(&s->e, b, 8);
+}
+
+static void vx_snp_u8(vx_snp *s, uint8_t v) { vx_enc_put(&s->e, &v, 1); }
+
+static void vx_snp_f64(vx_snp *s, double v) {
+    uint64_t u;
+    memcpy(&u, &v, 8);
+    vx_snp_u64(s, u);
+}
+
+static void vx_snp_str(vx_snp *s, vx_str v) {
+    vx_snp_u64(s, (uint64_t)v.len);
+    vx_enc_put(&s->e, v.ptr, (size_t)v.len);
+}
+
+// Writes the header for a root value of shape [shape].
+static void vx_snp_begin(vx_snp *s, uint64_t shape) {
+    vx_enc_put(&s->e, "VXSN", 4);
+    uint32_t v = VX_SNAP_VERSION;
+    unsigned char b[4] = {(unsigned char)v, (unsigned char)(v >> 8), (unsigned char)(v >> 16), (unsigned char)(v >> 24)};
+    vx_enc_put(&s->e, b, 4);
+    vx_snp_u64(s, shape);
+}
+
+// Writes a reference to object [p] of shape [shape] and returns true when
+// it was written before; otherwise writes 0 and the shape and returns
+// false, so the caller writes its contents.
+static bool vx_snp_ref(vx_snp *s, const void *p, uint64_t shape) {
+    int64_t id = vx_enc_find(&s->e, p);
+    vx_snp_u64(s, (uint64_t)id);
+    if (id) return true;
+    vx_snp_u64(s, shape);
+    return false;
+}
+
+// Ends the snapshot and returns its bytes, or NULL when it failed.
+static vx_list *vx_snp_done(vx_snp *s) {
+    free(s->e.seen);
+    vx_list *b = s->fail ? NULL : vx_bytes_new((int64_t)s->e.len, s->e.buf);
+    free(s->e.buf);
+    return b;
+}
+
+// A snapshot being read. [objs] lists the objects made so far, in the
+// collected heap and reachable from the stack, and [shapes] their shapes,
+// which back references must match.
+typedef struct {
+    const unsigned char *p, *end;
+    void **objs;
+    uint64_t *shapes;
+    int64_t len, cap;
+    bool fail;
+} vx_rst;
+
+// Reports whether [n] more bytes can be read, failing otherwise.
+static bool vx_rst_need(vx_rst *r, uint64_t n) {
+    if (r->fail || (uint64_t)(r->end - r->p) < n) {
+        r->fail = true;
+        return false;
+    }
+    return true;
+}
+
+static uint64_t vx_rst_u64(vx_rst *r) {
+    if (!vx_rst_need(r, 8)) return 0;
+    uint64_t v = 0;
+    for (int i = 0; i < 8; i++) v |= (uint64_t)r->p[i] << (8 * i);
+    r->p += 8;
+    return v;
+}
+
+static uint8_t vx_rst_u8(vx_rst *r) {
+    if (!vx_rst_need(r, 1)) return 0;
+    return *r->p++;
+}
+
+static bool vx_rst_bool(vx_rst *r) {
+    uint8_t v = vx_rst_u8(r);
+    if (v > 1) r->fail = true;
+    return v == 1;
+}
+
+static double vx_rst_f64(vx_rst *r) {
+    uint64_t u = vx_rst_u64(r);
+    double v;
+    memcpy(&v, &u, 8);
+    return v;
+}
+
+static vx_str vx_rst_str(vx_rst *r) {
+    uint64_t n = vx_rst_u64(r);
+    if (!vx_rst_need(r, n)) return VX_LIT("");
+    vx_str s = vx_str_new((const char *)r->p, (int64_t)n);
+    r->p += n;
+    return s;
+}
+
+// Reads a count of items each taking at least [min] bytes, failing when
+// the rest of the snapshot can't hold them.
+static int64_t vx_rst_count(vx_rst *r, uint64_t min) {
+    uint64_t n = vx_rst_u64(r);
+    if (n > INT32_MAX || (min && n > (uint64_t)(r->end - r->p) / min)) r->fail = true;
+    return r->fail ? 0 : (int64_t)n;
+}
+
+// Reads a reference to an object of shape [shape]: returns the object a
+// back reference names, or NULL with [fresh] set when a new object
+// follows. Fails on an unknown id or a different shape.
+static void *vx_rst_ref(vx_rst *r, uint64_t shape, bool *fresh) {
+    *fresh = false;
+    uint64_t id = vx_rst_u64(r);
+    if (r->fail) return NULL;
+    if (id == 0) {
+        if (vx_rst_u64(r) != shape) r->fail = true;
+        *fresh = !r->fail;
+        return NULL;
+    }
+    if (id > (uint64_t)r->len || r->shapes[id - 1] != shape) {
+        r->fail = true;
+        return NULL;
+    }
+    return r->objs[id - 1];
+}
+
+// Records the new object [o] of shape [shape], before its contents are
+// read.
+static void vx_rst_obj(vx_rst *r, void *o, uint64_t shape) {
+    if (r->len == r->cap) {
+        int64_t cap = r->cap ? r->cap * 2 : 16;
+        void **objs = vx_alloc((size_t)cap * sizeof(void *));
+        if (r->len) memcpy(objs, r->objs, (size_t)r->len * sizeof(void *));
+        r->objs = objs;
+        r->shapes = realloc(r->shapes, (size_t)cap * sizeof(uint64_t));
+        if (!r->shapes) vx_out_of_memory();
+        r->cap = cap;
+    }
+    r->shapes[r->len] = shape;
+    r->objs[r->len++] = o;
+    vx_remember(r->objs);
+}
+
+// Starts reading [b], checking its header against the root shape [shape].
+static bool vx_rst_begin(vx_rst *r, vx_list *b, uint64_t shape) {
+    r->p = (const unsigned char *)b->data;
+    r->end = r->p + b->len;
+    if (!vx_rst_need(r, 8) || memcmp(r->p, "VXSN", 4) != 0) return r->fail = true, false;
+    uint32_t v = (uint32_t)r->p[4] | (uint32_t)r->p[5] << 8 | (uint32_t)r->p[6] << 16 | (uint32_t)r->p[7] << 24;
+    r->p += 8;
+    if (v != VX_SNAP_VERSION || vx_rst_u64(r) != shape) r->fail = true;
+    return !r->fail;
+}
+
+// Ends reading, reporting whether every byte was read without a failure.
+static bool vx_rst_done(vx_rst *r) {
+    free(r->shapes);
+    return !r->fail && r->p == r->end;
 }
 
 // A message to an isolate: what completes future [f]. [fill] decodes

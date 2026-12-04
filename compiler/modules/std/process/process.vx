@@ -57,7 +57,9 @@ pub enum ProcessError {
 /// Where one of a program's standard streams goes.
 pub enum Stdio {
     /// Shared with this program: the program reads this program's input,
-    /// or prints where this program prints.
+    /// or prints where this program prints. While an isolate of this
+    /// program waits in `input()`, both read the same input, and each line
+    /// goes to whichever reads first.
     inherit
     /// A pipe that this program writes to or reads from, through
     /// [Process.stdin], [Process.stdout] or [Process.stderr].

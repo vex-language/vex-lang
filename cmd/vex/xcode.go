@@ -341,6 +341,20 @@ func runXcode(arg string, s xcodeSettings, version versionFlags, traces bool, st
 			{filepath.Join(outDir, "App.framework", "Info.plist"), []byte(plist)},
 			{filepath.Join(outDir, "App.framework", "Headers", name+".h"), []byte(header)},
 		}...)
+		// The app links a stub listing the framework's symbols, which
+		// changes only when they do, so a code change doesn't relink it.
+		stub := filepath.Join(tmp, "App.tbd")
+		if msg, err := exec.Command("xcrun", "tapi", "stubify", "--no-uuids", "-o", stub, lib).CombinedOutput(); err != nil {
+			return fail("tapi failed writing the stub of App.framework: %v\n%s", err, bytes.TrimSpace(msg))
+		}
+		stubData, err := os.ReadFile(stub)
+		if err != nil {
+			return fail("%v", err)
+		}
+		outputs = append(outputs, struct {
+			path string
+			data []byte
+		}{filepath.Join(outDir, "Stubs", "App.framework", "App.tbd"), stubData})
 	}
 	if s.Reloadable || framework {
 		hostLib, err := joinArchs(hostLibs, filepath.Join(tmp, hostName))
@@ -366,7 +380,7 @@ func runXcode(arg string, s xcodeSettings, version versionFlags, traces bool, st
 	// .gitignore is the project's to keep.
 	ignore := filepath.Join(outDir, ".gitignore")
 	if _, err := os.Stat(ignore); errors.Is(err, fs.ErrNotExist) {
-		text := fmt.Sprintf("# Written by vex build --xcode.\n/Generated.xcconfig\n/lib%s.a\n/lib%s.dylib\n/lib%s-host.a\n/App.framework\n/%s.h\n/.vex-*\n", name, name, name, name)
+		text := fmt.Sprintf("# Written by vex build --xcode.\n/Generated.xcconfig\n/lib%s.a\n/lib%s.dylib\n/lib%s-host.a\n/App.framework\n/Stubs\n/%s.h\n/.vex-*\n", name, name, name, name)
 		if err := os.WriteFile(ignore, []byte(text), 0o644); err != nil {
 			return fail("%v", err)
 		}
@@ -378,6 +392,16 @@ func runXcode(arg string, s xcodeSettings, version versionFlags, traces bool, st
 	}
 	config := xcodeConfig(project, outDir, links, app, reloadable, framework)
 	configPath := filepath.Join(outDir, "Generated.xcconfig")
+	// The link flags the previous build wrote, which Xcode may have read
+	// for this one.
+	var oldLinks []string
+	if old, err := os.ReadFile(configPath); err == nil {
+		for _, line := range strings.Split(string(old), "\n") {
+			if rest, ok := strings.CutPrefix(line, "OTHER_LDFLAGS = $(inherited) "); ok {
+				oldLinks = strings.Fields(strings.ReplaceAll(rest, `"`, ""))
+			}
+		}
+	}
 	var changed []string
 	for _, f := range append(outputs, []struct {
 		path string
@@ -414,7 +438,7 @@ func runXcode(arg string, s xcodeSettings, version versionFlags, traces bool, st
 	// that changed only takes effect in the next build. Versions reach the
 	// built Info.plist through --xcode-info-plist instead.
 	if s.InXcode && slices.Contains(changed, configPath) {
-		if !hasFlags(os.Getenv("OTHER_LDFLAGS"), links) {
+		if !hasFlags(os.Getenv("OTHER_LDFLAGS"), links) || hasStaleFlags(os.Getenv("OTHER_LDFLAGS"), oldLinks, links) {
 			return fail("%s changed, and Xcode read the old one before this build began; build again", configPath)
 		}
 		if app.IOS != "" && os.Getenv("VEX_IOS_DEPLOYMENT_TARGET") != app.IOS {
@@ -652,6 +676,9 @@ func joinArchs(libs []string, out string) (string, error) {
 	if len(libs) == 1 {
 		return libs[0], nil
 	}
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return "", err
+	}
 	args := append([]string{"lipo", "-create", "-output", out}, libs...)
 	if msg, err := exec.Command("xcrun", args...).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("lipo failed joining the architectures: %v\n%s", err, bytes.TrimSpace(msg))
@@ -684,7 +711,7 @@ func xcodeConfig(project, outDir string, links []string, app appInfo, reloadable
 		fmt.Fprintf(&b, "VEX_RELOADABLE_LIBRARY = %s\n", reloadable)
 	}
 	if framework {
-		fmt.Fprintf(&b, "FRAMEWORK_SEARCH_PATHS = $(inherited) %q\n", outDir)
+		fmt.Fprintf(&b, "FRAMEWORK_SEARCH_PATHS = $(inherited) %q\n", filepath.Join(outDir, "Stubs"))
 		b.WriteString("LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks\n")
 	}
 	fmt.Fprintf(&b, "LIBRARY_SEARCH_PATHS = $(inherited) %q\n", outDir)
@@ -710,6 +737,20 @@ func hasFlags(have string, want []string) bool {
 		}
 	}
 	return true
+}
+
+// Reports whether the link flags [have] Xcode resolved hold one of the
+// flags [old] a previous build wrote that this build's [links] dropped,
+// such as -framework App after VEX_LINK changes from framework to phase
+// for another configuration.
+func hasStaleFlags(have string, old, links []string) bool {
+	fields := strings.Fields(strings.ReplaceAll(have, `"`, ""))
+	for _, o := range old {
+		if !slices.Contains(links, o) && slices.Contains(fields, o) {
+			return true
+		}
+	}
+	return false
 }
 
 // Writes [data] to [path] unless the file already holds it, so Xcode

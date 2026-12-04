@@ -947,6 +947,10 @@ type Call struct {
 	// For CopyCall: set for each field of [Args] that isn't given, which
 	// keeps the receiver's value.
 	Keep []bool
+
+	// The type a built-in works on, for `reload.shapeOf<T>()`,
+	// `reload.snapshot(x)` and `reload.restore<T>(bytes)`.
+	TypeArg Type
 }
 
 // A name that means a member of `self` inside an extension of a built-in

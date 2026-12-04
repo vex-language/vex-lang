@@ -1,0 +1,25 @@
+// Mistakes with the hot reload snapshots.
+import "vex:runtime/reload"
+
+struct User {
+    name: string
+}
+
+fn main() {
+    let u = User(name: "a")
+    let s = reload.shapeOf()
+    let b = reload.snapshot(u, u)
+    let c = reload.snapshot<int>(u)
+    let d = reload.restore(Bytes())
+    let e = reload.restore<User>("text")
+    let f = reload.restore<int?>(Bytes())
+    let g = reload.copy(u)
+}
+
+// error: 10:13: reload.shapeOf takes a type argument and no arguments
+// error: 11:13: reload.snapshot takes one value
+// error: 12:34: reload.snapshot needs int, found User
+// error: 13:13: reload.restore needs the type to restore
+// error: 14:34: reload.restore needs Bytes, found string
+// error: 15:28: reload.restore gives nil when the bytes don't fit, so the type can't be optional itself
+// error: 16:13: vex:runtime/reload has no 'copy'

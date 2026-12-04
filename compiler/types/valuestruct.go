@@ -10,8 +10,9 @@ const maxValueWords = 8
 func (s *Struct) ByValue() bool { return s.byValue }
 
 // Decides which structs are passed by value: plain, non-generic structs
-// whose fields are all `let` and hold an int, float, bool or string,
-// another struct passed by value, or an optional one, that implement no
+// whose fields are all `let` and hold an int, float, bool or string, an
+// enum whose cases carry no values, another struct passed by value, or an
+// optional one, that implement no
 // interfaces and derive nothing but `Equatable` and `Hashable`, and that
 // no `===` or `!==` compares. An [AnyHashable] holding one boxes a copy.
 // Nothing can then change one or tell two copies apart, so a copy behaves
@@ -57,7 +58,26 @@ func (c *checker) valueCandidate(s *Struct) bool {
 			return false
 		}
 		t := unwrapOpt(f.Type)
-		if _, ok := t.(*Struct); !ok && t != Int && t != Float && t != Bool && t != String {
+		if e, ok := t.(*Enum); ok {
+			if !plainEnum(e) {
+				return false
+			}
+		} else if _, ok := t.(*Struct); !ok && t != Int && t != Float && t != Bool && t != String {
+			return false
+		}
+	}
+	return true
+}
+
+// Reports whether no case of [e] carries values. Each case is then a
+// static object outside the heap, so a field holding one is a pointer the
+// collector skips and copies of it can't be told apart.
+func plainEnum(e *Enum) bool {
+	if e.Args != nil || e.abstract {
+		return false
+	}
+	for _, cs := range e.Cases {
+		if len(cs.Fields) > 0 {
 			return false
 		}
 	}
@@ -80,7 +100,10 @@ func valueWords(s *Struct, memo map[*Struct]int, visiting map[*Struct]bool) int 
 		t := f.Type
 		if o, ok := t.(*Optional); ok {
 			t = o.Elem
-			n++
+			// An optional enum is its pointer, NULL for nil.
+			if _, ok := t.(*Enum); !ok {
+				n++
+			}
 		}
 		if inner, ok := t.(*Struct); ok {
 			n += valueWords(inner, memo, visiting)

@@ -1,0 +1,13 @@
+3 héllo [Shape.circle(r: 1.5), Shape.rect(size: Size(w: 2.0, h: 3.0)), Shape.none] ["a": [1], "b": []] Size(w: 4.0, h: 5.0) (7, label: "x") nil
+[1, 2, 3] ["p", "q"] Bytes(3 bytes: 01 02 ff) 2..10 false
+woof rex
+meow 9
+b a true true true
+true
+x 3.5 true
+true true
+true true
+1
+true true
+true true
+true true

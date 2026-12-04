@@ -207,7 +207,7 @@ func TestXcodeBuildFromEnvironment(t *testing.T) {
 		t.Errorf("hello.h: %v\n%s", err, h)
 	}
 	// Only what vex writes is ignored, so committed files beside it stay tracked.
-	if ig, err := os.ReadFile(filepath.Join(out, ".gitignore")); err != nil || string(ig) != "# Written by vex build --xcode.\n/Generated.xcconfig\n/libhello.a\n/libhello.dylib\n/libhello-host.a\n/App.framework\n/hello.h\n/.vex-*\n" {
+	if ig, err := os.ReadFile(filepath.Join(out, ".gitignore")); err != nil || string(ig) != "# Written by vex build --xcode.\n/Generated.xcconfig\n/libhello.a\n/libhello.dylib\n/libhello-host.a\n/App.framework\n/Stubs\n/hello.h\n/.vex-*\n" {
 		t.Errorf(".gitignore: %v\n%s", err, ig)
 	}
 	stat := func() []int64 {
@@ -558,4 +558,20 @@ func plistXML(kv ...string) string {
 	}
 	b.WriteString("</dict>\n</plist>\n")
 	return b.String()
+}
+
+// A flag an earlier build wrote and this one dropped, such as App.framework
+// after VEX_LINK changes from framework to phase, needs another build.
+func TestStaleFlags(t *testing.T) {
+	framework := []string{"-framework", "App", "-force_load", "/p/Vex/libdemo-host.a", "-framework", "UIKit", "-lm"}
+	phase := []string{"-framework", "UIKit", "-lm"}
+	if !hasStaleFlags("-framework App -force_load /p/Vex/libdemo-host.a -framework UIKit -lm", framework, phase) {
+		t.Errorf("framework to phase: no stale flags")
+	}
+	if hasStaleFlags("-framework UIKit -lm", framework, phase) {
+		t.Errorf("settings already without the framework: stale flags")
+	}
+	if hasStaleFlags("-framework UIKit -lm", phase, framework) {
+		t.Errorf("phase to framework: stale flags")
+	}
 }
