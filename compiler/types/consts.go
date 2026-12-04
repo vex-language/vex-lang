@@ -108,6 +108,10 @@ func (c *checker) staticConsts(decls []*ast.ConstDecl, owner *Struct, en *Enum, 
 
 // Checks [k] if it isn't yet, after the constants it uses. Constants are
 // added to Info.Consts in that order.
+//
+// A constant first reached inside [checker.scratch], such as from an
+// argument of a generic call, is checked again later: its tables are
+// thrown away, but the code generator needs them to build its value.
 func (c *checker) checkConst(k *Const) {
 	switch k.state {
 	case 2:
@@ -122,15 +126,22 @@ func (c *checker) checkConst(k *Const) {
 		return
 	}
 	k.state = 1
-	saved := *c
+	if k.Type == Invalid && c.scratching == 0 {
+		k.Type = nil
+	}
+	saved, from := *c, c.view.from
 	c.setUnit(k.unit)
 	c.scope, c.fn, c.self, c.loops, c.writing, c.lits, c.tries, c.awaited = nil, nil, nil, 0, false, nil, nil, nil
 	c.constOwner = k
 	defer func() {
 		c.unit, c.mod, c.file, c.imports, c.tables = saved.unit, saved.mod, saved.file, saved.imports, saved.tables
+		c.view.from = from
 		c.scope, c.fn, c.self, c.loops, c.writing, c.lits, c.tries, c.awaited = saved.scope, saved.fn, saved.self, saved.loops, saved.writing, saved.lits, saved.tries, saved.awaited
 		c.constOwner = saved.constOwner
 		k.state = 2
+		if c.scratching > 0 {
+			k.state = 0
+		}
 	}()
 
 	if k.Decl.Extern {
@@ -163,7 +174,7 @@ func (c *checker) checkConst(k *Const) {
 		return
 	}
 	if k.Lazy {
-		c.info.Consts = append(c.info.Consts, k)
+		c.addConst(k)
 		return
 	}
 	if !c.constExpr(k.Decl.Value) {
@@ -176,7 +187,15 @@ func (c *checker) checkConst(k *Const) {
 			k.Value = v
 		}
 	}
-	c.info.Consts = append(c.info.Consts, k)
+	c.addConst(k)
+}
+
+// Adds the checked constant [k] to Info.Consts, unless it is checked
+// inside [checker.scratch] and so will be checked again.
+func (c *checker) addConst(k *Const) {
+	if c.scratching == 0 {
+		c.info.Consts = append(c.info.Consts, k)
+	}
 }
 
 // The values of the constants of the built-in types, such as `int.max`.

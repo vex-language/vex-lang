@@ -1,0 +1,47 @@
+import "kit"
+import "style"
+
+struct Key<T> {
+    pub let value: T
+    let id: int = 1
+}
+
+struct Opener {
+    open: fn(string) -> string
+}
+
+fn exclaim(s: string) -> string => s + "!"
+
+// Generic calls whose arguments are globals of other modules.
+let bodyKey = Key(kit.Font.body)
+let sizesKey = Key(kit.Font.sizes)
+let namesKey = Key(kit.names)
+let styleKey = Key(style.base)
+
+// Functions and methods used as values.
+let local = Opener(open: exclaim)
+let remote = Opener(open: kit.shout)
+let greeter = Opener(open: kit.Greeter.greet)
+let bound = Opener(open: style.prefix.apply)
+let parse: fn(string) throws -> int = kit.parseCount
+
+struct Holder {
+    opener: Opener = Opener(open: exclaim)
+    key = Key(kit.Font.body)
+    static let shared = Opener(open: kit.shout)
+    static let keyed = Key(kit.Font.sizes)
+}
+
+let holder = Holder()
+
+fn main() {
+    println("start")
+    println(bodyKey.value.size, sizesKey.value, namesKey.value, styleKey.value.font.size)
+    println(local.open("a"), remote.open("b"), greeter.open("c"), bound.open("d"))
+    println(try? parse("42") ?? 0)
+    println(holder.opener.open("e"), holder.key.value.size, Holder.shared.open("f"), Holder.keyed.value)
+    println(style.base.format("g"), style.base.sizes)
+
+    // Each global starts on first use, after the ones its value uses.
+    println(style.derived)
+}
