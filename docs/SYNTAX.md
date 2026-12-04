@@ -2835,6 +2835,8 @@ When `os.isDebug` is true (`vex run`, `vex test` without `--release`, and any bu
 
 A package's `[c]` section works the same way in every program that imports it, whether it comes from git or from a path, with paths relative to the package. Its sources are compiled with its own flags only, once for each build mode (`VEX_DEBUG` included) and target, and kept in the build cache until the source, a header in the package's folder or the flags change. Its `-I`, `-D`, `-U` and `-L` flags also apply to the program's own C, which includes the package's headers, and its libraries and frameworks are linked into the program.
 
+A package's C, and the C and system libraries of a standard library module such as `vex:crypto`, `vex:net` or `vex:sqlite`, are built in only when code the program runs calls one of its extern functions. Code in a branch that is never taken, such as `if os.isDebug { ... }` in a release build, doesn't count, so a module used only there adds no C, frameworks or libraries to the program, and `--archive` doesn't print them for the host. A package stays in whenever this can't be told: when its `[c]` section lists `exports` or `host` sources, when the project has C sources of its own, which may call it, and when no extern function of it or of a package or project depending on it exists.
+
 C code for one system goes in `[c.macos]`, `[c.linux]`, `[c.windows]` or `[c.ios]`, and code for one target in a section named after it, such as `[c.ios-sim-arm64]` or `[c.linux-arm64]`, with the same keys. When building for a target, the lists of `[c]` come first, then those of its system's section, then those of its own:
 
 ```toml

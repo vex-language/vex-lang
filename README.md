@@ -567,7 +567,7 @@ sources = ["native/geom.c"]
 bind = [{ header = "native/geom.h", prefix = "geom_", out = "geom.vx" }]
 ```
 
-A package's `[c]` section is built into every program that imports it, from git or a path, each source compiled with the package's own flags and kept in the build cache. When `os.isDebug` is true, its C sees `VEX_DEBUG` defined to `1`.
+A package's `[c]` section is built into every program that imports it, from git or a path, each source compiled with the package's own flags and kept in the build cache. When `os.isDebug` is true, its C sees `VEX_DEBUG` defined to `1`. A package or standard library module whose extern functions only a branch that never runs calls, such as `if os.isDebug { ... }` in a release build, adds no C, frameworks or libraries to the program.
 
 [Wrapping a C library](docs/guides/c-interop.md) walks from one `extern fn` to a complete wrapper, with worked SQLite and libcurl examples in [examples/c](examples/c).
 
