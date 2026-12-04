@@ -211,7 +211,11 @@ typedef struct vx_frame {
     int line;                 // where this function last called another
 } vx_frame;
 
-#if defined(__APPLE__) || defined(VX_FREESTANDING)
+// Programs reach it through the faster initial-exec model. Libraries, built
+// as position-independent code that isn't an executable's, keep the default:
+// initial-exec marks a library as needing static TLS, which dlopen can't
+// give one with as much thread-local data as the runtime has.
+#if defined(__APPLE__) || defined(VX_FREESTANDING) || (defined(__PIC__) && !defined(__PIE__))
 VX_DATA VX_TLS vx_frame *vx_top;
 #else
 VX_DATA VX_TLS vx_frame *vx_top __attribute__((tls_model("initial-exec")));
