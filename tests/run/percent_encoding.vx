@@ -1,0 +1,52 @@
+import "vex:http"
+import "vex:strings"
+
+fn decode(s: string, form: bool = false) {
+    let text = try strings.percentDecode(s, form: form) catch e {
+        println("{s}: {e.message}")
+        return
+    }
+    println("{s} -> {text}")
+}
+
+fn main() {
+    // Component mode keeps only letters, digits and -._~.
+    println(strings.percentEncode("a b&c=d/e?f#g"))
+    println(strings.percentEncode("-._~AZaz09"))
+    println(strings.percentEncode("é€😀"))
+    println(strings.percentEncode("100%25"))
+
+    // A whole URL keeps the reserved delimiters.
+    println(strings.percentEncode("https://x.dev/a b?q=1&r=é#top", component: false))
+    println(strings.percentEncode(":/?#[]@!$&'()*+,;=", component: false))
+
+    // Form data writes a space as +.
+    println(strings.percentEncode("a b+c", form: true))
+    println(strings.percentEncode("a b+c", component: false, form: true))
+
+    decode("a%20b%26c")
+    decode("%C3%A9%E2%82%AC%F0%9F%98%80")
+    decode("%c3%a9")
+    decode("a+b")
+    decode("a+b%2B", form: true)
+    decode("%")
+    decode("ab%4")
+    decode("%zz")
+    decode("%ff")
+    decode("%C3")
+
+    // Every string survives a round trip.
+    for s in ["", "plain", "a b", "é/€?😀", "%%", "+ +"] {
+        let back = try? strings.percentDecode(strings.percentEncode(s))
+        let form = try? strings.percentDecode(strings.percentEncode(s, form: true), form: true)
+        println(back == s && form == s)
+    }
+
+    // vex:http decodes with the same code.
+    println(http.decodeComponent("a%20b+c"), http.decodeComponent("%zz"))
+    let url = try http.Url.parse("http://x.dev/?q=a+b%2Bc&bad=%zz+1") catch e {
+        println(e)
+        return
+    }
+    println(url.queryParameters["q"], url.queryParameters["bad"])
+}
