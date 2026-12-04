@@ -329,6 +329,11 @@ func GenerateUnits(info *types.Info, srcName string, opts Options) *Split {
 		g.use(g.funcUnit(f, copies[f]))
 		g.function(f)
 	}
+	// The starting values of constants and variables come before the
+	// function value wrappers, which they can use too.
+	g.use(mainUnit)
+	consts := g.constsInit(info)
+	vars := g.varsInit(info)
 	for _, f := range info.Funcs {
 		g.use(g.funcUnit(f, copies[f]))
 		if g.fnValues[f] {
@@ -342,8 +347,6 @@ func GenerateUnits(info *types.Info, srcName string, opts Options) *Split {
 		}
 	}
 	g.use(mainUnit)
-	consts := g.constsInit(info)
-	vars := g.varsInit(info)
 
 	var prelude strings.Builder
 	if g.traces {
