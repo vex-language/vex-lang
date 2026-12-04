@@ -2108,7 +2108,12 @@ VX_FN inline void *vx_alloc_atomic(size_t n) { return vx_alloc_t(n, 0, 1); }
 // where a size_t is narrower than an int.
 VX_FN inline void *vx_alloc_text(int64_t n) {
     if (n < 0 || (uint64_t)n > (uint64_t)PTRDIFF_MAX) vx_out_of_memory();
-    return vx_alloc_atomic((size_t)n);
+    char *p = vx_alloc_atomic((size_t)n);
+    // Text is allocated with room for a NUL after it; writing it here lets
+    // vx_cstr_borrow pass the bytes to C without a copy, whatever the
+    // reused memory held before.
+    if (n > 0) p[n - 1] = 0;
+    return p;
 }
 
 // --- C resources ---
