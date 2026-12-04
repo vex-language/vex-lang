@@ -94,7 +94,7 @@ func runDeploy(args []string, stdout, stderr io.Writer) int {
 	if info, err := os.Stat(program); err == nil && info.IsDir() {
 		file := filepath.Join(program, modules.ProjectFile)
 		if src, err := os.ReadFile(file); err == nil {
-			proj, errs := modules.ParseProject(diag.NewFile(file, string(src)))
+			proj, errs := modules.ParseProjectUnchecked(diag.NewFile(file, string(src)))
 			if len(errs) > 0 {
 				return report(nil, errs, stderr)
 			}

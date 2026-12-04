@@ -74,7 +74,46 @@ type Project struct {
 	// The systems an app chooses for itself in its [app] table, which
 	// override those its packages ask for.
 	AppPlatforms Platforms
+
+	// The sections the package owns in the project files of projects that
+	// use it, from the `owns` key of [package], such as "assets".
+	Owns []string
+
+	// The sections vex doesn't define, such as [assets] and
+	// [assets.icons], in the order they appear. Each must belong to a
+	// package the project uses.
+	Sections []*Section
+
+	// Where the `owns` value is written, for messages.
+	ownsFile *diag.File
+	ownsPos  diag.Pos
+	ownsLen  int
 }
+
+// A section of the project file that belongs to a package, which reads
+// it with its own tools. Only its syntax is checked.
+type Section struct {
+	// The section's name, such as "assets" or "assets.icons".
+	Name string
+
+	// The value text of each key, such as `["images"]`.
+	Values map[string]string
+
+	// Where the section's header is written.
+	File *diag.File
+	Pos  diag.Pos
+	Len  int
+}
+
+// Returns the first part of the section's name, the name a package owns,
+// such as "assets" for [assets.icons].
+func (s *Section) Owner() string {
+	name, _, _ := strings.Cut(s.Name, ".")
+	return name
+}
+
+// The sections vex itself defines, which no package can own.
+var builtinSections = []string{"package", "c", "deploy", "dependencies", "dev-dependencies", "platforms", "app"}
 
 // The system versions a package needs, or an app is built for. Zero
 // values are unset.
@@ -242,8 +281,35 @@ func cFlagAllowed(flag string) bool {
 
 // Parses a project file: `[section]` headers and `key = value` lines,
 // where a value is a string in quotes or a list of them, with `#`
-// comments.
+// comments. A section vex doesn't define is an error; see
+// [Project.OwnedSections] for the sections packages own.
 func ParseProject(f *diag.File) (*Project, diag.List) {
+	proj, errs := parseProject(f)
+	errs = append(errs, proj.checkSections(nil, nil)...)
+	return proj, proj.needName(f, errs)
+}
+
+// Parses a project file as [ParseProject] does, but keeps the sections
+// vex doesn't define in [Project.Sections] without checking that a
+// package owns them, as reading dependencies needs before they are
+// known.
+func ParseProjectUnchecked(f *diag.File) (*Project, diag.List) {
+	proj, errs := parseProject(f)
+	return proj, proj.needName(f, errs)
+}
+
+// Returns [errs] with an error when the project file [f] of [p] sets no
+// package name and has no other errors.
+func (p *Project) needName(f *diag.File, errs diag.List) diag.List {
+	if p.Name == "" && len(errs) == 0 {
+		errs = append(errs, diag.Diagnostic{File: f, Pos: diag.Pos{Line: 1, Col: 1}, Len: 1,
+			Message: "the project file needs a package name", Hint: "[package]\nname = \"myapp\""})
+	}
+	return errs
+}
+
+// Parses the project file [f], keeping the sections vex doesn't define.
+func parseProject(f *diag.File) (*Project, diag.List) {
 	proj := &Project{BuildNumber: 1}
 	var errs diag.List
 	start := 0
@@ -258,6 +324,9 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 	}
 	section := ""
 	seen := map[string]int{}
+	// The tables whose keys and values are kept as written: [app], and
+	// the sections packages own.
+	tables := map[string]map[string]string{}
 	lines := strings.Split(f.Src, "\n")
 	next := 0
 	for i := 0; i < len(lines); i++ {
@@ -289,12 +358,21 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 				if proj.App[section] == nil {
 					proj.App[section] = map[string]string{}
 				}
+				tables[section] = proj.App[section]
 			case strings.HasPrefix(section, "c."):
 				if !validCTarget(section[2:]) {
 					fail(col, len(line), "use [c."+strings.Join(Targets, "], [c.")+"], or a target such as [c.ios-arm64]", "unknown target '%s'", section[2:])
 				}
 			default:
-				fail(col, len(line), "use [package], [c], [deploy], [dependencies], [dev-dependencies], [platforms] or [app]", "unknown section [%s]", section)
+				if !tomlKey.MatchString(section) {
+					fail(col, len(line), "name it like [assets] or [assets.icons]", "invalid section name [%s]", section)
+					continue
+				}
+				if tables[section] == nil {
+					s := &Section{Name: section, Values: map[string]string{}, File: f, Pos: f.PosOf(start + col - 1), Len: len(line)}
+					proj.Sections = append(proj.Sections, s)
+					tables[section] = s.Values
+				}
 			}
 			continue
 		}
@@ -314,7 +392,7 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 				val += " " + strings.TrimSpace(stripComment(strings.TrimSuffix(lines[i], "\r")))
 			}
 		}
-		if table := proj.App[section]; table != nil {
+		if table := tables[section]; table != nil {
 			if !tomlKey.MatchString(key) && !validTOMLString(key) {
 				fail(col, len(key), "use letters, digits, _ and -, or a key in quotes", "invalid key '%s'", key)
 				continue
@@ -353,6 +431,32 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 		cSection := section == "c" || strings.HasPrefix(section, "c.")
 		if section != "package" && section != "deploy" && !cSection {
 			// Dependencies are read by vex get.
+			continue
+		}
+		if section == "package" && key == "owns" {
+			if prev, ok := seen["package.owns"]; ok {
+				fail(col, len(key), "", "'%s' is already set on line %d", key, prev)
+				continue
+			}
+			seen["package.owns"] = n
+			list, ok := parseList(val)
+			if !ok {
+				fail(vcol, len(strings.SplitN(val, " ", 2)[0]), `owns = ["assets"]`, "the value of 'owns' must be a list of strings")
+				continue
+			}
+			proj.ownsFile, proj.ownsPos, proj.ownsLen = f, f.PosOf(start+vcol-1), len(val)
+			for _, name := range list {
+				switch {
+				case !sectionName.MatchString(name):
+					fail(vcol, len(val), "name a section such as \"assets\"", "'%s' isn't a section name", name)
+				case slices.Contains(builtinSections, name):
+					fail(vcol, len(val), "vex reads that section itself; choose another name", "a package can't own [%s]", name)
+				case slices.Contains(proj.Owns, name):
+					fail(vcol, len(val), "", "'%s' is listed twice", name)
+				default:
+					proj.Owns = append(proj.Owns, name)
+				}
+			}
 			continue
 		}
 		id := section + "." + key
@@ -492,12 +596,8 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 			proj.Vex = c
 		case "description", "repository", "license", "homepage":
 		default:
-			fail(col, len(key), "known keys are name, version, vex, description, repository, license, homepage", "unknown key '%s' in [package]", key)
+			fail(col, len(key), "known keys are name, version, vex, owns, description, repository, license, homepage", "unknown key '%s' in [package]", key)
 		}
-	}
-	if proj.Name == "" && len(errs) == 0 {
-		errs = append(errs, diag.Diagnostic{File: f, Pos: diag.Pos{Line: 1, Col: 1}, Len: 1,
-			Message: "the project file needs a package name", Hint: "[package]\nname = \"myapp\""})
 	}
 	return proj, errs
 }
@@ -754,8 +854,9 @@ func firstString(s string) string {
 }
 
 var (
-	tomlKey    = regexp.MustCompile(`^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$`)
-	tomlNumber = regexp.MustCompile(`^[+-]?(0|[1-9](_?[0-9])*)(\.[0-9](_?[0-9])*)?([eE][+-]?[0-9](_?[0-9])*)?$`)
+	tomlKey     = regexp.MustCompile(`^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$`)
+	sectionName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	tomlNumber  = regexp.MustCompile(`^[+-]?(0|[1-9](_?[0-9])*)(\.[0-9](_?[0-9])*)?([eE][+-]?[0-9](_?[0-9])*)?$`)
 )
 
 // Reports whether [s] is exactly one string in double quotes.
