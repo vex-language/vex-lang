@@ -1087,6 +1087,10 @@ type Info struct {
 	// variable that is never used.
 	Warnings diag.List
 
+	// Set when `os.isDebug` is true. In other builds the calls of
+	// `vex:runtime/reload` do nothing.
+	Debug bool
+
 	// Set for a program built to run its tests, with the functions of its
 	// test blocks in order.
 	Testing bool

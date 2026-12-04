@@ -130,11 +130,21 @@ func TestSnapshotAcrossBuilds(t *testing.T) {
 	}
 }
 
-func TestSnapshotNeedsDebug(t *testing.T) {
-	path := writeFile(t, "import \"vex:runtime/reload\"\n\nfn main() {\n    println(reload.shapeOf<int>())\n}\n")
-	code, _, errOut := runCLI("build", path, "-o", filepath.Join(t.TempDir(), "app"))
-	if code != exitError || !strings.Contains(errOut, "vex:runtime/reload is only for debug builds") {
-		t.Errorf("code %d, stderr %q", code, errOut)
+// A release build compiles the calls to stubs, so a framework that only
+// calls them under os.isDebug still builds for release.
+func TestSnapshotReleaseStubs(t *testing.T) {
+	needCC(t)
+	src := "import \"vex:runtime/reload\"\n\nfn main() {\n    let b = reload.snapshot([1, 2])\n    let r: [int]? = reload.restore(Bytes([1]))\n    println(reload.shapeOf<int>(), b == nil, r == nil)\n}\n"
+	path := writeFile(t, src)
+	exe := filepath.Join(t.TempDir(), "app")
+	if code, _, errOut := runCLI("build", path, "-o", exe); code != exitOK {
+		t.Fatalf("release build: code %d, stderr %q", code, errOut)
+	}
+	if out, err := exec.Command(exe).Output(); err != nil || string(out) != "0 true true\n" {
+		t.Errorf("release: %q, %v", out, err)
+	}
+	if code, out, errOut := runCLI("run", path); code != exitOK || strings.HasPrefix(out, "0 ") || !strings.HasSuffix(out, " false true\n") {
+		t.Errorf("debug: code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
 
