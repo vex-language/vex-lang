@@ -3212,7 +3212,7 @@ for (name, score) in [("ann", 3), ("bob", 5)] {
 - Fields can't be changed; make a new record instead.
 - A pattern names every field of the record, using `_` for the ones it doesn't need. Patterns nest, and work in `match` and `if case` too (see [Patterns](#patterns)).
 - Records print like their values, with named fields in alphabetical order: `(3, color: Color.green, name: "vex")`.
-- Records work with generics (`fn swap<A, B>(p: (A, B)) -> (B, A)`), optionals, lists, `contains`, and isolates. They can't be map keys yet.
+- Records work with generics (`fn swap<A, B>(p: (A, B)) -> (B, A)`), optionals, lists, `contains`, and isolates. They can be map keys and set elements, as in `[(int, int): string]`, when all their fields can.
 
 ## Optionals
 
