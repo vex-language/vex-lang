@@ -9,6 +9,7 @@ The core module declares a generic interface that every file can use:
 ```swift
 pub interface Fields<T> {
     fn fields() -> [T]
+    fn fieldNames() -> [string]
 }
 ```
 
@@ -41,6 +42,7 @@ Here every View gets the listing and `view.fields()` works on a `View` value, th
 - Listed: fields whose declared type is `T`, a struct or enum implementing `T`, or an interface extending `T`. For a generic struct the instance decides, so a field `s: State<T>` is listed in every instance.
 - Error: a `T` inside an optional, list, set or map (`State<int>?`, `[State<int>]`). Listing a non-nil optional would shift positions between two instances, and skipping it would silently lose state, so the type must say what it means: a field of its own, or a hand-written `fields()`.
 - Hand-written `fields()` replaces the derived one. Enums list nothing.
+- `fieldNames()` is generated with `fields()`: string literals of the same fields' names, in the same order, so a tool such as DevTools can label each value. A hand-written `fields()` gets an empty list unless the type writes `fieldNames()` too, since derived names could pair with the wrong values.
 - One `fields()` per type, so two `Fields<...>` with different element types is an error. Several concerns share one marker interface instead.
 
 ## State across rebuilds

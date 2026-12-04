@@ -30,23 +30,33 @@ func wrapsElem(want, t Type) bool {
 	return false
 }
 
-// Gives the type of [t] the generated `fn fields() -> [T]` of the
-// interface [i], `Fields<T>`, which [im] requires: a list of the stored
-// fields whose type is a T, in declaration order. Enums, which have no
-// stored fields, list none. A field holding a T inside an optional or a
-// collection is an error, since leaving it out would go unnoticed.
+// Gives the type of [t] the generated method [im] of the interface [i],
+// `Fields<T>`: `fn fields() -> [T]`, a list of the stored fields whose
+// type is a T, in declaration order, or `fn fieldNames() -> [string]`,
+// their names at the same positions. Enums, which have no stored fields,
+// list none, and a hand-written `fields()` gets no names, since they
+// couldn't be known to match it. A field holding a T inside an optional
+// or a collection is an error, since leaving it out would go unnoticed.
 func (c *checker) deriveFields(t conformer, i *Interface, im *Func) {
 	elem := fieldsElem(i)
 	s, _ := t.typ.(*Struct)
 	at := t.node.(*ast.Ident).Span
 	lit := &ast.ListLit{Span: at}
+	names := im.Name == "fieldNames"
+	if names {
+		if m := memberOf(*t.methods, "fields", ast.Method); m == nil || !c.derivedFields[m.Decl] {
+			s = nil
+		}
+	}
 	if s != nil {
 		for _, f := range s.Fields {
 			switch {
 			case f.Type == nil || f.Type == Invalid:
+			case assignableType(elem, f.Type) && names:
+				lit.Elems = append(lit.Elems, &ast.StringLit{Span: at, Value: f.Name})
 			case assignableType(elem, f.Type):
 				lit.Elems = append(lit.Elems, &ast.MemberExpr{Span: at, X: &ast.Ident{Span: at, Name: "self"}, Name: &ast.Ident{Span: at, Name: f.Name}})
-			case wrapsElem(elem, f.Type):
+			case wrapsElem(elem, f.Type) && !names:
 				where := ast.Node(f.Decl.Name)
 				if f.Decl.Type != nil {
 					where = f.Decl.Type
@@ -59,7 +69,13 @@ func (c *checker) deriveFields(t conformer, i *Interface, im *Func) {
 	decl := t.decl
 	md := &ast.FuncDecl{Span: ast.Span{Start: decl.Pos(), End: decl.EndOffset()}, Name: &ast.Ident{Span: at, Name: im.Name}, Result: &ast.KnownType{Span: at, Type: im.Result}, ExprBody: lit}
 	c.units[md] = c.units[decl]
-	if s != nil {
+	if !names {
+		if c.derivedFields == nil {
+			c.derivedFields = map[*ast.FuncDecl]bool{}
+		}
+		c.derivedFields[md] = true
+	}
+	if s, ok := t.typ.(*Struct); ok {
 		m := &Func{Name: im.Name, Decl: md, Owner: s}
 		if !s.abstract {
 			c.info.FuncOf[md] = m

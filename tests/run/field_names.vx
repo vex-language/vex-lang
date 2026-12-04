@@ -1,0 +1,63 @@
+/// `fieldNames()` from Fields<T>: the names of the listed fields, at the
+/// same positions as `fields()`.
+interface AnyState {
+    get debug -> string
+}
+
+struct State<T>: AnyState {
+    value: T
+    get debug -> string => "{value}"
+}
+
+interface View: Fields<AnyState> {
+    fn body() -> string
+}
+
+struct Counter: View {
+    title: string
+    count = State(value: 0)
+    internal origin = State(value: "o")
+    pub private(set) step = State(value: 1)
+    fn body() -> string => title
+}
+
+struct Custom: View {
+    a = State(value: 1)
+    fn body() -> string => "custom"
+    fn fields() -> [AnyState] => [a]
+}
+
+struct Named: View {
+    a = State(value: 1)
+    fn body() -> string => "named"
+    fn fields() -> [AnyState] => [a]
+    fn fieldNames() -> [string] => ["first"]
+}
+
+struct Gen<T>: View {
+    s: State<T>
+    fn body() -> string => "gen"
+}
+
+enum Spacer: View {
+    small
+    fn body() -> string => " "
+}
+
+fn show(v: View) {
+    let names = v.fieldNames()
+    let values = v.fields()
+    var parts: [string] = []
+    for i in 0..names.len {
+        parts.push("{names[i]}={values[i].debug}")
+    }
+    println(v.body(), names.len == values.len, parts)
+}
+
+fn main() {
+    let views: [View] = [Counter(title: "c"), Custom(), Named(), Gen(s: State(value: true)), Gen(s: State(value: "x")), Spacer.small]
+    for v in views {
+        show(v)
+    }
+    println(Custom().fieldNames(), Counter(title: "d").fieldNames())
+}

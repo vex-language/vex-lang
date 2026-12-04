@@ -48,6 +48,10 @@ type checker struct {
 	// The structs that `===` or `!==` compares, which keep their identity.
 	identical map[*Struct]bool
 
+	// The generated `fields()` methods, whose types also get their field
+	// names generated.
+	derivedFields map[*ast.FuncDecl]bool
+
 	// Local variables in the order declared, with their files, to warn
 	// about the ones never used.
 	locals []local
