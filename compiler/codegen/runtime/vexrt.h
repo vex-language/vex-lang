@@ -2045,8 +2045,9 @@ VX_FN void *vx_alloc_block(size_t n, uint64_t mask, size_t esz) {
     return p;
 }
 
-// Allocates [n] zeroed bytes laid out as [mask], repeated every [esz]
-// bytes; a mask of 0 means they never hold pointers.
+// Allocates [n] bytes laid out as [mask], repeated every [esz] bytes; a
+// mask of 0 means they never hold pointers. The bytes are zeroed, except
+// that with a mask of 0 only the first word is: the caller writes the rest.
 //
 // The common case is inlined where it happens: an object of up to 128
 // bytes, from its kind's free list or the page the kind allocates from in
@@ -2097,8 +2098,16 @@ VX_FN inline void *vx_alloc_t(size_t n, uint64_t mask, size_t esz) {
 // Allocates [n] zeroed bytes, each word of which may hold a pointer.
 VX_FN inline void *vx_alloc(size_t n) { return vx_alloc_t(n, 1, 8); }
 
-// Allocates an object of [n] bytes laid out as [mask].
-VX_FN inline void *vx_alloc_obj(size_t n, uint64_t mask) { return vx_alloc_t(n, mask, n); }
+// Allocates a zeroed object of [n] bytes laid out as [mask].
+__attribute__((always_inline))
+VX_FN inline void *vx_alloc_obj(size_t n, uint64_t mask) {
+    void *p = vx_alloc_t(n, mask, n);
+    // An object without pointers may reuse a dead one's bytes, and fields
+    // its constructor leaves unset, such as a lazy field's state, must
+    // read as zero.
+    if (mask == 0 && n > sizeof(void *)) memset((char *)p + sizeof(void *), 0, n - sizeof(void *));
+    return p;
+}
 
 // Allocates [n] bytes that never hold pointers, such as string text.
 VX_FN inline void *vx_alloc_atomic(size_t n) { return vx_alloc_t(n, 0, 1); }
