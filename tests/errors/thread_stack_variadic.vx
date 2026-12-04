@@ -1,0 +1,9 @@
+// A C function with '...' can't be wrapped to run on the thread's stack.
+@threadStack
+extern fn printf(format: string, ...) -> int32
+
+fn main() {
+    printf("%d\n", 1)
+}
+
+// error: 3:11: a C function with '...' can't be @threadStack

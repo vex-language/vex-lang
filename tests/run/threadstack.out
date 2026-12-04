@@ -1,0 +1,5 @@
+main thread: true true, callback 1042, mixed 16 1.75 107, kept 389
+task: true false, callback 1042, mixed 16 1.75 107, kept 389
+task a: true false, callback 1042, mixed 16 1.75 107, kept 389
+task b: true false, callback 1042, mixed 16 1.75 107, kept 389
+isolate task: true false, callback 1042, mixed 16 1.75 107, kept 389
