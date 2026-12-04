@@ -22,7 +22,13 @@ func toolchainApp(t *testing.T, constraint, uiConstraint string) string {
 		"ui/package.toml": "[package]\nname = \"ui\"\nversion = \"0.3.0\"\nvex = \"" + uiConstraint + "\"\n",
 		"ui/ui.vx":        "pub fn answer() -> int => 42\n",
 	})
-	return dir
+	// Messages name a path dependency by its real path, which on Windows
+	// spells out short folder names such as RUNNER~1.
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return real
 }
 
 func TestToolchainConstraint(t *testing.T) {
