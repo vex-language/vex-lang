@@ -2580,6 +2580,8 @@ func (g *gen) value(e ast.Expr) string {
 			return g.runtimeType(g.info.Types[e.X], g.expr(e.X))
 		case "type.name":
 			return "((" + g.expr(e.X) + ")->name)"
+		case "type.declaredAt":
+			return g.declaredAt(g.info.Types[e], g.expr(e.X))
 		case "isNaN":
 			return "((bool)isnan(" + g.expr(e.X) + "))"
 		case "isFinite":

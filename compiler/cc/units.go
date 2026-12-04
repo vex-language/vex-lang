@@ -66,7 +66,7 @@ type UnitStats struct {
 // The most the unit cache keeps, in bytes. Past it, a build removes the
 // objects used longest ago until it holds [unitCacheKeep].
 const (
-	unitCacheLimit = 1 << 30
+	unitCacheLimit = 256 << 20
 	unitCacheKeep  = unitCacheLimit / 4 * 3
 )
 

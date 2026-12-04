@@ -1,0 +1,7 @@
+c true ["count=0", "origin=o", "step=1"]
+custom false []
+named true ["first=1"]
+gen true ["s=true"]
+gen true ["s=x"]
+  true []
+[] ["count", "origin", "step"]

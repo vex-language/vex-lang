@@ -48,6 +48,10 @@ type checker struct {
 	// The structs that `===` or `!==` compares, which keep their identity.
 	identical map[*Struct]bool
 
+	// The generated `fields()` methods, whose types also get their field
+	// names generated.
+	derivedFields map[*ast.FuncDecl]bool
+
 	// Local variables in the order declared, with their files, to warn
 	// about the ones never used.
 	locals []local
@@ -107,6 +111,9 @@ type checker struct {
 	// The `#callerLocation` directives written as the whole default value
 	// of a parameter or field, the only place they may be.
 	callerOK map[*ast.CallerLocation]bool
+
+	// Set when the program reads a type's `declaredAt`.
+	declaredAt bool
 
 	// The module and file being checked, the modules the file imports,
 	// and the module's top-level names.
@@ -258,6 +265,7 @@ func (c *checker) run() (*Info, error) {
 	}()
 	c.errs = append(c.errs, c.clashes...)
 	c.markValueStructs()
+	c.typeLocations()
 	c.fileTable()
 	c.warnUnused(0)
 	c.warnUnusedImports()

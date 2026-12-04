@@ -1068,6 +1068,12 @@ type Info struct {
 	// with no call, as when JSON decoding fills in a missing field.
 	CallerLocations map[*ast.CallerLocation]*ast.CallExpr
 
+	// The `SourceLocation` a `Type`'s `declaredAt` gives for each struct
+	// and enum declared outside the standard library, as a checked call
+	// creating it. It is filled in only for debug builds of programs that
+	// read `declaredAt`.
+	TypeLocations map[ast.Decl]*ast.CallExpr
+
 	// Operators a struct defines, used by binary and unary expressions,
 	// indexing and compound assignments. For an index assignment, the
 	// `[]` operator that reads the old value of a compound assignment.

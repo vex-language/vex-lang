@@ -52,9 +52,15 @@ func (c *checker) callerLocation(d *ast.CallerLocation, at ast.Node) Type {
 // Returns a call creating the `SourceLocation` [s] of the node [at] in the
 // file being checked, already checked.
 func (c *checker) locationCall(s *Struct, at ast.Node) *ast.CallExpr {
+	return c.locationIn(s, c.sourcePaths[c.file], at)
+}
+
+// Returns a call creating the `SourceLocation` [s] of the node [at] in the
+// file at [path], already checked.
+func (c *checker) locationIn(s *Struct, path string, at ast.Node) *ast.CallExpr {
 	sp := ast.Span{Start: at.Pos(), End: at.EndOffset()}
 	pos := at.Pos()
-	file := &ast.StringLit{Span: sp, Value: c.sourcePaths[c.file]}
+	file := &ast.StringLit{Span: sp, Value: path}
 	line := &ast.IntLit{Span: sp, Value: strconv.Itoa(pos.Line)}
 	col := &ast.IntLit{Span: sp, Value: strconv.Itoa(pos.Col)}
 	c.info.Types[file], c.info.Types[line], c.info.Types[col] = String, Int, Int
@@ -80,4 +86,34 @@ func (c *checker) defaultArg(e *ast.CallExpr, def ast.Expr) ast.Expr {
 	c.info.Types[at] = s
 	c.info.CallerLocations[at] = c.locationCall(s, e)
 	return at
+}
+
+// Records where each struct and enum outside the standard library is
+// declared, for `declaredAt`, in debug builds of programs that read it.
+// Release builds leave every `declaredAt` nil, so their binaries hold no
+// source paths.
+func (c *checker) typeLocations() {
+	core := c.rootUnit.imports[coreKey]
+	if !c.declaredAt || !c.info.Debug || core == nil {
+		return
+	}
+	s := core.structs["SourceLocation"]
+	c.info.TypeLocations = map[ast.Decl]*ast.CallExpr{}
+	add := func(d ast.Decl, name *ast.Ident) {
+		// An instance of a generic type has a copy of the generic
+		// declaration, at the same place.
+		if u := c.units[d]; u != nil && !u.mod.std && u.file != nil {
+			c.info.TypeLocations[d] = c.locationIn(s, c.sourcePaths[u.file], name)
+		}
+	}
+	for _, t := range c.info.Structs {
+		if t.Decl != nil {
+			add(t.Decl, t.Decl.Name)
+		}
+	}
+	for _, e := range c.info.Enums {
+		if e.Decl != nil {
+			add(e.Decl, e.Decl.Name)
+		}
+	}
 }

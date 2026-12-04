@@ -4,4 +4,8 @@
 pub interface Fields<T> {
     /// Returns the fields whose type is a [T], in declaration order.
     fn fields() -> [T]
+
+    /// Returns the names of the fields that [fields] lists, at the same
+    /// positions, or an empty list when [fields] is written by hand.
+    fn fieldNames() -> [string]
 }
