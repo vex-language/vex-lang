@@ -496,6 +496,13 @@ func (p *parser) decl() ast.Decl {
 				p.errorAt(*a.threadStack, "put it before an extern fn", "@threadStack can't be used here")
 			}
 		}
+		if a.valueStruct != nil {
+			if s, ok := d.(*ast.StructDecl); ok {
+				s.ValueStruct = true
+			} else if d != nil {
+				p.errorAt(*a.valueStruct, valueStructHint, "@valueStruct can't be used here")
+			}
+		}
 		return d
 	}
 	t := p.tok()
@@ -3524,6 +3531,9 @@ func (p *parser) attributed(m members, parse func()) {
 	if a.debugOnly != nil {
 		p.errorAt(*a.debugOnly, `put it before a test: @debugOnly test "name" { ... }`, "@debugOnly can't be used here")
 	}
+	if a.valueStruct != nil {
+		p.errorAt(*a.valueStruct, valueStructHint, "@valueStruct can't be used here")
+	}
 	dep := a.dep
 	at = p.tok()
 	before := []int{lenOf(m.fns), lenOf(m.fields), lenOf(m.consts), lenOf(m.cases)}
@@ -3577,13 +3587,20 @@ type attrs struct {
 
 	// The name of a `@debugOnly` attribute, or nil.
 	debugOnly *lexer.Token
+
+	// The name of a `@valueStruct` attribute, or nil.
+	valueStruct *lexer.Token
 }
+
+// The hint for `@valueStruct` written elsewhere than before a struct.
+const valueStructHint = "put it before a struct: @valueStruct struct Name { let field: T }"
 
 // Parses the attributes before a declaration, each followed by an
 // optional newline. `@deprecated` goes before declarations and members,
 // `@expectFatal` before tests, each with an optional message in
-// parentheses, `@debugOnly` before tests, `@nonExhaustive` before enums
-// and `@threadStack` before extern functions.
+// parentheses, `@debugOnly` before tests, `@nonExhaustive` before enums,
+// `@valueStruct` before structs and `@threadStack` before extern
+// functions.
 func (p *parser) attributes() attrs {
 	var a attrs
 	for p.at(lexer.At) {
@@ -3635,8 +3652,20 @@ func (p *parser) attributes() attrs {
 				p.next()
 			}
 			continue
+		case "valueStruct":
+			if a.valueStruct != nil {
+				p.errorAt(name, "keep one", "@valueStruct is written twice")
+			}
+			if p.at(lexer.LParen) && p.tok().Pos.Offset == name.End {
+				p.errorAt(p.tok(), "write @valueStruct alone", "@valueStruct takes no arguments")
+			}
+			a.valueStruct = &name
+			for p.at(lexer.Semi) {
+				p.next()
+			}
+			continue
 		default:
-			p.errorAt(name, `the attributes are @deprecated("message"), @expectFatal("message"), @debugOnly, @nonExhaustive and @threadStack`, "unknown attribute '@%s'", name.Text)
+			p.errorAt(name, `the attributes are @deprecated("message"), @expectFatal("message"), @debugOnly, @nonExhaustive, @valueStruct and @threadStack`, "unknown attribute '@%s'", name.Text)
 		}
 		message := ""
 		if p.at(lexer.LParen) && p.tok().Pos.Offset == name.End {

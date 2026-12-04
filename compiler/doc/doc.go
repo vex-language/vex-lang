@@ -505,6 +505,9 @@ func (b *builder) decl(d ast.Decl) *Decl {
 		if d.Extern {
 			x.Signature = "extern " + x.Signature
 		}
+		if d.ValueStruct {
+			x.Signature = "@valueStruct " + x.Signature
+		}
 		x.Params = typeParamNames(d.TypeParams)
 		if d.Extension && len(d.Fields) == 1 {
 			f := d.Fields[0]
