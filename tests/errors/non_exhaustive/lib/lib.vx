@@ -1,0 +1,19 @@
+/// How a title is shown, which may gain styles later.
+@nonExhaustive
+pub enum TitleDisplay {
+    inline
+    large
+}
+
+/// Matches stay exhaustive in the declaring module.
+pub fn name(d: TitleDisplay) -> string => match d {
+    inline => "inline"
+    large => "large"
+}
+
+/// A _ arm after every case is fine for a @nonExhaustive enum.
+pub fn short(d: TitleDisplay) -> string => match d {
+    inline => "i"
+    large => "l"
+    _ => "?"
+}

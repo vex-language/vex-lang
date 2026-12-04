@@ -460,11 +460,18 @@ func (p *parser) nameList(im *ast.Import, what string) {
 
 func (p *parser) decl() ast.Decl {
 	if p.at(lexer.At) {
-		dep := p.attributes()
+		a := p.attributes()
 		at := p.tok()
 		d := p.decl()
-		if dep != nil && !deprecate(d, dep) && d != nil {
+		if a.dep != nil && !deprecate(d, a.dep) && d != nil {
 			p.errorAt(at, "put it before a function, type, constant or member", "@deprecated can't be used here")
+		}
+		if a.nonExhaustive != nil {
+			if e, ok := d.(*ast.EnumDecl); ok {
+				e.NonExhaustive = true
+			} else if d != nil {
+				p.errorAt(*a.nonExhaustive, "put it before an enum: @nonExhaustive pub enum Name { ... }", "@nonExhaustive can't be used here")
+			}
 		}
 		return d
 	}
@@ -3480,7 +3487,11 @@ func (p *parser) attributed(m members, parse func()) {
 		parse()
 		return
 	}
-	dep := p.attributes()
+	a := p.attributes()
+	if a.nonExhaustive != nil {
+		p.errorAt(*a.nonExhaustive, "put it before an enum: @nonExhaustive pub enum Name { ... }", "@nonExhaustive can't be used here")
+	}
+	dep := a.dep
 	at := p.tok()
 	before := []int{lenOf(m.fns), lenOf(m.fields), lenOf(m.consts), lenOf(m.cases)}
 	parse()
@@ -3520,11 +3531,19 @@ func lenOf[T any](s *[]T) int {
 	return len(*s)
 }
 
+// The attributes written before a declaration or member.
+type attrs struct {
+	dep *ast.Deprecation
+
+	// The name of a `@nonExhaustive` attribute, or nil.
+	nonExhaustive *lexer.Token
+}
+
 // Parses the attributes before a declaration, each followed by an
-// optional newline, and returns the deprecation they give, or nil.
-// `@deprecated` and `@deprecated("use x instead")` are the only ones.
-func (p *parser) attributes() *ast.Deprecation {
-	var dep *ast.Deprecation
+// optional newline. `@deprecated` and `@deprecated("use x instead")` go
+// before declarations and members, `@nonExhaustive` before enums.
+func (p *parser) attributes() attrs {
+	var a attrs
 	for p.at(lexer.At) {
 		start := p.next().Pos
 		name := p.tok()
@@ -3535,8 +3554,22 @@ func (p *parser) attributes() *ast.Deprecation {
 			p.fail(name, `e.g. @deprecated("use other() instead")`, "expected an attribute name after '@', found %s", describe(name))
 		}
 		p.next()
-		if name.Text != "deprecated" {
-			p.errorAt(name, `the only attribute is @deprecated("message")`, "unknown attribute '@%s'", name.Text)
+		switch name.Text {
+		case "deprecated":
+		case "nonExhaustive":
+			if a.nonExhaustive != nil {
+				p.errorAt(name, "keep one", "@nonExhaustive is written twice")
+			}
+			if p.at(lexer.LParen) && p.tok().Pos.Offset == name.End {
+				p.errorAt(p.tok(), "write @nonExhaustive alone", "@nonExhaustive takes no arguments")
+			}
+			a.nonExhaustive = &name
+			for p.at(lexer.Semi) {
+				p.next()
+			}
+			continue
+		default:
+			p.errorAt(name, `the attributes are @deprecated("message") and @nonExhaustive`, "unknown attribute '@%s'", name.Text)
 		}
 		d := &ast.Deprecation{}
 		if p.at(lexer.LParen) && p.tok().Pos.Offset == name.End {
@@ -3550,17 +3583,17 @@ func (p *parser) attributes() *ast.Deprecation {
 			p.expect(lexer.RParen)
 		}
 		d.Span = p.span(start)
-		if dep != nil && name.Text == "deprecated" {
+		if a.dep != nil && name.Text == "deprecated" {
 			p.errorAt(name, "keep one", "@deprecated is written twice")
 		}
 		if name.Text == "deprecated" {
-			dep = d
+			a.dep = d
 		}
 		for p.at(lexer.Semi) {
 			p.next()
 		}
 	}
-	return dep
+	return a
 }
 
 // Marks declaration [d] deprecated by [dep], and reports whether it can
