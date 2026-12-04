@@ -183,6 +183,16 @@ type Options struct {
 	// compiled on its own into an object kept in the build cache.
 	Packages []Package
 
+	// The C code of modules, kept apart from the fields above so a build
+	// can leave out what the program's code doesn't call. A build marks
+	// those it leaves out, so [Options.HostLinkArgs] leaves out their
+	// libraries afterwards.
+	Natives []*Native
+
+	// Set to build in all of [Natives], as the build does again when
+	// leaving some out made linking fail.
+	keepNatives bool
+
 	// Linker arguments the standard library needs, such as -lcrypto.
 	LinkArgs []string
 
@@ -260,6 +270,7 @@ const (
 // library built with [opts]: the libraries and frameworks the program
 // uses, which an archive can't hold.
 func (o Options) HostLinkArgs() []string {
+	o = o.Merged()
 	var out []string
 	for _, l := range o.Libs {
 		out = append(out, "-l"+l)
@@ -383,6 +394,7 @@ func CompileWith(src, out string, opts Options) error {
 	}
 	command := compiler.Command
 	target := opts.target()
+	orig := opts
 	if opts.Output != Reloadable {
 		opts = opts.withHostSources()
 	} else if !target.Apple() {
@@ -392,7 +404,7 @@ func CompileWith(src, out string, opts Options) error {
 		if opts.Output != Program {
 			return fmt.Errorf("%s has no operating system to load a library; build a program instead", target)
 		}
-		return compileMCU(command, src, out, opts)
+		return compileMCU(command, src, out, opts.Merged())
 	}
 	if len(opts.MCUModules) > 0 {
 		return fmt.Errorf("%s can only be used on a microcontroller, with no operating system; build with --target rp2040, or --target mps2-an385 for QEMU, instead of for %s", mcuModuleNames(opts.MCUModules), target)
@@ -474,7 +486,8 @@ func CompileWith(src, out string, opts Options) error {
 		}
 		args = append(args, exports...)
 	}
-	for _, f := range opts.Files {
+	files := opts.allFiles()
+	for _, f := range files {
 		if err := os.WriteFile(filepath.Join(dir, f.Name), f.Text, 0o644); err != nil {
 			return err
 		}
@@ -484,12 +497,19 @@ func CompileWith(src, out string, opts Options) error {
 		// a common symbol, so it stays hidden like the rest.
 		compile := slices.Concat(flags, []string{"-fno-common"}, compileOnly(cross.front), opts.modeFlags(), strings.Fields(os.Getenv("VEX_CFLAGS")), opts.Flags)
 		include := ""
-		if len(opts.Files) > 0 {
+		if len(files) > 0 {
 			include = dir
 		}
-		objs, err := compileUnits(command, compiler.Origin, target, compile, opts, dir, include)
+		unitOpts := opts
+		unitOpts.Files = files
+		objs, err := compileUnits(command, compiler.Origin, target, compile, unitOpts, dir, include)
 		if err != nil {
 			return err
+		}
+		if opts.keepNatives {
+			opts = opts.Merged()
+		} else {
+			opts = opts.chooseNatives(target, objs)
 		}
 		args = append(args, "-o", out)
 		args = append(args, objs...)
@@ -500,9 +520,29 @@ func CompileWith(src, out string, opts Options) error {
 			args = append(args, "-Wl,-dead_strip")
 		}
 	} else {
-		args = append(args, "-o", out, cfile)
+		input := cfile
+		if opts.probesNatives(target) {
+			// The generated C is compiled first, so the symbols it calls
+			// tell which modules' C to build in.
+			obj := filepath.Join(dir, "main.o")
+			probe := slices.Concat(command[1:], flags, compileOnly(cross.front), opts.modeFlags(), strings.Fields(os.Getenv("VEX_CFLAGS")), opts.Flags)
+			if target.OS == "windows" {
+				probe = slices.DeleteFunc(probe, func(f string) bool { return f == "-pthread" })
+			}
+			if len(files) > 0 {
+				probe = append(probe, "-I", dir)
+			}
+			probe = append(probe, "-c", "-o", obj, cfile)
+			if err := exec.Command(command[0], probe...).Run(); err == nil {
+				input = obj
+				opts = opts.chooseNatives(target, []string{obj})
+			}
+		}
+		// A failed compile leaves the C compiler to report it below.
+		opts = opts.Merged()
+		args = append(args, "-o", out, input)
 	}
-	if len(opts.Files) > 0 {
+	if len(files) > 0 {
 		args = append(args, "-I", dir)
 	}
 	for _, f := range opts.Files {
@@ -601,6 +641,13 @@ func CompileWith(src, out string, opts Options) error {
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Run(); err != nil {
+		if opts.Output != Archive && slices.ContainsFunc(orig.Natives, func(n *Native) bool { return n.Dropped }) {
+			for _, n := range orig.Natives {
+				n.Dropped = false
+			}
+			orig.keepNatives = true
+			return CompileWith(src, final, orig)
+		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && cross.front != nil {
 			if msg := crossFailure(target, cross, output.String()); msg != "" {
@@ -628,6 +675,18 @@ func CompileWith(src, out string, opts Options) error {
 		return archive(command[0], target, out, final)
 	}
 	return nil
+}
+
+// Reports whether a build of [o] for [target] that compiles the program
+// as one unit compiles it on its own first, to leave out the C of the
+// modules it doesn't call. A debug build for macOS or iOS doesn't, since
+// the linker leaves its debug information in the object files and the C
+// compiler only writes a dSYM when it compiles the program itself.
+func (o Options) probesNatives(target Target) bool {
+	if len(o.Natives) == 0 || o.keepNatives {
+		return false
+	}
+	return !target.Apple() || o.Output == Archive || !o.Debug && len(o.Sanitize) == 0
 }
 
 // Returns the arguments of [front] that choose the linker.
