@@ -108,14 +108,15 @@ func healthyMac() *fakeSystem {
 		os:  "darwin",
 		env: map[string]string{},
 		files: map[string]string{
-			"/Applications/Xcode.app/Contents/Info.plist":                           "",
-			"/Applications/Android Studio.app/Contents/Resources/product-info.json": `{"dataDirectoryName": "AndroidStudio2024.2"}`,
-			"/Applications/Android Studio.app/Contents/jbr/Contents/Home/bin/java":  "",
-			"/home/ann/Library/Android/sdk/platform-tools/adb":                      "",
-			"/home/ann/Library/Android/sdk/platform-tools/source.properties":        "Pkg.Revision=35.0.2\n",
-			"/home/ann/Library/Android/sdk/ndk/9.1.0/source.properties":             "",
-			"/home/ann/Library/Android/sdk/ndk/27.0.12077973/source.properties":     "",
-			"/home/ann/Library/Android/sdk/ndk/26.1.10909125/source.properties":     "",
+			"/Applications/Xcode.app/Contents/Info.plist":                                                      "",
+			"/Applications/Android Studio.app/Contents/Resources/product-info.json":                            `{"dataDirectoryName": "AndroidStudio2024.2"}`,
+			"/Applications/Android Studio.app/Contents/jbr/Contents/Home/bin/java":                             "",
+			"/home/ann/Library/Android/sdk/platform-tools/adb":                                                 "",
+			"/home/ann/Library/Android/sdk/platform-tools/source.properties":                                   "Pkg.Revision=35.0.2\n",
+			"/home/ann/Library/Android/sdk/ndk/9.1.0/source.properties":                                        "",
+			"/home/ann/Library/Android/sdk/ndk/27.0.12077973/source.properties":                                "",
+			"/home/ann/Library/Android/sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang": "",
+			"/home/ann/Library/Android/sdk/ndk/26.1.10909125/source.properties":                                "",
 		},
 		paths: map[string]string{"git": "/usr/bin/git"},
 		out: map[string]string{
@@ -184,7 +185,7 @@ func TestDoctorVerbose(t *testing.T) {
 		"    • Android Studio 2024.2 at /Applications/Android Studio.app\n",
 		"    • Android SDK at /home/ann/Library/Android/sdk\n",
 		"    • Platform-tools 35.0.2 at /home/ann/Library/Android/sdk/platform-tools/adb\n",
-		"    • NDK 27.0.12077973 at /home/ann/Library/Android/sdk/ndk/27.0.12077973\n",
+		"    • NDK 27.0.12077973 at /home/ann/Library/Android/sdk/ndk/27.0.12077973, for API level 26 and later by default\n",
 		"    • Java 21.0.6 at /Applications/Android Studio.app/Contents/jbr/Contents/Home/bin/java (from Android Studio)\n",
 	} {
 		if !strings.Contains(out, want) {
@@ -358,10 +359,11 @@ func TestDoctorAndroid(t *testing.T) {
 	sys.env["ANDROID_SDK_ROOT"] = "/sdk"
 	sys.env["JAVA_HOME"] = "/jdk11"
 	sys.files = map[string]string{
-		"/opt/android-studio/product-info.json": `{"dataDirectoryName": "AndroidStudio2024.1"}`,
-		"/opt/android-studio/jbr/bin/java":      "",
-		"/sdk/ndk-bundle/source.properties":     "Pkg.Revision = 21.4.7075529\n",
-		"/jdk11/bin/java":                       "",
+		"/opt/android-studio/product-info.json":                           `{"dataDirectoryName": "AndroidStudio2024.1"}`,
+		"/opt/android-studio/jbr/bin/java":                                "",
+		"/sdk/ndk-bundle/source.properties":                               "Pkg.Revision = 21.4.7075529\n",
+		"/sdk/ndk-bundle/toolchains/llvm/prebuilt/linux-x86_64/bin/clang": "",
+		"/jdk11/bin/java":                                                 "",
 	}
 	sys.out["/jdk11/bin/java -version"] = "openjdk version \"11.0.26\" 2025-01-21\n"
 	out, ok := diagnose(sys, true)
@@ -370,7 +372,7 @@ func TestDoctorAndroid(t *testing.T) {
 		"    ! $ANDROID_HOME is /gone, which doesn't exist\n      Set $ANDROID_HOME to the Android SDK folder, or unset it\n" +
 		"    • Android SDK at /sdk (from $ANDROID_SDK_ROOT)\n" +
 		"    ! The Android SDK Platform-Tools (adb) aren't installed\n      Install them in " + sdkTools + "\n" +
-		"    • NDK 21.4.7075529 at /sdk/ndk-bundle\n" +
+		"    • NDK 21.4.7075529 at /sdk/ndk-bundle, for API level 26 and later by default\n" +
 		"    ! Java 11.0.26 at /jdk11/bin/java (from $JAVA_HOME) is too old; Android builds need JDK 17 or newer\n" +
 		"      Set $JAVA_HOME to Android Studio's JDK: /opt/android-studio/jbr\n"
 	if !ok || !strings.Contains(out, want) {
@@ -391,6 +393,27 @@ func TestDoctorAndroid(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in\n%s", want, out)
 		}
+	}
+}
+
+// The NDK $ANDROID_NDK_HOME names wins over the SDK's, and one without a
+// clang for this system is a warning.
+func TestDoctorAndroidNDKHome(t *testing.T) {
+	sys := healthyMac()
+	sys.env["ANDROID_NDK_HOME"] = "/ndk/r30"
+	sys.files["/ndk/r30/source.properties"] = "Pkg.Revision = 30.0.16248370\n"
+	sys.files["/ndk/r30/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang"] = ""
+	out, _ := diagnose(sys, true)
+	want := "    • NDK 30.0.16248370 at /ndk/r30 (from $ANDROID_NDK_HOME), for API level 26 and later by default\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("missing %q in\n%s", want, out)
+	}
+
+	delete(sys.files, "/ndk/r30/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang")
+	out, _ = diagnose(sys, true)
+	want = "    ! NDK 30.0.16248370 at /ndk/r30 has no clang for this system\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("missing %q in\n%s", want, out)
 	}
 }
 

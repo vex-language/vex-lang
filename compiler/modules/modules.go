@@ -460,6 +460,8 @@ func (p *Program) addNet(n *cc.Native) {
 		n.LinkArgs = append(n.LinkArgs, "-framework", "Security", "-framework", "CoreFoundation")
 	case "windows":
 		n.LinkArgs = append(n.LinkArgs, "-lws2_32", "-lsecur32", "-lcrypt32", "-lncrypt")
+	case "android":
+		// The NDK has no TLS library to link.
 	default:
 		n.LinkArgs = append(n.LinkArgs, "-lssl", "-lcrypto")
 	}
