@@ -1,0 +1,22 @@
+// Values that the other modules' globals start from.
+pub struct Font {
+    pub size: int
+    pub static let body = Font(size: 14)
+    pub static let sizes = [12, 14]
+}
+
+pub let names = ["a", "b"]
+pub let loaded = load()
+
+fn load() -> int {
+    println("kit loaded")
+    return 1
+}
+
+pub fn shout(s: string) -> string => s.upper()
+
+pub fn parseCount(s: string) throws -> int => int(s)
+
+pub struct Greeter {
+    pub static fn greet(s: string) -> string => "hi " + s
+}
