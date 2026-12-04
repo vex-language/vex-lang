@@ -899,8 +899,6 @@ func (l *loader) resolve(m *Module, imp *Import) (*Module, string) {
 	case d.Path == "vex:"+TestingName && !l.tests && !l.prog.Bench:
 		m.testOnly = true
 		return l.stdModule(TestingName, imp), TestingName
-	case d.Path == "vex:"+ReloadName && l.opts.Release:
-		l.errorAt(imp, "build with --debug", "%s is only for debug builds", d.Path)
 	case strings.HasPrefix(d.Path, "vex:"):
 		name := strings.TrimPrefix(d.Path, "vex:")
 		return l.stdModule(name, imp), path.Base(name)

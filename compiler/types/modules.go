@@ -371,6 +371,7 @@ func CheckProgram(prog *modules.Program) (*Info, error) {
 	c.bench = prog.Bench
 	c.library = prog.Library
 	c.info.Testing, c.info.Tests, c.info.TestFiles = prog.Testing, prog.Tests, prog.TestFiles
+	c.info.Debug = prog.Debug
 	c.setUnit(c.rootUnit)
 	return c.run()
 }
