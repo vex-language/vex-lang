@@ -526,6 +526,7 @@ func (d *doctor) android() *section {
 	} else {
 		d.androidTools(s, sdk)
 	}
+	d.androidNDK(s, sdk)
 	d.java(s, studio)
 	return s
 }
@@ -611,24 +612,60 @@ func (d *doctor) androidTools(s *section, sdk string) {
 	} else {
 		s.warn("The Android SDK Platform-Tools (adb) aren't installed", "Install them in "+sdkTools)
 	}
-	newest := ""
-	names, _ := d.sys.readDir(filepath.Join(sdk, "ndk"))
-	for _, name := range names {
-		if name != "" && name[0] >= '0' && name[0] <= '9' && (newest == "" || compareVersions(name, newest) > 0) {
-			newest = name
+}
+
+// Checks the Android NDK that builds Vex code for Android: the one
+// `$ANDROID_NDK_HOME` or `$ANDROID_NDK_ROOT` names, else the newest in the
+// SDK at [sdk], and that it has a clang for this system.
+func (d *doctor) androidNDK(s *section, sdk string) {
+	ndk, newest, from := "", "", ""
+	for _, key := range []string{"ANDROID_NDK_HOME", "ANDROID_NDK_ROOT"} {
+		dir := d.sys.getenv(key)
+		if dir == "" {
+			continue
+		}
+		if d.sys.exists(dir) {
+			ndk, newest, from = dir, d.revision(dir), " (from $"+key+")"
+			break
+		}
+		s.warn(fmt.Sprintf("$%s is %s, which doesn't exist", key, dir), "Set $"+key+" to the NDK folder, or unset it")
+	}
+	if ndk == "" && sdk != "" {
+		names, _ := d.sys.readDir(filepath.Join(sdk, "ndk"))
+		for _, name := range names {
+			if name != "" && name[0] >= '0' && name[0] <= '9' && (newest == "" || compareVersions(name, newest) > 0) {
+				newest = name
+			}
+		}
+		if newest != "" {
+			ndk = filepath.Join(sdk, "ndk", newest)
+		} else if d.sys.exists(filepath.Join(sdk, "ndk-bundle")) {
+			ndk = filepath.Join(sdk, "ndk-bundle")
+			newest = d.revision(ndk)
 		}
 	}
-	ndk := filepath.Join(sdk, "ndk", newest)
-	if newest == "" && d.sys.exists(filepath.Join(sdk, "ndk-bundle")) {
-		ndk = filepath.Join(sdk, "ndk-bundle")
-		newest = d.revision(ndk)
-	}
-	if newest == "" {
-		s.warn("No Android NDK is installed; Vex code for Android is compiled with it", "Install NDK (Side by side) in "+sdkTools)
+	if ndk == "" {
+		if sdk != "" {
+			s.warn("No Android NDK is installed; Vex code for Android is compiled with it", "Install NDK (Side by side) in "+sdkTools)
+		}
 		return
 	}
-	s.summary = "NDK " + newest
-	s.ok("NDK %s at %s", newest, ndk)
+	if newest == "" {
+		newest = "(unknown version)"
+	}
+	if s.summary == "" {
+		s.summary = "NDK " + newest
+	}
+	goos := d.sys.goos()
+	clang := filepath.Join(ndk, "toolchains", "llvm", "prebuilt", goos+"-x86_64", "bin", "clang")
+	if goos == "windows" {
+		clang += ".exe"
+	}
+	if !d.sys.exists(clang) {
+		s.warn(fmt.Sprintf("NDK %s at %s has no clang for this system", newest, ndk), "Install a current NDK (Side by side) in "+sdkTools)
+		return
+	}
+	s.ok("NDK %s at %s%s, for API level %s and later by default", newest, ndk, from, cc.DefaultAndroidMinOS)
 }
 
 // Returns the Pkg.Revision of the SDK package in [dir], or "".

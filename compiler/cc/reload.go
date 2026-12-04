@@ -25,7 +25,7 @@ func exportArgs(target Target, exports []string, dir string) ([]string, error) {
 			fmt.Fprintf(&b, "_%s\n", e)
 		}
 		arg = "-Wl,-exported_symbols_list,"
-	case target.OS == "linux":
+	case target.OS == "linux" || target.OS == "android":
 		b.WriteString("{\n  global:\n")
 		for _, e := range exports {
 			fmt.Fprintf(&b, "    %s;\n", e)
