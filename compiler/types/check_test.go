@@ -2,6 +2,7 @@ package types
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -775,5 +776,61 @@ func TestTemplatesKeepGenericBodies(t *testing.T) {
 	}
 	if found["best"] != "T" || found["x"] != "T" {
 		t.Errorf("template locals: %v", found)
+	}
+}
+
+// A derived `fieldNames()` names the fields `fields()` lists, and a
+// hand-written `fields()` gets none.
+func TestDerivedFieldNames(t *testing.T) {
+	info, errs := checkMain(t, `
+interface Res {
+    fn close()
+}
+struct H: Res {
+    fn close() {}
+}
+struct P: Fields<Res> {
+    a: H
+    n: int
+    internal b = H()
+}
+struct Q: Fields<Res> {
+    a: H
+    fn fields() -> [Res] => [a]
+}`, "")
+	if errs != nil {
+		t.Fatal(errs)
+	}
+	names := func(s *Struct) []string {
+		for _, m := range s.Methods {
+			if m.Name != "fieldNames" {
+				continue
+			}
+			var out []string
+			for _, e := range m.Decl.ExprBody.(*ast.ListLit).Elems {
+				out = append(out, e.(*ast.StringLit).Value)
+			}
+			return out
+		}
+		t.Fatalf("%s has no fieldNames()", s.Name)
+		return nil
+	}
+	seen := 0
+	for _, s := range info.Structs {
+		switch s.Name {
+		case "P":
+			seen++
+			if got := names(s); !slices.Equal(got, []string{"a", "b"}) {
+				t.Errorf("P: %q", got)
+			}
+		case "Q":
+			seen++
+			if got := names(s); len(got) != 0 {
+				t.Errorf("Q: %q", got)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Errorf("found %d of P and Q", seen)
 	}
 }

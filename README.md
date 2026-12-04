@@ -499,6 +499,7 @@ let key: AnyHashable = Point(x: 1, y: 2)    // any hashable value, type erased
 
 struct Session: Fields<Disposable> { log: File; id: int; cache: File }
 for d in session.fields() { d.dispose() }   // generated: log, then cache
+println(session.fieldNames())               // ["log", "cache"], at the same positions
 
 interface Ordered<T> { fn compare(other: T) -> int }
 interface Sized { get size -> int }

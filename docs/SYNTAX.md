@@ -892,11 +892,13 @@ struct Session: Fields<Disposable> {
     cache: File
 }
 for d in session.fields() { d.dispose() }    // log, then cache
+println(session.fieldNames())                // ["log", "cache"]
 ```
 
 - A field is listed when its declared type is a `T`: `T` itself, a struct or enum that implements it, or an interface that extends it. Fields of other types are left out.
 - A field that holds a `T` inside an optional, list, set or map, such as `State<int>?` or `[File]`, is an error, since leaving it out would go unnoticed and would shift the positions of the fields after it. Keep each in a field of its own, or write `fields()` yourself.
 - A type's own `fn fields()` replaces the generated one, as a hand-written `hash()` does. Enums list no fields.
+- `fieldNames()` gives the names of the fields `fields()` lists, at the same positions, so a tool can label each value: `count` for a `Counter`'s state. It is generated with `fields()`, in every build, and names private and internal fields too, as `fields()` lists them. A hand-written `fields()` gets an empty `fieldNames()`, since names written for it could pair with the wrong values; write `fn fieldNames() -> [string]` beside it to name them.
 - A type has one `fields()`, so it can't get two `Fields<...>` with different element types; give both kinds of field one interface to implement.
 - Structs are shared references, so the list holds the field values themselves. Two instances of the same struct list their fields at the same positions, which lets a framework pair the old and new values of each field, for example to make the new `State` share the old one's storage ([design](design/derived-fields.md)).
 
