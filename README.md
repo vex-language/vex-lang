@@ -205,6 +205,7 @@ vex monitor --port /dev/ttyUSB0  # a serial console at 115200 baud; Ctrl-C or Ct
 vex run --sanitize=address,undefined app.vx  # stop at memory errors and undefined behaviour
 vex get https://github.com/ann/charts  # add a package from git and lock it in package.lock
 # a package in a folder needs no git: ui = { path = "../ui" } in package.toml
+# vex = ">=0.2.0" in [package] stops builds on an older toolchain, naming the package
 vex clean                   # empty the build cache and the package cache
 vex bind c sqlite3.h --prefix sqlite3_,SQLITE_ -o sqlite.vx  # Vex declarations for a C header
 vex repl                    # type lines of Vex and see their results
@@ -717,7 +718,7 @@ try await s.writeString("HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n")
 println(try await s.readLine() ?? "")
 ```
 
-**Running programs.** `vex:process` starts programs from a list of arguments, without a shell, in a folder and environment of your choice, with each standard stream piped, inherited or discarded. Output is read as bytes or lines as it comes, input is written as the program reads it, and `wait`, `kill` and timeouts work on the event loop. `process.output` runs a program to its end and gives its output and exit status. Linux and macOS for now.
+**Running programs.** `vex:process` starts programs from a list of arguments, without a shell, in a folder and environment of your choice, with each standard stream piped, inherited or discarded, or all three on a pseudo-terminal so the program prints a line at a time as it does in a terminal. Output is read as bytes or lines as it comes, input is written as the program reads it, and `wait`, `kill` and timeouts work on the event loop. `process.output` runs a program to its end and gives its output and exit status. Linux and macOS for now.
 
 ```swift
 let r = try await process.output(["git", "status", "--short"])

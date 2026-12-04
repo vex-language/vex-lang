@@ -22,6 +22,19 @@ import (
 // `reload.restore<T>(bytes)`.
 func (g *gen) reloadCall(e *ast.CallExpr, c *types.Call) string {
 	t := c.TypeArg
+	if !g.info.Debug {
+		// A release build keeps no writers or readers: shapes are 0 and
+		// snapshot and restore give nil, after evaluating their argument.
+		switch c.Builtin {
+		case "reload.shapeOf":
+			return "((int64_t)0)"
+		case "reload.snapshot":
+			opt := &types.Optional{Elem: types.Bytes}
+			return fmt.Sprintf("({ (void)(%s); (%s){0}; })", g.expr(c.Args[0]), ctype(opt))
+		}
+		opt := &types.Optional{Elem: t}
+		return fmt.Sprintf("({ (void)(%s); (%s){0}; })", g.expr(c.Args[0]), ctype(opt))
+	}
 	shape := shapeConst(t)
 	switch c.Builtin {
 	case "reload.shapeOf":

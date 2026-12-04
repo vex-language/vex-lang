@@ -94,3 +94,17 @@ func TestNewRefuses(t *testing.T) {
 		t.Errorf("help new: code %d, stdout %q", code, out)
 	}
 }
+
+// A release asks for itself or newer; a dev build asks for nothing.
+func TestNewManifest(t *testing.T) {
+	tests := []struct{ version, want string }{
+		{"0.2.0", "[package]\nname = \"app\"\nversion = \"0.1.0\"\nvex = \">=0.2.0\"\n"},
+		{"0.2.0-dev+d7be702", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"},
+		{"0.2.0-dev", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"},
+	}
+	for _, tt := range tests {
+		if got := newManifest("app", tt.version); got != tt.want {
+			t.Errorf("%s:\n%s", tt.version, got)
+		}
+	}
+}

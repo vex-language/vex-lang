@@ -104,13 +104,26 @@ func suggestName(name string) string {
 	return s
 }
 
+// Returns the package.toml of a new project named [name] made by
+// toolchain [version]. A release asks for itself or newer in the `vex`
+// key; a dev build asks for nothing, since its release isn't out yet.
+func newManifest(name, version string) string {
+	s := fmt.Sprintf("[package]\nname = %q\nversion = \"0.1.0\"\n", name)
+	if !strings.ContainsAny(version, "-+") {
+		if _, ok := modules.ParseSemVer(version); ok {
+			s += fmt.Sprintf("vex = \">=%s\"\n", version)
+		}
+	}
+	return s
+}
+
 // A file of a new project.
 type newFile struct{ name, text string }
 
 // Returns the files of a new project named [name]: a program, or a
 // package when [lib] is set.
 func projectFiles(name string, lib bool) []newFile {
-	manifest := fmt.Sprintf("[package]\nname = %q\nversion = \"0.1.0\"\n", name)
+	manifest := newManifest(name, modules.Version())
 	if lib {
 		return []newFile{
 			{"package.toml", manifest},

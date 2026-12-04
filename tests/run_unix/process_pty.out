@@ -1,0 +1,18 @@
+pipe: nothing yet
+pipe: got first
+pty: got first
+pty: got second
+pty: end exit code 0
+one false
+two end exit code 0
+terminal
+controlling
+oops
+exit code 7
+stderr isn't piped; start the program with stderr: .pipe
+hello
+partial exit code 0
+exit code 0 late
+
+100000 exit code 0
+stdin is closed

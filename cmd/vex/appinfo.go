@@ -62,6 +62,9 @@ func readAppInfo(dir string, v versionFlags, stderr io.Writer) (appInfo, []strin
 		if err != nil {
 			return appInfo{}, nil, err
 		}
+		if err := checkToolchain(dir, pkgs, stderr); err != nil {
+			return appInfo{}, nil, err
+		}
 		p, n, err := modules.ResolvePlatforms(proj, pkgs)
 		if err != nil {
 			return appInfo{}, nil, err

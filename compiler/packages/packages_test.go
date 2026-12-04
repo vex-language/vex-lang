@@ -433,18 +433,18 @@ func TestVersions(t *testing.T) {
 	}
 	v, _ := parseVersion("0.3.2")
 	min, _ := parseVersion("0.3")
-	if !v.satisfies(min) || !v.matches(min) {
+	if !v.Satisfies(min) || !v.Matches(min) {
 		t.Errorf("0.3.2 should meet 0.3")
 	}
-	if w, _ := parseVersion("1.0.0"); w.satisfies(min) {
+	if w, _ := parseVersion("1.0.0"); w.Satisfies(min) {
 		t.Errorf("1.0.0 shouldn't meet 0.3")
 	}
 	// A build number is ignored when comparing and resolving.
 	built, ok := parseVersion("0.3.2+7")
-	if !ok || built != v || built.String() != "0.3.2" || !built.satisfies(min) {
+	if !ok || built != v || built.String() != "0.3.2" || !built.Satisfies(min) {
 		t.Errorf("0.3.2+7: %v %v", built, ok)
 	}
-	if req, ok := parseVersion("0.3+12"); !ok || !v.matches(req) || v.less(req) {
+	if req, ok := parseVersion("0.3+12"); !ok || !v.Matches(req) || v.Less(req) {
 		t.Errorf("0.3+12: %v %v", req, ok)
 	}
 }

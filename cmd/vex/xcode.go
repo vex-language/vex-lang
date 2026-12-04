@@ -249,15 +249,16 @@ func runXcode(arg string, s xcodeSettings, version versionFlags, traces bool, st
 	if err != nil {
 		return fail("%v", err)
 	}
+	outDir := xcodeOutputDir(project, s.SrcRoot)
 	app, _, err := readAppInfo(project, version, xcodeWriter{stderr})
 	if err != nil {
+		xcodeToolchainHint(err, outDir)
 		return report(nil, err, xcodeWriter{stderr})
 	}
 	if s.MinOS == "" && s.Platform != "macosx" {
 		// The deployment target the app and its packages ask for.
 		s.MinOS = app.IOS
 	}
-	outDir := xcodeOutputDir(project, s.SrcRoot)
 	tmp, err := os.MkdirTemp("", "vex-xcode-")
 	if err != nil {
 		return fail("%v", err)
@@ -471,8 +472,10 @@ func runXcodeInfoPlist(arg string, version versionFlags, getenv func(string) str
 	if err != nil {
 		return fail("%v", err)
 	}
+	outDir := xcodeOutputDir(project, srcRoot)
 	app, _, err := readAppInfo(project, version, xcodeWriter{stderr})
 	if err != nil {
+		xcodeToolchainHint(err, outDir)
 		return report(nil, err, xcodeWriter{stderr})
 	}
 	source := ""

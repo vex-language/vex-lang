@@ -42,6 +42,9 @@ func loadWith(opts modules.Options, target string, stderr io.Writer) (*modules.P
 	if err != nil {
 		return nil, nil, report(nil, err, stderr)
 	}
+	if err := checkToolchain(project, pkgs, stderr); err != nil {
+		return nil, nil, report(nil, err, stderr)
+	}
 	opts.Packages = pkgs
 	if err := updateBindings(project, stderr); err != nil {
 		return nil, nil, report(nil, err, stderr)
