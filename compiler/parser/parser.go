@@ -366,6 +366,7 @@ func (p *parser) parseFile() (file *ast.File) {
 }
 
 // Parses `test "name" { ... }`, optionally with `throws` before the body.
+// A `@expectFatal` attribute before it is parsed by [parser.decl].
 func (p *parser) testDecl() *ast.TestDecl {
 	start := p.next().Pos
 	t := p.next()
@@ -471,6 +472,13 @@ func (p *parser) decl() ast.Decl {
 				e.NonExhaustive = true
 			} else if d != nil {
 				p.errorAt(*a.nonExhaustive, "put it before an enum: @nonExhaustive pub enum Name { ... }", "@nonExhaustive can't be used here")
+			}
+		}
+		if a.fatal != nil {
+			if t, ok := d.(*ast.TestDecl); ok {
+				t.Fn.ExpectFatal = a.fatal
+			} else if d != nil {
+				p.errorAt(at, `put it before a test: @expectFatal("message") test "name" { ... }`, "@expectFatal can't be used here")
 			}
 		}
 		return d
@@ -3487,12 +3495,16 @@ func (p *parser) attributed(m members, parse func()) {
 		parse()
 		return
 	}
+	at := p.tok()
 	a := p.attributes()
+	if a.fatal != nil {
+		p.errorAt(at, `put it before a test: @expectFatal("message") test "name" { ... }`, "@expectFatal can't be used here")
+	}
 	if a.nonExhaustive != nil {
 		p.errorAt(*a.nonExhaustive, "put it before an enum: @nonExhaustive pub enum Name { ... }", "@nonExhaustive can't be used here")
 	}
 	dep := a.dep
-	at := p.tok()
+	at = p.tok()
 	before := []int{lenOf(m.fns), lenOf(m.fields), lenOf(m.consts), lenOf(m.cases)}
 	parse()
 	if dep == nil {
@@ -3533,15 +3545,17 @@ func lenOf[T any](s *[]T) int {
 
 // The attributes written before a declaration or member.
 type attrs struct {
-	dep *ast.Deprecation
+	dep   *ast.Deprecation
+	fatal *ast.ExpectFatal
 
 	// The name of a `@nonExhaustive` attribute, or nil.
 	nonExhaustive *lexer.Token
 }
 
 // Parses the attributes before a declaration, each followed by an
-// optional newline. `@deprecated` and `@deprecated("use x instead")` go
-// before declarations and members, `@nonExhaustive` before enums.
+// optional newline. `@deprecated` goes before declarations and members,
+// `@expectFatal` before tests, each with an optional message in
+// parentheses, and `@nonExhaustive` before enums.
 func (p *parser) attributes() attrs {
 	var a attrs
 	for p.at(lexer.At) {
@@ -3554,8 +3568,11 @@ func (p *parser) attributes() attrs {
 			p.fail(name, `e.g. @deprecated("use other() instead")`, "expected an attribute name after '@', found %s", describe(name))
 		}
 		p.next()
+		example := `e.g. @deprecated("use other() instead")`
 		switch name.Text {
 		case "deprecated":
+		case "expectFatal":
+			example = `e.g. @expectFatal("index out of range")`
 		case "nonExhaustive":
 			if a.nonExhaustive != nil {
 				p.errorAt(name, "keep one", "@nonExhaustive is written twice")
@@ -3569,25 +3586,31 @@ func (p *parser) attributes() attrs {
 			}
 			continue
 		default:
-			p.errorAt(name, `the attributes are @deprecated("message") and @nonExhaustive`, "unknown attribute '@%s'", name.Text)
+			p.errorAt(name, `the attributes are @deprecated("message"), @expectFatal("message") and @nonExhaustive`, "unknown attribute '@%s'", name.Text)
 		}
-		d := &ast.Deprecation{}
+		message := ""
 		if p.at(lexer.LParen) && p.tok().Pos.Offset == name.End {
 			p.next()
 			msg := p.tok()
 			if msg.Kind != lexer.String {
-				p.fail(msg, `e.g. @deprecated("use other() instead")`, "expected a message in quotes, found %s", describe(msg))
+				p.fail(msg, example, "expected a message in quotes, found %s", describe(msg))
 			}
 			p.next()
-			d.Message = msg.Value
+			message = msg.Value
 			p.expect(lexer.RParen)
 		}
-		d.Span = p.span(start)
-		if a.dep != nil && name.Text == "deprecated" {
-			p.errorAt(name, "keep one", "@deprecated is written twice")
-		}
-		if name.Text == "deprecated" {
-			a.dep = d
+		span := p.span(start)
+		switch name.Text {
+		case "deprecated":
+			if a.dep != nil {
+				p.errorAt(name, "keep one", "@deprecated is written twice")
+			}
+			a.dep = &ast.Deprecation{Span: span, Message: message}
+		case "expectFatal":
+			if a.fatal != nil {
+				p.errorAt(name, "keep one", "@expectFatal is written twice")
+			}
+			a.fatal = &ast.ExpectFatal{Span: span, Message: message}
 		}
 		for p.at(lexer.Semi) {
 			p.next()

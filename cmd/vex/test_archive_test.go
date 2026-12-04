@@ -136,7 +136,8 @@ func TestTestArchiveHost(t *testing.T) {
 }
 
 // A runtime error in a test of a library ends the run, after naming the
-// test, and a test past its time ends it too.
+// test, and a test past its time ends it too. A test that expects a fatal
+// error is skipped.
 func TestTestArchiveStops(t *testing.T) {
 	needCC(t)
 	if cc.Host().OS == "windows" {
@@ -144,7 +145,7 @@ func TestTestArchiveStops(t *testing.T) {
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "calc_test.vx")
-	src := "fn main() {}\n\ntest \"first\" {}\n\ntest \"index\" {\n    let xs = [1]\n    println(xs[3])\n}\n\ntest \"spins\" {\n    var i = 0\n    while true { i = i &+ 1 }\n}\n"
+	src := "fn main() {}\n\ntest \"first\" {}\n\n@expectFatal(\"out of range\")\ntest \"expects\" {\n    let xs = [1]\n    println(xs[3])\n}\n\ntest \"index\" {\n    let xs = [1]\n    println(xs[3])\n}\n\ntest \"spins\" {\n    var i = 0\n    while true { i = i &+ 1 }\n}\n"
 	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -163,8 +164,11 @@ func TestTestArchiveStops(t *testing.T) {
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, _ := cmd.Output()
-	if cmd.ProcessState.ExitCode() != 1 || string(out) != "✓ first\n✗ index\n" || !strings.Contains(stderr.String(), "error: index 3 is out of range") {
+	if cmd.ProcessState.ExitCode() != 1 || string(out) != "✓ first\n- expects (skipped: it expects a fatal error, which would end this process)\n✗ index\n" || !strings.Contains(stderr.String(), "error: index 3 is out of range") {
 		t.Errorf("runtime error: code %d, stdout %q, stderr %q", cmd.ProcessState.ExitCode(), out, stderr.String())
+	}
+	if code, out := runStatus(t, exec.Command(exe, "-filter", "expects")); code != 0 || out != "- expects (skipped: it expects a fatal error, which would end this process)\n\n1 test: 0 passed, 0 failed, 1 skipped\n" {
+		t.Errorf("skipped: code %d, stdout %q", code, out)
 	}
 	if code, out := runStatus(t, exec.Command(exe, "-filter", "spins", "-timeout", "1")); code != 1 || out != "✗ spins\n  timed out after 1 second; the tests after it didn't run\n" {
 		t.Errorf("timeout: code %d, stdout %q", code, out)
