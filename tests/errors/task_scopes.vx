@@ -14,6 +14,6 @@ async fn main() {
 // error: 5:7: launch takes one async function without parameters
 // error: 6:7: launch takes one async function without parameters
 // error: 7:14: expected a function with 0 parameters, found one with 1
-// error: 8:26: expected Future<int>, found Future<string>
+// error: 8:44: expected int, found string
 // error: 10:5: the future can fail, so await needs try
 // error: 11:19: the closure uses 's', a TaskScope: it holds ScopeCore, which can't be copied to another isolate
