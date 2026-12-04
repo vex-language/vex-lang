@@ -105,7 +105,7 @@ func (g *gen) toJSONFunc(t types.Type) string {
 	case *types.Struct:
 		fmt.Fprintf(&b, "vx_map *m = %s; ", newObject(jt))
 		for _, f := range t.Fields {
-			b.WriteString(objectSet(jt, "m", cQuote(f.Name), g.toJSON(f.Type, "v->f_"+f.Name)))
+			b.WriteString(objectSet(jt, "m", cQuote(f.Name), g.toJSON(f.Type, fieldRef(t, "v", f.Name))))
 		}
 		fmt.Fprintf(&b, "return %s;", g.jsonCase("object", "m"))
 	case *types.Enum:
@@ -292,7 +292,7 @@ func (g *gen) fromJSONFunc(t types.Type) string {
 		} else {
 			g.line("(void)src;")
 		}
-		g.jsonFields(fields, "src", "c.f_", "NULL")
+		g.jsonFields(fields, "src", "c.f_", zero)
 		g.line("return new_%s(%s);", structName(t), strings.Join(args, ", "))
 	case *types.Enum:
 		g.jsonEnum(t)
