@@ -399,7 +399,6 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	opts.Output = output
 	opts.Sysroot = *sysroot
 	opts.MinOS = *minOS
-	opts.LogTag = name
 	if !mode.apply(&opts, stderr) || !applyHeap(*heap, sys, &opts, stderr) {
 		return exitUsage
 	}
@@ -436,6 +435,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "vex: %s\n", msg)
 		return exitUsage
 	}
+	opts.LogTag = logcatTag(prog.Name, *out)
 	if output != cc.Program {
 		if msg := prepareOutput(libraryHeader(*out), sources); msg != "" {
 			fmt.Fprintf(stderr, "vex: %s\n", msg)
@@ -554,6 +554,17 @@ func libraryFile(out string, named bool, sys cc.Target, output cc.Output) string
 		base = "lib" + base
 	}
 	return filepath.Join(filepath.Dir(out), base+ext)
+}
+
+// Returns the logcat tag of an Android library: the package name [pkg]
+// from package.toml, else the base name of the output [out] without its
+// lib prefix and extension, app for libapp.so.
+func logcatTag(pkg, out string) string {
+	if pkg != "" {
+		return pkg
+	}
+	base := filepath.Base(out)
+	return strings.TrimPrefix(strings.TrimSuffix(base, filepath.Ext(base)), "lib")
 }
 
 // Returns the path of the static library of a reloadable library's host
@@ -1064,6 +1075,7 @@ func buildTestArchive(prog *modules.Program, info *types.Info, opts cc.Options, 
 			return exitUsage
 		}
 	}
+	opts.LogTag = logcatTag(prog.Name, out)
 	gen := genOptions(prog, info, traces, opts)
 	gen.Library = true
 	if err := cc.CompileWith(generateUnits(prog, info, gen, &opts), out, opts); err != nil {

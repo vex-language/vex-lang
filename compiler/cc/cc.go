@@ -225,7 +225,7 @@ type Options struct {
 	Target Target
 
 	// The logcat tag of an Android library's output, normally the
-	// program's name; empty for "vex".
+	// package name; empty for "vex".
 	LogTag string
 
 	// The oldest OS version an Apple target's program runs on, such as
