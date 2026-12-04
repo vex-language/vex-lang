@@ -1958,3 +1958,33 @@ func TestPointBack(t *testing.T) {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
+
+// A @threadStack extern is called through a wrapper that moves to the
+// thread's stack; other externs are called directly.
+func TestThreadStackExtern(t *testing.T) {
+	src := generate(t, `@threadStack
+extern fn jni(view: int, cb: fn(int)) -> int as "ui_jni"
+extern fn plain() -> int as "ui_plain"
+@threadStack
+extern fn ping() as "ui_ping"
+
+fn main() {
+    println(jni(1, fn(n: int) {}) + plain())
+    ping()
+}
+`)
+	for _, want := range []string{
+		"typedef struct { int64_t p0; void (*p1)(void *, int64_t); void *p2; int64_t r; } vx_ts_fn_jni_args;",
+		"static void vx_ts_fn_jni_run(void *v) { vx_ts_fn_jni_args *a = v; a->r = vx_c_fn_jni(a->p0, a->p1, a->p2); }",
+		"static int64_t vx_ts_fn_jni(int64_t p0, void (*p1)(void *, int64_t), void *p2) { vx_ts_fn_jni_args a = {p0, p1, p2}; vx_on_thread_stack(vx_ts_fn_jni_run, &a); return a.r; }",
+		"return (int64_t)vx_ts_fn_jni(a0, vx_cb_fn_jni_1, vx_keep_fn(a1, false));",
+		"static void vx_ts_fn_ping(void) { vx_ts_fn_ping_args a = {0}; vx_on_thread_stack(vx_ts_fn_ping_run, &a); }",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Contains(src, "vx_ts_fn_plain") {
+		t.Error("a plain extern goes through the thread's stack")
+	}
+}

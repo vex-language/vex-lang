@@ -341,3 +341,50 @@ func TestAndroidWithoutNDK(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+// Builds a library whose package has C for Android for each Android
+// target: its externs run on the thread's stack by default there, so the
+// switch's assembly is built for every processor, and not elsewhere
+// unless the project file says so.
+func TestAndroidThreadStack(t *testing.T) {
+	needNDK(t)
+	dir := t.TempDir()
+	files := map[string]string{
+		"package.toml": "[package]\nname = \"jni\"\n\n[c.android]\nsources = [\"native/jni.c\"]\n",
+		"native/jni.c": "#include <stdint.h>\nint64_t jni_call(int64_t (*cb)(void *, int64_t), void *ctx, int64_t n) { return cb(ctx, n) + 1; }\n",
+		"main.vx":      "extern fn call(cb: fn(int) -> int, n: int) -> int as \"jni_call\"\n\nexport fn twice(n: int) -> int {\n    return call(fn(x: int) -> int => x * 2, n)\n}\n\nfn main() {}\n",
+	}
+	for name, text := range files {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"android-arm64", "android-armv7", "android-x64", "linux-x64"} {
+		t.Run(name, func(t *testing.T) {
+			system, _ := cc.ParseTarget(name)
+			prog, err := modules.LoadWith(dir, modules.Options{Target: system, Library: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			info, err := types.CheckProgram(prog)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src := codegen.GenerateWith(info, "main.vx", codegen.Options{Library: true})
+			if got, want := strings.Contains(src, "vx_on_thread_stack(vx_ts_fn_call_run, &a);"), system.OS == "android"; got != want {
+				t.Fatalf("calls through the thread's stack: %v, want %v", got, want)
+			}
+			if system.OS != "android" {
+				return
+			}
+			opts := prog.CCOptions()
+			opts.Output, opts.MinOS = cc.Shared, "30"
+			opts.Exports = codegen.LibraryExports(info)
+			if err := cc.CompileWith(src, filepath.Join(t.TempDir(), "libjni.so"), opts); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
