@@ -1423,3 +1423,20 @@ func TestDebugOnly(t *testing.T) {
 		}
 	}
 }
+
+// `@valueStruct` marks the struct after it, `pub` or not, beside other
+// attributes.
+func TestValueStructAttr(t *testing.T) {
+	f, errs := parse(t, "@valueStruct\npub struct A { let x: int }\n\n@valueStruct @deprecated(\"old\") struct B { let x: int }\n\nstruct C { let x: int }\n")
+	if errs != nil {
+		t.Fatal(errs)
+	}
+	for i, want := range []bool{true, true, false} {
+		if d := f.Decls[i].(*ast.StructDecl); d.ValueStruct != want {
+			t.Errorf("struct %s: ValueStruct %v", d.Name.Name, d.ValueStruct)
+		}
+	}
+	if d := f.Decls[1].(*ast.StructDecl); d.Deprecated == nil {
+		t.Error("B lost @deprecated")
+	}
+}
