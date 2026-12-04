@@ -661,6 +661,59 @@ fn main() {
 	}
 }
 
+func TestBuiltinFunctionNames(t *testing.T) {
+	src := `struct TextField {
+    input: string
+
+    fn print(s: string) {
+        println(s)
+    }
+
+    fn show() {
+        print(input)
+    }
+}
+
+fn main() {
+    let str = "typed"
+    let f = TextField(input: str)
+    f.show()
+}
+`
+	dir := writeFiles(t, map[string]string{"main.vx": src})
+	c := start(t)
+	uri := c.open(filepath.Join(dir, "main.vx"))
+	if diags := c.diagnostics(uri); len(diags) > 0 {
+		t.Fatalf("diagnostics: %v", diags)
+	}
+	items := labels(t, c.request("textDocument/completion", params(uri, at(t, src, "f.show", 0, 2))))
+	if it, ok := items["input"]; !ok || it.Detail != "string" {
+		t.Errorf("member completion of input: %v", items)
+	}
+	if _, ok := items["print"]; !ok {
+		t.Errorf("member completion lacks print: %v", items)
+	}
+	items = labels(t, c.request("textDocument/completion", params(uri, at(t, src, "    f.show()", 0, 4))))
+	if it := items["str"]; it.Detail == "built-in function" {
+		t.Errorf("local str completes as the built-in: %v", it)
+	}
+	tests := []struct {
+		pos  Position
+		want string
+	}{
+		{at(t, src, "print(input)", 0, 1), "fn TextField.print(s: string)"},
+		{at(t, src, "input)\n    }", 0, 1), "input: string"},
+		{at(t, src, "str)", 0, 1), "let str: string"},
+	}
+	for _, tt := range tests {
+		var h hover
+		decodeInto(t, c.request("textDocument/hover", params(uri, tt.pos)), &h)
+		if !strings.Contains(h.Contents.Value, tt.want) {
+			t.Errorf("hover at %+v: want %q in %q", tt.pos, tt.want, h.Contents.Value)
+		}
+	}
+}
+
 func TestSignatureHelp(t *testing.T) {
 	src := `/// Greets [name] [times] times.
 fn greet(name: string, times: int = 1) -> string {

@@ -223,6 +223,14 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 		}
 		c.info.Uses[id] = v
 		c.checkArgs(e)
+		if builtinFuncs[name] {
+			what := "variable"
+			if v.Kind == ParamVar {
+				what = "parameter"
+			}
+			c.errorAt(id, "rename the "+what+" to call the built-in function", "'%s' is %s here: a %s hides the built-in function '%s'", name, article(v.Type), what, name)
+			return Invalid
+		}
 		c.errorAt(id, "", "'%s' is %s, not a function", name, article(v.Type))
 		return Invalid
 	}
@@ -259,6 +267,10 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 				return c.callValue(e)
 			}
 			c.checkArgs(e)
+			if builtinFuncs[name] {
+				c.errorAt(id, "rename the field to call the built-in function", "'%s' is a field here: it hides the built-in function '%s'", name, name)
+				return Invalid
+			}
 			c.errorAt(id, "", "'%s' is a field, not a method", name)
 			return Invalid
 		}

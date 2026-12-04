@@ -174,7 +174,7 @@ func (c *checker) ifaceMembers(i *Interface) {
 		}
 		for _, md := range i.Decl.Methods {
 			m := &Func{Name: md.Name.Name, Module: i.Module, Decl: md, Iface: i, Static: md.Static}
-			if c.reserved(md.Name, "a method") {
+			if c.memberReserved(md.Name, "a method") {
 				continue
 			}
 			if prev := ifaceClash(i.Methods, m); prev != nil {
