@@ -1,0 +1,93 @@
+/// Codable structs small enough to be passed by value round-trip JSON.
+import "vex:json"
+import "vex:runtime"
+
+enum Weight: Codable {
+    regular
+    bold
+}
+
+struct Point: Equatable, Codable {
+    let x: float
+    let y: float
+}
+
+struct Font: Hashable, Codable {
+    let family: string
+    let size: float = 14
+    let weight: Weight = Weight.regular
+    let fallback: string? = nil
+}
+
+struct Segment: Equatable, Codable {
+    let from: Point
+    let to: Point?
+}
+
+/// A day written as "2024-5-1", with its own encode and decode.
+struct Day: Codable {
+    let year: int
+    let month: int
+    let day: int
+
+    fn encode() -> json.Json => json.Json.text(value: "{year}-{month}-{day}")
+
+    static fn decode(value: json.Json) throws(json.JsonError) -> Day {
+        guard let s = value.asString else {
+            throw json.JsonError.mismatch(path: "", reason: "expected a day")
+        }
+        let parts = s.split("-")
+        return Day(year: int(parts[0]), month: int(parts[1]), day: int(parts[2]))
+    }
+}
+
+struct Doc: Codable {
+    title: string
+    font: Font
+    points: [Point]
+    marks: [string: Point] = [:]
+    origin: Point? = nil
+    day: Day? = nil
+}
+
+fn main() throws {
+    let p = Point(x: 1.5, y: -2)
+    let text = json.encode(p)
+    println(text)
+    let back: Point = try json.decode(text)
+    println(back, back == p)
+
+    let f = Font(family: "Inter", weight: Weight.bold)
+    println(json.encode(f))
+    let f2: Font = try json.decode("\{\"family\": \"Mono\", \"fallback\": \"Courier\"\}")
+    println(f2, f2.fallback ?? "none")
+
+    let s = Segment(from: p, to: nil)
+    let s2: Segment = try json.decode(json.encode(s))
+    println(json.encode(s), s2 == s)
+    let s3: Segment = try json.decode("\{\"from\": \{\"x\": 0, \"y\": 0\}, \"to\": \{\"x\": 3, \"y\": 4\}\}")
+    println(s3)
+
+    let pts: [Point] = try json.decode("[\{\"x\": 1, \"y\": 2\}, \{\"x\": 3, \"y\": 4\}]")
+    println(pts, json.encode(pts))
+    let opt: Point? = try json.decode("null")
+    println(opt)
+
+    let d = Doc(title: "a", font: f, points: pts, marks: ["home": p], origin: p, day: Day(year: 2024, month: 5, day: 1))
+    let dt = json.encode(d)
+    println(dt)
+    let d2: Doc = try json.decode(dt)
+    println(d2.font == f, d2.points == pts, d2.marks["home"] == p, d2.origin == p, d2.day)
+
+    // Making and passing them allocates nothing: they stay inline.
+    let before = runtime.stats()
+    var sum = 0.0
+    for i in 0..1000 {
+        let q = Point(x: float(i), y: 1)
+        sum += Segment(from: q, to: p).from.x
+    }
+    println(sum, runtime.stats().since(before).allocations)
+
+    try json.decode<Point>("\{\"x\": 1\}") catch e { println(e) }
+    try json.decode<Segment>("\{\"from\": \{\"x\": \"a\", \"y\": 0\}\}") catch e { println(e) }
+}
