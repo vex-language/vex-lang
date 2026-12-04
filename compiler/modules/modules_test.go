@@ -573,7 +573,7 @@ func TestCryptoCOptions(t *testing.T) {
 		}
 		return prog
 	}
-	if opts := load("fn main() {}\n").CCOptions(); len(opts.Files)+len(opts.LinkArgs) > 0 {
+	if opts := load("fn main() {}\n").CCOptions().Merged(); len(opts.Files)+len(opts.LinkArgs) > 0 {
 		t.Errorf("a program without vex:crypto brings %v and links %v", opts.Files, opts.LinkArgs)
 	}
 	prog := load("import \"vex:crypto\"\nfn main() {}\n")
@@ -583,7 +583,7 @@ func TestCryptoCOptions(t *testing.T) {
 	} {
 		prog.Target.OS = os
 		var names []string
-		for _, f := range prog.CCOptions().Files {
+		for _, f := range prog.CCOptions().Merged().Files {
 			names = append(names, f.Name)
 		}
 		if got := strings.Join(names, " "); got != want {
@@ -592,7 +592,7 @@ func TestCryptoCOptions(t *testing.T) {
 	}
 	for os, want := range map[string]string{"macos": "-framework Security -framework CoreFoundation", "linux": "-lcrypto", "windows": "-lbcrypt"} {
 		prog.Target.OS = os
-		if got := strings.Join(prog.CCOptions().LinkArgs, " "); got != want {
+		if got := strings.Join(prog.CCOptions().Merged().LinkArgs, " "); got != want {
 			t.Errorf("%s: links %q, want %q", os, got, want)
 		}
 	}
@@ -607,7 +607,7 @@ func TestProcessCOptions(t *testing.T) {
 	}
 	for _, os := range []string{"macos", "linux", "windows"} {
 		prog.Target.OS = os
-		opts := prog.CCOptions()
+		opts := prog.CCOptions().Merged()
 		var names []string
 		for _, f := range opts.Files {
 			names = append(names, f.Name)
