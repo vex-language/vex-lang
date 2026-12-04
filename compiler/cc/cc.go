@@ -202,6 +202,10 @@ type Options struct {
 	// The sanitizers to build in, such as address and undefined.
 	Sanitize []string
 
+	// Whether the C compiler is GCC, which spells some sanitizer flags
+	// differently from clang; set by [CompileWith].
+	gcc bool
+
 	// Where to keep the generated C, so a debugger can show it; empty to
 	// write it to a temporary file.
 	KeepC string
@@ -356,6 +360,17 @@ func (o Options) modeFlags() []string {
 	}
 	if len(o.Sanitize) > 0 {
 		out = append(out, "-fsanitize="+strings.Join(o.Sanitize, ","), "-fno-sanitize-recover=all", "-fno-omit-frame-pointer")
+		if slices.Contains(o.Sanitize, "address") {
+			// Locals stay on the thread's stack, where the collector looks
+			// for pointers, rather than on fake stacks. The runtime's
+			// __asan_default_options turns them off in programs, but a host
+			// that loads a library doesn't read the library's.
+			if o.gcc {
+				out = append(out, "--param=asan-use-after-return=0")
+			} else {
+				out = append(out, "-fsanitize-address-use-after-return=never")
+			}
+		}
 		if !o.Debug {
 			out = append(out, "-g", "-gno-column-info")
 		}
@@ -382,6 +397,9 @@ func CompileWith(src, out string, opts Options) error {
 		return err
 	}
 	command := compiler.Command
+	if len(opts.Sanitize) > 0 {
+		opts.gcc = !isClang(command)
+	}
 	target := opts.target()
 	if opts.Output != Reloadable {
 		opts = opts.withHostSources()
