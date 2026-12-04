@@ -1,0 +1,91 @@
+/// `==` on the same list, map, set or struct returns at once, and
+/// `freeze()` makes a collection unchangeable without walking it.
+import "vex:runtime"
+
+var compared = 0
+
+/// An element that counts how often `==` looks at it.
+struct Item: Hashable {
+    let id: int
+
+    operator ==(other: Item) -> bool {
+        compared += 1
+        return id == other.id
+    }
+
+    fn hash() -> int => id
+}
+
+struct Holder: Equatable {
+    items: [Item]
+}
+
+const primes = [2, 3, 5]
+
+fn main() {
+    var xs: [Item] = []
+    for i in 0..1_000_000 {
+        xs.push(Item(id: i))
+    }
+
+    // The same object compares equal without visiting an element.
+    println(xs == xs, compared)
+    let alias = xs
+    println(alias == xs, xs != alias, compared)
+    let other = xs.copy()
+    println(other == xs, compared)
+
+    compared = 0
+    var m: [string: Item] = [:]
+    for i in 0..1000 {
+        m["k{i}"] = Item(id: i)
+    }
+    println(m == m, compared)
+    println(m == m.copy(), compared)
+
+    compared = 0
+    var s: Set<Item> = []
+    for i in 0..1000 {
+        s.insert(Item(id: i))
+    }
+    println(s == s, compared)
+
+    compared = 0
+    let h = Holder(items: xs)
+    println(h == h, compared)
+    let ho: Holder? = h
+    println(ho == h, [h] == [h], compared)
+
+    // A list holding NaN equals itself, as the same object.
+    let nans = [float.nan]
+    println(nans == nans, nans == [float.nan])
+
+    // Freezing takes the same time for any length and allocates nothing.
+    let before = runtime.stats()
+    for _ in 0..1000 {
+        xs.freeze()
+    }
+    println(xs.isFrozen, alias.isFrozen, runtime.stats().since(before).allocations)
+
+    // freeze() returns the collection itself; a copy can change.
+    let frozen = [1, 2, 3].freeze()
+    println(frozen.isFrozen, frozen == [1, 2, 3])
+    var thawed = frozen.copy()
+    thawed.push(4)
+    println(thawed.isFrozen, thawed)
+    let config = ["mode": "dark"].freeze()
+    let tags: Set<string> = ["a", "b"]
+    println(config.isFrozen, config.copy().isFrozen, tags.isFrozen, tags.freeze().isFrozen)
+
+    // Constant collections are frozen.
+    println(primes.isFrozen)
+
+    // A list frozen inside a loop over it stays frozen when the loop ends.
+    var ys = [1, 2, 3]
+    for y in ys {
+        if y == 2 {
+            ys.freeze()
+        }
+    }
+    println(ys.isFrozen, ys)
+}

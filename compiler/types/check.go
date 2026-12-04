@@ -640,6 +640,10 @@ func (c *checker) structMembers(s *Struct) {
 		if c.reserved(md.Name, "a method") || c.memberTaken(s, md) {
 			continue
 		}
+		if md.Lazy && (s.Decl.Extern || s.Decl.Union) {
+			c.errorAt(md.Name, "compute it each time instead: get name -> T { ... }", "an extern struct can't have lazy fields")
+			continue
+		}
 		if md.Name.Name == "init" && md.Accessor == ast.Method {
 			c.errorAt(md.Name, "write init { ... } for code that runs at creation, or give the method another name", "'init' is reserved for the struct's init block")
 			continue
@@ -652,6 +656,10 @@ func (c *checker) structMembers(s *Struct) {
 			c.checkOperator(s, m)
 		}
 		if m.Decl.Accessor != ast.Setter {
+			continue
+		}
+		if g := s.member(m.Name, ast.Getter); g != nil && g.Decl.Lazy {
+			c.errorAt(m.Decl.Name, "remove the setter, or make it a field", "'%s' is a lazy let, so it can't have a setter", m.Name)
 			continue
 		}
 		if g := s.member(m.Name, ast.Getter); g != nil && len(m.Params) == 1 && !Identical(g.Result, m.Params[0].Type) {
@@ -1635,6 +1643,8 @@ func (c *checker) assignMember(s *ast.AssignStmt, n ast.Node, m any, onSelf bool
 		}
 	case *Property:
 		switch {
+		case m.Set == nil && m.Get.Decl.Lazy:
+			c.errorAt(n, "make it a field to assign it, or use copy(...) for a new struct", "can't assign to '%s': a lazy let is set by its first read", m.Get.Name)
 		case m.Set == nil:
 			name := m.Get.Name
 			c.errorAt(n, "add a setter: set "+name+"(value: ...) { ... }", "can't assign to '%s': it has a getter but no setter", name)

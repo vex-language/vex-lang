@@ -163,10 +163,12 @@ func funcSignature(f *types.Func, src string) string {
 	}
 	kind := "fn "
 	if f.Decl != nil {
-		switch f.Decl.Accessor {
-		case ast.Getter:
+		switch {
+		case f.Decl.Lazy:
+			kind = "lazy let "
+		case f.Decl.Accessor == ast.Getter:
 			kind = "get "
-		case ast.Setter:
+		case f.Decl.Accessor == ast.Setter:
 			kind = "set "
 		}
 	}
@@ -182,6 +184,9 @@ func funcSignature(f *types.Func, src string) string {
 		b.WriteString(f.Recv.String() + ".")
 	}
 	b.WriteString(f.Name)
+	if kind == "lazy let " {
+		return b.String() + ": " + f.Result.String()
+	}
 	if kind == "get " {
 		b.WriteString(" -> " + f.Result.String())
 		return b.String()

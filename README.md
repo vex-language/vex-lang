@@ -430,13 +430,14 @@ println(ann)                 // User(name: "Ann", age: 31)
 println(User.guest().age)    // 18
 ```
 
-**Getters, setters and didSet.** Computed properties read like fields; `didSet` reacts to changes, which is what UI state needs.
+**Getters, setters, lazy fields and didSet.** Computed properties read like fields; `lazy let` works a value out on its first read and keeps it; `didSet` reacts to changes, which is what UI state needs.
 
 ```swift
 struct Rect {
-    width: float
-    height: float
+    let width: float
+    let height: float
     get area -> float => width * height
+    lazy let path: Path = Path.rect(width, height)
 }
 
 struct Counter {

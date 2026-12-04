@@ -1023,6 +1023,8 @@ func (p *parser) extensionType() *ast.StructDecl {
 				p.fail(t, fmt.Sprintf("compute it instead: get %s -> T { ... }", name), "an extension type holds only the value in its parentheses")
 			case t.Kind == lexer.Ident && t.Text == "init" && next.Kind == lexer.LBrace:
 				p.fail(t, "check the value in a static fn that creates it", "extension types have no init block")
+			case t.Kind == lexer.Ident && t.Text == "lazy" && next.Kind == lexer.Let:
+				p.fail(t, "compute it each time instead: get name -> T { ... }", "an extension type holds only the value in its parentheses, so it can't have lazy fields")
 			case t.Kind == lexer.Ident && t.Text == "set" && next.Kind == lexer.Ident:
 				p.fail(t, "use a method that returns a new value", "extension types never change, so they can't have setters")
 			}
@@ -1088,6 +1090,9 @@ func (p *parser) enumMember(e *ast.EnumDecl) {
 		pub = true
 	}
 	t := p.tok()
+	if t.Kind == lexer.Ident && t.Text == "lazy" && p.peek(1).Kind == lexer.Let {
+		p.fail(t, "compute it each time instead: get name -> T { ... }", "enums can't have lazy fields: their cases have nowhere to keep the value")
+	}
 	switch t.Kind {
 	case lexer.Fn, lexer.Async:
 		m := p.funcDecl(false)
@@ -1432,6 +1437,13 @@ func (p *parser) member(s *ast.StructDecl) {
 			p.initBlock(s, pub)
 			return
 		}
+		if t.Text == "lazy" && (p.peek(1).Kind == lexer.Let || p.peek(1).Kind == lexer.Var) {
+			m := p.lazyField()
+			m.Pub = pub
+			m.Internal = internal
+			s.Methods = append(s.Methods, m)
+			return
+		}
 		if t.Text == "init" && p.peek(1).Kind == lexer.LParen {
 			p.fail(p.peek(1), "write init { ... }: the fields are its parameters, already set when it runs", "init takes no parameters")
 		}
@@ -1535,6 +1547,35 @@ func (p *parser) initBlock(s *ast.StructDecl, pub bool) {
 	fn.Body = p.block()
 	fn.Span = p.span(t.Pos)
 	s.Init = fn
+}
+
+// Parses `lazy let name: T = value`, a getter that computes [value] on
+// the first read and keeps it.
+func (p *parser) lazyField() *ast.FuncDecl {
+	start := p.next().Pos
+	if kw := p.next(); kw.Kind == lexer.Var {
+		p.fail(kw, "write lazy let: the value is computed once and never assigned", "a lazy field is 'lazy let', not 'lazy var'")
+	}
+	fn := &ast.FuncDecl{Name: p.ident("a field name"), Accessor: ast.Getter, Lazy: true}
+	name := fn.Name.Name
+	if !p.at(lexer.Colon) {
+		p.fail(p.tok(), fmt.Sprintf("write lazy let %s: T = ...", name), "lazy field '%s' needs a type", name)
+	}
+	p.next()
+	fn.Result = p.typeExpr()
+	if !p.at(lexer.Assign) {
+		p.fail(p.tok(), fmt.Sprintf("write lazy let %s: T = ..., the value worked out on the first read", name), "lazy field '%s' needs a value", name)
+	}
+	p.next()
+	fn.ExprBody = p.expr()
+	fn.Span = p.span(start)
+	if p.at(lexer.LBrace) {
+		p.fail(p.tok(), "remove the didSet block", "a lazy field never changes, so it can't have didSet")
+	}
+	if !p.at(lexer.Semi) && !p.at(lexer.Comma) && !p.at(lexer.RBrace) {
+		p.fail(p.tok(), "put each field on its own line", "expected end of field, found %s", describe(p.tok()))
+	}
+	return fn
 }
 
 // Parses `get name -> T` or `set name(value: T)` with its body.
@@ -3366,6 +3407,9 @@ func (p *parser) extensionDecl() *ast.ExtensionDecl {
 				}
 				if name := p.peek(i); name.Kind == lexer.Ident && p.peek(i+1).Kind == lexer.Colon {
 					p.fail(name, fmt.Sprintf("compute it instead: get %s -> T { ... }", name.Text), "extensions can't add fields")
+				}
+				if kw := p.peek(i); kw.Kind == lexer.Ident && kw.Text == "lazy" && p.peek(i+1).Kind == lexer.Let {
+					p.fail(kw, "compute it each time instead: get name -> T { ... }", "extensions can't add lazy fields, which need storage")
 				}
 				p.member(body)
 			})

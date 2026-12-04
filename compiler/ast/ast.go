@@ -128,6 +128,10 @@ type FuncDecl struct {
 	// Set for `async fn`, which can await.
 	Async bool
 
+	// Set for `lazy let name: T = value`, a getter whose [ExprBody] runs
+	// on the first read and whose result later reads return.
+	Lazy bool
+
 	Name       *Ident
 	TypeParams []*TypeParam
 	Params     []*Param
