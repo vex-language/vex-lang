@@ -1000,6 +1000,16 @@ fn count<T: Hashable>(xs: [T]) -> [T: int] { ... }
 struct Index<K: Hashable & Comparable, V> { ... }
 ```
 
+**Types from the context.** The type the context expects (an annotation, a parameter, a return type, a field's default, a list or map element, the target of an assignment) gives the type arguments first, and the arguments then convert to them as they would against written ones: a value wraps in an optional, a struct becomes an interface, a list of structs a list of interfaces. When the arguments don't fit those types, or the expected type says nothing about them (an interface the generic type implements), the arguments decide:
+
+```swift
+let s: State<float?> = State(12.0)           // State<float?>, the same as State<float?>(12.0)
+let xs: [int?] = listOf(1, 2)                // fn listOf<T>(a: T, b: T) -> [T]: T is int?
+let b: Box<Shape> = Box(value: Circle())     // Box<Shape>
+take(State(7))                               // fn take(s: State<int?>): State<int?>
+let bad: State<float?> = State("x")          // error: expected State<float?>, found State<string>
+```
+
 - Generic code is checked once, with `T` standing for any type that meets its constraints, so `a > b` on a plain `T` is an error that names the missing constraint.
 - Each use with new types compiles to its own copy, specialised for those types. Generic code runs as fast as code written for one type.
 - Type arguments touch the name, in types too: `Box<int>`, and in a call they touch the `(` as well: `first<int>(xs)`. In an expression, `<` and `>` with spaces are comparisons.
