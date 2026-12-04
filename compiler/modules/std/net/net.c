@@ -1,7 +1,8 @@
 // The C side of vex:net: TCP and UDP sockets through BSD sockets and
 // Winsock, host names resolved on a thread of their own, and TLS clients
 // and servers through each system's own stack: OpenSSL's libssl on Linux,
-// Secure Transport on Apple systems and SChannel on Windows.
+// Secure Transport on Apple systems and SChannel on Windows. Android's NDK
+// has no TLS library, so there TLS fails with an error for now.
 //
 // Sockets never block; the Vex side waits for them with the runtime's
 // loop. Reads, writes and handshakes return a count or 0 when done, and
@@ -57,6 +58,8 @@ typedef int vxh_fd;
 // Secure Transport is deprecated, but it is the system's TLS stack that
 // works on a socket the program drives itself.
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#elif defined(__ANDROID__)
+#define VXH_NO_TLS 1
 #elif !defined(_WIN32)
 #define VXH_OPENSSL 1
 #include <openssl/err.h>
@@ -1729,6 +1732,64 @@ static int64_t vxh_tls_accept(vxh_sock *c, vxh_tls_server *srv) {
     c->tls = t;
     c->handshaking = true;
     return 0;
+}
+
+#elif VXH_NO_TLS
+
+struct vxh_tls {
+    int unused;
+};
+
+struct vxh_tls_server {
+    int refs;
+};
+
+// Records that TLS can't be used on this system.
+static void vxh_fail_no_tls(void) { vxh_fail(VXH_K_TLS, "TLS isn't available on Android yet"); }
+
+int64_t vxh_tls_start(vxh_sock *s, const char *name, const char *ca_file, bool verify) {
+    (void)s, (void)name, (void)ca_file, (void)verify;
+    vxh_fail_no_tls();
+    return VXH_ERROR;
+}
+
+int64_t vxh_tls_handshake(vxh_sock *s) {
+    (void)s;
+    vxh_fail_no_tls();
+    return VXH_ERROR;
+}
+
+static int64_t vxh_tls_read(vxh_tls *t, uint8_t *buf, int64_t n) {
+    (void)t, (void)buf, (void)n;
+    vxh_fail_no_tls();
+    return VXH_ERROR;
+}
+
+static int64_t vxh_tls_write(vxh_tls *t, const uint8_t *data, int64_t n) {
+    (void)t, (void)data, (void)n;
+    vxh_fail_no_tls();
+    return VXH_ERROR;
+}
+
+static int64_t vxh_tls_flush(vxh_tls *t) {
+    (void)t;
+    return 0;
+}
+
+static void vxh_tls_end(vxh_tls *t) { free(t); }
+
+static vxh_tls_server *vxh_server_new(const char *cert_file, const char *key_file) {
+    (void)cert_file, (void)key_file;
+    vxh_fail_no_tls();
+    return NULL;
+}
+
+static void vxh_server_unref(vxh_tls_server *srv) { free(srv); }
+
+static int64_t vxh_tls_accept(vxh_sock *c, vxh_tls_server *srv) {
+    (void)c, (void)srv;
+    vxh_fail_no_tls();
+    return VXH_ERROR;
 }
 
 #elif defined(_WIN32)
