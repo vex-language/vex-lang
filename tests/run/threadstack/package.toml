@@ -1,0 +1,8 @@
+[package]
+name = "threadstack"
+
+# Extern functions marked @threadStack run on the thread's own stack when
+# called from a task; the C checks the stack pointer against the thread's
+# stack bounds, as Android's JNI does.
+[c]
+sources = ["native/stack.c"]

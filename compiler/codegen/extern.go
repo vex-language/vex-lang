@@ -374,6 +374,9 @@ func (g *gen) externFunction(f *types.Func) {
 		callee = "vx_c_" + funcName(f)
 		g.line("")
 		g.line("extern %s %s(%s) __asm__(VX_SYM(%s));", externType(f.Result, f.CResult), callee, strings.Join(cparams, ", "), cQuote(cname))
+		if f.Decl.ThreadStack || f.Module != nil && f.Module.ThreadStack {
+			callee = g.threadStackCall(f, callee, cparams)
+		}
 	}
 	call := callee + "(" + strings.Join(args, ", ") + ")"
 	result := fromC(f.Result, call)
@@ -412,6 +415,53 @@ func (g *gen) externFunction(f *types.Func) {
 		g.line("    return %s;", result)
 	}
 	g.line("}")
+}
+
+// Writes a function with the C signature [cparams] of extern function
+// [f] that calls [callee] on the thread's own stack, and returns its name.
+// The arguments and the result go through a struct on the caller's stack.
+func (g *gen) threadStackCall(f *types.Func, callee string, cparams []string) string {
+	name := "vx_ts_" + funcName(f)
+	result := externType(f.Result, f.CResult)
+	var fields, params, inits, args []string
+	if cparams[0] != "void" {
+		for i, t := range cparams {
+			p := fmt.Sprintf("p%d", i)
+			fields = append(fields, cDecl(t, p)+";")
+			params = append(params, cDecl(t, p))
+			inits = append(inits, p)
+			args = append(args, "a->"+p)
+		}
+	}
+	call := callee + "(" + strings.Join(args, ", ") + ")"
+	ret := ""
+	if f.Result != types.Void {
+		fields = append(fields, cDecl(result, "r")+";")
+		call = "a->r = " + call
+		ret = " return a.r;"
+	}
+	if len(fields) == 0 {
+		fields = []string{"char unused;"}
+	}
+	if len(params) == 0 {
+		params, inits = []string{"void"}, []string{"0"}
+	}
+	g.line("typedef struct { %s } %s_args;", strings.Join(fields, " "), name)
+	g.line("static void %s_run(void *v) { %s_args *a = v; %s; }", name, name, call)
+	g.line("static %s %s(%s) { %s_args a = {%s}; vx_on_thread_stack(%s_run, &a);%s }", result, name, strings.Join(params, ", "), name, strings.Join(inits, ", "), name, ret)
+	return name
+}
+
+// Returns the C declaration of [name] with the C type [t], which may be
+// a function pointer type such as `void (*)(void *)`.
+func cDecl(t, name string) string {
+	if i := strings.Index(t, "(*)"); i >= 0 {
+		return t[:i+2] + name + t[i+2:]
+	}
+	if strings.HasSuffix(t, "*") {
+		return t + name
+	}
+	return t + " " + name
 }
 
 // Writes the C function that export function [f] gives C code to call,

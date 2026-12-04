@@ -92,6 +92,9 @@ func (c *checker) nativeTypes(f *Func) {
 		}
 		what, hint = "taken from C", "export functions take int, float, bool, string, string?, sized numbers such as int32, extern types, extern structs and extern enums, and pointers"
 	}
+	if f.Decl.Variadic && f.Decl.ThreadStack {
+		c.errorAt(f.Decl.Name, "call it from a C function with fixed parameters that is @threadStack", "a C function with '...' can't be @threadStack")
+	}
 	if f.Decl.Variadic && len(f.Params) == 0 {
 		c.errorAt(f.Decl.Name, "declare the first parameter, e.g. fn "+f.Name+"(format: string, ...)", "a C function with '...' needs a parameter before it")
 	}
