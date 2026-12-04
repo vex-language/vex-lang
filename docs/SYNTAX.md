@@ -664,7 +664,7 @@ u.tags.push("admin")             // ok: the list itself can still change
 - `let` stops the field from being assigned, not the value inside it from changing: a `let` list can still be pushed to.
 - A default that is `nil` or an empty `[]` or `[:]` needs a type: `parent: Node? = nil`.
 - Fields of generic structs always need a type.
-- A small struct whose fields are all `let` and hold only `int`, `float`, `bool`, `string`, an enum whose cases carry no values, optionals of those, or other such structs (at most 64 bytes in all, where a `string` takes 16 bytes, an optional 8 more except an optional enum, and the other types 8), that lists no interfaces besides `Equatable` and `Hashable` and has no `init`, and that no code compares with `===` or `!==`, is stored inline and passed by value instead of being allocated: `struct Size: Equatable { let width: float; let height: float }` costs no more than two floats, in a list, a field or a return value. Nothing can change such a struct or tell two copies apart, so this is invisible apart from the speed; it is how small geometry types such as sizes, points and rectangles, and styles such as `struct Font: Hashable { let size: float; let weight: FontWeight }`, avoid the collector. An enum field holds the case's single static object; an enum with a case that carries values keeps the struct on the heap. A string field shares its text with every copy, as strings always do.
+- A small struct whose fields are all `let` and hold only `int`, `float`, `bool`, `string`, an enum whose cases carry no values, optionals of those, or other such structs (at most 64 bytes in all, where a `string` takes 16 bytes, an optional 8 more except an optional enum, and the other types 8), that lists no interfaces besides `Equatable` and `Hashable` and has no `init` or `lazy let`, and that no code compares with `===` or `!==`, is stored inline and passed by value instead of being allocated: `struct Size: Equatable { let width: float; let height: float }` costs no more than two floats, in a list, a field or a return value. Nothing can change such a struct or tell two copies apart, so this is invisible apart from the speed; it is how small geometry types such as sizes, points and rectangles, and styles such as `struct Font: Hashable { let size: float; let weight: FontWeight }`, avoid the collector. An enum field holds the case's single static object; an enum with a case that carries values keeps the struct on the heap. A string field shares its text with every copy, as strings always do.
 - A `Hashable` one, such as `struct Font: Hashable { let size: float = 16 }`, still hashes and compares by its fields. Sets and maps keep it inline in their entries; turning it into an `AnyHashable` allocates a box holding a copy, as for an `int`.
 
 **Fields only the struct changes.** `private(set)` lets a field be read wherever it is visible but only assigned inside the struct's own methods, as in Swift:
@@ -738,6 +738,29 @@ println(slider.percent)      // no ()
 - A property with only a getter is read-only; one with only a setter can't be read.
 - `pub` makes each one visible to other modules on its own. `get` and `set` are names only where they start a getter or setter, so fields and methods may still be called `get`.
 - Interfaces can require getters and setters (see [Interfaces](#interfaces)); enums can have getters but not setters, since their values never change.
+
+**Lazy fields.** `lazy let` declares a field worked out on its first read and kept, as Swift's `lazy var` and Kotlin's `by lazy`. Its value may use `self`, other fields, methods and other lazy fields:
+
+```swift
+struct Order {
+    let items: [Item]
+    let tax: float = 0.2
+    lazy let total: float = items.map { it.price }.sum() * (1 + tax)
+    lazy let summary: string = "{items.len} items, {total}"
+}
+
+let o = Order(items: cart)       // nothing worked out yet
+println(o.total)                 // works it out
+println(o.total)                 // reads the kept value
+```
+
+- It needs a type and a value, and is read like a field; nothing can assign it, and it isn't a parameter of the constructor or of `copy`. A value of `nil` is kept like any other.
+- It is worked out once per struct: `copy(...)` makes a new struct, which works it out again from its own fields, so a copy with a different `tax` gets its own `total`. Use it for values that depend only on `let` fields, or on what the code reading it expects to see at the first read.
+- Reading it while it is being worked out, as `lazy let x: int = x + 1` would, stops the program at the field.
+- It isn't one of the struct's fields: printing, derived `==` and hashing, JSON, `fields()` and `fieldNames()` of `Fields<T>` leave it out, since it follows from the fields and computing it to list it would defeat the point. A framework carrying state over on rebuild carries the fields, and the lazy value is worked out again.
+- A copy sent to another isolate and a value brought back by `reload.restore` start without the kept value and work it out on their first read, with the new build's code after a reload.
+- A struct with a lazy field is always kept on the heap, even when it is small and all `let`, since the kept value is written into the object.
+- It can meet an interface's getter, and can be `pub` or `internal`. Extensions, extension types, enums and extern structs have nowhere to keep it and can't declare one.
 
 **didSet.** A block after a field runs after each assignment to it, with the previous value in `oldValue`, as in Swift:
 

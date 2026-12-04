@@ -1,0 +1,120 @@
+/// `lazy let` fields: worked out from `self` on the first read and kept.
+import "vex:isolate"
+import "vex:json"
+import "vex:runtime/reload"
+
+var computed = 0
+
+struct Order: Codable {
+    let items: [float]
+    let tax: float = 0.2
+    lazy let total: float = sum()
+    lazy let label: string = "{items.len} items, {total}"
+
+    fn sum() -> float {
+        computed += 1
+        return items.sum() * (1 + tax)
+    }
+}
+
+/// Small and all-let, but a lazy field keeps it on the heap.
+struct Size: Equatable {
+    let width: float
+    let height: float
+    lazy let area: float = width * height
+}
+
+struct Node {
+    name: string
+    parent: Node?
+    lazy let root: Node? = findRoot()
+    lazy let depth: int = (parent?.depth ?? -1) + 1
+
+    fn findRoot() -> Node? {
+        computed += 1
+        return parent?.root ?? parent
+    }
+}
+
+struct Pair<T> {
+    let a: T
+    let b: T
+    lazy let both: [T] = [a, b]
+}
+
+interface Shape {
+    get area -> float
+}
+
+struct Square: Shape {
+    let side: float
+    lazy let area: float = side * side
+}
+
+interface AnyState {}
+
+struct State: AnyState {
+    value: int
+}
+
+interface View: Fields<AnyState> {}
+
+struct Screen: View {
+    count = State(value: 1)
+    lazy let derived: State = State(value: count.value * 10)
+}
+
+async fn main() throws {
+    let o = Order(items: [10, 20])
+    println(computed)
+    println(o.total, o.total, o.label, computed)
+
+    // A copy works its lazy fields out again from its own fields.
+    let c = o.copy(tax: 0.5)
+    println(c.total, computed)
+
+    // Printing, ==, JSON and field listings leave lazy fields out.
+    println(o)
+    println(json.encode(o))
+    let back: Order = try json.decode("\{\"items\": [1, 2]\}")
+    println(back.total)
+
+    let s = Size(width: 2, height: 3)
+    println(s.area, s == Size(width: 2, height: 3))
+
+    // nil is kept like any other value.
+    computed = 0
+    let root = Node(name: "root", parent: nil)
+    let leaf = Node(name: "leaf", parent: Node(name: "mid", parent: root))
+    println(root.root == nil, root.root == nil, computed)
+    println(leaf.root?.name, leaf.depth, computed)
+
+    println(Pair(a: "x", b: "y").both, Pair(a: 1, b: 2).both)
+    let shapes: [Shape] = [Square(side: 3)]
+    println(shapes[0].area)
+
+    let screen = Screen()
+    println(screen.derived.value, screen.fieldNames(), screen.fields().len)
+
+    // Another isolate gets the fields and works the lazy ones out itself.
+    computed = 0
+    let fresh = Order(items: [1, 2, 3])
+    let remote = await isolate.run(fn() -> float {
+        return fresh.total
+    })
+    println(remote, computed)
+
+    // A snapshot leaves out the kept values, so a restore recomputes them.
+    if let again = roundTrip(o) {
+        println(again.total, again.label)
+    } else {
+        println("no snapshot")
+    }
+}
+
+fn roundTrip<T>(x: T) -> T? {
+    guard let bytes = reload.snapshot(x) else {
+        return nil
+    }
+    return reload.restore<T>(bytes)
+}

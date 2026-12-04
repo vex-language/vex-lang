@@ -25,6 +25,9 @@ func funcString(f *ast.FuncDecl, all bool) string {
 	if f.Async {
 		b.WriteString("async ")
 	}
+	if f.Lazy {
+		return b.String() + "lazy let " + f.Name.Name + ": " + ast.TypeString(f.Result)
+	}
 	switch f.Accessor {
 	case ast.Getter:
 		b.WriteString("get " + f.Name.Name)

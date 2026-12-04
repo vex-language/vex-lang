@@ -393,6 +393,15 @@ func GenerateUnits(info *types.Info, srcName string, opts Options) *Split {
 			fields = append(fields, decl(f.Type, "f_"+f.Name))
 			g.line("    %s;", fields[len(fields)-1])
 		}
+		// Each lazy field keeps its state, 0 before the first read, 1 while
+		// computing and 2 once set, and its value.
+		for _, m := range s.Methods {
+			if m.Decl.Lazy {
+				fields = append(fields, "int32_t lz_"+m.Name, decl(m.Result, "lzv_"+m.Name))
+				g.line("    int32_t lz_%s;", m.Name)
+				g.line("    %s;", fields[len(fields)-1])
+			}
+		}
 		g.line("};")
 		g.layoutMacro(structName(s), fields)
 	}
@@ -1136,6 +1145,12 @@ func (g *gen) function(f *types.Func) {
 	g.line("VX_PFN %s {", g.signature(f, true))
 	defer g.recordDebug(funcName(f), traceName(f))
 	g.ind++
+	if f.Decl.Lazy {
+		g.lazyBody(f)
+		g.ind--
+		g.line("}")
+		return
+	}
 	g.enterFrame(traceName(f))
 	if e := f.Decl.ExprBody; e != nil {
 		if f.Result == types.Void || types.IsPanic(e) {
@@ -1151,6 +1166,22 @@ func (g *gen) function(f *types.Func) {
 	}
 	g.ind--
 	g.line("}")
+}
+
+// Writes the body of the getter of the lazy field [f]: the value kept by
+// an earlier read, or the value worked out now and kept. Reading the
+// field while working it out stops the program rather than recursing.
+func (g *gen) lazyBody(f *types.Func) {
+	state, value := "self->lz_"+f.Name, "self->lzv_"+f.Name
+	g.line("if (__builtin_expect(%s == 2, 1)) return %s;", state, value)
+	g.line("if (%s == 1) vx_fail(%d, \"lazy field '%s' was read while it was being computed\");", state, g.lineOf(f.Decl), f.Name)
+	g.enterFrame(traceName(f))
+	g.line("%s = 1;", state)
+	g.line("%s = %s;", decl(f.Result, "vx_lz"), g.expr(f.Decl.ExprBody))
+	g.line("%s = vx_lz;", value)
+	g.line("vx_remember(self);")
+	g.line("%s = 2;", state)
+	g.line("return vx_lz;")
 }
 
 // --- Showing values ---
