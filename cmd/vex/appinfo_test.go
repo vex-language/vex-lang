@@ -55,3 +55,34 @@ func TestPrintAppInfo(t *testing.T) {
 		}
 	}
 }
+
+// Sections a package owns are accepted in the app and printed for the
+// package's tools; elsewhere they are errors.
+func TestOwnedSectionsInfo(t *testing.T) {
+	base := t.TempDir()
+	writeProject(t, base, map[string]string{
+		"app/package.toml": "[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\nui = { path = \"../ui\" }\n\n" +
+			"[assets]\nimages = [\"images\", \"icons/app.png\"]\n\n[assets.fonts]\n\"Inter Bold\" = { file = \"fonts/inter.ttf\", weight = 700 }\n",
+		"app/main.vx":        "import \"package:ui\"\nfn main() { ui.f() }\n",
+		"ui/package.toml":    "[package]\nname = \"ui\"\nversion = \"0.1.0\"\nowns = [\"assets\"]\n",
+		"ui/ui.vx":           "pub fn f() {}\n",
+		"plain/package.toml": "[package]\nname = \"plain\"\n\n[assets]\nimages = [\"images\"]\n",
+		"plain/main.vx":      "fn main() {}\n",
+	})
+	app := filepath.Join(base, "app")
+	code, out, errOut := runCLI("build", "--print-app-info", "--json", app)
+	want := `{"versionName":"1.0.0","buildNumber":1,"sections":{"assets":{"package":"ui","values":{"images":["images","icons/app.png"]}},` +
+		`"assets.fonts":{"package":"ui","values":{"Inter Bold":{"file":"fonts/inter.ttf","weight":700}}}}}` + "\n"
+	if code != exitOK || out != want {
+		t.Errorf("print-app-info: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, _, errOut := runCLI("check", app); code != exitOK {
+		t.Errorf("check: code %d, stderr %q", code, errOut)
+	}
+	plain := filepath.Join(base, "plain")
+	for _, args := range [][]string{{"check", plain}, {"build", "--print-app-info", "--json", plain}} {
+		if code, _, errOut := runCLI(args...); code == exitOK || !strings.Contains(errOut, "unknown section [assets]") {
+			t.Errorf("%q: code %d, stderr %q", args, code, errOut)
+		}
+	}
+}
