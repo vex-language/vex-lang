@@ -104,6 +104,7 @@ pub fn fromJson<T: Codable>(json: Json) throws(JsonError) -> T {
 }
 
 /// Why JSON text couldn't be read.
+@nonExhaustive
 pub enum JsonError {
     /// The text isn't valid JSON.
     syntax(reason: string, line: int, column: int)

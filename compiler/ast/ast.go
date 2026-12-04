@@ -337,6 +337,10 @@ type EnumDecl struct {
 	// Set for `extern enum`, whose cases are C int constants.
 	Extern bool
 
+	// Set by `@nonExhaustive`: the enum may gain cases, so a match on it
+	// outside its package needs a `_` arm.
+	NonExhaustive bool
+
 	// The type of the cases' raw values, written first after the colon as
 	// in `enum Color: int`, or nil.
 	RawType    *NamedType

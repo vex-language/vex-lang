@@ -1,0 +1,52 @@
+import "lib"
+import "vex:json"
+import "vex:os"
+
+// Modules of the same package see every case.
+fn display(d: lib.TitleDisplay) -> int => match d {
+    inline => 1
+    large => 2
+}
+
+fn target() -> string => match os.target {
+    macos => "macos"
+    linux => "linux"
+    windows => "windows"
+    ios => "ios"
+    android => "android"
+    none => "none"
+}
+
+fn reason(e: json.JsonError) -> string => match e {
+    syntax(:reason) => reason
+}
+
+fn nested(e: (json.JsonError, bool)) -> int => match e {
+    (syntax(_, _, _), _) => 1
+    (mismatch(_, _), _) => 2
+}
+
+fn line(e: json.JsonError) -> int {
+    let syntax(:line) = e
+    return line
+}
+
+fn covered(e: json.JsonError) -> string => match e {
+    syntax(:reason) => reason
+    mismatch(:path) => path
+    _ => "other"
+}
+
+fn tested(e: json.JsonError) -> int {
+    guard e case mismatch(:path) else {
+        return 0
+    }
+    return path.len
+}
+
+fn main() {}
+
+// error: 11:26: a match on os.Target needs a _ arm, since it is @nonExhaustive and may gain cases
+// error: 20:43: match doesn't handle 'mismatch'
+// error: 24:48: match doesn't handle every (json.JsonError, bool) value
+// error: 30:9: this pattern doesn't match every value: mismatch(_, _) isn't handled
