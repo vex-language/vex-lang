@@ -722,7 +722,7 @@ func (c *checker) inferBound(e *ast.CallExpr, b *binding, slots []slot, result, 
 			b.types[p] = args[i]
 		}
 	} else {
-		c.scratch(false, func() { c.inferFromArgs(e, slots, b) })
+		c.inferSeeded(e, b, slots, result, want)
 		// A result that is only a type parameter the arguments leave open
 		// takes the whole optional expected, so `let a: int? = decode()`
 		// decodes an int?.
@@ -800,10 +800,106 @@ func satisfies(t Type, constraint string) bool {
 	return false
 }
 
+// Learns the type parameters in [b] from the arguments of [e], first
+// seeding them from the type [want] the context expects of [result], so
+// `let s: State<float?> = State(12.0)` makes a State<float?> and the
+// argument widens as it would against a written type argument. When the
+// arguments don't check cleanly against the seeded types, or [want] tells
+// nothing, the arguments alone decide.
+func (c *checker) inferSeeded(e *ast.CallExpr, b *binding, slots []slot, result, want Type) {
+	_, bare := result.(*TypeParam)
+	// A result that is only a type parameter, expected as an optional, is
+	// left to the arguments and then the whole optional, as below.
+	if bare && c.optWants[e] != nil {
+		want = nil
+	}
+	if want != nil && want != Invalid && want != Void {
+		w := &binding{params: b.params, types: map[*TypeParam]Type{}}
+		w.unify(result, want)
+		s := &binding{params: b.params, types: map[*TypeParam]Type{}}
+		seeded := false
+		for _, p := range b.params {
+			if t := b.types[p]; t != nil {
+				s.types[p] = t
+			} else if t := w.types[p]; t != nil && t != Void && !hasInvalid(t) {
+				s.types[p] = t
+				seeded = true
+			}
+		}
+		if seeded {
+			fits := true
+			c.scratch(false, func() {
+				fits = c.inferFromArgs(e, slots, s)
+				for _, p := range b.params {
+					if b.types[p] == nil && s.types[p] != nil {
+						fits = fits && c.meetsConstraints(p, s.types[p], e.Fn, "", s.types)
+					}
+				}
+				fits = fits && len(c.errs) == 0
+			})
+			if fits {
+				b.types = s.types
+				return
+			}
+		}
+	}
+	c.scratch(false, func() { c.inferFromArgs(e, slots, b) })
+}
+
+// Reports whether [t] is or contains [Invalid].
+func hasInvalid(t Type) bool {
+	switch t := t.(type) {
+	case *List:
+		return hasInvalid(t.Elem)
+	case *Map:
+		return hasInvalid(t.Key) || hasInvalid(t.Value)
+	case *Set:
+		return hasInvalid(t.Elem)
+	case *Optional:
+		return hasInvalid(t.Elem)
+	case *Struct:
+		for _, a := range t.Args {
+			if hasInvalid(a) {
+				return true
+			}
+		}
+	case *Enum:
+		for _, a := range t.Args {
+			if hasInvalid(a) {
+				return true
+			}
+		}
+	}
+	return t == Invalid
+}
+
 // Checks the arguments of [e] against [slots] to learn the type
 // parameters in [b]. Each argument is checked with as much of its
 // expected type as is already known, so closures get parameter types.
-func (c *checker) inferFromArgs(e *ast.CallExpr, slots []slot, b *binding) {
+// Returns false when an argument doesn't fit the type parameters known
+// before it was checked.
+func (c *checker) inferFromArgs(e *ast.CallExpr, slots []slot, b *binding) bool {
+	fits := true
+	check := func(a ast.Expr, typ Type) Type {
+		known := b.subst(typ)
+		t := c.expr(a, b.partial(typ))
+		switch {
+		case t == Invalid:
+		case known != nil:
+			fits = fits && assignableType(known, t)
+		default:
+			// A generic instance that doesn't exist yet can't be converted
+			// to, so the argument must name the known types exactly.
+			g := &binding{params: b.params, types: map[*TypeParam]Type{}}
+			g.unify(typ, t)
+			for p, got := range g.types {
+				if k := b.types[p]; k != nil && !Identical(k, got) {
+					fits = false
+				}
+			}
+		}
+		return t
+	}
 	next, set := 0, make([]bool, len(slots))
 	for _, a := range e.Args {
 		for next < len(slots) && slots[next].hidden() {
@@ -824,13 +920,13 @@ func (c *checker) inferFromArgs(e *ast.CallExpr, slots []slot, b *binding) {
 			continue
 		}
 		set[i] = true
-		t := c.expr(a.Value, b.partial(slots[i].typ))
-		b.unify(slots[i].typ, t)
+		b.unify(slots[i].typ, check(a.Value, slots[i].typ))
 	}
 	if i, _ := trailingSlot(slots); e.Trailing != nil && i >= 0 && !set[i] {
 		s := slots[i]
-		b.unify(s.typ, c.expr(trailingLit(e, s.typ), b.partial(s.typ)))
+		b.unify(s.typ, check(trailingLit(e, s.typ), s.typ))
 	}
+	return fits
 }
 
 // Type arguments being worked out for a call.
