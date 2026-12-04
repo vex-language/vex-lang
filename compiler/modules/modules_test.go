@@ -825,3 +825,74 @@ func TestTestFiles(t *testing.T) {
 		t.Errorf("build: got %v", err)
 	}
 }
+
+// The `thread-stack` key says for which targets a package's externs run
+// on the thread's stack: on by default on Android for a package with C
+// for Android, off elsewhere, and the most specific section wins.
+func TestProjectThreadStack(t *testing.T) {
+	android := Target{OS: "android", Arch: "arm64"}
+	armv7 := Target{OS: "android", Arch: "armv7"}
+	macos := Target{OS: "macos", Arch: "arm64"}
+	tests := []struct {
+		src                  string
+		android, armv7, macs bool
+	}{
+		{"", false, false, false},
+		{"[c]\nsources = [\"a.c\"]\n", false, false, false},
+		{"[c.android]\nsources = [\"a.c\"]\n", true, true, false},
+		{"[c.android-armv7]\nlibs = [\"log\"]\n", false, true, false},
+		{"[c]\nthread-stack = true\n", true, true, true},
+		{"[c]\nthread-stack = false\n\n[c.android]\nsources = [\"a.c\"]\n", false, false, false},
+		{"[c.android]\nsources = [\"a.c\"]\nthread-stack = false\n\n[c.android-armv7]\nthread-stack = true\n", false, true, false},
+		{"[c.macos]\nthread-stack = true\n", false, false, true},
+	}
+	for _, tt := range tests {
+		p, errs := ParseProject(diag.NewFile("package.toml", "[package]\nname = \"app\"\n"+tt.src))
+		if len(errs) > 0 {
+			t.Fatalf("%q: %v", tt.src, errs)
+		}
+		got := [3]bool{*p.CFor(android).ThreadStack, *p.CFor(armv7).ThreadStack, *p.CFor(macos).ThreadStack}
+		if want := [3]bool{tt.android, tt.armv7, tt.macs}; got != want {
+			t.Errorf("%q: android, armv7, macos %v, want %v", tt.src, got, want)
+		}
+	}
+	_, errs := ParseProject(diag.NewFile("package.toml", "[package]\nname = \"app\"\n[c]\nthread-stack = \"yes\"\n"))
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "the value of 'thread-stack' must be true or false") {
+		t.Errorf("string value: %v", errs)
+	}
+}
+
+// A module's externs run on the thread's stack as its own package says.
+func TestLoadThreadStack(t *testing.T) {
+	fsys := fstest.MapFS{
+		"app/package.toml":      {Data: []byte("[package]\nname = \"app\"\n")},
+		"app/main.vx":           {Data: []byte("import \"package:ui\"\nfn main() {}\n")},
+		"cache/ui/package.toml": {Data: []byte("[package]\nname = \"ui\"\n\n[c.android]\nsources = [\"native/jni.c\"]\n")},
+		"cache/ui/native/jni.c": {Data: []byte("")},
+		"cache/ui/ui.vx":        {Data: []byte("pub fn f() {}\n")},
+	}
+	ui := &Package{Name: "ui", Dir: "cache/ui"}
+	for _, tt := range []struct {
+		target   Target
+		app, pkg bool
+	}{
+		{Target{OS: "android", Arch: "x64"}, false, true},
+		{Target{OS: "linux", Arch: "x64"}, false, false},
+	} {
+		prog, err := loadFS(fsys, "app", "app", true, Options{Target: tt.target, Packages: map[string]*Package{"ui": ui}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range prog.Modules {
+			want := tt.app
+			if m.Std() {
+				want = false
+			} else if m.PackageName() == "ui" {
+				want = tt.pkg
+			}
+			if m.ThreadStack() != want {
+				t.Errorf("%s: module %q: thread stack %v, want %v", tt.target, m.Path, m.ThreadStack(), want)
+			}
+		}
+	}
+}

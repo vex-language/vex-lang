@@ -1,0 +1,22 @@
+// Mistakes with @threadStack.
+@threadStack
+fn a() {}
+
+@threadStack
+@threadStack
+extern fn b()
+
+struct S {
+    @threadStack
+    fn m() {}
+}
+
+@threadStack
+extern type T
+
+fn main() {}
+
+// error: 2:2: @threadStack can't be used here
+// error: 6:2: @threadStack is written twice
+// error: 10:6: @threadStack can't be used here
+// error: 14:2: @threadStack can't be used here

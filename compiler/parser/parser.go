@@ -481,6 +481,13 @@ func (p *parser) decl() ast.Decl {
 				p.errorAt(at, `put it before a test: @expectFatal("message") test "name" { ... }`, "@expectFatal can't be used here")
 			}
 		}
+		if a.threadStack != nil {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Extern {
+				fn.ThreadStack = true
+			} else if d != nil {
+				p.errorAt(*a.threadStack, "put it before an extern fn", "@threadStack can't be used here")
+			}
+		}
 		return d
 	}
 	t := p.tok()
@@ -3503,6 +3510,9 @@ func (p *parser) attributed(m members, parse func()) {
 	if a.nonExhaustive != nil {
 		p.errorAt(*a.nonExhaustive, "put it before an enum: @nonExhaustive pub enum Name { ... }", "@nonExhaustive can't be used here")
 	}
+	if a.threadStack != nil {
+		p.errorAt(*a.threadStack, "put it before an extern fn", "@threadStack can't be used here")
+	}
 	dep := a.dep
 	at = p.tok()
 	before := []int{lenOf(m.fns), lenOf(m.fields), lenOf(m.consts), lenOf(m.cases)}
@@ -3550,12 +3560,16 @@ type attrs struct {
 
 	// The name of a `@nonExhaustive` attribute, or nil.
 	nonExhaustive *lexer.Token
+
+	// The name of a `@threadStack` attribute, or nil.
+	threadStack *lexer.Token
 }
 
 // Parses the attributes before a declaration, each followed by an
 // optional newline. `@deprecated` goes before declarations and members,
 // `@expectFatal` before tests, each with an optional message in
-// parentheses, and `@nonExhaustive` before enums.
+// parentheses, `@nonExhaustive` before enums and `@threadStack` before
+// extern functions.
 func (p *parser) attributes() attrs {
 	var a attrs
 	for p.at(lexer.At) {
@@ -3568,6 +3582,16 @@ func (p *parser) attributes() attrs {
 			p.fail(name, `e.g. @deprecated("use other() instead")`, "expected an attribute name after '@', found %s", describe(name))
 		}
 		p.next()
+		if name.Text == "threadStack" {
+			if a.threadStack != nil {
+				p.errorAt(name, "keep one", "@threadStack is written twice")
+			}
+			a.threadStack = &name
+			for p.at(lexer.Semi) {
+				p.next()
+			}
+			continue
+		}
 		example := `e.g. @deprecated("use other() instead")`
 		switch name.Text {
 		case "deprecated":
@@ -3586,7 +3610,7 @@ func (p *parser) attributes() attrs {
 			}
 			continue
 		default:
-			p.errorAt(name, `the attributes are @deprecated("message"), @expectFatal("message") and @nonExhaustive`, "unknown attribute '@%s'", name.Text)
+			p.errorAt(name, `the attributes are @deprecated("message"), @expectFatal("message"), @nonExhaustive and @threadStack`, "unknown attribute '@%s'", name.Text)
 		}
 		message := ""
 		if p.at(lexer.LParen) && p.tok().Pos.Offset == name.End {
