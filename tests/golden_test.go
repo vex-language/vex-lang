@@ -385,3 +385,34 @@ func TestCallbackOnWrongThread(t *testing.T) {
 		t.Errorf("stderr %q, want %q", stderr.String(), want)
 	}
 }
+
+// Checks that a callback C makes during a thread-stack call stops the
+// program with a message when it starts a task, which would switch stacks
+// while its frames are on the thread's stack.
+func TestTaskFromThreadStackCallback(t *testing.T) {
+	if _, err := cc.Command(); err != nil {
+		t.Skip(err)
+	}
+	src, opts, err := compileProgram("run/threadstack")
+	if err != nil {
+		t.Fatalf("compile errors:\n%v", err)
+	}
+	exe := filepath.Join(t.TempDir(), "threadstack")
+	if err := cc.CompileWith(src, exe, opts); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd := exec.Command(exe, "--start-in-callback")
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("got %v, want exit status 1", err)
+	}
+	if want, _ := os.ReadFile("run/threadstack.out"); runtime.GOOS != "windows" && !bytes.Equal(out, want) {
+		t.Errorf("output %q, want %q", out, want)
+	}
+	if want := "error: a callback C called during a thread-stack call tried to await or start a task; such callbacks must finish without suspending\n"; stderr.String() != want {
+		t.Errorf("stderr %q, want %q", stderr.String(), want)
+	}
+}
