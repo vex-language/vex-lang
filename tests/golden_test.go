@@ -75,7 +75,20 @@ func compileFor(path string, t cc.Target) (string, cc.Options, error) {
 	if err != nil {
 		return "", cc.Options{}, err
 	}
-	return codegen.Generate(info, filepath.Base(path)), prog.CCOptions(), nil
+	split := codegen.GenerateUnits(info, filepath.Base(path), codegen.Options{Traces: true})
+	opts := prog.CCOptions()
+	opts.Split = units(split)
+	return split.Join(""), opts, nil
+}
+
+// Returns the translation units of [split] as the C compiler takes them,
+// which builds compile on their own when `$VEX_INCREMENTAL` asks.
+func units(split *codegen.Split) *cc.Units {
+	out := &cc.Units{Prelude: split.Prelude, Runtime: split.Runtime, Header: split.Header}
+	for _, u := range split.Units {
+		out.Units = append(out.Units, cc.Unit{Name: u.Name, Text: u.Text, External: u.External})
+	}
+	return out
 }
 
 // Returns the project folders, those with a project file, matching [glob].

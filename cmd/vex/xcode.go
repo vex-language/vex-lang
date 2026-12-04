@@ -302,7 +302,7 @@ func runXcode(arg string, s xcodeSettings, version versionFlags, traces bool, st
 		if err := os.MkdirAll(filepath.Dir(lib), 0o755); err != nil {
 			return fail("%v", err)
 		}
-		if err := cc.CompileWith(generate(prog, info, gen), lib, opts); err != nil {
+		if err := cc.CompileWith(generateUnits(prog, info, gen, &opts), lib, opts); err != nil {
 			return fail("vex: %v", err)
 		}
 		libs = append(libs, lib)

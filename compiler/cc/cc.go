@@ -229,6 +229,16 @@ type Options struct {
 
 	// What the build writes: a program, or a library for a host app.
 	Output Output
+
+	// The program's C split into translation units. A debug build for
+	// macOS or iOS compiles them on their own in place of the C it is
+	// given, reusing the objects of unchanged units from the build cache;
+	// other builds compile the C they are given as one unit.
+	Split *Units
+
+	// When set, receives how many translation units a build that uses
+	// [Split] compiled and reused.
+	Stats *UnitStats
 }
 
 // What a build writes.
@@ -464,15 +474,31 @@ func CompileWith(src, out string, opts Options) error {
 		}
 		args = append(args, exports...)
 	}
-	args = append(args, "-o", out, cfile)
+	for _, f := range opts.Files {
+		if err := os.WriteFile(filepath.Join(dir, f.Name), f.Text, 0o644); err != nil {
+			return err
+		}
+	}
+	if opts.incremental(target) {
+		compile := slices.Concat(flags, compileOnly(cross.front), opts.modeFlags(), strings.Fields(os.Getenv("VEX_CFLAGS")), opts.Flags)
+		include := ""
+		if len(opts.Files) > 0 {
+			include = dir
+		}
+		objs, err := compileUnits(command, compiler.Origin, target, compile, opts, dir, include)
+		if err != nil {
+			return err
+		}
+		args = append(args, "-o", out)
+		args = append(args, objs...)
+	} else {
+		args = append(args, "-o", out, cfile)
+	}
 	if len(opts.Files) > 0 {
 		args = append(args, "-I", dir)
 	}
 	for _, f := range opts.Files {
 		path := filepath.Join(dir, f.Name)
-		if err := os.WriteFile(path, f.Text, 0o644); err != nil {
-			return err
-		}
 		switch filepath.Ext(f.Name) {
 		case ".c":
 			args = append(args, path)

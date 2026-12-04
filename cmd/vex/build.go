@@ -86,11 +86,39 @@ func translate(target string, traces bool, stderr io.Writer) (string, int) {
 
 // Returns the C code of the checked program [prog].
 func generate(prog *modules.Program, info *types.Info, opts codegen.Options) string {
+	return codegen.GenerateWith(info, sourceName(prog), opts)
+}
+
+// Returns the C code of the checked program [prog] like [generate], and
+// gives [build] the same code split into translation units, which a debug
+// build compiles on their own, reusing the objects of unchanged ones.
+func generateUnits(prog *modules.Program, info *types.Info, opts codegen.Options, build *cc.Options) string {
+	split := codegen.GenerateUnits(info, sourceName(prog), opts)
+	build.Split = splitUnits(split, opts.CFile != "")
+	return split.Join(opts.CFile)
+}
+
+// Returns the translation units of [split] as the C compiler takes them.
+// With [lines] set, their C points back at itself after lines from Vex
+// source.
+func splitUnits(split *codegen.Split, lines bool) *cc.Units {
+	out := &cc.Units{Prelude: split.Prelude, Runtime: split.Runtime, Header: split.Header}
+	for _, u := range split.Units {
+		out.Units = append(out.Units, cc.Unit{Name: u.Name, Text: u.Text, External: u.External})
+	}
+	if lines {
+		out.Lines = codegen.PointBack
+	}
+	return out
+}
+
+// Returns the file name runtime errors show for the root of [prog].
+func sourceName(prog *modules.Program) string {
 	name := prog.Root.Files[0].Name
 	if prog.Name == "" {
 		name = filepath.Base(name)
 	}
-	return codegen.GenerateWith(info, name, opts)
+	return name
 }
 
 // Returns the code generation options for [prog] built with [opts], with
@@ -428,7 +456,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	}
 	gen := genOptions(prog, info, *traces || *mode.debug, opts)
 	gen.Library = output != cc.Program
-	src := generate(prog, info, gen)
+	src := generateUnits(prog, info, gen, &opts)
 	if opts.KeepC != "" {
 		// At the end, so the line numbers of #line directives that point
 		// back at the file stay right.
@@ -608,7 +636,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	if !mode.apply(&opts, stderr) {
 		return exitUsage
 	}
-	src := generate(prog, info, genOptions(prog, info, !bench || *mode.debug, opts))
+	src := generateUnits(prog, info, genOptions(prog, info, !bench || *mode.debug, opts), &opts)
 	if err := cc.CompileWith(src, exe, opts); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
@@ -903,7 +931,7 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	}
 	defer os.RemoveAll(dir)
 	exe := cc.Executable(filepath.Join(dir, "test"))
-	src := generate(prog, info, genOptions(prog, info, !*release, ccOpts))
+	src := generateUnits(prog, info, genOptions(prog, info, !*release, ccOpts), &ccOpts)
 	if err := cc.CompileWith(src, exe, ccOpts); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
@@ -981,7 +1009,7 @@ func buildTestArchive(prog *modules.Program, info *types.Info, opts cc.Options, 
 	}
 	gen := genOptions(prog, info, traces, opts)
 	gen.Library = true
-	if err := cc.CompileWith(generate(prog, info, gen), out, opts); err != nil {
+	if err := cc.CompileWith(generateUnits(prog, info, gen, &opts), out, opts); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
 	}
