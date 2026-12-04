@@ -1,0 +1,96 @@
+import "vex:isolate"
+import "vex:time"
+
+let store = TaskScope()
+
+async fn save(n: int) -> int {
+    defer { println("save {n} ends") }
+    await time.sleep(20)
+    println("saved {n}")
+    return n * 10
+}
+
+async fn tap() {
+    let f = store.launch { await save(1) }
+    println("tap waits")
+    println("tap got {await f}")
+}
+
+async fn fail() throws -> int {
+    await time.sleep(5)
+    throw Error("failed")
+}
+
+async fn child() {
+    defer { println("child stops") }
+    await time.sleep(1000)
+    println("child never")
+}
+
+// Starts a child and returns, leaving the child to the scope.
+async fn parent() {
+    let _ = child()
+}
+
+fn startFromPlainCode(scope: TaskScope) -> Future<int> {
+    return scope.launch {
+        await time.sleep(1)
+        return 7
+    }
+}
+
+async fn main() throws {
+    // The tap's cancellation doesn't reach the task it launched.
+    let t = tap()
+    await time.sleep(5)
+    t.cancel()
+    println("tap cancelled: {t.isCancelled}, live: {store.taskCount}")
+    await store.join()
+    println("joined, live: {store.taskCount}")
+
+    // An error in one task leaves its siblings running.
+    let a = store.launch { try await fail() }
+    let b = store.launch { await save(2) }
+    await store.join()
+    println("b: {await b}, a: {(try? await a) ?? -1}")
+
+    println("plain: {await startFromPlainCode(store)}")
+
+    // cancel stops every task at its next await, oldest first.
+    let s = TaskScope()
+    for i in 0..3 {
+        s.launch {
+            defer { println("stop {i}") }
+            await time.sleep(1000)
+            println("never {i}")
+        }
+    }
+    s.launch { await parent() }
+    println("live: {s.taskCount}")
+    s.cancel()
+    await s.join()
+    let late = s.launch { println("never runs") }
+    println("cancelled: {s.isCancelled}, late: {late.isCancelled}, live: {s.taskCount}")
+
+    // join waits for tasks launched while it waits.
+    let j = TaskScope()
+    j.launch {
+        await time.sleep(5)
+        j.launch {
+            await time.sleep(5)
+            println("second done")
+        }
+        println("first done")
+    }
+    await j.join()
+    println("join done")
+
+    // Each isolate has its own scopes.
+    let n = await isolate.run(async fn() -> int {
+        let inner = TaskScope()
+        let f = inner.launch { await time.sleep(1); return 3 }
+        await inner.join()
+        return await f + inner.taskCount
+    })
+    println("isolate: {n}")
+}

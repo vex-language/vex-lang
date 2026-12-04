@@ -2905,6 +2905,11 @@ func (g *gen) callCode(e *ast.CallExpr) string {
 			return g.atLine(line, g.isolateCall(e, c))
 		case "time.timeout":
 			return g.atLine(line, g.timeoutCall(e, c))
+		case "TaskScope.launch":
+			spawn := g.valueSpawner(g.info.Types[c.Args[0]].(*types.FuncType))
+			return g.ordered([]ast.Expr{c.Recv, c.Args[0]}, func(cs []string) string {
+				return g.atLine(line, fmt.Sprintf("vx_scope_launch(%s->f_core, %s, %s)", cs[0], spawn, cs[1]))
+			})
 		case "reload.shapeOf", "reload.snapshot", "reload.restore":
 			return g.reloadCall(e, c)
 		case "Channel":
