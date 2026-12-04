@@ -447,7 +447,7 @@ struct Counter {
 }
 ```
 
-**Generics.** Functions, structs, enums and methods take type parameters, usually inferred. Each use compiles to its own specialised copy, so there's no runtime cost.
+**Generics.** Functions, structs, enums and methods take type parameters, usually inferred, from the expected type first and then the arguments. Each use compiles to its own specialised copy, so there's no runtime cost.
 
 ```swift
 fn largest<T: Comparable>(xs: [T]) -> T? { ... }
@@ -459,6 +459,7 @@ struct Stack<T> {
 
 println(largest([4, 17, 9]), largest(["kiwi", "apple"]))   // 17 kiwi
 let s = Stack<string>()
+let opt: Stack<int?> = Stack(items: [1, 2])                 // Stack<int?>
 
 enum Result<T> {
     ok(value: T)
