@@ -2590,6 +2590,11 @@ func (g *gen) value(e ast.Expr) string {
 			return "((double)INFINITY)"
 		case "float.nan":
 			return "((double)NAN)"
+		case "isFrozen":
+			if _, ok := g.info.Types[e.X].(*types.List); ok {
+				return "((" + g.expr(e.X) + ")->cap == VX_CAP_FROZEN)"
+			}
+			return "((" + g.expr(e.X) + ")->frozen != 0)"
 		case "isEmpty", "first", "last":
 			if l, ok := g.info.Types[e.X].(*types.List); ok {
 				return g.listProperty(e, m.Builtin, l, g.expr(e.X))
@@ -3072,6 +3077,8 @@ func (g *gen) memberBuiltin(e *ast.CallExpr, c *types.Call, line int) string {
 					decl(m.Key, k), cs[1], ctype(o), r, decl(m.Value, v), cs[0], line, k, v, r, wrapOpt(o, v), r)
 			case "copy":
 				return "vx_map_copy(" + cs[0] + ")"
+			case "freeze":
+				return "vx_map_freeze(" + cs[0] + ")"
 			case "clear":
 				return fmt.Sprintf("vx_map_clear(vx_map_mut(%s, %d))", cs[0], line)
 			}
@@ -3090,6 +3097,8 @@ func (g *gen) memberBuiltin(e *ast.CallExpr, c *types.Call, line int) string {
 				return fmt.Sprintf("({ %s; vx_list_pop(vx_list_mut(%s, %d), %d, &%s); %s; })", decl(l.Elem, x), cs[0], line, line, x, x)
 			case "copy":
 				return "vx_list_copy(" + cs[0] + ")"
+			case "freeze":
+				return fmt.Sprintf("vx_list_freeze_at(%s, %d)", cs[0], line)
 			case "cast":
 				if to := g.info.Types[e]; !types.Identical(to, l) {
 					return g.convert(to, l, cs[0])

@@ -200,7 +200,7 @@ func dependencyProjects(pkgs map[string]*Package) ([]dependencyProject, error) {
 			if err != nil {
 				continue
 			}
-			pp, errs := ParseProject(diag.NewFile(file, string(src)))
+			pp, errs := ParseProjectUnchecked(diag.NewFile(file, string(src)))
 			if len(errs) > 0 {
 				return errs
 			}
@@ -228,7 +228,7 @@ func CheckToolchain(dir string, pkgs map[string]*Package, version, root string) 
 	if err != nil {
 		return nil, nil
 	}
-	proj, errs := ParseProject(diag.NewFile(file, string(src)))
+	proj, errs := ParseProjectUnchecked(diag.NewFile(file, string(src)))
 	if len(errs) > 0 {
 		return nil, errs
 	}
