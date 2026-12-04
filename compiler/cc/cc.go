@@ -641,7 +641,7 @@ func CompileWith(src, out string, opts Options) error {
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Run(); err != nil {
-		if opts.Output == Program && slices.ContainsFunc(orig.Natives, func(n *Native) bool { return n.Dropped }) {
+		if opts.Output != Archive && slices.ContainsFunc(orig.Natives, func(n *Native) bool { return n.Dropped }) {
 			for _, n := range orig.Natives {
 				n.Dropped = false
 			}
