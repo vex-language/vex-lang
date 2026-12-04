@@ -103,7 +103,7 @@ func (r *resolver) checkLog(s source, v version, dir, hash string) error {
 func LogHash(cache, base, key, ver string) (string, error) {
 	repo, folder, _ := strings.Cut(key, "//")
 	v, ok := parseVersion(ver)
-	if !ok || v.parts != 3 || repo == "" || strings.HasPrefix(repo, "local/") || strings.Contains(repo, "..") ||
+	if !ok || v.Parts != 3 || repo == "" || strings.HasPrefix(repo, "local/") || strings.Contains(repo, "..") ||
 		folder != "" && !validPath(folder) {
 		return "", fmt.Errorf("%s %s isn't a public package version", key, ver)
 	}

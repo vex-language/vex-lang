@@ -72,6 +72,11 @@ func analyze(target string, overlay map[string]string) (a *analysis) {
 		if pkgs, err = packages.Resolve(target, io.Discard); err != nil {
 			a.failure = err
 		}
+		// A toolchain the project doesn't accept shows at the constraint.
+		var te *modules.ToolchainError
+		if _, err := modules.CheckToolchain(target, pkgs, modules.Version(), modules.ToolchainRoot()); errors.As(err, &te) {
+			a.diags = append(a.diags, te.List...)
+		}
 	}
 	prog, err := modules.LoadWith(target, modules.Options{Tests: true, Packages: pkgs, Overlay: overlay})
 	var list diag.List

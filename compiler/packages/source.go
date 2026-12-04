@@ -144,11 +144,11 @@ func listVersions(s source, root string) ([]version, error) {
 		if !ok || !strings.HasPrefix(ref, prefix) {
 			continue
 		}
-		if v, ok := parseVersion(ref[len(prefix):]); ok && v.parts == 3 {
+		if v, ok := parseVersion(ref[len(prefix):]); ok && v.Parts == 3 {
 			vs = append(vs, v)
 		}
 	}
-	sort.Slice(vs, func(i, j int) bool { return vs[i].less(vs[j]) })
+	sort.Slice(vs, func(i, j int) bool { return vs[i].Less(vs[j]) })
 	return vs, nil
 }
 

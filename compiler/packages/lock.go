@@ -44,7 +44,7 @@ func readLock(dir, root string) (map[string]*lockEntry, error) {
 			entries[cur.src.id(root)] = cur
 			return nil
 		}
-		if cur.src.git == "" || strings.HasPrefix(cur.src.git, "-") || cur.src.path != "" && !validPath(cur.src.path) || cur.hash == "" || cur.version.parts != 3 {
+		if cur.src.git == "" || strings.HasPrefix(cur.src.git, "-") || cur.src.path != "" && !validPath(cur.src.path) || cur.hash == "" || cur.version.Parts != 3 {
 			return fmt.Errorf("%s:%d: the entry above is incomplete; run 'vex get' to write the lock file again", p, line)
 		}
 		entries[cur.src.id(root)] = cur

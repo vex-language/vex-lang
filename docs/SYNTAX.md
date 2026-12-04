@@ -1391,6 +1391,27 @@ android-min = 26
 - Other keys in `[platforms]` are errors. When packages ask for different values, the highest wins and `vex check` prints a note naming each, such as `note: ios: using 18.0 from pay over 17.0 by maps`.
 - `vex build --xcode` writes the version and the iOS version into Xcode's settings (see [Targets](#platform-conditionals)), and `vex build --print-app-info --json [project]` prints them for other tools, building nothing: `{"versionName":"1.2.0","buildNumber":7,"ios":"18.0","androidMin":26,"androidTarget":34,"androidCompile":35}`, leaving out keys nothing sets. `--build-name 1.3.0` and `--build-number 12` replace the version name and build number in both, as for a CI build.
 
+**Toolchain version.** A package says which versions of vex it works with in the `vex` key of `[package]`, as Dart's `environment: sdk:` does:
+
+```toml
+[package]
+name = "ui"
+version = "0.3.0"
+vex = ">=0.2.0"          # or ">=0.2.0 <0.4.0", or "0.2"
+```
+
+- A constraint is one or more terms separated by spaces, all of which must hold: `>=`, `>`, `<=` or `<` followed by a version, or a plain version, which works as a dependency's `version` does (the same major version, and not older), so `"0.2"` accepts `0.2.0` up to, not including, `1.0.0`. Anything else, such as `"^0.2.0"`, `"=>0.2"` or `">=0.2.0, <0.4.0"`, is an error at the value.
+- `vex check`, `vex build` (with `--xcode` and `--print-app-info` too), `vex run` and `vex test` check the constraint of the project and of every package it uses, directly or not, against the running toolchain (the version `vex version` prints) before anything is type checked. One it doesn't meet stops the command, with an error at the constraint naming the package, the toolchain and the folder it is installed in:
+
+```text
+error: package:ui 0.3.0 needs vex >=0.2.0, but this is vex 0.1.0 (/opt/vex-0.1.0); install a matching toolchain
+ --> ../ui/package.toml:3:7
+```
+
+- Under `vex build --xcode` the error adds a note naming the `VEX_ROOT` that `Generated.xcconfig` pins, since that is the vex Xcode runs; running `vex build --xcode` once with the newer toolchain writes the file again. The language server shows the error in `package.toml`.
+- A dev build, `0.2.0-dev+<commit>`, counts as its release `0.2.0`. When only that makes a constraint pass, as for `>=0.2.0`, it prints a one-line note to stderr, `note: package:ui 0.3.0 needs vex >=0.2.0; vex 0.2.0-dev+d7be702 is a dev build, so it counts as 0.2.0`.
+- `vex new` writes `vex = ">=<version>"` with the toolchain's version when it is a release, and no `vex` key from a dev build.
+
 Imports go at the top of a file and belong to that file:
 
 ```swift

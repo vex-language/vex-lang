@@ -65,7 +65,7 @@ func (r *resolver) tags(s source) ([]version, error) {
 		return nil, err
 	}
 	if len(vs) == 0 {
-		return nil, fmt.Errorf("%s has no version tags; tag a release with: git tag %s", s, s.tag(version{0, 1, 0, 3}))
+		return nil, fmt.Errorf("%s has no version tags; tag a release with: git tag %s", s, s.tag(version{Major: 0, Minor: 1, Patch: 0, Parts: 3}))
 	}
 	r.versions[id] = vs
 	return vs, nil
@@ -74,7 +74,7 @@ func (r *resolver) tags(s source) ([]version, error) {
 // Returns the oldest version of [s] that meets [min]. A requirement with
 // all three numbers is taken as it is, without asking the repository.
 func (r *resolver) lowest(s source, min version) (version, error) {
-	if min.parts == 3 {
+	if min.Parts == 3 {
 		return min, nil
 	}
 	vs, err := r.tags(s)
@@ -82,11 +82,11 @@ func (r *resolver) lowest(s source, min version) (version, error) {
 		return version{}, err
 	}
 	for _, v := range vs {
-		if v.satisfies(min) {
+		if v.Satisfies(min) {
 			return v, nil
 		}
 	}
-	return version{}, fmt.Errorf("%s has no version %s or newer before %d.0.0; its newest is %s", s, min, min.major+1, vs[len(vs)-1])
+	return version{}, fmt.Errorf("%s has no version %s or newer before %d.0.0; its newest is %s", s, min, min.Major+1, vs[len(vs)-1])
 }
 
 // Returns version [v] of [s], downloading it into the cache when missing,
@@ -220,11 +220,11 @@ func (r *resolver) choose(m *manifest) ([]*fetched, error) {
 		if d.src.local != "" {
 			return nil
 		}
-		if cur.min.major != d.min.major {
+		if cur.min.Major != d.min.Major {
 			return fmt.Errorf("%s needs %s %s, but %s needs %s.\nA build holds one version of each package, so these can't be used together.",
 				cur.from, d.src, cur.want, from, d.want)
 		}
-		if cur.min.less(d.min) || cur.min == d.min && d.min.parts == 3 {
+		if cur.min.Less(d.min) || cur.min == d.min && d.min.Parts == 3 {
 			cur.min, cur.want, cur.from = d.min, d.want, from
 		}
 		return nil
@@ -385,7 +385,7 @@ func (r *resolver) pick(s source, want string) (version, error) {
 		if prefix, ok = parseVersion(want); !ok {
 			return version{}, fmt.Errorf("'%s' isn't a version; write it like 1.2.0 or 1.2", want)
 		}
-		if prefix.parts == 3 {
+		if prefix.Parts == 3 {
 			return prefix, nil
 		}
 	}
@@ -394,7 +394,7 @@ func (r *resolver) pick(s source, want string) (version, error) {
 		return version{}, err
 	}
 	for i := len(vs) - 1; i >= 0; i-- {
-		if want == "" || vs[i].matches(prefix) {
+		if want == "" || vs[i].Matches(prefix) {
 			return vs[i], nil
 		}
 	}
@@ -460,7 +460,7 @@ func Resolve(dir string, log io.Writer) (map[string]*modules.Package, error) {
 				}
 				return nil, fmt.Errorf("'%s', which %s depends on, isn't in %s; run 'vex get' to add it", d.key, owner, LockFile)
 			}
-			if !e.version.satisfies(d.min) {
+			if !e.version.Satisfies(d.min) {
 				who := owner
 				if who == "" {
 					who = modules.ProjectFile

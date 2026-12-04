@@ -2,13 +2,9 @@ package modules
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/vex-language/vex-lang/compiler/diag"
 )
 
 // Returns the platforms the app [proj] is built for: for each key, the
@@ -22,38 +18,12 @@ func ResolvePlatforms(proj *Project, pkgs map[string]*Package) (Platforms, []str
 		p    Platforms
 	}
 	sources := []source{{proj.Name, proj.Platforms}}
-	seen := map[*Package]bool{}
-	var visit func(map[string]*Package) error
-	visit = func(deps map[string]*Package) error {
-		keys := make([]string, 0, len(deps))
-		for k := range deps {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			p := deps[k]
-			if p == nil || seen[p] {
-				continue
-			}
-			seen[p] = true
-			file := filepath.Join(p.Dir, ProjectFile)
-			src, err := os.ReadFile(file)
-			if err != nil {
-				continue
-			}
-			pp, errs := ParseProject(diag.NewFile(file, string(src)))
-			if len(errs) > 0 {
-				return errs
-			}
-			sources = append(sources, source{p.Name, pp.Platforms})
-			if err := visit(p.Deps); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	if err := visit(pkgs); err != nil {
+	deps, err := dependencyProjects(pkgs)
+	if err != nil {
 		return Platforms{}, nil, err
+	}
+	for _, d := range deps {
+		sources = append(sources, source{d.name, d.proj.Platforms})
 	}
 
 	var out Platforms

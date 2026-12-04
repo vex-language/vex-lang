@@ -45,7 +45,7 @@ vex get https://github.com/ann/charts@0.3.1     # a tagged version
 ```toml
 [package]
 name = "myapp"
-vex = "0.2"
+vex = ">=0.2.0"
 
 [dependencies]
 ui = { git = "https://github.com/vex-lang/ui", version = "0.3" }
