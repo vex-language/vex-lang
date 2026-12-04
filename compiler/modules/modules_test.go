@@ -635,12 +635,12 @@ func TestProjectForIOS(t *testing.T) {
 		t.Errorf("C code: %s", got)
 	}
 	src := targetSource(sim, false)
-	for _, want := range []string{"macos, linux, windows, ios\n", "target = Target.ios\n", "arch = Arch.arm64\n", "isSimulator = true\n"} {
+	for _, want := range []string{"@nonExhaustive\npub enum Target {\n    macos\n    linux\n    windows\n    ios\n", "target = Target.ios\n", "arch = Arch.arm64\n", "isSimulator = true\n"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("target.vx has no %q:\n%s", want, src)
 		}
 	}
-	if src := targetSource(Host(), false); strings.Contains(src, "ios") || !strings.Contains(src, "isSimulator = false\n") {
+	if src := targetSource(Host(), false); strings.Contains(src, "target = Target.ios") || !strings.Contains(src, "isSimulator = false\n") {
 		t.Errorf("host target.vx:\n%s", src)
 	}
 }

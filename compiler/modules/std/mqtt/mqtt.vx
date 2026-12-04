@@ -31,6 +31,7 @@ pub struct Message: Equatable {
 }
 
 /// Why an MQTT operation failed.
+@nonExhaustive
 pub enum MqttError {
     /// The broker refused the connection with a CONNACK return code: 1 for
     /// an unsupported protocol version, 2 for a client id it rejects, 3
@@ -76,6 +77,7 @@ fn refusal(code: int) -> string => match code {
 }
 
 /// A change in a [Client]'s connection.
+@nonExhaustive
 pub enum Status {
     /// The broker accepted the connection.
     connected
@@ -154,6 +156,7 @@ fn checkQos(qos: int) throws(MqttError) {
 
 /// An MQTT control packet. [encode] gives its bytes and [Packet.decode]
 /// reads one back, checking it as the specification asks.
+@nonExhaustive
 pub enum Packet: Equatable {
     /// Opens a session. A [will] is published by the broker when the
     /// connection ends without a [disconnect].

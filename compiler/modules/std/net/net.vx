@@ -46,6 +46,7 @@ let wantRead = -3
 let wantWrite = -4
 
 /// Why a network operation failed.
+@nonExhaustive
 pub enum NetError {
     /// Nothing listens at the address: the connection was refused.
     refused(address: string)
