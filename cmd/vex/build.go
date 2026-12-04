@@ -371,19 +371,21 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "vex: an iOS app is built and launched by Xcode, so vex can't build a program for %s; build a static library with --archive and link it into the app\n", sys)
 		return exitUsage
 	}
-	if *minOS != "" {
-		if !sys.Apple() {
-			fmt.Fprintf(stderr, "vex: --min-os is for iOS and macOS targets, not %s\n", sys)
-			return exitUsage
-		}
-		if err := cc.ParseMinOS(*minOS); err != nil {
-			fmt.Fprintf(stderr, "vex: %v\n", err)
-			return exitUsage
-		}
+	if msg := minOSError(*minOS, sys); msg != "" {
+		fmt.Fprintf(stderr, "vex: %s\n", msg)
+		return exitUsage
 	}
 	prog, info, code := loadWith(modules.Options{Target: sys, Release: !*mode.debug}, path, stderr)
 	if code != exitOK {
 		return code
+	}
+	if sys.OS == "android" && *minOS == "" {
+		// The minSdk the app and its packages ask for.
+		*minOS = projectAndroidMin(prog.Dir)
+		if cc.ParseAndroidAPI(*minOS) != nil && *minOS != "" {
+			fmt.Fprintf(stderr, "vex: android-min is %s in %s, but the NDK builds for API level %d and later\n", *minOS, modules.ProjectFile, cc.MinAndroidAPI)
+			return exitUsage
+		}
 	}
 	name := prog.Name
 	if name == "" || prog.Bench {
@@ -397,6 +399,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	opts.Output = output
 	opts.Sysroot = *sysroot
 	opts.MinOS = *minOS
+	opts.LogTag = name
 	if !mode.apply(&opts, stderr) || !applyHeap(*heap, sys, &opts, stderr) {
 		return exitUsage
 	}
@@ -650,6 +653,42 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	return execute(exe, args, stdout, stderr)
 }
 
+// Returns why [minOS], the --min-os flag, can't be used for [sys], or ""
+// when it can: an OS version for iOS and macOS, an API level for Android.
+func minOSError(minOS string, sys cc.Target) string {
+	var err error
+	switch {
+	case minOS == "":
+		return ""
+	case sys.OS == "android":
+		err = cc.ParseAndroidAPI(minOS)
+	case sys.Apple():
+		err = cc.ParseMinOS(minOS)
+	default:
+		return fmt.Sprintf("--min-os is for iOS, macOS and Android targets, not %s", sys)
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// Returns the Android API level the project in [dir] and its packages
+// ask for as android-min, or "" when there is no project or none asks.
+func projectAndroidMin(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	if info, err := os.Stat(filepath.Join(dir, modules.ProjectFile)); err != nil || info.IsDir() {
+		return ""
+	}
+	app, _, err := readAppInfo(dir, versionFlags{}, io.Discard)
+	if err != nil || app.AndroidMin == 0 {
+		return ""
+	}
+	return strconv.Itoa(app.AndroidMin)
+}
+
 // Returns why `vex run --target [name]` can't run a program, or "" when
 // [name] is the host, where it runs as without the flag.
 func runTargetError(name string) string {
@@ -661,6 +700,8 @@ func runTargetError(name string) string {
 		return ""
 	case t.OS == "ios":
 		return fmt.Sprintf("vex run can't run a program for %s: an iOS app is built and launched by Xcode; build a static library with vex build --target %s --archive and link it into the app", t, t)
+	case t.OS == "android":
+		return fmt.Sprintf("vex run can't run a program for %s; build a library an app loads with vex build --target %s --shared, or a program to copy to a device with adb push and run with adb shell", t, t)
 	case t.Freestanding():
 		return fmt.Sprintf("vex run can't run a program for %s; build it with vex build --target %s and copy it to the board with vex flash", t, t)
 	}
@@ -904,11 +945,9 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "vex: %s\n", msg)
 		return exitUsage
 	}
-	if *minOS != "" {
-		if err := cc.ParseMinOS(*minOS); err != nil {
-			fmt.Fprintf(stderr, "vex: %v\n", err)
-			return exitUsage
-		}
+	if msg := minOSError(*minOS, sys); msg != "" {
+		fmt.Fprintf(stderr, "vex: %s\n", msg)
+		return exitUsage
 	}
 	stop := catchStop()
 	defer stop.release()
@@ -972,8 +1011,6 @@ func testArchiveError(fs *flag.FlagSet, archive bool, sys cc.Target) string {
 	switch {
 	case sys.Freestanding():
 		return fmt.Sprintf("%s has no operating system to load a library; run tests on this computer instead", sys)
-	case set["min-os"] && !sys.Apple():
-		return fmt.Sprintf("--min-os is for iOS and macOS targets, not %s", sys)
 	case set["filter"] || set["timeout"] || set["update-snapshots"]:
 		return "with --archive, -filter, -timeout and --update-snapshots are arguments of vex_test_main, given when the host runs the tests"
 	}

@@ -17,7 +17,7 @@ func TestIOSBuildErrors(t *testing.T) {
 	if code, _, errOut := runCLI("build", path, "--target", "ios-arm64"); code != exitUsage || !strings.Contains(errOut, "build a static library with --archive") {
 		t.Errorf("program: code %d, stderr %q", code, errOut)
 	}
-	if code, _, errOut := runCLI("build", path, "--target", "linux-arm64", "--min-os", "18.0"); code != exitUsage || !strings.Contains(errOut, "--min-os is for iOS and macOS targets, not linux-arm64") {
+	if code, _, errOut := runCLI("build", path, "--target", "linux-arm64", "--min-os", "18.0"); code != exitUsage || !strings.Contains(errOut, "--min-os is for iOS, macOS and Android targets, not linux-arm64") {
 		t.Errorf("linux: code %d, stderr %q", code, errOut)
 	}
 	if code, _, errOut := runCLI("build", path, "--target", "ios-arm64", "--archive", "--min-os", "eighteen"); code != exitUsage || !strings.Contains(errOut, `--min-os takes a version such as 18.0, not "eighteen"`) {

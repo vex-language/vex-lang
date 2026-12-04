@@ -599,6 +599,120 @@ VX_FN void *vx_rethrow(void *old, void *err) {
 // line, and the stack as lines of "function\tfile\tline", innermost first.
 typedef void (*vx_fatal_fn)(void *ctx, const char *msg, const char *file, int64_t line, const char *frames);
 
+// --- Logcat ---
+//
+// An Android app's stdout and stderr go nowhere, so a library built for
+// Android, which the compiler gives VX_LOGCAT_TAG, sends them to logcat
+// when it starts: each line of stdout as an info message and of stderr as
+// an error, under that tag. Programs run from adb shell keep them.
+
+#if defined(__ANDROID__) && defined(VX_LOGCAT_TAG) && !defined(VX_FREESTANDING)
+#include <android/log.h>
+
+// Set once stdout and stderr go to logcat; they stay there until the
+// process ends. [vx_logcat_tried] is set by the first try.
+VX_DATA int vx_logcat_on;
+VX_DATA int vx_logcat_tried;
+
+// The thread copying lines to logcat, and the read ends of the pipes
+// that stdout and stderr now write to.
+VX_DATA pthread_t vx_logcat_thread;
+VX_DATA int vx_logcat_fds[2];
+
+// Writes the [len] bytes at [text] to logcat as one message of [prio].
+VX_FN void vx_logcat_line(int prio, char *text, size_t len) {
+    text[len] = 0;
+    __android_log_write(prio, VX_LOGCAT_TAG, text);
+}
+
+// Copies the pipes behind stdout and stderr to logcat a line at a time,
+// splitting lines longer than one logcat message, until both are closed.
+VX_FN void *vx_logcat_pump(void *arg) {
+    (void)arg;
+    const int prio[2] = {ANDROID_LOG_INFO, ANDROID_LOG_ERROR};
+    char buf[2][4000];
+    size_t len[2] = {0, 0};
+    struct pollfd p[2] = {{vx_logcat_fds[0], POLLIN, 0}, {vx_logcat_fds[1], POLLIN, 0}};
+    int open = 2;
+    while (open > 0) {
+        if (poll(p, 2, -1) < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        for (int i = 0; i < 2; i++) {
+            if (p[i].fd < 0 || !(p[i].revents & (POLLIN | POLLHUP | POLLERR))) continue;
+            ssize_t n = read(p[i].fd, buf[i] + len[i], sizeof buf[i] - 1 - len[i]);
+            if (n < 0 && errno == EINTR) continue;
+            bool closed = n <= 0;
+            if (closed) {
+                close(p[i].fd);
+                p[i].fd = -1;
+                open--;
+                n = 0;
+            }
+            len[i] += (size_t)n;
+            char *start = buf[i], *end = buf[i] + len[i], *nl;
+            while ((nl = memchr(start, '\n', (size_t)(end - start)))) {
+                vx_logcat_line(prio[i], start, (size_t)(nl - start));
+                start = nl + 1;
+            }
+            size_t rest = (size_t)(end - start);
+            if (rest == sizeof buf[i] - 1 || closed && rest > 0) {
+                vx_logcat_line(prio[i], start, rest);
+                rest = 0;
+            }
+            memmove(buf[i], start, rest);
+            len[i] = rest;
+        }
+    }
+    return NULL;
+}
+
+// Closes stdout and stderr and waits for the lines already written to
+// reach logcat, before the process ends.
+VX_FN void vx_logcat_drain(void) {
+    if (!__atomic_exchange_n(&vx_logcat_on, 0, __ATOMIC_ACQ_REL)) return;
+    fflush(stdout);
+    fflush(stderr);
+    int null = open("/dev/null", O_WRONLY);
+    if (null >= 0) {
+        dup2(null, STDOUT_FILENO);
+        dup2(null, STDERR_FILENO);
+        close(null);
+    }
+    pthread_join(vx_logcat_thread, NULL);
+}
+
+// Points stdout and stderr at pipes whose lines a thread copies to
+// logcat, once per process.
+VX_FN void vx_logcat_start(void) {
+    if (__atomic_exchange_n(&vx_logcat_tried, 1, __ATOMIC_ACQ_REL)) return;
+    int out[2], err[2];
+    if (pipe(out) != 0) return;
+    if (pipe(err) != 0) {
+        close(out[0]);
+        close(out[1]);
+        return;
+    }
+    fflush(stdout);
+    fflush(stderr);
+    dup2(out[1], STDOUT_FILENO);
+    dup2(err[1], STDERR_FILENO);
+    close(out[1]);
+    close(err[1]);
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    setvbuf(stderr, NULL, _IONBF, 0);
+    vx_logcat_fds[0] = out[0];
+    vx_logcat_fds[1] = err[0];
+    if (pthread_create(&vx_logcat_thread, NULL, vx_logcat_pump, NULL) != 0) return;
+    vx_logcat_on = 1;
+    atexit(vx_logcat_drain);
+}
+#else
+#define vx_logcat_start() ((void)0)
+#define vx_logcat_drain() ((void)0)
+#endif
+
 // A fatal error hook: the function C calls and its closure's context.
 typedef struct {
     vx_fatal_fn cb;
@@ -652,6 +766,7 @@ VX_FN void vx_fatal_finish(void) {
         ssize_t n = write(STDERR_FILENO, text, len);
         (void)n;
 #endif
+        vx_logcat_drain();
         _exit(1);
     }
     fprintf(stderr, "error: %s\n", vx_fatal_info.msg);
@@ -659,7 +774,10 @@ VX_FN void vx_fatal_finish(void) {
         fprintf(stderr, " --> %s:%d\n", vx_files[vx_fatal_info.line >> 20], vx_fatal_info.line & 0xFFFFF);
     }
     if (vx_fatal_info.print_trace) vx_trace_print(&vx_fatal_info.trace);
-    if (vx_fatal_info.sig) vx_end_with_signal(vx_fatal_info.sig);
+    if (vx_fatal_info.sig) {
+        vx_logcat_drain();
+        vx_end_with_signal(vx_fatal_info.sig);
+    }
 #ifdef _WIN32
     if (vx_fatal_info.code) {
         fflush(stderr);
@@ -6679,8 +6797,10 @@ VX_ASM(
 #define VX_FRAME_TASK 20  // r4
 #define VX_FRAME_RET 36   // lr
 #elif defined(__arm__)
-#ifndef __ARM_PCS_VFP
-#error "32-bit ARM programs need the hard-float ABI"
+// Android's softfp ABI passes floats in core registers, but its CPUs have
+// the floating point unit whose d8 to d15 are saved below.
+#if !defined(__ARM_PCS_VFP) && !defined(__ARM_FP)
+#error "32-bit ARM programs need a floating point unit"
 #endif
 // ARM mode, whichever mode the C around it is compiled in: the symbols
 // are typed as functions, so the linker turns calls from Thumb code into
@@ -9330,8 +9450,10 @@ VX_DATA bool vx_windows_ready;
 // host owns the process, so its fault handlers are left alone.
 __attribute__((noinline, unused))
 VX_FN void vx_lib_init(void) {
+    vx_logcat_start();
     if (vx_started) {
         fputs("error: vex_start was called twice; call vex_stop before starting again\n", stderr);
+        vx_logcat_drain();
         _Exit(1);
     }
 #ifdef _WIN32
