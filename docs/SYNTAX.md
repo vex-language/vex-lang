@@ -3795,7 +3795,7 @@ async fn main() {
 - Ints, floats, bools, strings, lists, maps, optionals, structs and enums are copied, deeply. Objects shared or in cycles stay shared and cyclic in the copy. Functions, futures, C handles and interface values can't be copied, and using them in an isolate's closure, its result or a channel is a compile-time error.
 - The program ends when `main` and its tasks are done, even if spawned isolates are still running. Keep `main` waiting on a channel when it needs their results.
 - `isolate.cores()` gives the number of processor cores, for sizing a pool of workers.
-- The memory an isolate used is freed when it ends. A channel's own memory is kept until the program ends.
+- The memory an isolate used is freed when it ends. A channel is freed once no isolate can reach it any more, no receive waits on it and no message on its way holds it; a channel inside a message that is never received is kept until the program ends.
 
 ## Tests
 
