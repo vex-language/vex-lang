@@ -168,6 +168,10 @@ type FuncDecl struct {
 	// or nil.
 	ExpectFatal *ExpectFatal
 
+	// Set by `@debugOnly` before the test this function runs: a build
+	// where `os.isDebug` is false skips the test.
+	DebugOnly bool
+
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
 

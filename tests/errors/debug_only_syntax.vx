@@ -1,0 +1,34 @@
+// Mistakes with @debugOnly.
+@debugOnly
+fn f() {}
+
+@debugOnly
+@debugOnly
+test "twice" {}
+
+@debugOnly(true)
+test "arguments" {}
+
+struct S {
+    @debugOnly
+    fn g() {}
+}
+
+@debugOnly
+@expectFatal("boom")
+test "with expectFatal" {
+    panic("boom")
+}
+
+@expectFatal
+@debugOnly
+test "the other order" {
+    panic("boom")
+}
+
+fn main() {}
+
+// error: 2:2: @debugOnly can't be used here
+// error: 6:2: @debugOnly is written twice
+// error: 9:11: @debugOnly takes no arguments
+// error: 13:6: @debugOnly can't be used here

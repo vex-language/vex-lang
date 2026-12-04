@@ -1402,3 +1402,24 @@ extension string {
 		t.Errorf("extension: %+v, %+v", x.Methods[0].Deprecated, x.Methods[1].Deprecated)
 	}
 }
+
+// `@debugOnly` marks a test, before or after `@expectFatal`.
+func TestDebugOnly(t *testing.T) {
+	f, errs := parse(t, "@debugOnly\ntest \"a\" {}\n\n@debugOnly @expectFatal(\"x\")\ntest \"b\" {}\n\n@expectFatal(\"y\")\n@debugOnly\ntest \"c\" {}\n\ntest \"d\" {}\n")
+	if errs != nil {
+		t.Fatal(errs)
+	}
+	for i, want := range []struct {
+		debugOnly bool
+		fatal     string
+	}{{true, ""}, {true, "x"}, {true, "y"}, {false, ""}} {
+		fn := f.Decls[i].(*ast.TestDecl).Fn
+		fatal := ""
+		if fn.ExpectFatal != nil {
+			fatal = fn.ExpectFatal.Message
+		}
+		if fn.DebugOnly != want.debugOnly || fatal != want.fatal {
+			t.Errorf("test %d: debugOnly %v, fatal %q", i, fn.DebugOnly, fatal)
+		}
+	}
+}

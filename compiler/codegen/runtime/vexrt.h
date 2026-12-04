@@ -10124,17 +10124,18 @@ VX_FN const char *vx_testing_name(void) { return vx_test_name ? vx_test_name : "
 __attribute__((unused))
 VX_FN const char *vx_testing_file(void) { return vx_test_file ? vx_test_file : ""; }
 
-VX_FN int vx_test_all(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *const fatals[], const char *filter, int64_t secs, bool here);
+VX_FN int vx_test_all(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *const fatals[], const char *const skips[], const char *filter, int64_t secs, bool here);
 
 // Runs the [n] tests [fns], named [names] and declared in the files
 // [files], whose names contain the text given as the program's first
 // argument, and prints a summary. [fatals] holds, for each test, the text
 // of the fatal error it expects, or NULL; it is NULL when no test expects
-// one. A test that runs longer than the seconds
+// one. [skips] holds, for each test, why it is skipped, or NULL; it is
+// NULL when no test is. A test that runs longer than the seconds
 // given as the second argument, 30 by default, fails. A third argument of
 // 1 sets `testing.updateSnapshots`. Returns the exit status: 1 when a test
 // failed.
-VX_FN int vx_test_run(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *const fatals[]) {
+VX_FN int vx_test_run(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *const fatals[], const char *const skips[]) {
     const char *filter = vx_argc > 1 ? vx_argv[1] : "";
     int64_t secs = vx_argc > 2 ? atoll(vx_argv[2]) : 0;
     if (secs <= 0) secs = 30;
@@ -10142,7 +10143,7 @@ VX_FN int vx_test_run(int n, const char *const names[], const char *const files[
     if (getenv("VEX_TEST_INLINE")) {
         // Under a debugger each test runs in this process, so that
         // breakpoints inside it are hit; with no watch there is no time limit.
-        return vx_test_all(n, names, files, fns, fatals, filter, secs, true);
+        return vx_test_all(n, names, files, fns, fatals, skips, filter, secs, true);
     }
 #ifdef _WIN32
     const char *child = getenv("VEX_TEST_CHILD");
@@ -10162,7 +10163,7 @@ VX_FN int vx_test_run(int n, const char *const names[], const char *const files[
         _exit(*vx_test_marked ? 1 : 0);
     }
 #endif
-    return vx_test_all(n, names, files, fns, fatals, filter, secs, false);
+    return vx_test_all(n, names, files, fns, fatals, skips, filter, secs, false);
 }
 
 // When a test running in the process itself passes its time, in
@@ -10218,7 +10219,7 @@ VX_FN bool vx_test_watch_start(void) {
 // can't count on fork, so the tests run one after another in this
 // process. Returns the exit status: 1 when a test failed, 2 for bad
 // arguments.
-VX_FN int vx_test_main_run(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *const fatals[]) {
+VX_FN int vx_test_main_run(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *const fatals[], const char *const skips[]) {
     const char *filter = "";
     int64_t secs = 30;
     for (int i = 1; i < vx_argc; i++) {
@@ -10249,7 +10250,7 @@ VX_FN int vx_test_main_run(int n, const char *const names[], const char *const f
         fputs("error: can't start the thread that times tests\n", stderr);
         return 1;
     }
-    return vx_test_all(n, names, files, fns, fatals, filter, secs, true);
+    return vx_test_all(n, names, files, fns, fatals, skips, filter, secs, true);
 usage:
     fflush(stdout);
     fputs("usage: vex_test_main [-filter text] [-timeout seconds] [--update-snapshots]\n", stderr);
@@ -10263,9 +10264,10 @@ VX_DATA int vx_test_here_marked[2];
 // process, or one after another in this one when [here] is set, failing
 // one that runs longer than [secs] seconds, and prints a summary. A test
 // that expects a fatal error, by [fatals], is skipped when [here] is set,
-// since the error would end the run. Returns the exit status: 1 when a
+// since the error would end the run, and one with a reason in [skips] is
+// always skipped. Returns the exit status: 1 when a
 // test failed.
-VX_FN int vx_test_all(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *const fatals[], const char *filter, int64_t secs, bool here) {
+VX_FN int vx_test_all(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *const fatals[], const char *const skips[], const char *filter, int64_t secs, bool here) {
 #ifdef _WIN32
     HANDLE shared = NULL;
 #endif
@@ -10287,6 +10289,11 @@ VX_FN int vx_test_all(int n, const char *const names[], const char *const files[
     for (int i = 0; i < n; i++) {
         if (!strstr(names[i], filter)) continue;
         ran++;
+        if (skips && skips[i]) {
+            skipped++;
+            printf("- %s (skipped: %s)\n", names[i], skips[i]);
+            continue;
+        }
         if (here && fatals && fatals[i]) {
             skipped++;
             printf("- %s (skipped: it expects a fatal error, which would end this process)\n", names[i]);

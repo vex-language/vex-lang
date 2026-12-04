@@ -480,6 +480,62 @@ test "in another isolate" {
 	}
 }
 
+// A test marked @debugOnly runs in a debug build and is skipped with
+// --release, where os.isDebug is false.
+func TestTestDebugOnly(t *testing.T) {
+	needCC(t)
+	path := writeFile(t, `import "vex:os"
+
+test "always" {
+    expect(true)
+}
+
+@debugOnly
+test "checks a debug value" {
+    expect(os.isDebug)
+}
+
+@debugOnly
+@expectFatal("boom")
+test "fatal in debug" {
+    panic("boom")
+}
+
+@expectFatal("boom")
+@debugOnly
+test "fails in debug" {
+    expect(1 == 2)
+}
+`)
+	code, out, _ := runCLI("test", path)
+	want := "✓ always\n✓ checks a debug value\n✓ fatal in debug\n✗ fails in debug\n  " + path + ":21: expect(1 == 2)\n    left:  1\n    right: 2\n\n4 tests: 3 passed, 1 failed\n"
+	if code != exitError || out != want {
+		t.Errorf("debug: code %d\nstdout:\n%s\nwant:\n%s", code, out, want)
+	}
+	code, out, errOut := runCLI("test", "--release", path)
+	want = "✓ always\n- checks a debug value (skipped: debug only)\n- fatal in debug (skipped: debug only)\n- fails in debug (skipped: debug only)\n\n4 tests: 1 passed, 0 failed, 3 skipped\n"
+	if code != exitOK || out != want {
+		t.Errorf("release: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, _ := runCLI("test", "--release", path, "-filter", "debug value"); code != exitOK || out != "- checks a debug value (skipped: debug only)\n\n1 test: 0 passed, 0 failed, 1 skipped\n" {
+		t.Errorf("release filter: code %d, stdout %q", code, out)
+	}
+	if code, out, _ := runCLI("test", path, "-filter", "debug value"); code != exitOK || out != "✓ checks a debug value\n\n1 test: 1 passed, 0 failed\n" {
+		t.Errorf("debug filter: code %d, stdout %q", code, out)
+	}
+	for _, tt := range []struct{ src, want string }{
+		{"@debugOnly\nfn f() {}\n", "@debugOnly can't be used here"},
+		{"@debugOnly\nenum E {\n    a\n}\n", "@debugOnly can't be used here"},
+		{"@debugOnly(\"x\")\ntest \"t\" {}\n", "@debugOnly takes no arguments"},
+		{"@debugOnly @debugOnly\ntest \"t\" {}\n", "@debugOnly is written twice"},
+		{"struct S {\n    @debugOnly\n    fn f() {}\n}\n", "@debugOnly can't be used here"},
+	} {
+		if code, _, errOut := runCLI("test", writeFile(t, tt.src)); code != exitError || !strings.Contains(errOut, tt.want) {
+			t.Errorf("%q: code %d, stderr %q", tt.src, code, errOut)
+		}
+	}
+}
+
 // A build leaves stack traces out unless asked; vex run keeps them.
 func TestTestTimeout(t *testing.T) {
 	needCC(t)

@@ -222,8 +222,8 @@ func init() {
 				"                    set testing.updateSnapshots in vex:testing, so snapshot\n" +
 				"                    tests write what they see instead of comparing it\n" +
 				"  --release         build the tests as vex build builds a program: os.isDebug\n" +
-				"                    is false and stack traces are left out; can't be combined\n" +
-				"                    with --debug\n" +
+				"                    is false and stack traces are left out, and tests marked\n" +
+				"                    @debugOnly are skipped; can't be combined with --debug\n" +
 				"  --archive         build the tests into a static library and header for a\n" +
 				"                    host app instead of running them\n" +
 				"  --target os-arch  the system to build the library for, such as\n" +

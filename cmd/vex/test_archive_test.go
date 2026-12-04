@@ -175,6 +175,49 @@ func TestTestArchiveStops(t *testing.T) {
 	}
 }
 
+// A test library built with --release skips the tests marked @debugOnly,
+// and one built without it runs them.
+func TestTestArchiveDebugOnly(t *testing.T) {
+	needCC(t)
+	if cc.Host().OS == "windows" {
+		t.Skip("the host is linked with the C compiler's Unix-style arguments")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "calc_test.vx")
+	src := "import \"vex:os\"\n\nfn main() {}\n\ntest \"first\" {}\n\n@debugOnly\ntest \"debug\" {\n    expect(os.isDebug)\n}\n\n@expectFatal(\"boom\")\n@debugOnly\ntest \"fatal\" {\n    panic(\"boom\")\n}\n"
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "host.c"), []byte(archiveHost), 0o644)
+	host := func(release bool) string {
+		args := []string{"test", "--archive", path, "-o", filepath.Join(dir, "libcalc.a")}
+		if release {
+			args = append(args, "--release")
+		}
+		if code, out, errOut := runCLI(args...); code != exitOK {
+			t.Fatalf("vex %v: code %d, stdout %q, stderr %q", args, code, out, errOut)
+		}
+		exe := filepath.Join(dir, "host")
+		compiler, _ := cc.Command()
+		link := append(compiler[1:len(compiler):len(compiler)], "-o", exe, filepath.Join(dir, "host.c"), filepath.Join(dir, "libcalc.a"), "-lm", "-lpthread")
+		if out, err := exec.Command(compiler[0], link...).CombinedOutput(); err != nil {
+			t.Fatalf("linking the host: %v\n%s", err, out)
+		}
+		return exe
+	}
+	exe := host(true)
+	if code, out := runStatus(t, exec.Command(exe)); code != 0 || out != "✓ first\n- debug (skipped: debug only)\n- fatal (skipped: debug only)\n\n3 tests: 1 passed, 0 failed, 2 skipped\n" {
+		t.Errorf("release: code %d, stdout %q", code, out)
+	}
+	if code, out := runStatus(t, exec.Command(exe, "-filter", "debug")); code != 0 || out != "- debug (skipped: debug only)\n\n1 test: 0 passed, 0 failed, 1 skipped\n" {
+		t.Errorf("release filter: code %d, stdout %q", code, out)
+	}
+	exe = host(false)
+	if code, out := runStatus(t, exec.Command(exe)); code != 0 || out != "✓ first\n✓ debug\n- fatal (skipped: it expects a fatal error, which would end this process)\n\n3 tests: 2 passed, 0 failed, 1 skipped\n" {
+		t.Errorf("debug: code %d, stdout %q", code, out)
+	}
+}
+
 // A project with tests in two modules builds a library for each.
 func TestTestArchiveFolders(t *testing.T) {
 	needCC(t)
