@@ -49,8 +49,8 @@ func (g *gen) snapshotter(t types.Type) string {
 	}
 	g.codecs[key] = true
 	ct := ctype(t)
-	fmt.Fprintf(&g.codecDecls, "static void snp_%s(vx_snp *s, %s);\n", m, decl(t, "v"))
-	fmt.Fprintf(&g.codecDecls, "static %s rst_%s(vx_rst *r);\n", ct, m)
+	fmt.Fprintf(&g.codecDecls, "VX_FN void snp_%s(vx_snp *s, %s);\n", m, decl(t, "v"))
+	fmt.Fprintf(&g.codecDecls, "VX_FN %s rst_%s(vx_rst *r);\n", ct, m)
 	var snp, rst strings.Builder
 	shape := shapeConst(t)
 	refuse := func() {
@@ -207,8 +207,8 @@ func (g *gen) snapshotter(t types.Type) string {
 			refuse()
 		}
 	}
-	fmt.Fprintf(&g.codecDefs, "static void snp_%s(vx_snp *s, %s) { %s }\n", m, decl(t, "v"), snp.String())
-	fmt.Fprintf(&g.codecDefs, "static %s rst_%s(vx_rst *r) { %s }\n", ct, m, rst.String())
+	fmt.Fprintf(&g.codecDefs, "VX_FN void snp_%s(vx_snp *s, %s) { %s }\n", m, decl(t, "v"), snp.String())
+	fmt.Fprintf(&g.codecDefs, "VX_FN %s rst_%s(vx_rst *r) { %s }\n", ct, m, rst.String())
 	return m
 }
 

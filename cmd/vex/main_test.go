@@ -250,7 +250,7 @@ func TestBuild(t *testing.T) {
 func TestEmitC(t *testing.T) {
 	path := writeFile(t, "fn main() {\n    println(\"hi\")\n}\n")
 	code, out, _ := runCLI("emit-c", path)
-	if code != exitOK || !strings.Contains(out, "static void fn_main(void)") || !strings.Contains(out, "int main(int argc, char **argv)") {
+	if code != exitOK || !strings.Contains(out, "VX_PFN void fn_main(void)") || !strings.Contains(out, "int main(int argc, char **argv)") {
 		t.Errorf("code %d, output:\n%s", code, out)
 	}
 }
@@ -521,10 +521,10 @@ func TestBuildLineInfo(t *testing.T) {
 		code string
 		line int
 	}{
-		{"static int64_t fn_half(", 1},
+		{"VX_PFN int64_t fn_half(", 1},
 		{"int64_t v_x = INT64_C(10);", 2},
 		{"vx_div(v_x, v_n", 3},
-		{"static void fn_main(", 6},
+		{"VX_PFN void fn_main(", 6},
 		{"vx_int_str(", 8},
 		{`VX_LIT("done")`, 10},
 	} {

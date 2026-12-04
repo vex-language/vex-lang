@@ -77,16 +77,16 @@ func (g *gen) varsStruct(info *types.Info) {
 	if len(vars) == 0 {
 		return
 	}
-	g.line("static VX_TLS struct {")
+	g.line("VX_DATA VX_TLS struct {")
 	for _, k := range vars {
 		g.line("    %s;", decl(k.Type, constField(k)))
 	}
 	g.line("} vx_v;")
 	g.rootParts("vx_v", vars)
-	g.line("static VX_TLS uint8_t vx_vs[%d];", len(vars))
+	g.line("VX_DATA VX_TLS uint8_t vx_vs[%d];", len(vars))
 	for i, k := range vars {
 		f := constField(k)
-		g.line("static void vi%s(void);", f)
+		g.line("VX_PFN void vi%s(void);", f)
 		g.line("static inline %s *v%s(void) { if (__builtin_expect(vx_vs[%d] != 2, 0)) vi%s(); return &vx_v.%s; }", ctype(k.Type), f, i, f, f)
 	}
 	g.line("")
@@ -105,7 +105,7 @@ func (g *gen) varsInit(info *types.Info) string {
 		g.file = info.FileOf[k.Decl]
 		g.rng, g.result, g.throws, g.tries = nil, nil, nil, nil
 		f := constField(k)
-		g.line("static void vi%s(void) {", f)
+		g.line("VX_PFN void vi%s(void) {", f)
 		g.ind++
 		g.line("if (vx_vs[%d] == 1) vx_fail(%d, \"'%s' is used before its starting value is ready\");", i, g.lineOf(k.Decl.Name), k.String())
 		g.line("vx_vars_lo = (const char *)&vx_v;")
@@ -131,14 +131,14 @@ func (g *gen) constsStruct(info *types.Info) {
 	if len(fields) == 0 {
 		return
 	}
-	g.line("static struct {")
+	g.line("VX_DATA struct {")
 	for _, f := range fields {
 		g.line("%s", f)
 	}
 	g.line("} vx_k;")
 	for _, k := range info.Consts {
 		if k.Decl.Extern {
-			g.line("static %s;", decl(k.Type, "vx_c"+constField(k)+"(void)"))
+			g.line("VX_PFN %s;", decl(k.Type, "vx_c"+constField(k)+"(void)"))
 		}
 	}
 	var ks []*types.Const
@@ -202,7 +202,7 @@ func (g *gen) externConsts(info *types.Info) {
 			value = fromC(k.Type, value)
 		}
 		g.line("")
-		g.line("static %s { return %s; }", decl(k.Type, "vx_c"+constField(k)+"(void)"), value)
+		g.line("VX_PFN %s { return %s; }", decl(k.Type, "vx_c"+constField(k)+"(void)"), value)
 	}
 }
 

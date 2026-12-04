@@ -51,8 +51,8 @@ func (g *gen) loopOf(b *ast.Block) *loopInfo {
 	if info := g.loopBodies[b]; info != nil {
 		return info
 	}
-	g.nloops++
-	info := &loopInfo{id: g.nloops}
+	g.cur.nloops++
+	info := &loopInfo{id: g.cur.nloops}
 	g.loopBodies[b] = info
 	return info
 }

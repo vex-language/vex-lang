@@ -64,6 +64,49 @@
 #define VX_TLS _Thread_local
 #endif
 
+// The linkage of the runtime's functions and data. A program compiled as
+// one translation unit keeps them static. A program split into units, one
+// for the runtime and others for its modules, defines VX_SPLIT in each:
+// the runtime's unit, which also defines VX_RT_DEFINE, holds the only
+// definitions, and the other units see inline definitions, which they
+// call but don't emit, and extern declarations of the data. VX_PUB marks
+// the functions a library exports, VX_PFN the program's functions that
+// one unit defines and others call, and VX_RT_BODY is 1 in the unit that
+// emits the runtime's code, such as the assembly VX_ASM holds.
+#if !defined(VX_SPLIT)
+#define VX_FN static
+#define VX_DATA static
+#define VX_INIT(...) = __VA_ARGS__
+#define VX_PUB
+#define VX_PFN static
+#define VX_RT_BODY 1
+#else
+#if defined(_WIN32)
+#define VX_HIDDEN
+#else
+#define VX_HIDDEN __attribute__((visibility("hidden")))
+#endif
+#define VX_PFN VX_HIDDEN
+#if defined(VX_RT_DEFINE)
+#define VX_FN extern VX_HIDDEN
+#define VX_DATA VX_HIDDEN
+#define VX_INIT(...) = __VA_ARGS__
+#define VX_PUB
+#define VX_RT_BODY 1
+#else
+#define VX_FN inline VX_HIDDEN
+#define VX_DATA extern VX_HIDDEN
+#define VX_INIT(...)
+#define VX_PUB inline
+#define VX_RT_BODY 0
+#endif
+#endif
+#if VX_RT_BODY
+#define VX_ASM(...) __asm__(__VA_ARGS__)
+#else
+#define VX_ASM(...)
+#endif
+
 // Lets a function call C through a pointer of another type, such as a
 // release function declared as taking void * that C defines with its own
 // pointer type, which -fsanitize=function would report.
@@ -115,7 +158,7 @@ typedef struct {
 // The source file names used in runtime error messages. A line passed to
 // the runtime holds the index of its file above the low 20 bits.
 static const char *const vx_main_src[] = {"main.vx"};
-static const char *const *vx_files = vx_main_src;
+VX_DATA const char *const *vx_files VX_INIT(vx_main_src);
 
 #define VX_LIT(s) ((vx_str){(s), (int64_t)(sizeof(s) - 1)})
 
@@ -127,29 +170,29 @@ static const char *const *vx_files = vx_main_src;
 // passed or crashed. On Windows, which can't fork, the child is the
 // program started again, told the test to run in VEX_TEST_CHILD.
 
-static const char *vx_test_name;   // the test this process runs, or NULL
-static const char *vx_test_file;   // the absolute path of the file declaring it
-static bool vx_test_update;        // set by `vex test --update-snapshots`
-static int *vx_test_marked;        // set once the test is reported as failed
+VX_DATA const char *vx_test_name;   // the test this process runs, or NULL
+VX_DATA const char *vx_test_file;   // the absolute path of the file declaring it
+VX_DATA bool vx_test_update;        // set by `vex test --update-snapshots`
+VX_DATA int *vx_test_marked;        // set once the test is reported as failed
 
 // Set while the text printed last didn't end its line. A test's child
 // points it into the memory it shares with the parent, so the result line
 // starts on a line of its own.
-static int vx_out_open_here;
-static int *vx_out_open = &vx_out_open_here;
+VX_DATA int vx_out_open_here;
+VX_DATA int *vx_out_open VX_INIT(&vx_out_open_here);
 
 // Records whether the text printed last left its line [open]. Isolates
 // print too, so the flag is atomic.
-static void vx_set_open(int open) { __atomic_store_n(vx_out_open, open, __ATOMIC_RELAXED); }
+VX_FN void vx_set_open(int open) { __atomic_store_n(vx_out_open, open, __ATOMIC_RELAXED); }
 
 // Ends the line printed last, if it is still open.
-static void vx_end_line(void) {
+VX_FN void vx_end_line(void) {
     if (__atomic_load_n(vx_out_open, __ATOMIC_RELAXED)) fputc('\n', stdout);
     vx_set_open(0);
 }
 
 // Reports the running test as failed, printing its name the first time.
-static void vx_test_mark(void) {
+VX_FN void vx_test_mark(void) {
     if (!vx_test_name || *vx_test_marked) return;
     *vx_test_marked = 1;
     vx_end_line();
@@ -169,12 +212,12 @@ typedef struct vx_frame {
 } vx_frame;
 
 #if defined(__APPLE__) || defined(VX_FREESTANDING)
-static VX_TLS vx_frame *vx_top;
+VX_DATA VX_TLS vx_frame *vx_top;
 #else
-static VX_TLS vx_frame *vx_top __attribute__((tls_model("initial-exec")));
+VX_DATA VX_TLS vx_frame *vx_top __attribute__((tls_model("initial-exec")));
 #endif
 
-static inline void vx_leave(vx_frame *f) { vx_top = f->prev; }
+VX_FN inline void vx_leave(vx_frame *f) { vx_top = f->prev; }
 
 // Starts the frame of the function [name]. The frame ends with the C
 // scope, however the function returns.
@@ -200,17 +243,17 @@ typedef struct {
 
 // The last error thrown on this thread and the calls that threw it, shown
 // if it is passed up out of main.
-static VX_TLS void *vx_thrown;
-static VX_TLS int vx_thrown_line;
-static VX_TLS vx_trace_buf vx_thrown_trace;
+VX_DATA VX_TLS void *vx_thrown;
+VX_DATA VX_TLS int vx_thrown_line;
+VX_DATA VX_TLS vx_trace_buf vx_thrown_trace;
 
 __attribute__((noreturn))
-static void vx_fatal(const char *msg, int line, bool has_line, const vx_trace_buf *trace, bool print_trace);
+VX_FN void vx_fatal(const char *msg, int line, bool has_line, const vx_trace_buf *trace, bool print_trace);
 
 // Prints a runtime error with the source line and the calls that led to
 // it, and stops the program.
 __attribute__((noreturn, format(printf, 2, 3)))
-static void vx_fail(int line, const char *fmt, ...) {
+VX_FN void vx_fail(int line, const char *fmt, ...) {
     vx_test_mark();
     fflush(stdout);
     char small[256];
@@ -278,7 +321,7 @@ static const uint32_t vx_class_size[VX_CLASSES] = {
 };
 
 // Size class of each multiple of 16 bytes up to VX_SMALL_MAX.
-static uint8_t vx_class_of[VX_SMALL_MAX / 16 + 1];
+VX_DATA uint8_t vx_class_of[VX_SMALL_MAX / 16 + 1];
 
 // The objects of one size class and one layout, and the pages they come
 // from. A page holds objects of a single kind, so its layout is stored
@@ -297,7 +340,7 @@ typedef struct {
 } vx_mixed;
 
 // The mixed kinds of a heap that has none yet.
-static const vx_mixed vx_no_mixed[VX_MIXED];
+VX_DATA const vx_mixed vx_no_mixed[VX_MIXED];
 
 typedef struct {
     char *start;
@@ -380,7 +423,7 @@ typedef struct {
 } vx_heap;
 
 
-static VX_TLS vx_heap vx_h = {.gc_next = VX_GC_MIN, .lo = UINTPTR_MAX, .mixed = (vx_mixed *)vx_no_mixed};
+VX_DATA VX_TLS vx_heap vx_h VX_INIT({.gc_next = VX_GC_MIN, .lo = UINTPTR_MAX, .mixed = (vx_mixed *)vx_no_mixed});
 
 #define vx_heap_bytes vx_h.heap_bytes
 #define vx_gc_next vx_h.gc_next
@@ -402,37 +445,37 @@ static VX_TLS vx_heap vx_h = {.gc_next = VX_GC_MIN, .lo = UINTPTR_MAX, .mixed = 
 #define vx_gray_len vx_h.gray_len
 #define vx_gray_cap vx_h.gray_cap
 
-static VX_TLS char *vx_stack_base;
+VX_DATA VX_TLS char *vx_stack_base;
 
 // The entries of the folder read by the last vx_fs_list_open, sorted. The
 // collector marks them, since only the stack is scanned otherwise.
-static VX_TLS char **vx_fs_entries;
-static VX_TLS int64_t vx_fs_entry_count;
+VX_DATA VX_TLS char **vx_fs_entries;
+VX_DATA VX_TLS int64_t vx_fs_entry_count;
 
 // The text read by the last vx_json_scan, which its events point into.
-static VX_TLS const char *vx_json_src;
+VX_DATA VX_TLS const char *vx_json_src;
 
 // The contexts of closures handed to C as callbacks. They stay alive,
 // since C may keep them, until C passes the context to vex_release.
-static VX_TLS void **vx_kept;
+VX_DATA VX_TLS void **vx_kept;
 
 // The globals holding the program's constants, built by the main thread
 // before anything else runs and kept alive from then on, and the parts of
 // them that may hold pointers.
-static const char *vx_roots_lo;
-static const struct vx_root *vx_roots_parts;
-static size_t vx_roots_len;
+VX_DATA const char *vx_roots_lo;
+VX_DATA const struct vx_root *vx_roots_parts;
+VX_DATA size_t vx_roots_len;
 // This isolate's copy of the variables declared outside functions.
-static VX_TLS const char *vx_vars_lo;
-static const struct vx_root *vx_vars_parts;
-static size_t vx_vars_len;
-static VX_TLS size_t vx_kept_len, vx_kept_cap;
+VX_DATA VX_TLS const char *vx_vars_lo;
+VX_DATA const struct vx_root *vx_vars_parts;
+VX_DATA size_t vx_vars_len;
+VX_DATA VX_TLS size_t vx_kept_len, vx_kept_cap;
 // The future of a library's async main that may fail, kept for vex_poll
 // to report its error.
-static VX_TLS struct vx_future *vx_main_future;
+VX_DATA VX_TLS struct vx_future *vx_main_future;
 // The async fn callbacks C may still call, which keep the event loop
 // waiting until vex_release lets them go.
-static VX_TLS int64_t vx_listeners;
+VX_DATA VX_TLS int64_t vx_listeners;
 
 
 // A task: async work running on its own stack. The program's own stack
@@ -465,12 +508,12 @@ struct vx_task {
     size_t asan_size;
 };
 
-static VX_TLS vx_task vx_main_task;
-static VX_TLS vx_task *vx_cur;
-static VX_TLS vx_task **vx_tasks;          // every task that has started and not finished
-static VX_TLS size_t vx_tasks_len, vx_tasks_cap;
+VX_DATA VX_TLS vx_task vx_main_task;
+VX_DATA VX_TLS vx_task *vx_cur;
+VX_DATA VX_TLS vx_task **vx_tasks;          // every task that has started and not finished
+VX_DATA VX_TLS size_t vx_tasks_len, vx_tasks_cap;
 
-static void vx_trace_add(vx_trace_buf *b, const char *name, int line, bool task) {
+VX_FN void vx_trace_add(vx_trace_buf *b, const char *name, int line, bool task) {
     if (b->n > 0) {
         vx_trace_entry *last = &b->e[b->n - 1];
         if (!task && !last->task && last->name == name && last->line == line) {
@@ -488,7 +531,7 @@ static void vx_trace_add(vx_trace_buf *b, const char *name, int line, bool task)
 // Collects into [b] the calls from the frame [f] of the running task out,
 // where [f] is at [line]. A generator's calls go on with those of the task
 // asking it for a value; a task's end with where it was started.
-static void vx_trace_collect(vx_trace_buf *b, vx_frame *f, int line) {
+VX_FN void vx_trace_collect(vx_trace_buf *b, vx_frame *f, int line) {
     b->n = 0;
     b->more = false;
     vx_task *t = vx_cur;
@@ -511,7 +554,7 @@ static void vx_trace_collect(vx_trace_buf *b, vx_frame *f, int line) {
     }
 }
 
-static void vx_trace_print(const vx_trace_buf *b) {
+VX_FN void vx_trace_print(const vx_trace_buf *b) {
     // A lone call of main says nothing the source line doesn't.
     if (b->n == 0 || (b->n == 1 && !b->more && !b->e[0].task && b->e[0].repeat == 0 && strcmp(b->e[0].name, "main") == 0)) return;
     for (int i = 0; i < b->n; i++) {
@@ -525,7 +568,7 @@ static void vx_trace_print(const vx_trace_buf *b) {
 }
 
 // Records [err], thrown at [line], with the calls that led to it.
-static void *vx_throw(void *err, int line) {
+VX_FN void *vx_throw(void *err, int line) {
     vx_thrown = err;
     vx_thrown_line = line;
     vx_trace_collect(&vx_thrown_trace, vx_top, line);
@@ -534,7 +577,7 @@ static void *vx_throw(void *err, int line) {
 
 // Returns [err], an error made from [old] as it was passed up, which takes
 // over the record of where [old] was thrown.
-static void *vx_rethrow(void *old, void *err) {
+VX_FN void *vx_rethrow(void *old, void *err) {
     if (old == vx_thrown) vx_thrown = err;
     return err;
 }
@@ -558,22 +601,22 @@ typedef struct {
 
 // The hooks of the isolate running on this thread, oldest first. Each is
 // taken off before it is called, so it runs at most once.
-static VX_TLS vx_fatal_hook *vx_fatal_hooks;
-static VX_TLS size_t vx_fatal_hooks_len, vx_fatal_hooks_cap;
+VX_DATA VX_TLS vx_fatal_hook *vx_fatal_hooks;
+VX_DATA VX_TLS size_t vx_fatal_hooks_len, vx_fatal_hooks_cap;
 
 // Set on the thread ending the program, from the first fatal error on.
-static VX_TLS bool vx_fatal_mine;
+VX_DATA VX_TLS bool vx_fatal_mine;
 
 // Set while the hook runs, which may run on a signal stack the collector
 // can't scan; the heap just grows instead.
-static VX_TLS bool vx_gc_held;
+VX_DATA VX_TLS bool vx_gc_held;
 
 // Set once a thread has started ending the program.
-static int vx_fatal_claimed;
+VX_DATA int vx_fatal_claimed;
 
 // The first fatal error, kept so that its message is what ends the
 // program even when the hook fails again.
-static struct {
+VX_DATA struct {
     const char *msg;
     int line;                 // the failing line, valid when [has_line] is set
     bool has_line;
@@ -584,14 +627,14 @@ static struct {
     unsigned long code;       // the Windows exception that ends it, or 0
 } vx_fatal_info;
 
-static const char *vx_overflow_text(bool in_task, size_t *len);
-static void vx_end_with_signal(int sig) __attribute__((noreturn));
-static void vx_fatal_call_hooks(void);
+VX_FN const char *vx_overflow_text(bool in_task, size_t *len);
+VX_FN void vx_end_with_signal(int sig) __attribute__((noreturn));
+VX_FN void vx_fatal_call_hooks(void);
 
 // Ends the program as the first fatal error asks: its message on standard
 // error, then the status it implies.
 __attribute__((noreturn))
-static void vx_fatal_finish(void) {
+VX_FN void vx_fatal_finish(void) {
     fflush(stdout);
     if (vx_fatal_info.overflow) {
         size_t len;
@@ -622,7 +665,7 @@ static void vx_fatal_finish(void) {
 
 // Appends [s] to the growing text [*buf] of length [*len] and capacity
 // [*cap]. Returns false when memory runs out.
-static bool vx_fatal_append(char **buf, size_t *len, size_t *cap, const char *s) {
+VX_FN bool vx_fatal_append(char **buf, size_t *len, size_t *cap, const char *s) {
     size_t n = strlen(s);
     if (*len + n + 1 > *cap) {
         size_t c = (*len + n + 1) * 2;
@@ -638,7 +681,7 @@ static bool vx_fatal_append(char **buf, size_t *len, size_t *cap, const char *s)
 
 // Returns the frames of [b] as the hook takes them, with repeated calls
 // written out up to [VX_TRACE_MAX] frames, or NULL when memory runs out.
-static char *vx_fatal_frames(const vx_trace_buf *b) {
+VX_FN char *vx_fatal_frames(const vx_trace_buf *b) {
     char *buf = NULL;
     size_t len = 0, cap = 0;
     if (!vx_fatal_append(&buf, &len, &cap, "")) return NULL;
@@ -663,7 +706,7 @@ static char *vx_fatal_frames(const vx_trace_buf *b) {
 // the same stack since the failed one never returns, and the program ends
 // with the first error.
 __attribute__((noreturn))
-static void vx_fatal_next(void) {
+VX_FN void vx_fatal_next(void) {
     vx_fatal_call_hooks();
     vx_fatal_finish();
 }
@@ -672,7 +715,7 @@ static void vx_fatal_next(void) {
 // whether this thread goes on to call the hooks and print the message;
 // another thread's error already doing so leaves this one waiting for the
 // end, and an error inside a hook goes on with the next one.
-static bool vx_fatal_claim(void) {
+VX_FN bool vx_fatal_claim(void) {
     if (vx_fatal_mine) vx_fatal_next();
 #ifdef VX_FREESTANDING
     vx_fatal_claimed = 1;
@@ -691,28 +734,30 @@ static bool vx_fatal_claim(void) {
     return true;
 }
 
+// The frames of the fatal error, as the hooks take them, once written.
+VX_DATA const char *vx_fatal_hook_frames;
+
 // Calls this thread's hooks not yet called, newest first, with the fatal
 // error kept in [vx_fatal_info].
-static void vx_fatal_call_hooks(void) {
-    static const char *frames;
+VX_FN void vx_fatal_call_hooks(void) {
     if (vx_fatal_hooks_len == 0) return;
     vx_gc_held = true;
     const char *file = vx_fatal_info.has_line ? vx_files[vx_fatal_info.line >> 20] : "";
     int64_t line = vx_fatal_info.has_line ? vx_fatal_info.line & 0xFFFFF : 0;
-    if (!frames) {
-        frames = vx_fatal_frames(&vx_fatal_info.trace);
-        if (!frames) frames = "";
+    if (!vx_fatal_hook_frames) {
+        vx_fatal_hook_frames = vx_fatal_frames(&vx_fatal_info.trace);
+        if (!vx_fatal_hook_frames) vx_fatal_hook_frames = "";
     }
     while (vx_fatal_hooks_len > 0) {
         vx_fatal_hook h = vx_fatal_hooks[--vx_fatal_hooks_len];
-        h.cb(h.ctx, vx_fatal_info.msg, file, line, frames);
+        h.cb(h.ctx, vx_fatal_info.msg, file, line, vx_fatal_hook_frames);
         fflush(stdout);
     }
 }
 
 // Collects the calls that led to a fatal error at [line] into the record
 // of the error, in builds that keep them.
-static void vx_fatal_trace(int line) {
+VX_FN void vx_fatal_trace(int line) {
 #ifdef VX_TRACES
     vx_trace_collect(&vx_fatal_info.trace, vx_top, line);
 #else
@@ -726,7 +771,7 @@ static void vx_fatal_trace(int line) {
 // holds the calls that led to it, or NULL to collect them here, and
 // [print_trace] says whether the message shows them.
 __attribute__((noreturn))
-static void vx_fatal(const char *msg, int line, bool has_line, const vx_trace_buf *trace, bool print_trace) {
+VX_FN void vx_fatal(const char *msg, int line, bool has_line, const vx_trace_buf *trace, bool print_trace) {
     // Makes the text at [msg] be written before this point. GCC otherwise
     // takes a copy made just before this call, read only once the program
     // is ending, for a dead store and drops it.
@@ -744,25 +789,27 @@ static void vx_fatal(const char *msg, int line, bool has_line, const vx_trace_bu
 
 // Whether a hook is registered on this thread, so that a fatal signal is
 // worth sending through [vx_fatal_signal].
-static inline bool vx_fatal_hooked(void) { return vx_fatal_hooks_len > 0 || vx_fatal_mine; }
+VX_FN inline bool vx_fatal_hooked(void) { return vx_fatal_hooks_len > 0 || vx_fatal_mine; }
+
+// The message of a stack overflow that ends the program.
+VX_DATA char vx_fatal_text[256];
 
 // Calls the hook for a crash caught in a signal or exception handler:
 // the fatal signal [sig] or Windows exception [code] with the message
 // [msg], or a stack overflow, [overflow] as in [vx_fatal_info]. Ends the
 // program when the hook fails again; otherwise returns, for the handler
 // to end it as it always does.
-static void vx_fatal_signal(const char *msg, int overflow, int sig, unsigned long code) {
+VX_FN void vx_fatal_signal(const char *msg, int overflow, int sig, unsigned long code) {
     VX_KEEP(msg);
     vx_fatal_claim();
-    static char text[256];
     if (overflow) {
         // The message without its "error: " and line break.
         size_t len;
         const char *full = vx_overflow_text(overflow == 2, &len);
-        len = len - 8 < sizeof text - 1 ? len - 8 : sizeof text - 1;
-        memcpy(text, full + 7, len);
-        text[len] = 0;
-        msg = text;
+        len = len - 8 < sizeof vx_fatal_text - 1 ? len - 8 : sizeof vx_fatal_text - 1;
+        memcpy(vx_fatal_text, full + 7, len);
+        vx_fatal_text[len] = 0;
+        msg = vx_fatal_text;
     }
     vx_fatal_info.msg = msg;
     vx_fatal_info.has_line = false;
@@ -777,7 +824,7 @@ static void vx_fatal_signal(const char *msg, int overflow, int sig, unsigned lon
 // Ends the program with the signal [sig], as the crash it stands for
 // would have, from a signal handler or outside one.
 __attribute__((noreturn))
-static void vx_end_with_signal(int sig) {
+VX_FN void vx_end_with_signal(int sig) {
     fflush(stderr);
 #if !defined(_WIN32) && !defined(VX_FREESTANDING)
     signal(sig, SIG_DFL);
@@ -791,40 +838,40 @@ static void vx_end_with_signal(int sig) {
 }
 
 
-static size_t vx_gc_stress;         // VEX_GC_STRESS=N: collect every N allocations
+VX_DATA size_t vx_gc_stress;         // VEX_GC_STRESS=N: collect every N allocations
 
 __attribute__((noreturn))
-static void vx_out_of_memory(void) {
+VX_FN void vx_out_of_memory(void) {
     vx_fatal("out of memory", 0, false, NULL, false);
 }
 
 // Returns the size in bytes of [n] elements of [esz] bytes, stopping with
 // out of memory when no allocation could hold them.
-static inline size_t vx_size_of(int64_t n, int64_t esz) {
+VX_FN inline size_t vx_size_of(int64_t n, int64_t esz) {
     uint64_t size;
     if (n < 0 || __builtin_mul_overflow((uint64_t)n, (uint64_t)esz, &size) || size > (uint64_t)PTRDIFF_MAX) vx_out_of_memory();
     return (size_t)size;
 }
 
-static void *vx_grow(void *p, size_t *cap, size_t esz) {
+VX_FN void *vx_grow(void *p, size_t *cap, size_t esz) {
     *cap = *cap ? *cap * 2 : VX_TABLE_MIN;
     p = realloc(p, *cap * esz);
     if (!p) vx_out_of_memory();
     return p;
 }
 
-static size_t vx_page_hash(uintptr_t n, size_t cap) {
+VX_FN size_t vx_page_hash(uintptr_t n, size_t cap) {
     return (size_t)((n * 0x9E3779B97F4A7C15ull) >> 7) & (cap - 1);
 }
 
-static void vx_page_table_put(vx_page *pg) {
+VX_FN void vx_page_table_put(vx_page *pg) {
     uintptr_t n = (uintptr_t)pg->start >> VX_PAGE_SHIFT;
     size_t i = vx_page_hash(n, vx_page_table_cap);
     while (vx_page_table[i]) i = (i + 1) & (vx_page_table_cap - 1);
     vx_page_table[i] = pg;
 }
 
-static vx_page *vx_page_of(uintptr_t p) {
+VX_FN vx_page *vx_page_of(uintptr_t p) {
     if (!vx_page_table) return NULL;
     uintptr_t n = p >> VX_PAGE_SHIFT;
     for (size_t i = vx_page_hash(n, vx_page_table_cap);; i = (i + 1) & (vx_page_table_cap - 1)) {
@@ -834,14 +881,14 @@ static vx_page *vx_page_of(uintptr_t p) {
     }
 }
 
-static void vx_bounds(uintptr_t lo, uintptr_t hi) {
+VX_FN void vx_bounds(uintptr_t lo, uintptr_t hi) {
     if (lo < vx_lo) vx_lo = lo;
     if (hi > vx_hi) vx_hi = hi;
 }
 
 // Gives the objects of [pg] to kind [k] of class [cls], laid out as [mask]
 // every [period] words, which allocates them in order.
-static void vx_page_format(vx_page *pg, vx_kind *k, size_t cls, uint64_t mask, uint32_t period) {
+VX_FN void vx_page_format(vx_page *pg, vx_kind *k, size_t cls, uint64_t mask, uint32_t period) {
     pg->size = vx_class_size[cls];
     pg->count = (uint32_t)(VX_PAGE_SIZE / pg->size);
     pg->recip = (uint32_t)((((uint64_t)1 << 32) + pg->size - 1) / pg->size);
@@ -860,7 +907,7 @@ static void vx_page_format(vx_page *pg, vx_kind *k, size_t cls, uint64_t mask, u
 
 // Returns [n] bytes of zeroed memory aligned to [align], a power of two,
 // or NULL.
-static char *vx_os_alloc(size_t n, size_t align) {
+VX_FN char *vx_os_alloc(size_t n, size_t align) {
 #if defined(VX_FREESTANDING)
     return vx_mcu_pages(n, align);
 #elif defined(_WIN32)
@@ -891,7 +938,7 @@ static char *vx_os_alloc(size_t n, size_t align) {
 }
 
 // Gives back the [n] bytes at [p] that [vx_os_alloc] returned.
-static void vx_os_free(char *p, size_t n) {
+VX_FN void vx_os_free(char *p, size_t n) {
 #if defined(VX_FREESTANDING)
     (void)p;
     (void)n;
@@ -906,7 +953,7 @@ static void vx_os_free(char *p, size_t n) {
 // Lets the system take back the memory of the [n] bytes at [p] while
 // keeping their addresses. A released page must be readied with
 // [vx_os_reuse] before it is used again.
-static void vx_os_release(char *p, size_t n) {
+VX_FN void vx_os_release(char *p, size_t n) {
 #if defined(VX_FREESTANDING)
     (void)p;
     (void)n;
@@ -921,7 +968,7 @@ static void vx_os_release(char *p, size_t n) {
 
 // Readies the [n] bytes at [p], released before, for use again. They read
 // as zeros or as before.
-static void vx_os_reuse(char *p, size_t n) {
+VX_FN void vx_os_reuse(char *p, size_t n) {
 #if defined(VX_FREESTANDING)
     (void)p;
     (void)n;
@@ -943,14 +990,14 @@ static void vx_os_reuse(char *p, size_t n) {
 #define VX_CHUNK ((size_t)1 << 20)
 #endif
 
-static void vx_committed(size_t add, size_t sub) {
+VX_FN void vx_committed(size_t add, size_t sub) {
     vx_h.committed = vx_h.committed + add - sub;
     if (vx_h.committed > vx_h.committed_peak) vx_h.committed_peak = vx_h.committed;
 }
 
 // Gives an empty page to kind [k], as [vx_page_new] does, and returns
 // false when there is none.
-static bool vx_page_reuse(vx_kind *k, size_t cls, uint64_t mask, uint32_t period) {
+VX_FN bool vx_page_reuse(vx_kind *k, size_t cls, uint64_t mask, uint32_t period) {
     for (size_t i = vx_h.page_scan; i < vx_pages_len; i++) {
         vx_page *pg = vx_pages[i];
         if (pg->size == 0) {
@@ -968,15 +1015,15 @@ static bool vx_page_reuse(vx_kind *k, size_t cls, uint64_t mask, uint32_t period
     return false;
 }
 
-static void vx_collect(void);
+VX_FN void vx_collect(void);
 
 // Collects all garbage, old objects too, as when the arena is full.
-static void vx_collect_full(void) {
+VX_FN void vx_collect_full(void) {
     vx_h.major_next = 0;
     vx_collect();
 }
 
-static void vx_page_new(vx_kind *k, size_t cls, uint64_t mask, uint32_t period) {
+VX_FN void vx_page_new(vx_kind *k, size_t cls, uint64_t mask, uint32_t period) {
     if (vx_page_reuse(k, cls, mask, period)) return;
     vx_page *pg = calloc(1, sizeof(vx_page));
     if (!pg) vx_out_of_memory();
@@ -1012,12 +1059,12 @@ static void vx_page_new(vx_kind *k, size_t cls, uint64_t mask, uint32_t period) 
     vx_page_format(pg, k, cls, mask, period);
 }
 
-static int vx_large_cmp(const void *a, const void *b) {
+VX_FN int vx_large_cmp(const void *a, const void *b) {
     uintptr_t x = (uintptr_t)*(vx_large *const *)a, y = (uintptr_t)*(vx_large *const *)b;
     return (x > y) - (x < y);
 }
 
-static vx_large *vx_large_of(uintptr_t p) {
+VX_FN vx_large *vx_large_of(uintptr_t p) {
     size_t lo = 0, hi = vx_larges_len;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
@@ -1029,7 +1076,7 @@ static vx_large *vx_large_of(uintptr_t p) {
     return p < (uintptr_t)(l + 1) + l->size ? l : NULL;
 }
 
-static int vx_uintptr_cmp(const void *a, const void *b) {
+VX_FN int vx_uintptr_cmp(const void *a, const void *b) {
     uintptr_t x = *(const uintptr_t *)a, y = *(const uintptr_t *)b;
     return (x > y) - (x < y);
 }
@@ -1044,7 +1091,7 @@ static int vx_uintptr_cmp(const void *a, const void *b) {
 // large object, which can't be looked up until a collection sorts the
 // large objects, is kept once per address.
 __attribute__((noinline, cold))
-static void vx_rem_compact(void) {
+VX_FN void vx_rem_compact(void) {
     vx_heap *h = &vx_h;
     size_t k = h->rem_done;
     for (size_t i = h->rem_done; i < h->rem_len; i++) {
@@ -1074,7 +1121,7 @@ static void vx_rem_compact(void) {
 
 // Makes room in the full remembered set.
 __attribute__((noinline, cold))
-static void vx_rem_full(void) {
+VX_FN void vx_rem_full(void) {
     vx_heap *h = &vx_h;
     if (h->rem_cap < VX_REM_MAX) h->rem = vx_grow(h->rem, &h->rem_cap, sizeof(void *));
     else vx_rem_compact();
@@ -1085,25 +1132,25 @@ static void vx_rem_full(void) {
 // write, so that no collection can come between them. Writing the same
 // object over and over records it once.
 __attribute__((always_inline))
-static inline void vx_remember(const void *p) {
+VX_FN inline void vx_remember(const void *p) {
     vx_heap *h = &vx_h;
     if (h->rem_len > 0 && h->rem[h->rem_len - 1] == p) return;
     if (__builtin_expect(h->rem_len == h->rem_cap, 0)) vx_rem_full();
     h->rem[h->rem_len++] = p;
 }
 
-static void vx_gray_push(char *ptr, uintptr_t info) {
+VX_FN void vx_gray_push(char *ptr, uintptr_t info) {
     if (vx_gray_len == vx_gray_cap) vx_gray = vx_grow(vx_gray, &vx_gray_cap, sizeof(vx_span));
     vx_gray[vx_gray_len++] = (vx_span){ptr, info};
 }
 
 // Returns the span info of the page object [pg] holds, which holds pointers.
-static inline uintptr_t vx_page_info(const vx_page *pg) {
+VX_FN inline uintptr_t vx_page_info(const vx_page *pg) {
     return pg->period == 1 ? (uintptr_t)pg->size << 2 | VX_SPAN_ALL : (uintptr_t)pg;
 }
 
 // Returns the span info of the large object [l], which holds pointers.
-static inline uintptr_t vx_large_info(const vx_large *l) {
+VX_FN inline uintptr_t vx_large_info(const vx_large *l) {
     bool all = l->esz > 512 || l->esz < 8 || l->esz % 8 != 0 || l->mask == ~(uint64_t)0;
     return (uintptr_t)l->size << 2 | (all ? VX_SPAN_ALL : VX_SPAN_LARGE);
 }
@@ -1126,13 +1173,13 @@ typedef struct {
     vx_page *pg;
 } vx_marker;
 
-static inline vx_marker vx_marker_of(vx_heap *h) {
+VX_FN inline vx_marker vx_marker_of(vx_heap *h) {
     return (vx_marker){h, h->lo, h->hi, h->page_table, h->page_table_cap - 1, 0, NULL};
 }
 
 // Marks the object that the word [p] points into, if any.
 __attribute__((always_inline))
-static inline void vx_mark_word(vx_marker *m, uintptr_t p) {
+VX_FN inline void vx_mark_word(vx_marker *m, uintptr_t p) {
     if (p < m->lo || p >= m->hi) return;
     vx_heap *h = m->h;
     uintptr_t n = p >> VX_PAGE_SHIFT;
@@ -1172,7 +1219,7 @@ static inline void vx_mark_word(vx_marker *m, uintptr_t p) {
 
 // Scans every word from [lo] to [hi], as for a stack.
 __attribute__((no_sanitize_address, always_inline))
-static inline void vx_scan(vx_marker *m, const char *lo, const char *hi) {
+VX_FN inline void vx_scan(vx_marker *m, const char *lo, const char *hi) {
     uintptr_t start = ((uintptr_t)lo + sizeof(void *) - 1) & ~(uintptr_t)(sizeof(void *) - 1);
     for (uintptr_t a = start; a + sizeof(void *) <= (uintptr_t)hi; a += sizeof(void *)) vx_mark_word(m, *(uintptr_t *)a);
 }
@@ -1180,7 +1227,7 @@ static inline void vx_scan(vx_marker *m, const char *lo, const char *hi) {
 // Marks what the 8-byte word at [p] points into: the pointer it holds, or
 // on 32-bit systems either of the two.
 __attribute__((no_sanitize_address, always_inline))
-static inline void vx_mark_slot(vx_marker *m, const char *p) {
+VX_FN inline void vx_mark_slot(vx_marker *m, const char *p) {
     const uintptr_t *w = (const uintptr_t *)p;
     vx_mark_word(m, w[0]);
 #if UINTPTR_MAX == UINT32_MAX
@@ -1189,7 +1236,7 @@ static inline void vx_mark_slot(vx_marker *m, const char *p) {
 }
 
 // Reports whether word [i] of the large object [l] may hold a pointer.
-static inline bool vx_large_word(const vx_large *l, size_t i) {
+VX_FN inline bool vx_large_word(const vx_large *l, size_t i) {
     if (l->esz > 512 || l->esz < 8 || l->esz % 8 != 0) return l->mask != 0;
     return (l->mask >> (i % (l->esz / 8))) & 1;
 }
@@ -1197,7 +1244,7 @@ static inline bool vx_large_word(const vx_large *l, size_t i) {
 // Scans the words of the marked object [obj] that may hold pointers, as
 // told by the span info [info].
 __attribute__((no_sanitize_address, always_inline))
-static inline void vx_scan_object(vx_marker *m, char *obj, uintptr_t info) {
+VX_FN inline void vx_scan_object(vx_marker *m, char *obj, uintptr_t info) {
     if (info & VX_SPAN_ALL) {
         vx_scan(m, obj, obj + (info >> 2));
         return;
@@ -1225,14 +1272,14 @@ static inline void vx_scan_object(vx_marker *m, char *obj, uintptr_t info) {
 
 // Reports whether the word at offset [off] of the object [obj], which
 // holds pointers, may hold one.
-static bool vx_is_pointer_word(char *obj, size_t off) {
+VX_FN bool vx_is_pointer_word(char *obj, size_t off) {
     vx_page *pg = vx_page_of((uintptr_t)obj);
     if (!pg) return vx_large_word((vx_large *)obj - 1, off / 8);
     return (pg->mask >> (off / 8 % pg->period)) & 1;
 }
 
 __attribute__((no_sanitize_address))
-static void vx_mark_range(const char *lo, const char *hi) {
+VX_FN void vx_mark_range(const char *lo, const char *hi) {
     vx_marker m = vx_marker_of(&vx_h);
     vx_scan(&m, lo, hi);
 }
@@ -1247,7 +1294,7 @@ typedef struct vx_root {
 // Marks what the struct of globals at [base] points to, as laid out by the
 // [n] parts at [parts].
 __attribute__((no_sanitize_address))
-static void vx_mark_roots_at(const char *base, const vx_root *parts, size_t n) {
+VX_FN void vx_mark_roots_at(const char *base, const vx_root *parts, size_t n) {
     vx_marker m = vx_marker_of(&vx_h);
     for (size_t i = 0; i < n; i++) {
         const char *p = base + parts[i].off;
@@ -1261,7 +1308,7 @@ static void vx_mark_roots_at(const char *base, const vx_root *parts, size_t n) {
 
 // Scans the marked objects until none are left.
 __attribute__((no_sanitize_address))
-static void vx_mark_gray(void) {
+VX_FN void vx_mark_gray(void) {
     vx_heap *h = &vx_h;
     vx_marker m = vx_marker_of(h);
     size_t scanned = 0;
@@ -1273,10 +1320,10 @@ static void vx_mark_gray(void) {
     h->gc_scanned += scanned;
 }
 
-static bool vx_gc_verify;           // VEX_GC_VERIFY=1: check every minor collection
+VX_DATA bool vx_gc_verify;           // VEX_GC_VERIFY=1: check every minor collection
 
 __attribute__((noinline, no_sanitize_address))
-static void vx_mark_stack(void) {
+VX_FN void vx_mark_stack(void) {
     // Spill callee-saved registers onto the stack so they are scanned too.
 #if defined(__arm__) && defined(__thumb__) && !defined(__thumb2__)
     // ARMv6-M stores only r0 to r7 directly, so r8 to r11 go through one
@@ -1309,15 +1356,15 @@ static void vx_mark_stack(void) {
     vx_mark_range(lo, vx_stack_base);
 }
 
-static void vx_async_mark(void);
-static void vx_gens_mark(void);
-static void vx_gens_sweep(void);
-static void vx_res_sweep(void);
+VX_FN void vx_async_mark(void);
+VX_FN void vx_gens_mark(void);
+VX_FN void vx_gens_sweep(void);
+VX_FN void vx_res_sweep(void);
 
 // Finds the object holding the address [p], giving its start and size, or
 // returns false when [p] isn't in an object. [marked] tells whether the
 // object is marked, and [atomic] whether it holds no pointers.
-static bool vx_object_at(uintptr_t p, char **start, size_t *size, bool *marked, bool *atomic) {
+VX_FN bool vx_object_at(uintptr_t p, char **start, size_t *size, bool *marked, bool *atomic) {
     if (p < vx_lo || p >= vx_hi) return false;
     vx_page *pg = vx_page_of(p);
     if (pg) {
@@ -1342,7 +1389,7 @@ static bool vx_object_at(uintptr_t p, char **start, size_t *size, bool *marked, 
 // Empties the remembered set, clearing its flags. Unless [major], the
 // marked objects in it are scanned again, once each however often they
 // were written, so what they now point to is marked too.
-static void vx_mark_remembered(bool major) {
+VX_FN void vx_mark_remembered(bool major) {
     for (size_t i = 0; i < vx_h.rem_len; i++) {
         char *start;
         size_t size;
@@ -1386,7 +1433,7 @@ static void vx_mark_remembered(bool major) {
 }
 
 // Marks everything the program can reach directly, and what that reaches.
-static void vx_mark_roots(void) {
+VX_FN void vx_mark_roots(void) {
     vx_mark_stack();
     vx_mark_range((const char *)&vx_fs_entries, (const char *)(&vx_fs_entries + 1));
     vx_mark_range((const char *)&vx_json_src, (const char *)(&vx_json_src + 1));
@@ -1412,14 +1459,14 @@ static void vx_mark_roots(void) {
 // skipped the write barrier. Comparing with the copy, rather than tracing
 // from the roots, keeps dead objects that the stack still seems to point
 // to from being checked: they never change.
-static VX_TLS char **vx_verify_pages;     // a copy of each page, NULL when it holds no old objects that hold pointers
-static VX_TLS size_t vx_verify_pages_len;
-static VX_TLS vx_large **vx_verify_larges; // the old large objects that hold pointers, and their copies
-static VX_TLS char **vx_verify_large_copies;
-static VX_TLS size_t vx_verify_larges_len;
+VX_DATA VX_TLS char **vx_verify_pages;     // a copy of each page, NULL when it holds no old objects that hold pointers
+VX_DATA VX_TLS size_t vx_verify_pages_len;
+VX_DATA VX_TLS vx_large **vx_verify_larges; // the old large objects that hold pointers, and their copies
+VX_DATA VX_TLS char **vx_verify_large_copies;
+VX_DATA VX_TLS size_t vx_verify_larges_len;
 
 // Checks the old object at [obj] against its copy [was].
-static void vx_verify_object(char *obj, const char *was, size_t size, const uintptr_t *rem, size_t rem_len) {
+VX_FN void vx_verify_object(char *obj, const char *was, size_t size, const uintptr_t *rem, size_t rem_len) {
     if (memcmp(obj, was, size) == 0) return;
     uintptr_t key = (uintptr_t)obj;
     if (bsearch(&key, rem, rem_len, sizeof(uintptr_t), vx_uintptr_cmp)) return;
@@ -1439,7 +1486,7 @@ static void vx_verify_object(char *obj, const char *was, size_t size, const uint
 
 // Runs at the start of a minor collection, before the remembered set is
 // emptied.
-static void vx_verify_writes(void) {
+VX_FN void vx_verify_writes(void) {
     uintptr_t *rem = malloc((vx_h.rem_len + 1) * sizeof(uintptr_t));
     if (!rem) vx_out_of_memory();
     size_t rem_len = 0;
@@ -1466,7 +1513,7 @@ static void vx_verify_writes(void) {
 }
 
 // Runs at the end of every collection.
-static void vx_verify_copy(void) {
+VX_FN void vx_verify_copy(void) {
     for (size_t p = 0; p < vx_verify_pages_len; p++) free(vx_verify_pages[p]);
     for (size_t i = 0; i < vx_verify_larges_len; i++) free(vx_verify_large_copies[i]);
     free(vx_verify_pages);
@@ -1501,7 +1548,7 @@ static void vx_verify_copy(void) {
 // straight from the system, so freeing one gives its memory back.
 #define VX_LARGE_OS ((size_t)1 << 20)
 
-static void vx_large_free(vx_large *l) {
+VX_FN void vx_large_free(vx_large *l) {
     size_t total = sizeof(vx_large) + l->size;
     vx_committed(0, total);
     if (total >= VX_LARGE_OS) vx_os_free((char *)l, total);
@@ -1518,7 +1565,7 @@ static void vx_large_free(vx_large *l) {
 // Gives every empty page back to the arena, so C allocations such as task
 // stacks can use its memory. Each page is a chunk of its own, and the
 // list of chunks is only needed to free an isolate's heap.
-static void vx_pages_trim(void) {
+VX_FN void vx_pages_trim(void) {
     size_t kept = 0;
     for (size_t i = 0; i < vx_pages_len; i++) {
         vx_page *pg = vx_pages[i];
@@ -1540,7 +1587,7 @@ static void vx_pages_trim(void) {
 }
 #endif
 
-static void vx_release_pages(bool major) {
+VX_FN void vx_release_pages(bool major) {
 #ifdef VX_FREESTANDING
     (void)major;
     vx_pages_trim();
@@ -1571,7 +1618,7 @@ static void vx_release_pages(bool major) {
 // pointers there, which the collector's own frames would otherwise keep in
 // slots they never write, and the stack scan would take as live.
 __attribute__((noinline))
-static void vx_clear_stack(void) {
+VX_FN void vx_clear_stack(void) {
 #ifdef VX_FREESTANDING
     char pad[256];
 #else
@@ -1581,14 +1628,17 @@ static void vx_clear_stack(void) {
     __asm__ volatile("" : : "r"(pad) : "memory");
 }
 
-static void vx_collect_now(void);
-static void vx_res_run(void);
-static void vx_overflow_report(bool in_task);
+VX_FN void vx_collect_now(void);
+VX_FN void vx_res_run(void);
+VX_FN void vx_overflow_report(bool in_task);
+
+// Set while a microcontroller build collects.
+VX_DATA bool vx_collecting;
 
 // Collects garbage, on a stack cleared of stale pointers below this frame,
 // then releases the C pointers of the values found unreachable.
 __attribute__((noinline))
-static void vx_collect(void) {
+VX_FN void vx_collect(void) {
     if (vx_gc_held) return;
 #ifdef VX_FREESTANDING
     if (vx_cur == &vx_main_task && !vx_mcu_stack_ok()) {
@@ -1600,11 +1650,10 @@ static void vx_collect(void) {
 #ifdef VX_FREESTANDING
     // The C library collects when the arena is full, which may happen
     // while collecting.
-    static bool collecting;
-    if (collecting) return;
-    collecting = true;
+    if (vx_collecting) return;
+    vx_collecting = true;
     vx_collect_now();
-    collecting = false;
+    vx_collecting = false;
 #else
     vx_collect_now();
 #endif
@@ -1619,7 +1668,7 @@ static void vx_collect(void) {
 // in which they grew by less than a quarter, so that old objects that died
 // are found even when the old objects stop growing.
 __attribute__((noinline))
-static void vx_collect_now(void) {
+VX_FN void vx_collect_now(void) {
     if (!vx_stack_base) return;
     vx_gc_count++;
     vx_gc_total += vx_heap_bytes - vx_h.gc_base;
@@ -1693,7 +1742,7 @@ static void vx_collect_now(void) {
     if (vx_gc_verify) vx_verify_copy();
 }
 
-static void *vx_alloc_large(size_t n, uint64_t mask, size_t esz) {
+VX_FN void *vx_alloc_large(size_t n, uint64_t mask, size_t esz) {
     // The size is kept shifted left by 2 in a vx_span.
     if (n > SIZE_MAX >> 2) vx_out_of_memory();
     size_t total = sizeof(vx_large) + n;
@@ -1720,7 +1769,7 @@ static void *vx_alloc_large(size_t n, uint64_t mask, size_t esz) {
 // bytes, as a page holds it: 0 when no word holds a pointer, 1 when every
 // word may, and otherwise the words per element.
 __attribute__((always_inline))
-static inline uint32_t vx_period(uint64_t mask, size_t esz) {
+VX_FN inline uint32_t vx_period(uint64_t mask, size_t esz) {
     if (mask == 0) return 0;
     if (esz > 512 || esz < 16 || esz % 8 != 0) return 1;
     size_t period = esz / 8;
@@ -1728,26 +1777,26 @@ static inline uint32_t vx_period(uint64_t mask, size_t esz) {
     return (mask & low) == low || (mask & low) == 0 ? 1 : (uint32_t)period;
 }
 
-static inline uint32_t vx_kind_key(size_t cls, uint32_t period) { return (uint32_t)(cls + 1) | period << 8; }
+VX_FN inline uint32_t vx_kind_key(size_t cls, uint32_t period) { return (uint32_t)(cls + 1) | period << 8; }
 
 // Returns a number that tells apart the mixed kinds whose layouts repeat
 // within 16 words, so the inlined allocation checks its kind with one
 // comparison.
-static inline uint32_t vx_kind_tag(size_t cls, uint64_t mask, uint32_t period) {
+VX_FN inline uint32_t vx_kind_tag(size_t cls, uint64_t mask, uint32_t period) {
     return period <= 16 ? vx_kind_key(cls, period) << 16 | (uint32_t)mask : 0;
 }
 
 // Returns the slot of [VX_MIXED] where the kind of class [cls] with the
 // mixed layout [mask] every [period] words is looked for first.
 __attribute__((always_inline))
-static inline size_t vx_kind_slot(size_t cls, uint64_t mask, uint32_t period) {
+VX_FN inline size_t vx_kind_slot(size_t cls, uint64_t mask, uint32_t period) {
     return (size_t)(((mask ^ (uint64_t)vx_kind_key(cls, period) << 52) * 0x9E3779B97F4A7C15ull) >> 56) & (VX_MIXED - 1);
 }
 
 // Returns the kind of class [cls] with layout [mask] every [period] words,
 // adding it to the mixed kinds if it is new. When they are three quarters
 // full, a new mixed layout is treated as all pointers.
-static vx_kind *vx_kind_get(vx_heap *h, size_t cls, uint64_t *mask, uint32_t *period) {
+VX_FN vx_kind *vx_kind_get(vx_heap *h, size_t cls, uint64_t *mask, uint32_t *period) {
     if (*period > 1) {
         uint32_t key = vx_kind_key(cls, *period);
         uint64_t m = *mask & (*period == 64 ? ~(uint64_t)0 : ((uint64_t)1 << *period) - 1);
@@ -1775,7 +1824,7 @@ static vx_kind *vx_kind_get(vx_heap *h, size_t cls, uint64_t *mask, uint32_t *pe
     return &h->kinds[*period == 0][cls];
 }
 
-static void *vx_alloc_block(size_t n, uint64_t mask, size_t esz) {
+VX_FN void *vx_alloc_block(size_t n, uint64_t mask, size_t esz) {
     vx_heap *h = &vx_h;
     bool atomic = mask == 0;
     if (vx_gc_stress && --h->gc_countdown == 0) {
@@ -1828,7 +1877,7 @@ static void *vx_alloc_block(size_t n, uint64_t mask, size_t esz) {
 // constants, and objects with no pointers or only pointers take the same
 // instructions as an untyped allocation.
 __attribute__((always_inline))
-static inline void *vx_alloc_t(size_t n, uint64_t mask, size_t esz) {
+VX_FN inline void *vx_alloc_t(size_t n, uint64_t mask, size_t esz) {
     uint32_t period = vx_period(mask, esz);
     if (n - 1 < 128 && !vx_gc_stress) {
         vx_heap *h = &vx_h;
@@ -1868,18 +1917,18 @@ static inline void *vx_alloc_t(size_t n, uint64_t mask, size_t esz) {
 }
 
 // Allocates [n] zeroed bytes, each word of which may hold a pointer.
-static inline void *vx_alloc(size_t n) { return vx_alloc_t(n, 1, 8); }
+VX_FN inline void *vx_alloc(size_t n) { return vx_alloc_t(n, 1, 8); }
 
 // Allocates an object of [n] bytes laid out as [mask].
-static inline void *vx_alloc_obj(size_t n, uint64_t mask) { return vx_alloc_t(n, mask, n); }
+VX_FN inline void *vx_alloc_obj(size_t n, uint64_t mask) { return vx_alloc_t(n, mask, n); }
 
 // Allocates [n] bytes that never hold pointers, such as string text.
-static inline void *vx_alloc_atomic(size_t n) { return vx_alloc_t(n, 0, 1); }
+VX_FN inline void *vx_alloc_atomic(size_t n) { return vx_alloc_t(n, 0, 1); }
 
 // Allocates [n] bytes of text, a count worked out with ints, stopping with
 // out of memory when no allocation could hold them, as on 32-bit systems
 // where a size_t is narrower than an int.
-static inline void *vx_alloc_text(int64_t n) {
+VX_FN inline void *vx_alloc_text(int64_t n) {
     if (n < 0 || (uint64_t)n > (uint64_t)PTRDIFF_MAX) vx_out_of_memory();
     return vx_alloc_atomic((size_t)n);
 }
@@ -1899,8 +1948,8 @@ typedef struct {
 // again comes back as the value that already owns it rather than as a
 // second owner. The collector doesn't scan the table, so it keeps none of
 // them alive.
-static VX_TLS vx_res **vx_res_tab;
-static VX_TLS size_t vx_res_cap, vx_res_len;
+VX_DATA VX_TLS vx_res **vx_res_tab;
+VX_DATA VX_TLS size_t vx_res_cap, vx_res_len;
 
 // Pointers whose owners a collection found unreachable, released once
 // the collection is over rather than while the heap is being swept.
@@ -1908,15 +1957,15 @@ typedef struct {
     void (*release)(void *);
     void *ptr;
 } vx_res_due;
-static VX_TLS vx_res_due *vx_res_queue;
-static VX_TLS size_t vx_res_queue_len, vx_res_queue_cap;
-static VX_TLS bool vx_res_running;
+VX_DATA VX_TLS vx_res_due *vx_res_queue;
+VX_DATA VX_TLS size_t vx_res_queue_len, vx_res_queue_cap;
+VX_DATA VX_TLS bool vx_res_running;
 
-static size_t vx_res_slot(void *p) {
+VX_FN size_t vx_res_slot(void *p) {
     return (size_t)(((uint64_t)(uintptr_t)p * 0x9E3779B97F4A7C15ull) >> 32) & (vx_res_cap - 1);
 }
 
-static void vx_res_put(vx_res *r) {
+VX_FN void vx_res_put(vx_res *r) {
     if ((vx_res_len + 1) * 2 > vx_res_cap) {
         vx_res **old = vx_res_tab;
         size_t cap = vx_res_cap;
@@ -1935,7 +1984,7 @@ static void vx_res_put(vx_res *r) {
     vx_res_len++;
 }
 
-static size_t vx_res_find(void *p) {
+VX_FN size_t vx_res_find(void *p) {
     if (vx_res_len == 0) return SIZE_MAX;
     for (size_t i = vx_res_slot(p); vx_res_tab[i]; i = (i + 1) & (vx_res_cap - 1)) {
         if (vx_res_tab[i]->ptr == p) return i;
@@ -1945,7 +1994,7 @@ static size_t vx_res_find(void *p) {
 
 // Removes the entry at [i], moving later entries of its run back so that
 // lookups still find them.
-static void vx_res_remove(size_t i) {
+VX_FN void vx_res_remove(size_t i) {
     vx_res_tab[i] = NULL;
     vx_res_len--;
     for (size_t j = (i + 1) & (vx_res_cap - 1); vx_res_tab[j]; j = (j + 1) & (vx_res_cap - 1)) {
@@ -1962,7 +2011,7 @@ static void vx_res_remove(size_t i) {
 // Returns the value owning the C pointer [p], which [release] frees: the
 // one that owns it already, or a new one. NULL gives NULL.
 __attribute__((unused))
-static void *vx_res_adopt(void *p, void (*release)(void *), const char *name) {
+VX_FN void *vx_res_adopt(void *p, void (*release)(void *), const char *name) {
     if (!p) return NULL;
     size_t i = vx_res_find(p);
     if (i != SIZE_MAX) return vx_res_tab[i];
@@ -1977,7 +2026,7 @@ static void *vx_res_adopt(void *p, void (*release)(void *), const char *name) {
 // Returns the C pointer the value [v] owns, stopping the program when it
 // was closed.
 __attribute__((unused))
-static void *vx_res_ptr(void *v) {
+VX_FN void *vx_res_ptr(void *v) {
     vx_res *r = v;
     if (!r) return NULL;
     if (!r->ptr) vx_fail(vx_top ? vx_top->line : 0, "%s was used after close()", r->name);
@@ -1987,7 +2036,7 @@ static void *vx_res_ptr(void *v) {
 // Releases the C pointer the value [v] owns now, rather than when it is
 // collected. Closing it again does nothing.
 __attribute__((unused)) VX_ANY_FN
-static void vx_res_close(void *v) {
+VX_FN void vx_res_close(void *v) {
     vx_res *r = v;
     if (!r || !r->ptr) return;
     void *p = r->ptr;
@@ -1997,11 +2046,11 @@ static void vx_res_close(void *v) {
     r->release(p);
 }
 
-static bool vx_is_marked(const void *p);
+VX_FN bool vx_is_marked(const void *p);
 
 // Queues the release of the pointers owned by unreachable values, and
 // forgets those values. Runs after marking, before the heap is swept.
-static void vx_res_sweep(void) {
+VX_FN void vx_res_sweep(void) {
     size_t dead = 0;
     for (size_t i = 0; i < vx_res_cap; i++) dead += vx_res_tab[i] && !vx_is_marked(vx_res_tab[i]);
     if (dead == 0) return;
@@ -2026,7 +2075,7 @@ static void vx_res_sweep(void) {
 // Runs the releases queued by collections. A release that leads to
 // another collection leaves its releases to this loop.
 VX_ANY_FN
-static void vx_res_run(void) {
+VX_FN void vx_res_run(void) {
     if (vx_res_running) return;
     vx_res_running = true;
     while (vx_res_queue_len > 0) {
@@ -2038,7 +2087,7 @@ static void vx_res_run(void) {
 
 
 // Returns the layout of the first element of [esz] bytes of the array [p].
-static uint64_t vx_mask_of(const void *p, size_t esz) {
+VX_FN uint64_t vx_mask_of(const void *p, size_t esz) {
     vx_page *pg = vx_page_of((uintptr_t)p);
     if (pg) {
         if (pg->atomic) return 0;
@@ -2058,7 +2107,7 @@ static uint64_t vx_mask_of(const void *p, size_t esz) {
 // Returns a copy of the array [p] of elements of [esz] bytes resized to
 // [n] bytes. The old array is left for the collector, since other code may
 // still be reading it.
-static void *vx_realloc(void *p, size_t n, size_t esz) {
+VX_FN void *vx_realloc(void *p, size_t n, size_t esz) {
     vx_page *pg = vx_page_of((uintptr_t)p);
     size_t old = pg ? pg->size : ((vx_large *)p - 1)->size;
     char *q = vx_alloc_t(n, vx_mask_of(p, esz), esz);
@@ -2070,19 +2119,19 @@ static void *vx_realloc(void *p, size_t n, size_t esz) {
 // first, so the collector's frames start out free of pointers left by
 // calls that have returned.
 __attribute__((noinline))
-static void vx_rt_collect(void) {
+VX_FN void vx_rt_collect(void) {
     vx_clear_stack();
     vx_collect_full();
 }
 
 // Returns the bytes allocated by the running thread since it started.
-static size_t vx_allocated_bytes(void) { return vx_h.gc_total + vx_heap_bytes - vx_h.gc_base; }
+VX_FN size_t vx_allocated_bytes(void) { return vx_h.gc_total + vx_heap_bytes - vx_h.gc_base; }
 
 // Returns counter [which] of the running thread's heap for vex:runtime:
 // objects and bytes allocated, collections, major collections, live bytes
 // after the last collection, and bytes held from the system. Reading the
 // first one marks the start of a snapshot.
-static int64_t vx_rt_stat(int64_t which) {
+VX_FN int64_t vx_rt_stat(int64_t which) {
     switch (which) {
     case 0:
         vx_h.stats_mark_allocs = vx_h.allocs;
@@ -2098,12 +2147,12 @@ static int64_t vx_rt_stat(int64_t which) {
 
 // Leaves the objects allocated since the snapshot was read, the snapshot
 // itself, out of later snapshots' allocation counts.
-static void vx_rt_stats_end(void) {
+VX_FN void vx_rt_stats_end(void) {
     vx_h.stats_allocs += vx_h.allocs - vx_h.stats_mark_allocs;
     vx_h.stats_bytes += vx_allocated_bytes() - vx_h.stats_mark_bytes;
 }
 
-static void vx_gc_report(void) {
+VX_FN void vx_gc_report(void) {
     vx_gc_total += vx_heap_bytes - vx_h.gc_base;
     vx_h.gc_base = vx_heap_bytes;
     if (vx_heap_bytes > vx_gc_peak) vx_gc_peak = vx_heap_bytes;
@@ -2115,7 +2164,7 @@ static void vx_gc_report(void) {
 
 // Starts the collector of the running thread; [base] is the top of the
 // stack to scan.
-static void vx_gc_thread_init(void *base) {
+VX_FN void vx_gc_thread_init(void *base) {
 #ifdef _WIN32
     // A frame address on Windows can point into the middle of the frame's
     // locals, so the scan starts at the top of the thread's stack.
@@ -2129,8 +2178,11 @@ static void vx_gc_thread_init(void *base) {
     vx_gc_countdown = vx_gc_stress;
 }
 
+// Set once the collector reports its statistics at exit.
+VX_DATA bool vx_gc_reporting;
+
 // Starts the collector; [base] is the top of the stack to scan.
-static void vx_gc_init(void *base) {
+VX_FN void vx_gc_init(void *base) {
     for (int c = 0, i = 0; i <= VX_SMALL_MAX / 16; i++) {
         while (vx_class_size[c] < (uint32_t)i * 16) c++;
         vx_class_of[i] = (uint8_t)c;
@@ -2145,10 +2197,9 @@ static void vx_gc_init(void *base) {
     vx_gc_verify = verify && *verify && strcmp(verify, "0") != 0;
     const char *stats = getenv("VEX_GC_STATS");
     // Once, though a library's vex_start may run again after vex_stop.
-    static bool reporting;
-    if (!reporting && stats && *stats && strcmp(stats, "0") != 0) {
+    if (!vx_gc_reporting && stats && *stats && strcmp(stats, "0") != 0) {
         atexit(vx_gc_report);
-        reporting = true;
+        vx_gc_reporting = true;
     }
 }
 
@@ -2157,10 +2208,10 @@ static void vx_gc_init(void *base) {
 // The structs being printed, so one that refers back to itself prints as
 // Name(...) instead of recursing forever. An open-addressing set: entries
 // are added and removed in stack order while printing nests.
-static VX_TLS const void **vx_repr_set;
-static VX_TLS size_t vx_repr_cap, vx_repr_count;
+VX_DATA VX_TLS const void **vx_repr_set;
+VX_DATA VX_TLS size_t vx_repr_cap, vx_repr_count;
 
-static bool vx_repr_enter(const void *p) {
+VX_FN bool vx_repr_enter(const void *p) {
     if ((vx_repr_count + 1) * 2 > vx_repr_cap) {
         const void **old = vx_repr_set;
         size_t old_cap = vx_repr_cap;
@@ -2184,7 +2235,7 @@ static bool vx_repr_enter(const void *p) {
     return false;
 }
 
-static void vx_repr_leave(const void *p) {
+VX_FN void vx_repr_leave(const void *p) {
     size_t mask = vx_repr_cap - 1, i = vx_page_hash((uintptr_t)p, vx_repr_cap);
     while (vx_repr_set[i] != p) i = (i + 1) & mask;
     // Backward-shift deletion keeps every probe chain unbroken.
@@ -2232,7 +2283,7 @@ static const char vx_overflow_print_msg[] = "error: stack overflow while printin
 
 // Returns the message for running out of stack, naming the task's stack
 // when [in_task] is set, and stores its length in [len].
-static const char *vx_overflow_text(bool in_task, size_t *len) {
+VX_FN const char *vx_overflow_text(bool in_task, size_t *len) {
     if (vx_repr_count > 0) {
         *len = sizeof(vx_overflow_print_msg) - 1;
         return vx_overflow_print_msg;
@@ -2247,7 +2298,7 @@ static const char *vx_overflow_text(bool in_task, size_t *len) {
 
 // Writes the message for running out of stack to standard error, naming
 // the task's stack when [in_task] is set.
-static void vx_overflow_report(bool in_task) {
+VX_FN void vx_overflow_report(bool in_task) {
     fflush(stdout);
     size_t len;
     const char *msg = vx_overflow_text(in_task, &len);
@@ -2271,7 +2322,7 @@ static void vx_overflow_report(bool in_task) {
 // ran out of stack, almost always through endless recursion. Windows
 // reports it for tasks too, since a switch to a task gives the thread its
 // stack bounds; touching a task's guard page is caught as well.
-static LONG WINAPI vx_on_fault(EXCEPTION_POINTERS *e) {
+VX_FN LONG WINAPI vx_on_fault(EXCEPTION_POINTERS *e) {
     DWORD code = e->ExceptionRecord->ExceptionCode;
     uintptr_t addr = (uintptr_t)e->ExceptionRecord->ExceptionInformation[1];
     uintptr_t guard = vx_cur && vx_cur->stack ? (uintptr_t)vx_cur->stack + VX_STACK_GUARD - VX_GUARD_PAGE : 0;
@@ -2283,15 +2334,18 @@ static LONG WINAPI vx_on_fault(EXCEPTION_POINTERS *e) {
     _exit(1);
 }
 
+// How many crashes have started being reported, and the message of one.
+VX_DATA volatile LONG vx_crash_entered;
+VX_DATA char vx_crash_text[160];
+
 // Reports a crash that nothing handled, such as an access violation in C
 // code, on standard error before the program ends with the exception's
 // code. Without it Windows ends the program silently, and what it printed
 // last is lost in the buffer of standard output.
-static LONG WINAPI vx_on_crash(EXCEPTION_POINTERS *e) {
-    static volatile LONG entered;
+VX_FN LONG WINAPI vx_on_crash(EXCEPTION_POINTERS *e) {
     DWORD code = e->ExceptionRecord->ExceptionCode;
     // A crash while flushing skips the flush the second time round.
-    if (InterlockedIncrement(&entered) == 1) _fflush_nolock(stdout);
+    if (InterlockedIncrement(&vx_crash_entered) == 1) _fflush_nolock(stdout);
     const char *what = code == EXCEPTION_ACCESS_VIOLATION ? " (access violation)"
         : code == EXCEPTION_ILLEGAL_INSTRUCTION ? " (illegal instruction)"
         : code == EXCEPTION_INT_DIVIDE_BY_ZERO ? " (integer division by zero)"
@@ -2302,9 +2356,8 @@ static LONG WINAPI vx_on_crash(EXCEPTION_POINTERS *e) {
     int len = snprintf(msg, sizeof msg, "error: the program crashed with exception 0x%08lX%s at address %p\n",
                        (unsigned long)code, what, e->ExceptionRecord->ExceptionAddress);
     if (len > 0 && vx_fatal_hooked()) {
-        static char text[160];
-        snprintf(text, sizeof text, "%.*s", len - 8, msg + 7);
-        vx_fatal_signal(text, 0, 0, (unsigned long)code);
+        snprintf(vx_crash_text, sizeof vx_crash_text, "%.*s", len - 8, msg + 7);
+        vx_fatal_signal(vx_crash_text, 0, 0, (unsigned long)code);
     }
     DWORD n;
     if (len > 0) WriteFile(GetStdHandle(STD_ERROR_HANDLE), msg, (DWORD)len, &n, NULL);
@@ -2313,12 +2366,12 @@ static LONG WINAPI vx_on_crash(EXCEPTION_POINTERS *e) {
 }
 
 // Keeps room at the end of the running thread's stack for vx_on_fault.
-static void vx_stack_reserve(void) {
+VX_FN void vx_stack_reserve(void) {
     ULONG size = 32 << 10;
     SetThreadStackGuarantee(&size);
 }
 
-static void vx_catch_stack_overflow(void) {
+VX_FN void vx_catch_stack_overflow(void) {
     vx_stack_reserve();
     AddVectoredExceptionHandler(1, vx_on_fault);
     SetUnhandledExceptionFilter(vx_on_crash);
@@ -2329,30 +2382,33 @@ static void vx_catch_stack_overflow(void) {
 #define VX_STACK_GUARD ((size_t)16)
 #define VX_CANARY 0x56584b43u
 
-static size_t vx_stack_limit;
+VX_DATA size_t vx_stack_limit;
 
-static void *vx_signal_stack(stack_t *old) {
+VX_FN void *vx_signal_stack(stack_t *old) {
     (void)old;
     return NULL;
 }
 
 // Runs when the hook at the start of each function finds the stack
 // pointer below the running stack's limit.
-static void vx_mcu_overflow(void) {
+VX_FN void vx_mcu_overflow(void) {
     vx_overflow_report(vx_cur && vx_cur->stack);
     _exit(1);
 }
 
-static void vx_catch_stack_overflow(void) { vx_mcu_on_overflow = vx_mcu_overflow; }
+VX_FN void vx_catch_stack_overflow(void) { vx_mcu_on_overflow = vx_mcu_overflow; }
 #else
 // The guard page below a task's stack.
 #define VX_STACK_GUARD ((size_t)getpagesize())
 
-static VX_TLS size_t vx_stack_limit;
+VX_DATA VX_TLS size_t vx_stack_limit;
+
+// The message of a fault that ends the program.
+VX_DATA char vx_fault_text[96];
 
 // Turns a crash just below the stack into a readable error: it means the
 // program ran out of stack, almost always through endless recursion.
-static void vx_on_fault(int sig, siginfo_t *info, void *ctx) {
+VX_FN void vx_on_fault(int sig, siginfo_t *info, void *ctx) {
     (void)ctx;
     uintptr_t addr = (uintptr_t)info->si_addr, base = (uintptr_t)vx_stack_base;
     bool task_guard = vx_cur && vx_cur->stack && addr >= (uintptr_t)vx_cur->stack && addr < (uintptr_t)vx_cur->stack + VX_STACK_GUARD;
@@ -2368,9 +2424,8 @@ static void vx_on_fault(int sig, siginfo_t *info, void *ctx) {
     int len = snprintf(msg, sizeof msg, "error: the program crashed with signal %d (%s)\n",
                        sig, sig == SIGSEGV ? "segmentation fault" : "bus error");
     if (len > 0 && vx_fatal_hooked()) {
-        static char text[96];
-        snprintf(text, sizeof text, "%.*s", len - 8, msg + 7);
-        vx_fatal_signal(text, 0, sig, 0);
+        snprintf(vx_fault_text, sizeof vx_fault_text, "%.*s", len - 8, msg + 7);
+        vx_fatal_signal(vx_fault_text, 0, sig, 0);
     }
     if (len > 0) {
         ssize_t n = write(STDERR_FILENO, msg, (size_t)len);
@@ -2386,7 +2441,7 @@ static void vx_on_fault(int sig, siginfo_t *info, void *ctx) {
 // Gives the running thread a stack for the fault handler, since the
 // faulting stack has no room left. Returns it, for freeing when the thread
 // ends, and stores the one it replaces in [old].
-static void *vx_signal_stack(stack_t *old) {
+VX_FN void *vx_signal_stack(stack_t *old) {
     size_t n = 64 * 1024;
     void *p = malloc(n);
     stack_t ss = {.ss_sp = p, .ss_size = n};
@@ -2397,7 +2452,7 @@ static void *vx_signal_stack(stack_t *old) {
     return p;
 }
 
-static void vx_catch_stack_overflow(void) {
+VX_FN void vx_catch_stack_overflow(void) {
     struct rlimit rl;
     vx_stack_limit = getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY
         ? (size_t)rl.rlim_cur : (size_t)1 << 30;
@@ -2415,17 +2470,17 @@ static void vx_catch_stack_overflow(void) {
 #endif
 
 // Prepares the runtime; [base] is the top of the stack.
-static void vx_inbox_init(void);
+VX_FN void vx_inbox_init(void);
 #ifdef _WIN32
-static void vx_windows_init(void);
+VX_FN void vx_windows_init(void);
 #endif
 
 // Set once the runtime is prepared, by main or by a library's vex_start.
-static volatile bool vx_started;
+VX_DATA volatile bool vx_started;
 
-static void vx_out_init(void);
+VX_FN void vx_out_init(void);
 
-static void vx_init(void *base) {
+VX_FN void vx_init(void *base) {
 #ifdef _WIN32
     vx_windows_init();
 #endif
@@ -2439,7 +2494,7 @@ static void vx_init(void *base) {
 // --- Strings ---
 
 // Returns a NUL-terminated copy of [s] for C code.
-static const char *vx_cstr(vx_str s) {
+VX_FN const char *vx_cstr(vx_str s) {
     char *buf = vx_alloc_text((int64_t)s.len + 1);
     if (s.len > 0) memcpy(buf, s.ptr, (size_t)s.len);
     buf[s.len] = 0;
@@ -2453,7 +2508,7 @@ static const char *vx_cstr(vx_str s) {
 #define VX_SYM(name) VX_STR(__USER_LABEL_PREFIX__) name
 
 // Returns a string that owns a copy of [n] bytes at [p].
-static vx_str vx_str_new(const char *p, int64_t n) {
+VX_FN vx_str vx_str_new(const char *p, int64_t n) {
     char *buf = vx_alloc_text((int64_t)n + 1);
     memcpy(buf, p, (size_t)n);
     buf[n] = 0;
@@ -2461,7 +2516,7 @@ static vx_str vx_str_new(const char *p, int64_t n) {
 }
 
 // Returns a Vex string holding a copy of the C string [p]; NULL gives "".
-static vx_str vx_str_from_c(const char *p) {
+VX_FN vx_str vx_str_from_c(const char *p) {
     return p ? vx_str_new(p, (int64_t)strlen(p)) : VX_LIT("");
 }
 
@@ -2469,7 +2524,7 @@ static vx_str vx_str_from_c(const char *p) {
 
 // Returns a Vex string reading the C string [p] where it is, without a
 // copy; NULL gives "". C must keep the bytes unchanged while it is used.
-static vx_str vx_str_borrow(const char *p) {
+VX_FN vx_str vx_str_borrow(const char *p) {
     return p ? (vx_str){p, (int64_t)strlen(p)} : VX_LIT("");
 }
 
@@ -2477,7 +2532,7 @@ static vx_str vx_str_borrow(const char *p) {
 // follows them inside the same object, as it does for literals and most
 // strings the runtime makes, and otherwise a copy. The collector never
 // moves objects, and the pointer on the stack keeps the string alive.
-static inline const char *vx_cstr_borrow(vx_str s) {
+VX_FN inline const char *vx_cstr_borrow(vx_str s) {
     if (__builtin_constant_p(s.ptr[s.len]) && s.ptr[s.len] == 0) return s.ptr;
     uintptr_t p = (uintptr_t)s.ptr, end = p + (uintptr_t)s.len;
     if (s.len > 0 && p >= vx_h.lo && p < vx_h.hi) {
@@ -2498,7 +2553,7 @@ static inline const char *vx_cstr_borrow(vx_str s) {
 // Returns the strings of [l], a list of strings, as a C array of
 // NUL-terminated strings followed by NULL, for a `[string]` parameter.
 // The collector scans the array, so it keeps the strings alive.
-static const char **vx_cstr_array(vx_list *l) {
+VX_FN const char **vx_cstr_array(vx_list *l) {
     const char **a = (const char **)vx_alloc(((size_t)l->len + 1) * sizeof(char *));
     for (int64_t i = 0; i < l->len; i++) {
         a[i] = vx_cstr_borrow(((vx_str *)l->data)[i]);
@@ -2509,17 +2564,17 @@ static const char **vx_cstr_array(vx_list *l) {
 
 // Returns zeroed C memory for [n] elements of [size] bytes, for
 // `Pointer<T>(count: n)`, stopping at [line] when there is none.
-static void *vx_ptr_alloc(int64_t n, size_t size, int line) {
+VX_FN void *vx_ptr_alloc(int64_t n, size_t size, int line) {
     if (n < 0) vx_fail(line, "Pointer(count:) needs a count of 0 or more, found %" PRId64, n);
     void *p = calloc(n > 0 ? (size_t)n : 1, size);
     if (!p) vx_fail(line, "out of memory allocating %" PRId64 " elements", n);
     return p;
 }
 
-static vx_list *vx_bytes_new(int64_t n, const void *items);
+VX_FN vx_list *vx_bytes_new(int64_t n, const void *items);
 
 // Returns new Bytes holding a copy of the [n] bytes at [p].
-static vx_list *vx_ptr_bytes(const void *p, int64_t n, int line) {
+VX_FN vx_list *vx_ptr_bytes(const void *p, int64_t n, int line) {
     if (n < 0) vx_fail(line, "copyBytes needs a count of 0 or more, found %" PRId64, n);
     return vx_bytes_new(n, n > 0 ? p : NULL);
 }
@@ -2528,28 +2583,30 @@ static vx_list *vx_ptr_bytes(const void *p, int64_t n, int line) {
 // While [vx_clock_on] is set, the time a test clock shows, in nanoseconds
 // since 1970-01-01 UTC. Only `vex test` builds have one, and only the
 // isolate that started it reads it.
-static VX_TLS bool vx_clock_on;
-static VX_TLS int64_t vx_clock_ns;
+VX_DATA VX_TLS bool vx_clock_on;
+VX_DATA VX_TLS int64_t vx_clock_ns;
 
 // Returns [a] divided by [b], rounded down.
-static int64_t vx_clock_floor(int64_t a, int64_t b) { return a / b - (a % b < 0); }
+VX_FN int64_t vx_clock_floor(int64_t a, int64_t b) { return a / b - (a % b < 0); }
 #endif
 
+// The frequency of the performance counter, once read.
+VX_DATA int64_t vx_time_freq;
+
 // Nanoseconds from a fixed point in the past, for measuring time.
-static int64_t vx_time_ns(void) {
+VX_FN int64_t vx_time_ns(void) {
 #ifdef VX_TEST_CLOCK
     if (vx_clock_on) return vx_clock_ns;
 #endif
 #ifdef _WIN32
-    static int64_t freq;
     LARGE_INTEGER now;
-    if (!freq) {
+    if (!vx_time_freq) {
         LARGE_INTEGER f;
         QueryPerformanceFrequency(&f);
-        freq = f.QuadPart;
+        vx_time_freq = f.QuadPart;
     }
     QueryPerformanceCounter(&now);
-    return now.QuadPart / freq * 1000000000 + now.QuadPart % freq * 1000000000 / freq;
+    return now.QuadPart / vx_time_freq * 1000000000 + now.QuadPart % vx_time_freq * 1000000000 / vx_time_freq;
 #else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -2558,7 +2615,7 @@ static int64_t vx_time_ns(void) {
 }
 
 // Seconds since 1970-01-01 UTC.
-static int64_t vx_time_unix(void) {
+VX_FN int64_t vx_time_unix(void) {
 #ifdef VX_TEST_CLOCK
     if (vx_clock_on) return vx_clock_floor(vx_clock_ns, 1000000000);
 #endif
@@ -2566,7 +2623,7 @@ static int64_t vx_time_unix(void) {
 }
 
 // Microseconds since 1970-01-01 UTC, for vex:datetime.
-static int64_t vx_datetime_now(void) {
+VX_FN int64_t vx_datetime_now(void) {
 #ifdef VX_TEST_CLOCK
     if (vx_clock_on) return vx_clock_floor(vx_clock_ns, 1000);
 #endif
@@ -2586,7 +2643,7 @@ static int64_t vx_datetime_now(void) {
 // Returns how many seconds the local time zone is ahead of UTC at
 // [seconds] after 1970-01-01 UTC. TZ is read again each time, so changes
 // to it take effect.
-static int64_t vx_datetime_offset(int64_t seconds) {
+VX_FN int64_t vx_datetime_offset(int64_t seconds) {
     tzset();
     time_t t = (time_t)seconds;
     struct tm tm;
@@ -2603,7 +2660,7 @@ static int64_t vx_datetime_offset(int64_t seconds) {
 // Returns 64 bits from the operating system's random source, or the
 // board's on a microcontroller, to seed an isolate's generator in
 // vex:random.
-static int64_t vx_random_seed(void) {
+VX_FN int64_t vx_random_seed(void) {
     uint64_t seed = 0;
 #if defined(__APPLE__)
     arc4random_buf(&seed, sizeof seed);
@@ -2624,7 +2681,7 @@ static int64_t vx_random_seed(void) {
     return (int64_t)seed;
 }
 
-static vx_str vx_str_concat(vx_str a, vx_str b) {
+VX_FN vx_str vx_str_concat(vx_str a, vx_str b) {
     if (a.len == 0) return b;
     if (b.len == 0) return a;
     char *buf = vx_alloc_text((int64_t)(a.len + b.len) + 1);
@@ -2634,7 +2691,7 @@ static vx_str vx_str_concat(vx_str a, vx_str b) {
 }
 
 // Joins [n] strings, as used by string interpolation.
-static vx_str vx_str_join(int n, const vx_str *parts) {
+VX_FN vx_str vx_str_join(int n, const vx_str *parts) {
     int64_t total = 0;
     for (int i = 0; i < n; i++) total += parts[i].len;
     char *buf = vx_alloc_text((int64_t)total + 1);
@@ -2646,12 +2703,12 @@ static vx_str vx_str_join(int n, const vx_str *parts) {
     return (vx_str){buf, total};
 }
 
-static bool vx_str_eq(vx_str a, vx_str b) {
+VX_FN bool vx_str_eq(vx_str a, vx_str b) {
     return a.len == b.len && memcmp(a.ptr, b.ptr, (size_t)a.len) == 0;
 }
 
 // Compares [a] and [b] byte by byte; returns <0, 0 or >0.
-static int vx_str_cmp(vx_str a, vx_str b) {
+VX_FN int vx_str_cmp(vx_str a, vx_str b) {
     int64_t n = a.len < b.len ? a.len : b.len;
     int c = memcmp(a.ptr, b.ptr, (size_t)n);
     if (c != 0) return c;
@@ -2661,7 +2718,7 @@ static int vx_str_cmp(vx_str a, vx_str b) {
 // Returns the byte length of the character starting at byte [i] of [s]. A
 // byte that doesn't begin a valid UTF-8 sequence is a character of its
 // own, so every way of counting characters agrees.
-static inline int64_t vx_utf8_width(vx_str s, int64_t i) {
+VX_FN inline int64_t vx_utf8_width(vx_str s, int64_t i) {
     unsigned char c = (unsigned char)s.ptr[i];
     int64_t n = c < 0x80 ? 1 : c >= 0xC2 && c < 0xE0 ? 2 : c >= 0xE0 && c < 0xF0 ? 3 : c >= 0xF0 && c < 0xF5 ? 4 : 1;
     if (n == 1 || i + n > s.len) return 1;
@@ -2672,7 +2729,7 @@ static inline int64_t vx_utf8_width(vx_str s, int64_t i) {
 }
 
 // Returns the number of characters (code points) in [s].
-static int64_t vx_str_len(vx_str s) {
+VX_FN int64_t vx_str_len(vx_str s) {
     int64_t n = 0;
     for (int64_t i = 0; i < s.len; i += vx_utf8_width(s, i)) n++;
     return n;
@@ -2687,7 +2744,7 @@ static int64_t vx_str_len(vx_str s) {
 // Returns the code point starting at byte [i] of [s], [w] bytes long, or -1
 // for a byte that doesn't begin a valid UTF-8 sequence or an encoding that
 // is too long or a surrogate.
-static int32_t vx_utf8_decode(vx_str s, int64_t i, int64_t w) {
+VX_FN int32_t vx_utf8_decode(vx_str s, int64_t i, int64_t w) {
     const unsigned char *p = (const unsigned char *)s.ptr + i;
     int32_t cp;
     switch (w) {
@@ -2703,7 +2760,7 @@ static int32_t vx_utf8_decode(vx_str s, int64_t i, int64_t w) {
 }
 
 // Writes [cp] as UTF-8 to [out], if not NULL; returns its byte length.
-static int vx_utf8_put(char *out, int32_t cp) {
+VX_FN int vx_utf8_put(char *out, int32_t cp) {
     unsigned char b[4];
     int n;
     if (cp < 0x80) { b[0] = (unsigned char)cp; n = 1; }
@@ -2715,7 +2772,7 @@ static int vx_utf8_put(char *out, int32_t cp) {
 }
 
 // Returns [cp] mapped by the simple case mapping [t] of [n] runs.
-static int32_t vx_uni_map(const int32_t (*t)[4], int64_t n, int32_t cp) {
+VX_FN int32_t vx_uni_map(const int32_t (*t)[4], int64_t n, int32_t cp) {
     int64_t lo = 0, hi = n;
     while (lo < hi) {
         int64_t mid = (lo + hi) / 2;
@@ -2727,7 +2784,7 @@ static int32_t vx_uni_map(const int32_t (*t)[4], int64_t n, int32_t cp) {
 }
 
 // Returns the text [cp] maps to in the special mappings [t], or NULL.
-static const char *vx_uni_special_find(const vx_uni_special *t, int64_t n, int32_t cp) {
+VX_FN const char *vx_uni_special_find(const vx_uni_special *t, int64_t n, int32_t cp) {
     int64_t lo = 0, hi = n;
     while (lo < hi) {
         int64_t mid = (lo + hi) / 2;
@@ -2741,7 +2798,7 @@ enum { VX_CASE_UPPER, VX_CASE_LOWER, VX_CASE_TITLE };
 
 // Writes the case mapping [kind] of [cp] to [out], if not NULL; returns
 // its byte length.
-static int64_t vx_uni_case(char *out, int32_t cp, int kind) {
+VX_FN int64_t vx_uni_case(char *out, int32_t cp, int kind) {
     const char *sp = kind == VX_CASE_UPPER ? vx_uni_special_find(vx_uni_special_upper, VX_LEN(vx_uni_special_upper), cp)
                    : kind == VX_CASE_LOWER ? vx_uni_special_find(vx_uni_special_lower, VX_LEN(vx_uni_special_lower), cp)
                    : vx_uni_special_find(vx_uni_special_title, VX_LEN(vx_uni_special_title), cp);
@@ -2764,7 +2821,7 @@ static int64_t vx_uni_case(char *out, int32_t cp, int kind) {
 }
 
 // Returns the Cased and Case_Ignorable flags of [cp].
-static int vx_uni_casing_of(int32_t cp) {
+VX_FN int vx_uni_casing_of(int32_t cp) {
     int64_t lo = 0, hi = VX_LEN(vx_uni_casing);
     while (lo < hi) {
         int64_t mid = (lo + hi) / 2;
@@ -2775,7 +2832,7 @@ static int vx_uni_casing_of(int32_t cp) {
 
 // Reports whether a cased character comes before byte [i] of [s], when
 // [back], or from byte [i] on, with only case-ignorable ones between.
-static bool vx_cased_near(vx_str s, int64_t i, bool back) {
+VX_FN bool vx_cased_near(vx_str s, int64_t i, bool back) {
     while (back ? i > 0 : i < s.len) {
         int64_t at = i;
         if (back) {
@@ -2797,7 +2854,7 @@ static bool vx_cased_near(vx_str s, int64_t i, bool back) {
 // [kind], writing them to [out], if not NULL; returns their byte length.
 // Bytes that aren't valid UTF-8 stay as they are. A capital sigma ending
 // a word becomes the final sigma in lower case.
-static int64_t vx_str_case_into(char *out, vx_str s, int64_t from, int64_t to, int kind) {
+VX_FN int64_t vx_str_case_into(char *out, vx_str s, int64_t from, int64_t to, int kind) {
     int64_t n = 0;
     for (int64_t i = from; i < to;) {
         unsigned char c = (unsigned char)s.ptr[i];
@@ -2824,7 +2881,7 @@ static int64_t vx_str_case_into(char *out, vx_str s, int64_t from, int64_t to, i
 
 // Returns [s] with its first character mapped to the case [first] and the
 // rest to [rest], or left as they are when [rest] is -1.
-static vx_str vx_str_case(vx_str s, int first, int rest) {
+VX_FN vx_str vx_str_case(vx_str s, int first, int rest) {
     int64_t w = s.len > 0 ? vx_utf8_width(s, 0) : 0;
     vx_str tail = {s.ptr + w, s.len - w};
     int64_t a = vx_str_case_into(NULL, s, 0, w, first);
@@ -2839,18 +2896,18 @@ static vx_str vx_str_case(vx_str s, int first, int rest) {
 
 // Returns [s] in upper case, with Unicode's full case mappings that need
 // no context, such as ß to SS.
-static vx_str vx_str_upper(vx_str s) { return vx_str_case(s, VX_CASE_UPPER, VX_CASE_UPPER); }
+VX_FN vx_str vx_str_upper(vx_str s) { return vx_str_case(s, VX_CASE_UPPER, VX_CASE_UPPER); }
 
 // Returns [s] in lower case.
-static vx_str vx_str_lower(vx_str s) { return vx_str_case(s, VX_CASE_LOWER, VX_CASE_LOWER); }
+VX_FN vx_str vx_str_lower(vx_str s) { return vx_str_case(s, VX_CASE_LOWER, VX_CASE_LOWER); }
 
 // Returns [s] with its first character in title case, which is upper case
 // for most letters.
-static vx_str vx_str_capitalize(vx_str s) { return vx_str_case(s, VX_CASE_TITLE, -1); }
+VX_FN vx_str vx_str_capitalize(vx_str s) { return vx_str_case(s, VX_CASE_TITLE, -1); }
 
 // Returns the grapheme cluster break property of [cp], or of a byte that
 // isn't valid UTF-8 when -1.
-static int vx_uni_gcb_of(int32_t cp) {
+VX_FN int vx_uni_gcb_of(int32_t cp) {
     if (cp < 0) return VX_GCB_OTHER;
     if (cp >= 0x20 && cp < 0x7F) return VX_GCB_OTHER;
     if (cp >= 0xAC00 && cp <= 0xD7A3) return (cp - 0xAC00) % 28 == 0 ? VX_GCB_LV : VX_GCB_LVT;
@@ -2865,7 +2922,7 @@ static int vx_uni_gcb_of(int32_t cp) {
 // Reports whether a grapheme cluster goes on from a character with the
 // break property [prev] to one with [cur]. [pict] is 2 after an emoji, any
 // Extend and a ZWJ; [ri] counts the regional indicators before [cur].
-static bool vx_grapheme_joins(int prev, int cur, int pict, int ri) {
+VX_FN bool vx_grapheme_joins(int prev, int cur, int pict, int ri) {
     if (prev == VX_GCB_CR && cur == VX_GCB_LF) return true;
     if (prev == VX_GCB_CR || prev == VX_GCB_LF || prev == VX_GCB_CONTROL) return false;
     if (cur == VX_GCB_CR || cur == VX_GCB_LF || cur == VX_GCB_CONTROL) return false;
@@ -2879,7 +2936,7 @@ static bool vx_grapheme_joins(int prev, int cur, int pict, int ri) {
 
 // Returns the byte offset where the grapheme cluster starting at byte [i]
 // of [s] ends, following the rules of Unicode Standard Annex #29.
-static int64_t vx_grapheme_end(vx_str s, int64_t i) {
+VX_FN int64_t vx_grapheme_end(vx_str s, int64_t i) {
     int64_t w = vx_utf8_width(s, i);
     int prev = vx_uni_gcb_of(vx_utf8_decode(s, i, w));
     // [pict] is 1 after an emoji and any Extend, 2 after a ZWJ that
@@ -2901,14 +2958,14 @@ static int64_t vx_grapheme_end(vx_str s, int64_t i) {
 
 // Returns the number of grapheme clusters, the characters a reader sees,
 // in [s].
-static int64_t vx_str_grapheme_count(vx_str s) {
+VX_FN int64_t vx_str_grapheme_count(vx_str s) {
     int64_t n = 0;
     for (int64_t i = 0; i < s.len; i = vx_grapheme_end(s, i)) n++;
     return n;
 }
 
 // Returns the byte offset of [sub] in [s] from [from], or -1.
-static int64_t vx_str_find(vx_str s, vx_str sub, int64_t from) {
+VX_FN int64_t vx_str_find(vx_str s, vx_str sub, int64_t from) {
     if (sub.len == 0) return from;
     for (int64_t i = from; i + sub.len <= s.len; i++) {
         if (memcmp(s.ptr + i, sub.ptr, (size_t)sub.len) == 0) return i;
@@ -2916,14 +2973,14 @@ static int64_t vx_str_find(vx_str s, vx_str sub, int64_t from) {
     return -1;
 }
 
-static bool vx_str_contains(vx_str s, vx_str sub) { return vx_str_find(s, sub, 0) >= 0; }
+VX_FN bool vx_str_contains(vx_str s, vx_str sub) { return vx_str_find(s, sub, 0) >= 0; }
 
 // --- Lists ---
 
 // Returns a list of the [n] elements at [items], with room for at least
 // [cap]. Its elements are laid out as [mask]; the elements of a list with
 // a mask of 0 hold no pointers, so the collector doesn't scan them.
-static vx_list *vx_list_make(int64_t esz, int64_t n, int64_t cap, const void *items, uint64_t mask) {
+VX_FN vx_list *vx_list_make(int64_t esz, int64_t n, int64_t cap, const void *items, uint64_t mask) {
     vx_list *l = vx_alloc_obj(sizeof(vx_list), VX_PM_LIST);
     if (cap < n) cap = n;
     l->esz = esz;
@@ -2937,24 +2994,24 @@ static vx_list *vx_list_make(int64_t esz, int64_t n, int64_t cap, const void *it
     return l;
 }
 
-static vx_list *vx_list_new(int64_t esz, uint64_t mask, int64_t n, const void *items) { return vx_list_make(esz, n, 0, items, mask); }
+VX_FN vx_list *vx_list_new(int64_t esz, uint64_t mask, int64_t n, const void *items) { return vx_list_make(esz, n, 0, items, mask); }
 
 // Like [vx_list_new], for elements that hold no pointers.
-static vx_list *vx_list_flat(int64_t esz, int64_t n, const void *items) { return vx_list_make(esz, n, 0, items, 0); }
+VX_FN vx_list *vx_list_flat(int64_t esz, int64_t n, const void *items) { return vx_list_make(esz, n, 0, items, 0); }
 
 // Returns the layout of the elements of [l].
-static uint64_t vx_list_mask(vx_list *l);
+VX_FN uint64_t vx_list_mask(vx_list *l);
 
 // Returns the number of values in the range lo..hi, or lo..=hi when
 // [inclusive], or 0 when it can't be counted.
-static int64_t vx_range_len(int64_t lo, int64_t hi, bool inclusive) {
+VX_FN int64_t vx_range_len(int64_t lo, int64_t hi, bool inclusive) {
     int64_t n;
     if (__builtin_sub_overflow(hi, lo, &n) || (inclusive && __builtin_add_overflow(n, 1, &n))) return 0;
     return n > 0 ? n : 0;
 }
 
 // Reports whether the object [p] was allocated without pointers.
-static bool vx_is_atomic(void *p) {
+VX_FN bool vx_is_atomic(void *p) {
     vx_page *pg = vx_page_of((uintptr_t)p);
     return pg ? pg->atomic : ((vx_large *)p - 1)->atomic;
 }
@@ -2987,7 +3044,7 @@ static bool vx_is_atomic(void *p) {
 })
 
 // Returns a pointer to element [i], stopping the program if it is out of range.
-static void *vx_list_at(vx_list *l, int64_t i, int line) {
+VX_FN void *vx_list_at(vx_list *l, int64_t i, int line) {
     if (i < 0 || i >= l->len) {
         if (l->len == 0) vx_fail(line, "index %" PRId64 " is out of range: the list is empty", i);
         vx_fail(line, "index %" PRId64 " is out of range for a list of length %" PRId64, i, l->len);
@@ -3010,7 +3067,7 @@ static void *vx_list_at(vx_list *l, int64_t i, int line) {
 // Stops the program at [line] for a change to [l], whose capacity says it
 // can't change now.
 __attribute__((noreturn, cold))
-static void vx_list_stuck(vx_list *l, int line) {
+VX_FN void vx_list_stuck(vx_list *l, int line) {
     if (l->cap == VX_CAP_SORTING) vx_fail(line, "the list changed while it was being sorted");
     if (l->cap == VX_CAP_REMOVING) vx_fail(line, "the list changed while removeWhere was running");
     vx_fail(line, "can't change a constant list; change a copy made with .copy()");
@@ -3019,7 +3076,7 @@ static void vx_list_stuck(vx_list *l, int line) {
 // Prepares [l], whose capacity is negative, for a change at [line]: gives
 // a shared list its own copy of its elements, or stops the program.
 __attribute__((noinline))
-static void vx_list_unshare_for_change(vx_list *l, int line) {
+VX_FN void vx_list_unshare_for_change(vx_list *l, int line) {
     if (l->cap > VX_CAP_SHARED) vx_list_stuck(l, line);
     int64_t cap = VX_CAP_SHARED - l->cap;
     size_t size = vx_size_of(cap, l->esz);
@@ -3033,7 +3090,7 @@ static void vx_list_unshare_for_change(vx_list *l, int line) {
 
 // Marks [l] as read by a loop, which then reads its elements from the
 // data it has now. Returns the capacity to give back to [vx_list_done].
-static inline int64_t vx_list_share(vx_list *l) {
+VX_FN inline int64_t vx_list_share(vx_list *l) {
     int64_t cap = l->cap;
     if (cap >= 0) l->cap = VX_CAP_SHARED - cap;
     return cap;
@@ -3041,11 +3098,11 @@ static inline int64_t vx_list_share(vx_list *l) {
 
 // Ends the loop over [l] that [vx_list_share] started, when the data it
 // read was [data] and the list's capacity was [cap].
-static inline void vx_list_done(vx_list *l, const void *data, int64_t cap) {
+VX_FN inline void vx_list_done(vx_list *l, const void *data, int64_t cap) {
     if (cap >= 0 && l->data == data) l->cap = cap;
 }
 
-static void vx_list_push(vx_list *l, const void *item) {
+VX_FN void vx_list_push(vx_list *l, const void *item) {
     if (l->len >= l->cap) {
         if (l->cap < 0) vx_list_unshare_for_change(l, 0);
         if (l->len >= l->cap) {
@@ -3060,30 +3117,30 @@ static void vx_list_push(vx_list *l, const void *item) {
 }
 
 // Marks [l] as part of a constant: changing it is then an error.
-static vx_list *vx_list_freeze(vx_list *l) {
+VX_FN vx_list *vx_list_freeze(vx_list *l) {
     l->cap = VX_CAP_FROZEN;
     return l;
 }
 
 // Returns [l], ready to change its length or order at [line].
-static inline vx_list *vx_list_mut(vx_list *l, int line) {
+VX_FN inline vx_list *vx_list_mut(vx_list *l, int line) {
     if (__builtin_expect(l->cap < 0, 0)) vx_list_unshare_for_change(l, line);
     return l;
 }
 
 // Returns [l], ready for an element to be set at [line]. Loops reading
 // the list see the new value.
-static inline vx_list *vx_list_set(vx_list *l, int line) {
+VX_FN inline vx_list *vx_list_set(vx_list *l, int line) {
     if (__builtin_expect(l->cap < 0, 0) && l->cap > VX_CAP_SHARED) vx_list_stuck(l, line);
     return l;
 }
 
-static uint64_t vx_list_mask(vx_list *l) { return vx_mask_of(l->data, (size_t)l->esz); }
+VX_FN uint64_t vx_list_mask(vx_list *l) { return vx_mask_of(l->data, (size_t)l->esz); }
 
-static vx_list *vx_list_copy(vx_list *l) { return vx_list_make(l->esz, l->len, 0, l->data, vx_list_mask(l)); }
+VX_FN vx_list *vx_list_copy(vx_list *l) { return vx_list_make(l->esz, l->len, 0, l->data, vx_list_mask(l)); }
 
 // Removes the last element of [l], storing it in [out].
-static void vx_list_pop(vx_list *l, int line, void *out) {
+VX_FN void vx_list_pop(vx_list *l, int line, void *out) {
     if (l->len == 0) vx_fail(line, "can't pop from an empty list");
     l->len--;
     char *p = l->data + l->len * l->esz;
@@ -3093,21 +3150,21 @@ static void vx_list_pop(vx_list *l, int line, void *out) {
 }
 
 // Empties [l], which [vx_list_mut] prepared, letting go of its elements.
-static void vx_list_clear(vx_list *l) {
+VX_FN void vx_list_clear(vx_list *l) {
     memset(l->data, 0, (size_t)l->len * (size_t)l->esz);
     l->len = 0;
 }
 
 // Reports whether [a] goes before [b] in the order that puts NaN after
 // every number.
-static inline bool vx_float_before(double a, double b) { return a < b || (isnan(b) && !isnan(a)); }
+VX_FN inline bool vx_float_before(double a, double b) { return a < b || (isnan(b) && !isnan(a)); }
 
 // Reports whether the element at [a] goes before the one at [b].
 typedef bool (*vx_less_fn)(void *ctx, const void *a, const void *b);
 
 // Sorts [l], which [vx_list_mut] prepared, in place with a stable merge
 // sort. A comparison that changes the list stops the program.
-static void vx_list_sort(vx_list *l, vx_less_fn less, void *ctx) {
+VX_FN void vx_list_sort(vx_list *l, vx_less_fn less, void *ctx) {
     int64_t n = l->len, esz = l->esz, cap = l->cap;
     if (n < 2) return;
     l->cap = VX_CAP_SORTING;
@@ -3144,7 +3201,7 @@ static void vx_list_sort(vx_list *l, vx_less_fn less, void *ctx) {
     if (!atomic) vx_remember(l->data);
 }
 
-static void vx_list_insert(vx_list *l, const void *item, int64_t at, int line) {
+VX_FN void vx_list_insert(vx_list *l, const void *item, int64_t at, int line) {
     if (at < 0 || at > l->len) {
         vx_fail(line, "insert at %" PRId64 " is out of range for a list of length %" PRId64, at, l->len);
     }
@@ -3155,7 +3212,7 @@ static void vx_list_insert(vx_list *l, const void *item, int64_t at, int line) {
 }
 
 // Removes the element at [at], storing it in [out].
-static void vx_list_remove_at(vx_list *l, int64_t at, int line, void *out) {
+VX_FN void vx_list_remove_at(vx_list *l, int64_t at, int line, void *out) {
     char *p = vx_list_at(l, at, line);
     memcpy(out, p, (size_t)l->esz);
     memmove(p, p + l->esz, (size_t)((l->len - 1 - at) * l->esz));
@@ -3164,7 +3221,7 @@ static void vx_list_remove_at(vx_list *l, int64_t at, int line, void *out) {
     if (!vx_is_atomic(l->data)) vx_remember(l->data);
 }
 
-static vx_list *vx_list_slice(vx_list *l, int64_t from, int64_t to, int line) {
+VX_FN vx_list *vx_list_slice(vx_list *l, int64_t from, int64_t to, int line) {
     // An end before the start gives [], as xs[from..to] does.
     if (from < 0 || from > l->len || (to > from && to > l->len)) {
         vx_fail(line, "slice(%" PRId64 ", %" PRId64 ") is out of range for a list of length %" PRId64, from, to, l->len);
@@ -3172,7 +3229,7 @@ static vx_list *vx_list_slice(vx_list *l, int64_t from, int64_t to, int line) {
     return vx_list_make(l->esz, to > from ? to - from : 0, 0, l->data + from * l->esz, vx_list_mask(l));
 }
 
-static vx_list *vx_list_reversed(vx_list *l) {
+VX_FN vx_list *vx_list_reversed(vx_list *l) {
     vx_list *r = vx_list_copy(l);
     for (int64_t i = 0, j = r->len - 1; i < j; i++, j--) {
         char t[r->esz];
@@ -3184,7 +3241,7 @@ static vx_list *vx_list_reversed(vx_list *l) {
 }
 
 // Adds the elements of [src], which have the same size, to the end of [l].
-static void vx_list_append(vx_list *l, vx_list *src) {
+VX_FN void vx_list_append(vx_list *l, vx_list *src) {
     int64_t n = src->len;
     if (l->len + n > l->cap) {
         if (l->cap < 0) vx_list_unshare_for_change(l, 0);
@@ -3199,7 +3256,7 @@ static void vx_list_append(vx_list *l, vx_list *src) {
 
 // Splits [s] at each [sep]. A positive [limit] gives at most that many
 // parts, the last holding the rest of [s]; 0 gives them all.
-static vx_list *vx_str_split(vx_str s, vx_str sep, int64_t limit, int line) {
+VX_FN vx_list *vx_str_split(vx_str s, vx_str sep, int64_t limit, int line) {
     if (sep.len == 0) vx_fail(line, "split separator can't be empty");
     if (limit < 0) vx_fail(line, "split limit can't be negative, found %" PRId64, limit);
     vx_list *l = vx_list_new(sizeof(vx_str), VX_PM_STR, 0, NULL);
@@ -3216,7 +3273,7 @@ static vx_list *vx_str_split(vx_str s, vx_str sep, int64_t limit, int line) {
     return l;
 }
 
-static vx_str vx_str_replace(vx_str s, vx_str old, vx_str with, int line) {
+VX_FN vx_str vx_str_replace(vx_str s, vx_str old, vx_str with, int line) {
     if (old.len == 0) vx_fail(line, "replace needs text to look for, not an empty string");
     int64_t at = vx_str_find(s, old, 0);
     if (at < 0) return s;
@@ -3243,39 +3300,39 @@ static vx_str vx_str_replace(vx_str s, vx_str old, vx_str with, int line) {
     return (vx_str){buf, n};
 }
 
-static inline bool vx_is_space(char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
+VX_FN inline bool vx_is_space(char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
 
-static vx_str vx_str_trim_start(vx_str s) {
+VX_FN vx_str vx_str_trim_start(vx_str s) {
     int64_t i = 0;
     while (i < s.len && vx_is_space(s.ptr[i])) i++;
     return (vx_str){s.ptr + i, s.len - i};
 }
 
-static vx_str vx_str_trim_end(vx_str s) {
+VX_FN vx_str vx_str_trim_end(vx_str s) {
     int64_t n = s.len;
     while (n > 0 && vx_is_space(s.ptr[n - 1])) n--;
     return (vx_str){s.ptr, n};
 }
 
-static vx_str vx_str_trim(vx_str s) { return vx_str_trim_end(vx_str_trim_start(s)); }
+VX_FN vx_str vx_str_trim(vx_str s) { return vx_str_trim_end(vx_str_trim_start(s)); }
 
-static bool vx_str_starts_with(vx_str s, vx_str p) {
+VX_FN bool vx_str_starts_with(vx_str s, vx_str p) {
     return p.len <= s.len && (p.len == 0 || memcmp(s.ptr, p.ptr, (size_t)p.len) == 0);
 }
 
-static bool vx_str_ends_with(vx_str s, vx_str p) {
+VX_FN bool vx_str_ends_with(vx_str s, vx_str p) {
     return p.len <= s.len && (p.len == 0 || memcmp(s.ptr + s.len - p.len, p.ptr, (size_t)p.len) == 0);
 }
 
 // Returns the character index of [sub] in [s], or -1.
-static int64_t vx_str_index_of(vx_str s, vx_str sub) {
+VX_FN int64_t vx_str_index_of(vx_str s, vx_str sub) {
     int64_t at = vx_str_find(s, sub, 0);
     return at < 0 ? -1 : vx_str_len((vx_str){s.ptr, at});
 }
 
 // Returns the byte offset of character [i] in [s], or s.len when [i] is
 // the length.
-static int64_t vx_str_offset(vx_str s, int64_t i) {
+VX_FN int64_t vx_str_offset(vx_str s, int64_t i) {
     int64_t b = 0;
     for (; b < s.len; b += vx_utf8_width(s, b)) {
         if (i == 0) return b;
@@ -3286,7 +3343,7 @@ static int64_t vx_str_offset(vx_str s, int64_t i) {
 
 // Returns the characters of [s] from index [from] up to, not including,
 // [to].
-static vx_str vx_str_substring(vx_str s, int64_t from, int64_t to, int line) {
+VX_FN vx_str vx_str_substring(vx_str s, int64_t from, int64_t to, int line) {
     int64_t n = vx_str_len(s);
     // An end before the start gives "", as s[from..to] does.
     if (from < 0 || from > n || (to > from && to > n)) {
@@ -3299,7 +3356,7 @@ static vx_str vx_str_substring(vx_str s, int64_t from, int64_t to, int line) {
 }
 
 // Returns the character index of the last [sub] in [s], or -1.
-static int64_t vx_str_last_index_of(vx_str s, vx_str sub) {
+VX_FN int64_t vx_str_last_index_of(vx_str s, vx_str sub) {
     for (int64_t i = s.len - sub.len; i >= 0; i--) {
         if (memcmp(s.ptr + i, sub.ptr, (size_t)sub.len) == 0) return vx_str_len((vx_str){s.ptr, i});
     }
@@ -3307,7 +3364,7 @@ static int64_t vx_str_last_index_of(vx_str s, vx_str sub) {
 }
 
 // Returns how many times [sub] appears in [s] without overlapping.
-static int64_t vx_str_count(vx_str s, vx_str sub, int line) {
+VX_FN int64_t vx_str_count(vx_str s, vx_str sub, int line) {
     if (sub.len == 0) vx_fail(line, "count needs text to look for, not an empty string");
     int64_t n = 0;
     for (int64_t at = vx_str_find(s, sub, 0); at >= 0; at = vx_str_find(s, sub, at + sub.len)) n++;
@@ -3315,7 +3372,7 @@ static int64_t vx_str_count(vx_str s, vx_str sub, int line) {
 }
 
 // Returns [s] repeated [n] times; a count below 1 gives "".
-static vx_str vx_str_repeat(vx_str s, int64_t n, int line) {
+VX_FN vx_str vx_str_repeat(vx_str s, int64_t n, int line) {
     if (n <= 0 || s.len == 0) return VX_LIT("");
     if (n > (INT64_MAX - 1) / s.len) vx_fail(line, "repeat(%" PRId64 ") makes a string too long", n);
     char *buf = vx_alloc_text((int64_t)(s.len * n) + 1);
@@ -3326,7 +3383,7 @@ static vx_str vx_str_repeat(vx_str s, int64_t n, int line) {
 
 // Returns [s] with copies of [fill] added at the start, or at the end, until
 // it is [width] characters long. The last copy is cut short when needed.
-static vx_str vx_str_pad(vx_str s, int64_t width, vx_str fill, bool start, int line) {
+VX_FN vx_str vx_str_pad(vx_str s, int64_t width, vx_str fill, bool start, int line) {
     int64_t need = width - vx_str_len(s);
     if (need <= 0 || fill.len == 0) return s;
     int64_t per = vx_str_len(fill), whole = need / per;
@@ -3344,7 +3401,7 @@ static vx_str vx_str_pad(vx_str s, int64_t width, vx_str fill, bool start, int l
 
 // Returns the grapheme clusters of [s] in reverse order, so accents and
 // emoji sequences stay whole.
-static vx_str vx_str_reversed(vx_str s) {
+VX_FN vx_str vx_str_reversed(vx_str s) {
     char *buf = vx_alloc_text((int64_t)s.len + 1);
     for (int64_t i = 0; i < s.len;) {
         int64_t j = vx_grapheme_end(s, i);
@@ -3363,7 +3420,7 @@ static vx_str vx_str_reversed(vx_str s) {
 // can count, so it has [whole] set and [n] one short.
 typedef struct { int64_t first, step, start, end; uint64_t n; bool incl, whole; } vx_range;
 
-static vx_range vx_range_new(int64_t start, int64_t end, bool incl) {
+VX_FN vx_range vx_range_new(int64_t start, int64_t end, bool incl) {
     uint64_t n;
     bool whole = incl && start == INT64_MIN && end == INT64_MAX;
     if (incl) n = start > end ? 0 : whole ? UINT64_MAX : (uint64_t)end - (uint64_t)start + 1;
@@ -3372,20 +3429,20 @@ static vx_range vx_range_new(int64_t start, int64_t end, bool incl) {
 }
 
 // Returns the position of the last value of [r], which isn't empty.
-static inline uint64_t vx_range_last(vx_range r) { return r.whole ? r.n : r.n - 1; }
+VX_FN inline uint64_t vx_range_last(vx_range r) { return r.whole ? r.n : r.n - 1; }
 
 // Returns the value at position [k] of [r].
-static inline int64_t vx_range_at(vx_range r, uint64_t k) {
+VX_FN inline int64_t vx_range_at(vx_range r, uint64_t k) {
     return (int64_t)((uint64_t)r.first + k * (uint64_t)r.step);
 }
 
-static int64_t vx_range_count(vx_range r, int line) {
+VX_FN int64_t vx_range_count(vx_range r, int line) {
     if (r.n > (uint64_t)INT64_MAX) vx_fail(line, "the range has more than int.max values");
     return (int64_t)r.n;
 }
 
 // Returns every [by]th value of [r], starting from its first.
-static vx_range vx_range_step(vx_range r, int64_t by, int line) {
+VX_FN vx_range vx_range_step(vx_range r, int64_t by, int line) {
     if (by <= 0) vx_fail(line, "a range's step must be more than 0, found %" PRId64, by);
     if (r.n > 0 && by > 1) {
         r.n = vx_range_last(r) / (uint64_t)by + 1;
@@ -3402,13 +3459,13 @@ static vx_range vx_range_step(vx_range r, int64_t by, int line) {
 }
 
 // Returns [r] with its values in the opposite order.
-static vx_range vx_range_reversed(vx_range r) {
+VX_FN vx_range vx_range_reversed(vx_range r) {
     if (r.n > 0) r.first = vx_range_at(r, vx_range_last(r));
     r.step = -r.step;
     return r;
 }
 
-static bool vx_range_contains(vx_range r, int64_t x) {
+VX_FN bool vx_range_contains(vx_range r, int64_t x) {
     if (r.n == 0) return false;
     int64_t a = r.first, b = vx_range_at(r, vx_range_last(r));
     int64_t lo = a < b ? a : b, hi = a < b ? b : a;
@@ -3417,13 +3474,13 @@ static bool vx_range_contains(vx_range r, int64_t x) {
 }
 
 // Reports whether [a] and [b] give the same values.
-static bool vx_range_eq(vx_range a, vx_range b) {
+VX_FN bool vx_range_eq(vx_range a, vx_range b) {
     return a.n == b.n && a.whole == b.whole && (a.n == 0 || (a.first == b.first && (a.n == 1 || a.step == b.step)));
 }
 
 // Writes into [buf] the range [start]..[end], or ..= when [incl], with
 // `.step(step)` where step isn't 1 and `.reversed()` before or after it.
-static int vx_range_form(char *buf, size_t size, int64_t start, int64_t end, bool incl, int64_t step, int reversed) {
+VX_FN int vx_range_form(char *buf, size_t size, int64_t start, int64_t end, bool incl, int64_t step, int reversed) {
     int n = snprintf(buf, size, incl ? "%" PRId64 "..=%" PRId64 : "%" PRId64 "..%" PRId64, start, end);
     if (step == 1 && !reversed) return n;
     char inner[64];
@@ -3438,7 +3495,7 @@ static int vx_range_form(char *buf, size_t size, int64_t start, int64_t end, boo
 // Returns code that gives the values of [r]: from the bounds as written
 // when one of the forms using them does, otherwise from its first and
 // last values.
-static vx_str vx_range_str(vx_range r) {
+VX_FN vx_str vx_range_str(vx_range r) {
     char buf[160];
     int64_t step = r.step < 0 ? -r.step : r.step;
     vx_range base = vx_range_new(r.start, r.end, r.incl);
@@ -3465,7 +3522,7 @@ static vx_str vx_range_str(vx_range r) {
     return vx_str_new(buf, vx_range_form(buf, sizeof buf, last, r.first, true, step, 2));
 }
 
-static vx_list *vx_range_list(vx_range r, int line) {
+VX_FN vx_list *vx_range_list(vx_range r, int line) {
     int64_t n = vx_range_count(r, line);
     vx_list *l = vx_list_make(sizeof(int64_t), 0, n, NULL, 0);
     for (int64_t k = 0; k < n; k++) ((int64_t *)l->data)[k] = vx_range_at(r, (uint64_t)k);
@@ -3475,7 +3532,7 @@ static vx_list *vx_range_list(vx_range r, int line) {
 
 // Returns the elements of [l] at the positions [r] gives. [what] names
 // [l] in the message when [r] reaches outside it.
-static vx_list *vx_slice_range(vx_list *l, vx_range r, int line, const char *what) {
+VX_FN vx_list *vx_slice_range(vx_list *l, vx_range r, int line, const char *what) {
     uint64_t flat = vx_list_mask(l);
     if (r.step == 1) {
         int64_t from = r.first, to = vx_range_at(r, r.n);
@@ -3501,10 +3558,10 @@ static vx_list *vx_slice_range(vx_list *l, vx_range r, int line, const char *wha
     return out;
 }
 
-static vx_list *vx_list_slice_range(vx_list *l, vx_range r, int line) { return vx_slice_range(l, r, line, "a list"); }
+VX_FN vx_list *vx_list_slice_range(vx_list *l, vx_range r, int line) { return vx_slice_range(l, r, line, "a list"); }
 
 // Returns the characters of [s] at the positions [r] gives.
-static vx_str vx_str_slice_range(vx_str s, vx_range r, int line) {
+VX_FN vx_str vx_str_slice_range(vx_str s, vx_range r, int line) {
     int64_t len = vx_str_len(s);
     if (r.step == 1) {
         int64_t from = r.first, to = vx_range_at(r, r.n);
@@ -3549,10 +3606,10 @@ static vx_str vx_str_slice_range(vx_str s, vx_range r, int line) {
 // collector never scans them.
 
 // Returns new Bytes holding a copy of the [n] bytes at [items].
-static vx_list *vx_bytes_new(int64_t n, const void *items) { return vx_list_make(1, n, 0, items, 0); }
+VX_FN vx_list *vx_bytes_new(int64_t n, const void *items) { return vx_list_make(1, n, 0, items, 0); }
 
 // Returns [n] zero bytes.
-static vx_list *vx_bytes_count(int64_t n, int line) {
+VX_FN vx_list *vx_bytes_count(int64_t n, int line) {
     if (n < 0) vx_fail(line, "Bytes(count:) needs a count of 0 or more, found %" PRId64, n);
     vx_list *b = vx_list_make(1, 0, n, NULL, 0);
     memset(b->data, 0, (size_t)n);
@@ -3561,13 +3618,13 @@ static vx_list *vx_bytes_count(int64_t n, int line) {
 }
 
 // Returns [v] as a byte, stopping the program when it is outside 0 to 255.
-static inline uint8_t vx_byte(int64_t v, int line) {
+VX_FN inline uint8_t vx_byte(int64_t v, int line) {
     if (__builtin_expect((uint64_t)v > 255, 0)) vx_fail(line, "%" PRId64 " is not a byte; a byte is 0 to 255", v);
     return (uint8_t)v;
 }
 
 // Returns the ints of [l] as Bytes.
-static vx_list *vx_bytes_from_list(vx_list *l, int line) {
+VX_FN vx_list *vx_bytes_from_list(vx_list *l, int line) {
     vx_list *b = vx_list_make(1, 0, l->len, NULL, 0);
     for (int64_t i = 0; i < l->len; i++) b->data[i] = (char)vx_byte(((int64_t *)l->data)[i], line);
     b->len = l->len;
@@ -3575,7 +3632,7 @@ static vx_list *vx_bytes_from_list(vx_list *l, int line) {
 }
 
 __attribute__((noreturn, cold))
-static void vx_bytes_index_fail(vx_list *b, int64_t i, int line) {
+VX_FN void vx_bytes_index_fail(vx_list *b, int64_t i, int line) {
     vx_fail(line, "index %" PRId64 " is out of range for Bytes of length %" PRId64, i, b->len);
 }
 
@@ -3588,14 +3645,14 @@ static void vx_bytes_index_fail(vx_list *b, int64_t i, int line) {
     (uint8_t *)vx_byte_b->data + vx_byte_i; \
 })
 
-static vx_list *vx_bytes_slice_range(vx_list *b, vx_range r, int line) { return vx_slice_range(b, r, line, "Bytes"); }
+VX_FN vx_list *vx_bytes_slice_range(vx_list *b, vx_range r, int line) { return vx_slice_range(b, r, line, "Bytes"); }
 
-static bool vx_bytes_eq(vx_list *a, vx_list *b) {
+VX_FN bool vx_bytes_eq(vx_list *a, vx_list *b) {
     return a == b || (a->len == b->len && memcmp(a->data, b->data, (size_t)a->len) == 0);
 }
 
 // Returns the bytes of [b] as a list of ints.
-static vx_list *vx_bytes_list(vx_list *b) {
+VX_FN vx_list *vx_bytes_list(vx_list *b) {
     vx_list *l = vx_list_make(sizeof(int64_t), 0, b->len, NULL, 0);
     for (int64_t i = 0; i < b->len; i++) ((int64_t *)l->data)[i] = (uint8_t)b->data[i];
     l->len = b->len;
@@ -3605,7 +3662,7 @@ static vx_list *vx_bytes_list(vx_list *b) {
 static const char vx_hex_digits[] = "0123456789abcdef";
 
 // Returns [b] as lowercase hex, two digits a byte.
-static vx_str vx_bytes_hex(vx_list *b) {
+VX_FN vx_str vx_bytes_hex(vx_list *b) {
     char *buf = vx_alloc_text((int64_t)b->len * 2 + 1);
     for (int64_t i = 0; i < b->len; i++) {
         uint8_t c = (uint8_t)b->data[i];
@@ -3616,7 +3673,7 @@ static vx_str vx_bytes_hex(vx_list *b) {
     return (vx_str){buf, 2 * b->len};
 }
 
-static int vx_hex_value(char c) {
+VX_FN int vx_hex_value(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
@@ -3625,7 +3682,7 @@ static int vx_hex_value(char c) {
 
 // Returns the bytes the hex digits of [s] spell, or NULL when [s] isn't
 // pairs of hex digits.
-static vx_list *vx_bytes_from_hex(vx_str s) {
+VX_FN vx_list *vx_bytes_from_hex(vx_str s) {
     if (s.len % 2 != 0) return NULL;
     vx_list *b = vx_list_make(1, 0, s.len / 2, NULL, 0);
     for (int64_t i = 0; i < s.len; i += 2) {
@@ -3640,7 +3697,7 @@ static vx_list *vx_bytes_from_hex(vx_str s) {
 // Returns [b] as a string, or a string with a NULL pointer when [b] isn't
 // valid UTF-8: overlong forms, surrogates and code points past U+10FFFF
 // are rejected.
-static vx_str vx_bytes_utf8(vx_list *b) {
+VX_FN vx_str vx_bytes_utf8(vx_list *b) {
     const unsigned char *p = (const unsigned char *)b->data;
     int64_t n = b->len;
     for (int64_t i = 0; i < n;) {
@@ -3668,7 +3725,7 @@ static vx_str vx_bytes_utf8(vx_list *b) {
 
 // Returns [b] as printed: its length and its first 32 bytes in hex, such
 // as `Bytes(2 bytes: 48 69)`.
-static vx_str vx_bytes_str(vx_list *b) {
+VX_FN vx_str vx_bytes_str(vx_list *b) {
     int64_t shown = b->len < 32 ? b->len : 32;
     char *buf = vx_alloc_text((int64_t)(48 + 3 * shown + 6));
     int n = snprintf(buf, 48, "Bytes(%" PRId64 " byte%s", b->len, b->len == 1 ? "" : "s");
@@ -3691,7 +3748,7 @@ static vx_str vx_bytes_str(vx_list *b) {
 static const char vx_base64_digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 // Returns [b] in standard base64, with padding.
-static vx_str vx_bytes_base64(vx_list *b) {
+VX_FN vx_str vx_bytes_base64(vx_list *b) {
     const unsigned char *p = (const unsigned char *)b->data;
     int64_t n = b->len, len = (n + 2) / 3 * 4;
     char *buf = vx_alloc_text((int64_t)len + 1);
@@ -3709,7 +3766,7 @@ static vx_str vx_bytes_base64(vx_list *b) {
 
 // Returns the bytes the standard base64 text [s] holds, or NULL when it
 // isn't base64. Padding may be left out.
-static vx_list *vx_bytes_from_base64(vx_str s) {
+VX_FN vx_list *vx_bytes_from_base64(vx_str s) {
     int64_t n = s.len;
     if (n % 4 == 0 && n > 0 && s.ptr[n - 1] == '=') n -= s.ptr[n - 2] == '=' ? 2 : 1;
     if (n % 4 == 1) return NULL;
@@ -3731,7 +3788,7 @@ static vx_list *vx_bytes_from_base64(vx_str s) {
     return b;
 }
 
-static vx_list *vx_str_chars(vx_str s) {
+VX_FN vx_list *vx_str_chars(vx_str s) {
     vx_list *l = vx_list_new(sizeof(vx_str), VX_PM_STR, 0, NULL);
     int64_t i = 0;
     while (i < s.len) {
@@ -3744,7 +3801,7 @@ static vx_list *vx_str_chars(vx_str s) {
 }
 
 // Returns the grapheme clusters of [s].
-static vx_list *vx_str_graphemes(vx_str s) {
+VX_FN vx_list *vx_str_graphemes(vx_str s) {
     vx_list *l = vx_list_new(sizeof(vx_str), VX_PM_STR, 0, NULL);
     for (int64_t i = 0; i < s.len;) {
         int64_t j = vx_grapheme_end(s, i);
@@ -3757,7 +3814,7 @@ static vx_list *vx_str_graphemes(vx_str s) {
 
 // Returns the lines of [s], without their line endings (\n or \r\n). A
 // final line ending doesn't start another line.
-static vx_list *vx_str_lines(vx_str s) {
+VX_FN vx_list *vx_str_lines(vx_str s) {
     vx_list *l = vx_list_new(sizeof(vx_str), VX_PM_STR, 0, NULL);
     int64_t start = 0;
     while (start < s.len) {
@@ -3805,7 +3862,7 @@ typedef struct {
 #define VX_MAP_EMPTY -1
 #define VX_MAP_REMOVED -2
 
-static inline uint64_t vx_mix(uint64_t x) {
+VX_FN inline uint64_t vx_mix(uint64_t x) {
     x ^= x >> 30;
     x *= 0xbf58476d1ce4e5b9ULL;
     x ^= x >> 27;
@@ -3813,7 +3870,7 @@ static inline uint64_t vx_mix(uint64_t x) {
     return x ^ (x >> 31);
 }
 
-static uint64_t vx_hash_bytes(const char *p, int64_t n) {
+VX_FN uint64_t vx_hash_bytes(const char *p, int64_t n) {
     uint64_t h = 0x9e3779b97f4a7c15ULL ^ (uint64_t)n;
     for (; n >= 8; p += 8, n -= 8) {
         uint64_t w;
@@ -3826,19 +3883,19 @@ static uint64_t vx_hash_bytes(const char *p, int64_t n) {
 }
 
 // Combines the hash [h] built so far with the hash [v] of one more value.
-static inline uint64_t vx_hash_add(uint64_t h, uint64_t v) {
+VX_FN inline uint64_t vx_hash_add(uint64_t h, uint64_t v) {
     return vx_mix(h ^ (v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2)));
 }
 
 // Hashes a float so that values == calls equal hash the same: 0.0 and -0.0.
-static inline uint64_t vx_hash_float(double v) {
+VX_FN inline uint64_t vx_hash_float(double v) {
     if (v == 0) v = 0;
     uint64_t bits;
     memcpy(&bits, &v, 8);
     return vx_mix(bits);
 }
 
-static inline uint64_t vx_key_hash(const vx_map *m, const void *k) {
+VX_FN inline uint64_t vx_key_hash(const vx_map *m, const void *k) {
     switch (m->kind) {
     case VX_KEY_CUSTOM: return m->khash(k);
     case VX_KEY_INT: return vx_mix(*(const uint64_t *)k);
@@ -3852,7 +3909,7 @@ static inline uint64_t vx_key_hash(const vx_map *m, const void *k) {
     return vx_mix((uint64_t)**(int32_t *const *)k);
 }
 
-static inline bool vx_key_eq(const vx_map *m, const void *a, const void *b) {
+VX_FN inline bool vx_key_eq(const vx_map *m, const void *a, const void *b) {
     switch (m->kind) {
     case VX_KEY_CUSTOM: return m->keq(a, b);
     case VX_KEY_INT: return *(const int64_t *)a == *(const int64_t *)b;
@@ -3866,7 +3923,7 @@ static inline bool vx_key_eq(const vx_map *m, const void *a, const void *b) {
 
 // Returns a new map with keys of [ksz] bytes laid out as [kmask], and
 // values of [vsz] bytes laid out as [vmask].
-static vx_map *vx_map_new(int kind, int ksz, uint64_t kmask, int vsz, uint64_t vmask) {
+VX_FN vx_map *vx_map_new(int kind, int ksz, uint64_t kmask, int vsz, uint64_t vmask) {
     vx_map *m = vx_alloc_obj(sizeof(vx_map), VX_PM_MAP);
     m->kind = kind;
     m->ksz = ksz;
@@ -3879,7 +3936,7 @@ static vx_map *vx_map_new(int kind, int ksz, uint64_t kmask, int vsz, uint64_t v
 }
 
 // Returns a new map whose keys [khash] hashes and [keq] compares.
-static vx_map *vx_map_new_custom(uint64_t (*khash)(const void *), bool (*keq)(const void *, const void *), int ksz, uint64_t kmask, int vsz, uint64_t vmask) {
+VX_FN vx_map *vx_map_new_custom(uint64_t (*khash)(const void *), bool (*keq)(const void *, const void *), int ksz, uint64_t kmask, int vsz, uint64_t vmask) {
     vx_map *m = vx_map_new(VX_KEY_CUSTOM, ksz, kmask, vsz, vmask);
     m->khash = khash;
     m->keq = keq;
@@ -3890,7 +3947,7 @@ static vx_map *vx_map_new_custom(uint64_t (*khash)(const void *), bool (*keq)(co
 #define VX_MAP_SEQ(e) (((uint64_t *)(e))[1])
 
 // Returns the slot of [key], or -1 if it is missing.
-static int64_t vx_map_slot(vx_map *m, const void *key, uint64_t h) {
+VX_FN int64_t vx_map_slot(vx_map *m, const void *key, uint64_t h) {
     if (!m->index) return -1;
     for (size_t i = h & (size_t)m->mask;; i = (i + 1) & (size_t)m->mask) {
         int32_t e = m->index[i];
@@ -3904,7 +3961,7 @@ static int64_t vx_map_slot(vx_map *m, const void *key, uint64_t h) {
 
 // Makes room for one more entry: compacts away holes, and doubles the
 // capacity unless compaction alone frees enough.
-static void vx_map_grow(vx_map *m) {
+VX_FN void vx_map_grow(vx_map *m) {
     int64_t cap = m->cap == 0 ? 8 : (m->len * 2 > m->cap ? m->cap * 2 : m->cap);
     if (cap > INT32_MAX / 2) vx_fail(0, "map is too big");
     char *entries = cap == m->cap ? m->entries : vx_alloc_t((size_t)(cap * m->esz), m->emask, (size_t)m->esz);
@@ -3935,14 +3992,14 @@ static void vx_map_grow(vx_map *m) {
 }
 
 // Returns a pointer to the value of [key], or NULL if it is missing.
-static inline void *vx_map_find(vx_map *m, const void *key) {
+VX_FN inline void *vx_map_find(vx_map *m, const void *key) {
     int64_t s = vx_map_slot(m, key, vx_key_hash(m, key));
     return s < 0 ? NULL : VX_MAP_ENTRY(m, m->index[s]) + m->voff;
 }
 
 // Returns a pointer to the value of [key], adding the key with a zero value
 // at the end when it is missing.
-static void *vx_map_set(vx_map *m, const void *key) {
+VX_FN void *vx_map_set(vx_map *m, const void *key) {
     uint64_t h = vx_key_hash(m, key);
     int64_t s = vx_map_slot(m, key, h);
     if (s >= 0) {
@@ -3965,7 +4022,7 @@ static void *vx_map_set(vx_map *m, const void *key) {
 
 // Removes [key], copying its value to [out]. Returns false if it was
 // missing.
-static bool vx_map_remove(vx_map *m, const void *key, void *out) {
+VX_FN bool vx_map_remove(vx_map *m, const void *key, void *out) {
     int64_t s = vx_map_slot(m, key, vx_key_hash(m, key));
     if (s < 0) return false;
     char *e = VX_MAP_ENTRY(m, m->index[s]);
@@ -3978,7 +4035,7 @@ static bool vx_map_remove(vx_map *m, const void *key, void *out) {
 
 // Removes every entry of [m], keeping its capacity. A loop over it then
 // ends, since the entries it would visit are gone.
-static void vx_map_clear(vx_map *m) {
+VX_FN void vx_map_clear(vx_map *m) {
     if (m->used == 0) return;
     memset(m->entries, 0, (size_t)(m->used * m->esz));
     memset(m->index, 0xff, (size_t)(m->mask + 1) * sizeof(int32_t));
@@ -3994,12 +4051,12 @@ typedef struct {
     uint64_t last, limit, epoch;
 } vx_map_iter;
 
-static inline vx_map_iter vx_map_iter_new(vx_map *m) {
+VX_FN inline vx_map_iter vx_map_iter_new(vx_map *m) {
     return (vx_map_iter){0, 0, m->next_seq, m->epoch};
 }
 
 // Returns the next entry of the loop, or NULL when it is done.
-static inline char *vx_map_next(vx_map *m, vx_map_iter *it) {
+VX_FN inline char *vx_map_next(vx_map *m, vx_map_iter *it) {
     if (__builtin_expect(it->epoch != m->epoch, 0)) {
         // Entries moved: continue after the last one visited.
         it->i = 0;
@@ -4018,7 +4075,7 @@ static inline char *vx_map_next(vx_map *m, vx_map_iter *it) {
 }
 
 // Returns the keys of [m], or its values when [values] is set, in order.
-static vx_list *vx_map_list(vx_map *m, bool values) {
+VX_FN vx_list *vx_map_list(vx_map *m, bool values) {
     uint64_t mask = m->esz > 512 ? ~(uint64_t)0 : m->emask >> ((values ? m->voff : VX_MAP_KEY) / 8);
     int64_t esz = values ? m->vsz : m->ksz;
     if (esz <= 512) mask &= VX_ONES(esz);
@@ -4031,25 +4088,25 @@ static vx_list *vx_map_list(vx_map *m, bool values) {
 }
 
 // Sets every entry of [src] in [m], in insertion order.
-static void vx_map_merge(vx_map *m, vx_map *src) {
+VX_FN void vx_map_merge(vx_map *m, vx_map *src) {
     for (int64_t i = 0; i < src->used; i++) {
         char *e = VX_MAP_ENTRY(src, i);
         if (VX_MAP_SEQ(e) != 0) memcpy(vx_map_set(m, e + VX_MAP_KEY), e + src->voff, (size_t)src->vsz);
     }
 }
 
-static vx_map *vx_map_freeze(vx_map *m) {
+VX_FN vx_map *vx_map_freeze(vx_map *m) {
     m->frozen = 1;
     return m;
 }
 
 // Returns [m], failing at [line] if it is part of a constant.
-static inline vx_map *vx_map_mut(vx_map *m, int line) {
+VX_FN inline vx_map *vx_map_mut(vx_map *m, int line) {
     if (__builtin_expect(m->frozen, 0)) vx_fail(line, "can't change a constant map; change a copy made with .copy()");
     return m;
 }
 
-static vx_map *vx_map_copy(vx_map *src) {
+VX_FN vx_map *vx_map_copy(vx_map *src) {
     vx_map *m = vx_map_new(src->kind, src->ksz, 0, src->vsz, 0);
     m->emask = src->emask;
     m->khash = src->khash;
@@ -4063,7 +4120,7 @@ static vx_map *vx_map_copy(vx_map *src) {
 // A set is a map whose entries have keys and no values.
 
 // Returns a new, empty set that hashes and compares like [s].
-static vx_map *vx_set_like(vx_map *s) {
+VX_FN vx_map *vx_set_like(vx_map *s) {
     vx_map *m = vx_map_new(s->kind, s->ksz, 0, 0, 0);
     m->emask = s->emask;
     m->khash = s->khash;
@@ -4072,33 +4129,33 @@ static vx_map *vx_set_like(vx_map *s) {
 }
 
 // Adds every item of [l] to [s], in order, and returns [s].
-static vx_map *vx_set_add_list(vx_map *s, vx_list *l) {
+VX_FN vx_map *vx_set_add_list(vx_map *s, vx_list *l) {
     for (int64_t i = 0; i < l->len; i++) vx_map_set(s, (char *)l->data + (size_t)i * (size_t)s->ksz);
     return s;
 }
 
 // Returns [s], failing at [line] if it is part of a constant.
-static inline vx_map *vx_set_mut(vx_map *s, int line) {
+VX_FN inline vx_map *vx_set_mut(vx_map *s, int line) {
     if (__builtin_expect(s->frozen, 0)) vx_fail(line, "can't change a constant set; change a copy made with .copy()");
     return s;
 }
 
 // Adds [x] to [s]. Returns false if it was already there.
-static inline bool vx_set_insert(vx_map *s, const void *x) {
+VX_FN inline bool vx_set_insert(vx_map *s, const void *x) {
     int64_t n = s->len;
     vx_map_set(s, x);
     return s->len != n;
 }
 
 // Removes [x] from [s]. Returns false if it wasn't there.
-static inline bool vx_set_remove(vx_map *s, const void *x) {
+VX_FN inline bool vx_set_remove(vx_map *s, const void *x) {
     char none;
     return vx_map_remove(s, x, &none);
 }
 
 // Returns the items of [a] that are in [b] when [keep] is set, or that
 // aren't when it is clear, in the order of [a].
-static vx_map *vx_set_filter(vx_map *a, vx_map *b, bool keep) {
+VX_FN vx_map *vx_set_filter(vx_map *a, vx_map *b, bool keep) {
     vx_map *m = vx_set_like(a);
     for (int64_t i = 0; i < a->used; i++) {
         char *e = VX_MAP_ENTRY(a, i);
@@ -4107,14 +4164,14 @@ static vx_map *vx_set_filter(vx_map *a, vx_map *b, bool keep) {
     return m;
 }
 
-static vx_map *vx_set_union(vx_map *a, vx_map *b) {
+VX_FN vx_map *vx_set_union(vx_map *a, vx_map *b) {
     vx_map *m = vx_map_copy(a);
     vx_map_merge(m, b);
     return m;
 }
 
 // Reports whether every item of [a] is in [b].
-static bool vx_set_subset(vx_map *a, vx_map *b) {
+VX_FN bool vx_set_subset(vx_map *a, vx_map *b) {
     if (a->len > b->len) return false;
     for (int64_t i = 0; i < a->used; i++) {
         char *e = VX_MAP_ENTRY(a, i);
@@ -4123,7 +4180,7 @@ static bool vx_set_subset(vx_map *a, vx_map *b) {
     return true;
 }
 
-static inline bool vx_set_eq(vx_map *a, vx_map *b) {
+VX_FN inline bool vx_set_eq(vx_map *a, vx_map *b) {
     return a == b || (a->len == b->len && vx_set_subset(a, b));
 }
 
@@ -4131,7 +4188,7 @@ static inline bool vx_set_eq(vx_map *a, vx_map *b) {
 
 // Returns how a value of a C type called [name] at [p] is shown.
 __attribute__((unused))
-static vx_str vx_handle_str(const char *name, void *p) {
+VX_FN vx_str vx_handle_str(const char *name, void *p) {
     char buf[128];
     // Not %p, which Windows prints without the 0x.
     int n = p ? snprintf(buf, sizeof buf, "<%s 0x%" PRIxPTR ">", name, (uintptr_t)p) : snprintf(buf, sizeof buf, "<%s null>", name);
@@ -4140,7 +4197,7 @@ static vx_str vx_handle_str(const char *name, void *p) {
 
 // Returns how the value [v] owning a C pointer prints.
 __attribute__((unused))
-static vx_str vx_res_str(const char *name, void *v) {
+VX_FN vx_str vx_res_str(const char *name, void *v) {
     vx_res *r = v;
     if (r && !r->ptr) {
         char buf[128];
@@ -4150,7 +4207,7 @@ static vx_str vx_res_str(const char *name, void *v) {
     return vx_handle_str(name, r ? r->ptr : NULL);
 }
 
-static vx_str vx_int_str(int64_t v) {
+VX_FN vx_str vx_int_str(int64_t v) {
     char buf[24];
     int n = snprintf(buf, sizeof buf, "%" PRId64, v);
     return vx_str_new(buf, n);
@@ -4158,7 +4215,7 @@ static vx_str vx_int_str(int64_t v) {
 
 // Writes finite [v] as [vx_float_str] shows it into [buf], which holds
 // 400 bytes, and returns its length.
-static int vx_float_fmt(char *buf, double v) {
+VX_FN int vx_float_fmt(char *buf, double v) {
     int prec = 1;
     for (; prec < 17; prec++) {
         snprintf(buf, 400, "%.*e", prec - 1, v);
@@ -4184,19 +4241,19 @@ static int vx_float_fmt(char *buf, double v) {
 // Formats [v] with the fewest digits that read back as the same value,
 // always showing a decimal point: 2.5, 10.0, 0.001. Very large or small
 // values use an exponent: 1e+20, 1e-07.
-static vx_str vx_float_str(double v) {
+VX_FN vx_str vx_float_str(double v) {
     if (isnan(v)) return VX_LIT("nan");
     if (isinf(v)) return v > 0 ? VX_LIT("inf") : VX_LIT("-inf");
     char buf[400];
     return vx_str_new(buf, vx_float_fmt(buf, v));
 }
 
-static vx_str vx_bool_str(bool v) { return v ? VX_LIT("true") : VX_LIT("false"); }
+VX_FN vx_str vx_bool_str(bool v) { return v ? VX_LIT("true") : VX_LIT("false"); }
 
 // Writes [s] in quotes with escapes into [buf], which holds at least
 // `6 * s.len + 2` bytes, and returns the length written. Other control
 // characters are written as `\u{...}`.
-static int64_t vx_quote_into(char *buf, vx_str s) {
+VX_FN int64_t vx_quote_into(char *buf, vx_str s) {
     int64_t n = 0;
     buf[n++] = '"';
     for (int64_t i = 0; i < s.len; i++) {
@@ -4223,7 +4280,7 @@ static int64_t vx_quote_into(char *buf, vx_str s) {
 }
 
 // Returns [s] in quotes with escapes, as shown inside lists and structs.
-static vx_str vx_str_quote(vx_str s) {
+VX_FN vx_str vx_str_quote(vx_str s) {
     char *buf = vx_alloc_text((int64_t)s.len * 6 + 3);
     return (vx_str){buf, vx_quote_into(buf, s)};
 }
@@ -4243,7 +4300,7 @@ typedef struct {
 } vx_buf;
 
 // Returns where [n] more bytes go in [b], growing it if needed.
-static char *vx_buf_reserve(vx_buf *b, int64_t n) {
+VX_FN char *vx_buf_reserve(vx_buf *b, int64_t n) {
     if (b->len + n > b->cap) {
         int64_t cap = b->cap ? b->cap * 2 : 64;
         while (cap < b->len + n) cap *= 2;
@@ -4255,18 +4312,18 @@ static char *vx_buf_reserve(vx_buf *b, int64_t n) {
     return b->ptr + b->len;
 }
 
-static void vx_buf_add(vx_buf *b, vx_str s) {
+VX_FN void vx_buf_add(vx_buf *b, vx_str s) {
     if (s.len == 0) return;
     memcpy(vx_buf_reserve(b, s.len), s.ptr, (size_t)s.len);
     b->len += s.len;
 }
 
-static void vx_buf_int(vx_buf *b, int64_t v) {
+VX_FN void vx_buf_int(vx_buf *b, int64_t v) {
     char *p = vx_buf_reserve(b, 24);
     b->len += snprintf(p, 24, "%" PRId64, v);
 }
 
-static void vx_buf_float(vx_buf *b, double v) {
+VX_FN void vx_buf_float(vx_buf *b, double v) {
     if (isnan(v) || isinf(v)) {
         vx_buf_add(b, vx_float_str(v));
         return;
@@ -4275,12 +4332,12 @@ static void vx_buf_float(vx_buf *b, double v) {
     vx_buf_add(b, (vx_str){buf, vx_float_fmt(buf, v)});
 }
 
-static void vx_buf_quote(vx_buf *b, vx_str s) {
+VX_FN void vx_buf_quote(vx_buf *b, vx_str s) {
     b->len += vx_quote_into(vx_buf_reserve(b, s.len * 6 + 2), s);
 }
 
 // Returns the text of [b] as a string.
-static vx_str vx_buf_done(vx_buf *b) {
+VX_FN vx_str vx_buf_done(vx_buf *b) {
     if (b->len == 0) return VX_LIT("");
     b->ptr[b->len] = 0;
     return (vx_str){b->ptr, b->len};
@@ -4288,7 +4345,7 @@ static vx_str vx_buf_done(vx_buf *b) {
 
 // Copies [s] into a NUL-terminated buffer, trimming surrounding spaces, and
 // stores the trimmed length in [len].
-static char *vx_cstr_trim(vx_str s, int64_t *len) {
+VX_FN char *vx_cstr_trim(vx_str s, int64_t *len) {
     int64_t a = 0, b = s.len;
     while (a < b && (s.ptr[a] == ' ' || s.ptr[a] == '\t' || s.ptr[a] == '\n' || s.ptr[a] == '\r')) a++;
     while (b > a && (s.ptr[b - 1] == ' ' || s.ptr[b - 1] == '\t' || s.ptr[b - 1] == '\n' || s.ptr[b - 1] == '\r')) b--;
@@ -4299,12 +4356,12 @@ static char *vx_cstr_trim(vx_str s, int64_t *len) {
     return buf;
 }
 
-static void vx_check_radix(int64_t radix, int line) {
+VX_FN void vx_check_radix(int64_t radix, int line) {
     if (radix < 2 || radix > 36) vx_fail(line, "radix %" PRId64 " is outside 2 to 36", radix);
 }
 
 // The value of digit [c] in bases up to 36, or 36 if it isn't one.
-static int vx_digit(char c) {
+VX_FN int vx_digit(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'z') return c - 'a' + 10;
     if (c >= 'A' && c <= 'Z') return c - 'A' + 10;
@@ -4314,7 +4371,7 @@ static int vx_digit(char c) {
 // Parses [s], with surrounding spaces and an optional sign, as an int in
 // [radix]. Returns 0 on success, 1 if it isn't a number and 2 if it doesn't
 // fit in an int.
-static int vx_parse_int(vx_str s, int64_t radix, int64_t *out) {
+VX_FN int vx_parse_int(vx_str s, int64_t radix, int64_t *out) {
     int64_t a = 0, b = s.len;
     while (a < b && (s.ptr[a] == ' ' || s.ptr[a] == '\t' || s.ptr[a] == '\n' || s.ptr[a] == '\r')) a++;
     while (b > a && (s.ptr[b - 1] == ' ' || s.ptr[b - 1] == '\t' || s.ptr[b - 1] == '\n' || s.ptr[b - 1] == '\r')) b--;
@@ -4334,7 +4391,7 @@ static int vx_parse_int(vx_str s, int64_t radix, int64_t *out) {
     return 0;
 }
 
-static int64_t vx_str_to_int(vx_str s, int line) {
+VX_FN int64_t vx_str_to_int(vx_str s, int line) {
     int64_t v;
     switch (vx_parse_int(s, 10, &v)) {
     case 1: vx_fail(line, "can't convert \"%.*s\" to int", (int)s.len, s.ptr);
@@ -4346,7 +4403,7 @@ static int64_t vx_str_to_int(vx_str s, int line) {
     return v;
 }
 
-static bool vx_int_parse(vx_str s, int64_t radix, int line, int64_t *out) {
+VX_FN bool vx_int_parse(vx_str s, int64_t radix, int line, int64_t *out) {
     vx_check_radix(radix, line);
     *out = 0;
     return vx_parse_int(s, radix, out) == 0;
@@ -4355,7 +4412,7 @@ static bool vx_int_parse(vx_str s, int64_t radix, int line, int64_t *out) {
 // Parses [s], with surrounding spaces, as a decimal float into [out];
 // unlike strtod, hex, nan and inf aren't accepted, nor values too big for
 // a float.
-static bool vx_parse_float(vx_str s, double *out) {
+VX_FN bool vx_parse_float(vx_str s, double *out) {
     int64_t n;
     char *c = vx_cstr_trim(s, &n), *end;
     bool digit = false;
@@ -4370,19 +4427,19 @@ static bool vx_parse_float(vx_str s, double *out) {
     return true;
 }
 
-static double vx_str_to_float(vx_str s, int line) {
+VX_FN double vx_str_to_float(vx_str s, int line) {
     double v;
     if (!vx_parse_float(s, &v)) vx_fail(line, "can't convert \"%.*s\" to float", (int)s.len, s.ptr);
     return v;
 }
 
-static bool vx_float_parse(vx_str s, double *out) {
+VX_FN bool vx_float_parse(vx_str s, double *out) {
     *out = 0;
     return vx_parse_float(s, out);
 }
 
 // Returns [v] in [radix], with lowercase letters for digits past 9.
-static vx_str vx_int_str_radix(int64_t v, int64_t radix, int line) {
+VX_FN vx_str vx_int_str_radix(int64_t v, int64_t radix, int line) {
     vx_check_radix(radix, line);
     char tmp[66];
     int n = 0;
@@ -4400,7 +4457,7 @@ static vx_str vx_int_str_radix(int64_t v, int64_t radix, int line) {
 // Returns [v] with exactly [digits] digits after the point. A value exactly
 // halfway rounds away from zero, as in Dart and JavaScript, where printf
 // would round it to even.
-static vx_str vx_float_fixed(double v, int64_t digits, int line) {
+VX_FN vx_str vx_float_fixed(double v, int64_t digits, int line) {
     if (digits < 0 || digits > 20) vx_fail(line, "toFixed(%" PRId64 "): the digits must be 0 to 20", digits);
     if (isnan(v) || isinf(v)) return vx_float_str(v);
     int d = (int)digits;
@@ -4440,7 +4497,7 @@ enum { VX_FMT_PLUS = 1, VX_FMT_ALT = 2, VX_FMT_UPPER = 4, VX_FMT_COMMA = 8, VX_F
 // Returns the sign, [prefix] and [digits] of a number as one string, with
 // thousands separators in the leading digits and zeros after the prefix up
 // to [width] when [flags] ask for them.
-static vx_str vx_fmt_num(bool neg, const char *prefix, vx_str digits, int flags, int64_t width) {
+VX_FN vx_str vx_fmt_num(bool neg, const char *prefix, vx_str digits, int flags, int64_t width) {
     int64_t lead = 0;
     while (lead < digits.len && digits.ptr[lead] >= '0' && digits.ptr[lead] <= '9') lead++;
     char sign = neg ? '-' : (flags & VX_FMT_PLUS) ? '+' : 0;
@@ -4467,7 +4524,7 @@ static vx_str vx_fmt_num(bool neg, const char *prefix, vx_str digits, int flags,
 }
 
 // Formats [v] in [base] for a format spec such as `{n:#x}` or `{n:+05}`.
-static vx_str vx_fmt_int(int64_t v, int base, int flags, int64_t width) {
+VX_FN vx_str vx_fmt_int(int64_t v, int base, int flags, int64_t width) {
     const char *letters = flags & VX_FMT_UPPER ? "0123456789ABCDEF" : "0123456789abcdef";
     char tmp[64];
     int n = 0;
@@ -4483,7 +4540,7 @@ static vx_str vx_fmt_int(int64_t v, int base, int flags, int64_t width) {
 
 // Pads [s] with [fill] to [width] characters, keeping it on the side that
 // [align] names: '<', '>' or '^', where an odd padding leans right.
-static vx_str vx_fmt_pad(vx_str s, int64_t width, char align, const char *fill) {
+VX_FN vx_str vx_fmt_pad(vx_str s, int64_t width, char align, const char *fill) {
     int64_t chars = vx_str_len(s);
     if (chars >= width) return s;
     int64_t pad = width - chars, left = align == '>' ? pad : align == '^' ? pad / 2 : 0;
@@ -4499,7 +4556,7 @@ static vx_str vx_fmt_pad(vx_str s, int64_t width, char align, const char *fill) 
 // Formats [v] for a format spec such as `{x:.2}` or `{x:+08,}`, with
 // [precision] digits after the point, rounded as by `toFixed`, or as
 // printed when it is negative. Nan and infinity pad with spaces.
-static vx_str vx_fmt_float(double v, int64_t precision, int flags, int64_t width) {
+VX_FN vx_str vx_fmt_float(double v, int64_t precision, int flags, int64_t width) {
     if (isnan(v) || isinf(v)) {
         vx_str s = vx_fmt_num(v < 0, "", isnan(v) ? VX_LIT("nan") : VX_LIT("inf"), isnan(v) ? 0 : flags & VX_FMT_PLUS, 0);
         return flags & VX_FMT_ZERO ? vx_fmt_pad(s, width, '>', " ") : s;
@@ -4510,7 +4567,7 @@ static vx_str vx_fmt_float(double v, int64_t precision, int flags, int64_t width
 
 // Formats the int [v] for a format spec with a precision, such as
 // `{n:.2}`: its exact digits, then [precision] zeros after the point.
-static vx_str vx_fmt_int_fixed(int64_t v, int64_t precision, int flags, int64_t width) {
+VX_FN vx_str vx_fmt_int_fixed(int64_t v, int64_t precision, int flags, int64_t width) {
     char tmp[24];
     int n = snprintf(tmp, sizeof tmp, "%" PRIu64, v < 0 ? 0 - (uint64_t)v : (uint64_t)v);
     char *digits = vx_alloc_text((int64_t)(n + 1 + precision));
@@ -4523,7 +4580,7 @@ static vx_str vx_fmt_int_fixed(int64_t v, int64_t precision, int flags, int64_t 
     return vx_fmt_num(v < 0, "", (vx_str){digits, n}, flags, width);
 }
 
-static int64_t vx_float_to_int(double v, int line) {
+VX_FN int64_t vx_float_to_int(double v, int line) {
     if (isnan(v) || v >= 9223372036854775808.0 || v < -9223372036854775808.0) {
         vx_str f = vx_float_str(v);
         vx_fail(line, "can't convert %.*s to int: it's out of range", (int)f.len, f.ptr);
@@ -4537,7 +4594,7 @@ static int64_t vx_float_to_int(double v, int line) {
 // [err] is the error itself, which shows where it was thrown if it is
 // the last one thrown.
 __attribute__((noreturn))
-static void vx_uncaught(vx_str message, void *err) {
+VX_FN void vx_uncaught(vx_str message, void *err) {
     vx_test_mark();
     fflush(stdout);
     char *msg = malloc((size_t)message.len + 1);
@@ -4553,25 +4610,25 @@ static void vx_uncaught(vx_str message, void *err) {
 // --- Arithmetic ---
 
 __attribute__((noreturn, cold, noinline))
-static void vx_overflow(int64_t a, char op, int64_t b, int line) {
+VX_FN void vx_overflow(int64_t a, char op, int64_t b, int line) {
     vx_fail(line, "integer overflow: %" PRId64 " %c %" PRId64 " doesn't fit in an int; use &%c to wrap around", a, op, b, op);
 }
 
 // Checked int arithmetic. The overflow test is a single flag check after
 // the instruction, and the failure path is kept out of the hot code.
-static inline int64_t vx_add(int64_t a, int64_t b, int line) {
+VX_FN inline int64_t vx_add(int64_t a, int64_t b, int line) {
     int64_t r;
     if (__builtin_expect(__builtin_add_overflow(a, b, &r), 0)) vx_overflow(a, '+', b, line);
     return r;
 }
 
-static inline int64_t vx_sub(int64_t a, int64_t b, int line) {
+VX_FN inline int64_t vx_sub(int64_t a, int64_t b, int line) {
     int64_t r;
     if (__builtin_expect(__builtin_sub_overflow(a, b, &r), 0)) vx_overflow(a, '-', b, line);
     return r;
 }
 
-static inline int64_t vx_mul(int64_t a, int64_t b, int line) {
+VX_FN inline int64_t vx_mul(int64_t a, int64_t b, int line) {
     // With a constant factor, two comparisons against precomputed limits
     // are cheaper than a full overflow test (which needs smulh on arm64).
     if (__builtin_constant_p(b) && b > 0) {
@@ -4587,7 +4644,7 @@ static inline int64_t vx_mul(int64_t a, int64_t b, int line) {
     return r;
 }
 
-static inline int64_t vx_neg(int64_t a, int line) {
+VX_FN inline int64_t vx_neg(int64_t a, int line) {
     if (__builtin_expect(a == INT64_MIN, 0)) vx_fail(line, "integer overflow: -(%" PRId64 ") doesn't fit in an int", a);
     return -a;
 }
@@ -4595,7 +4652,7 @@ static inline int64_t vx_neg(int64_t a, int line) {
 // Wrapping arithmetic for &+, &- and &*.
 #define VX_WRAP(a, op, b) ((int64_t)((uint64_t)(a) op (uint64_t)(b)))
 
-static int64_t vx_div(int64_t a, int64_t b, int line) {
+VX_FN int64_t vx_div(int64_t a, int64_t b, int line) {
     if (b == 0) vx_fail(line, "division by zero");
     if (b == -1) {
         if (a == INT64_MIN) vx_fail(line, "integer overflow: %" PRId64 " / -1 doesn't fit in an int", a);
@@ -4604,7 +4661,7 @@ static int64_t vx_div(int64_t a, int64_t b, int line) {
     return a / b;
 }
 
-static int64_t vx_mod(int64_t a, int64_t b, int line) {
+VX_FN int64_t vx_mod(int64_t a, int64_t b, int line) {
     if (b == 0) vx_fail(line, "division by zero in %%");
     if (b == -1) return 0;
     return a % b;
@@ -4614,12 +4671,12 @@ static int64_t vx_mod(int64_t a, int64_t b, int line) {
 // sign bit in.
 #define VX_SHL(a, b) ((int64_t)((uint64_t)(a) << (b)))
 
-static int64_t vx_shl(int64_t a, int64_t b, int line) {
+VX_FN int64_t vx_shl(int64_t a, int64_t b, int line) {
     if ((uint64_t)b > 63) vx_fail(line, "shift by %" PRId64 ", outside 0 to 63", b);
     return VX_SHL(a, b);
 }
 
-static int64_t vx_shr(int64_t a, int64_t b, int line) {
+VX_FN int64_t vx_shr(int64_t a, int64_t b, int line) {
     if ((uint64_t)b > 63) vx_fail(line, "shift by %" PRId64 ", outside 0 to 63", b);
     return a >> b;
 }
@@ -4637,13 +4694,13 @@ static int64_t vx_shr(int64_t a, int64_t b, int line) {
 #endif
 
 // Set when standard output passes each line on as soon as it ends.
-static bool vx_out_lines;
+VX_DATA bool vx_out_lines;
 
 // Makes standard output line-buffered, so a program reading it through a
 // pipe sees each line when it is printed. It stays fully buffered for a
 // regular file, which nobody watches line by line and which takes many
 // lines a write that way.
-static void vx_out_init(void) {
+VX_FN void vx_out_init(void) {
 #if defined(VX_FREESTANDING)
     // A board writes each byte to its serial port as it comes.
 #elif defined(_WIN32)
@@ -4664,7 +4721,7 @@ static void vx_out_init(void) {
 #define VX_LINE_DONE() ((void)0)
 #endif
 
-static void vx_write(vx_str s) {
+VX_FN void vx_write(vx_str s) {
     fwrite(s.ptr, 1, (size_t)s.len, stdout);
     if (s.len > 0) vx_set_open(s.ptr[s.len - 1] != '\n');
 #ifdef _WIN32
@@ -4674,7 +4731,7 @@ static void vx_write(vx_str s) {
 }
 
 // Prints [n] strings separated by spaces, then a newline if [newline] is set.
-static void vx_print(bool newline, int n, const vx_str *parts) {
+VX_FN void vx_print(bool newline, int n, const vx_str *parts) {
     for (int i = 0; i < n; i++) {
         if (i > 0) {
             fputc(' ', stdout);
@@ -4692,7 +4749,7 @@ static void vx_print(bool newline, int n, const vx_str *parts) {
 
 // Prints like vx_print, to standard error. Standard output is flushed
 // first, so the two keep their order in a terminal.
-static void vx_eprint(bool newline, int n, const vx_str *parts) {
+VX_FN void vx_eprint(bool newline, int n, const vx_str *parts) {
     fflush(stdout);
     for (int i = 0; i < n; i++) {
         if (i > 0) fputc(' ', stderr);
@@ -4702,12 +4759,12 @@ static void vx_eprint(bool newline, int n, const vx_str *parts) {
 }
 
 #ifdef _WIN32
-static char *vx_utf8_of(const wchar_t *w, int n);
+VX_FN char *vx_utf8_of(const wchar_t *w, int n);
 
 // Reads a line from standard input into [*line], growing it, as getline
 // does. A console is read as UTF-16, which is the only way it gives
 // every character, and the line converted to UTF-8.
-static ssize_t vx_getline(char **line, size_t *cap, FILE *f) {
+VX_FN ssize_t vx_getline(char **line, size_t *cap, FILE *f) {
     HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
     DWORD mode;
     if (f == stdin && GetConsoleMode(in, &mode)) {
@@ -4753,7 +4810,7 @@ static ssize_t vx_getline(char **line, size_t *cap, FILE *f) {
 
 // Reads one line from standard input without its line break; "" at the end
 // of input.
-static vx_str vx_input(vx_str prompt) {
+VX_FN vx_str vx_input(vx_str prompt) {
     vx_write(prompt);
     fflush(stdout);
     char *line = NULL;
@@ -4772,11 +4829,11 @@ static vx_str vx_input(vx_str prompt) {
 }
 
 __attribute__((noreturn))
-static void vx_panic(vx_str msg, int line) {
+VX_FN void vx_panic(vx_str msg, int line) {
     vx_fail(line, "%.*s", (int)msg.len, msg.ptr);
 }
 
-static void vx_assert(bool cond, vx_str msg, int line) {
+VX_FN void vx_assert(bool cond, vx_str msg, int line) {
     if (cond) return;
     if (msg.len == 0) vx_fail(line, "assertion failed");
     vx_fail(line, "assertion failed: %.*s", (int)msg.len, msg.ptr);
@@ -4785,7 +4842,7 @@ static void vx_assert(bool cond, vx_str msg, int line) {
 // Reports a failed `expect([text])` at [line], with [msg] when it isn't
 // empty, and the values [left] and [right] of a comparison when [sides].
 // The test goes on, so one run shows every failure.
-static void vx_expect_fail(int line, const char *text, vx_str msg, bool sides, vx_str left, vx_str right) {
+VX_FN void vx_expect_fail(int line, const char *text, vx_str msg, bool sides, vx_str left, vx_str right) {
     vx_test_mark();
     printf("  %s:%d: expect(%s)\n", vx_files[line >> 20], line & 0xFFFFF, text);
     if (msg.len > 0) printf("    %.*s\n", (int)msg.len, msg.ptr);
@@ -4797,7 +4854,7 @@ static void vx_expect_fail(int line, const char *text, vx_str msg, bool sides, v
 }
 
 // Reports an error passed up out of the running test.
-static void vx_test_error(vx_str message) {
+VX_FN void vx_test_error(vx_str message) {
     vx_test_mark();
     printf("  error: %.*s\n", (int)message.len, message.ptr);
     fflush(stdout);
@@ -4808,18 +4865,18 @@ static void vx_test_error(vx_str message) {
 // Helpers behind vex:fs and vex:os. Functions that can fail return NULL,
 // false or -1 and keep errno for vx_os_error.
 
-static VX_TLS int vx_errno;
-static int vx_argc;
+VX_DATA VX_TLS int vx_errno;
+VX_DATA int vx_argc;
 
 // The vx_errno of a call that would start a program where none can be
 // started; no errno has this value.
 #define VX_NO_SPAWN (-1)
-static char **vx_argv;
+VX_DATA char **vx_argv;
 
 #ifdef _WIN32
 // Returns a malloc'd UTF-8 copy of the [n] UTF-16 units at [w], or of the
 // whole NUL-terminated string when [n] is -1.
-static char *vx_utf8_of(const wchar_t *w, int n) {
+VX_FN char *vx_utf8_of(const wchar_t *w, int n) {
     int len = WideCharToMultiByte(CP_UTF8, 0, w, n, NULL, 0, NULL, NULL);
     char *s = malloc((size_t)len + 1);
     if (!s) vx_out_of_memory();
@@ -4829,7 +4886,7 @@ static char *vx_utf8_of(const wchar_t *w, int n) {
 }
 
 // Returns a malloc'd UTF-16 copy of the UTF-8 string [s].
-static wchar_t *vx_utf16_of(const char *s) {
+VX_FN wchar_t *vx_utf16_of(const char *s) {
     int len = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
     wchar_t *w = malloc((size_t)len * sizeof(wchar_t));
     if (!w) vx_out_of_memory();
@@ -4837,15 +4894,15 @@ static wchar_t *vx_utf16_of(const char *s) {
     return w;
 }
 
-static UINT vx_console_cp;
+VX_DATA UINT vx_console_cp;
 
-static void vx_console_restore(void) { SetConsoleOutputCP(vx_console_cp); }
+VX_FN void vx_console_restore(void) { SetConsoleOutputCP(vx_console_cp); }
 
 // Makes a program on Windows work in UTF-8 as it does elsewhere: its
 // arguments, the file names it passes to the C library and the text it
 // shows in a console. Its output is written byte for byte, so a newline
 // stays one byte.
-static void vx_windows_init(void) {
+VX_FN void vx_windows_init(void) {
     setlocale(LC_CTYPE, ".UTF8");
     vx_console_cp = GetConsoleOutputCP();
     if (vx_console_cp != CP_UTF8 && SetConsoleOutputCP(CP_UTF8)) atexit(vx_console_restore);
@@ -4864,7 +4921,7 @@ static void vx_windows_init(void) {
 }
 #endif
 
-static const char *vx_os_error(void) {
+VX_FN const char *vx_os_error(void) {
 #ifdef VX_IOS
     if (vx_errno == VX_NO_SPAWN) return "iOS apps can't start other programs";
 #endif
@@ -4872,7 +4929,7 @@ static const char *vx_os_error(void) {
 }
 
 // Writes [text] to standard output when [fd] is 1, or standard error.
-static void vx_os_write(int64_t fd, vx_str text) {
+VX_FN void vx_os_write(int64_t fd, vx_str text) {
     if (fd == 1) {
         vx_write(text);
         return;
@@ -4881,11 +4938,11 @@ static void vx_os_write(int64_t fd, vx_str text) {
     fwrite(text.ptr, 1, (size_t)text.len, stderr);
 }
 
-static void vx_os_flush(int64_t fd) { fflush(fd == 1 ? stdout : stderr); }
+VX_FN void vx_os_flush(int64_t fd) { fflush(fd == 1 ? stdout : stderr); }
 
 // Returns the bytes of the file at [path], or a string with a null pointer
 // on failure.
-static vx_str vx_fs_read(const char *path) {
+VX_FN vx_str vx_fs_read(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) { vx_errno = errno; return (vx_str){NULL, 0}; }
     size_t cap = 4096, len = 0;
@@ -4906,7 +4963,7 @@ static vx_str vx_fs_read(const char *path) {
     return (vx_str){buf, (int64_t)len};
 }
 
-static bool vx_fs_write(const char *path, vx_str text, bool append) {
+VX_FN bool vx_fs_write(const char *path, vx_str text, bool append) {
     FILE *f = fopen(path, append ? "ab" : "wb");
     if (!f) { vx_errno = errno; return false; }
     size_t n = (size_t)text.len;
@@ -4917,7 +4974,7 @@ static bool vx_fs_write(const char *path, vx_str text, bool append) {
 }
 
 // Returns the contents of the file at [path] as Bytes, or NULL on failure.
-static vx_list *vx_fs_read_bytes(const char *path) {
+VX_FN vx_list *vx_fs_read_bytes(const char *path) {
     vx_str s = vx_fs_read(path);
     if (!s.ptr) return NULL;
     vx_list *b = vx_alloc_obj(sizeof(vx_list), VX_PM_LIST);
@@ -4926,27 +4983,27 @@ static vx_list *vx_fs_read_bytes(const char *path) {
     return b;
 }
 
-static bool vx_fs_write_bytes(const char *path, vx_list *data, bool append) {
+VX_FN bool vx_fs_write_bytes(const char *path, vx_list *data, bool append) {
     return vx_fs_write(path, (vx_str){data->data, data->len}, append);
 }
 
-static bool vx_fs_exists(const char *path) {
+VX_FN bool vx_fs_exists(const char *path) {
     struct stat st;
     return stat(path, &st) == 0;
 }
 
-static bool vx_fs_is_dir(const char *path) {
+VX_FN bool vx_fs_is_dir(const char *path) {
     struct stat st;
     return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
-static int64_t vx_fs_size(const char *path) {
+VX_FN int64_t vx_fs_size(const char *path) {
     struct stat st;
     if (stat(path, &st) != 0) { vx_errno = errno; return -1; }
     return (int64_t)st.st_size;
 }
 
-static bool vx_fs_remove(const char *path) {
+VX_FN bool vx_fs_remove(const char *path) {
 #ifdef _WIN32
     // The C library's remove takes only files there.
     int r = vx_fs_is_dir(path) ? _rmdir(path) : remove(path);
@@ -4959,7 +5016,7 @@ static bool vx_fs_remove(const char *path) {
 
 #ifdef _WIN32
 // Creates the folder [p]; a drive, such as C:, is there already.
-static int vx_mkdir(const char *p) {
+VX_FN int vx_mkdir(const char *p) {
     if (isalpha((unsigned char)p[0]) && p[1] == ':' && !p[2]) return 0;
     return _mkdir(p);
 }
@@ -4970,7 +5027,7 @@ static int vx_mkdir(const char *p) {
 #endif
 
 // Creates the folder [path] and any missing parents.
-static bool vx_fs_make_dir(const char *path) {
+VX_FN bool vx_fs_make_dir(const char *path) {
     size_t n = strlen(path);
     char *p = vx_alloc_atomic(n + 1);
     memcpy(p, path, n + 1);
@@ -4985,7 +5042,7 @@ static bool vx_fs_make_dir(const char *path) {
     return true;
 }
 
-static int vx_fs_cmp(const void *a, const void *b) {
+VX_FN int vx_fs_cmp(const void *a, const void *b) {
     return strcmp(*(char *const *)a, *(char *const *)b);
 }
 
@@ -4999,7 +5056,7 @@ typedef struct {
     char *name;
 } vx_dir;
 
-static vx_dir *vx_opendir(const char *path) {
+VX_FN vx_dir *vx_opendir(const char *path) {
     size_t n = strlen(path);
     char *pattern = malloc(n + 3);
     if (!pattern) vx_out_of_memory();
@@ -5023,7 +5080,7 @@ static vx_dir *vx_opendir(const char *path) {
 }
 
 // Returns the name of the next entry of [d], or NULL after the last.
-static const char *vx_readdir(vx_dir *d) {
+VX_FN const char *vx_readdir(vx_dir *d) {
     if (!d->fresh && !FindNextFileW(d->h, &d->found)) return NULL;
     d->fresh = false;
     free(d->name);
@@ -5031,7 +5088,7 @@ static const char *vx_readdir(vx_dir *d) {
     return d->name;
 }
 
-static void vx_closedir(vx_dir *d) {
+VX_FN void vx_closedir(vx_dir *d) {
     FindClose(d->h);
     free(d->name);
     free(d);
@@ -5041,13 +5098,13 @@ typedef DIR vx_dir;
 #define vx_opendir opendir
 #define vx_closedir closedir
 
-static const char *vx_readdir(vx_dir *d) {
+VX_FN const char *vx_readdir(vx_dir *d) {
     struct dirent *e = readdir(d);
     return e ? e->d_name : NULL;
 }
 #endif
 
-static int64_t vx_fs_list_open(const char *path) {
+VX_FN int64_t vx_fs_list_open(const char *path) {
     vx_dir *d = vx_opendir(path);
     if (!d) { vx_errno = errno; return -1; }
     int64_t cap = 16, n = 0;
@@ -5072,7 +5129,7 @@ static int64_t vx_fs_list_open(const char *path) {
     return n;
 }
 
-static const char *vx_fs_list_name(int64_t i) {
+VX_FN const char *vx_fs_list_name(int64_t i) {
     return i >= 0 && i < vx_fs_entry_count ? vx_fs_entries[i] : NULL;
 }
 
@@ -5083,12 +5140,12 @@ enum { VX_J_NULL, VX_J_TRUE, VX_J_FALSE, VX_J_INT, VX_J_FLOAT, VX_J_STR, VX_J_LI
 
 typedef struct { int8_t kind; int64_t start, end; } vx_json_event;
 
-static VX_TLS vx_json_event *vx_json_events;
-static VX_TLS int64_t vx_json_len, vx_json_cap;
-static VX_TLS char vx_json_err[160];
-static VX_TLS int64_t vx_json_err_line, vx_json_err_col;
+VX_DATA VX_TLS vx_json_event *vx_json_events;
+VX_DATA VX_TLS int64_t vx_json_len, vx_json_cap;
+VX_DATA VX_TLS char vx_json_err[160];
+VX_DATA VX_TLS int64_t vx_json_err_line, vx_json_err_col;
 
-static void vx_json_add(int8_t kind, int64_t start, int64_t end) {
+VX_FN void vx_json_add(int8_t kind, int64_t start, int64_t end) {
     if (vx_json_len == vx_json_cap) {
         vx_json_cap = vx_json_cap ? vx_json_cap * 2 : 256;
         vx_json_events = realloc(vx_json_events, (size_t)vx_json_cap * sizeof(vx_json_event));
@@ -5098,7 +5155,7 @@ static void vx_json_add(int8_t kind, int64_t start, int64_t end) {
 }
 
 // Reports a scan error at byte [at] of [s], with its line and column.
-static bool vx_json_fail(const char *s, int64_t at, const char *what) {
+VX_FN bool vx_json_fail(const char *s, int64_t at, const char *what) {
     int64_t line = 1, col = 1;
     for (int64_t i = 0; i < at; i++) {
         if (s[i] == '\n') { line++; col = 1; } else if (((unsigned char)s[i] & 0xC0) != 0x80) col++;
@@ -5109,11 +5166,11 @@ static bool vx_json_fail(const char *s, int64_t at, const char *what) {
     return false;
 }
 
-static void vx_json_space(const char *s, int64_t n, int64_t *i) {
+VX_FN void vx_json_space(const char *s, int64_t n, int64_t *i) {
     while (*i < n && (s[*i] == ' ' || s[*i] == '\t' || s[*i] == '\n' || s[*i] == '\r')) (*i)++;
 }
 
-static bool vx_json_string(const char *s, int64_t n, int64_t *i) {
+VX_FN bool vx_json_string(const char *s, int64_t n, int64_t *i) {
     int64_t start = ++*i;
     while (*i < n && s[*i] != '"') {
         unsigned char c = (unsigned char)s[*i];
@@ -5140,7 +5197,7 @@ static bool vx_json_string(const char *s, int64_t n, int64_t *i) {
     return true;
 }
 
-static bool vx_json_number(const char *s, int64_t n, int64_t *i) {
+VX_FN bool vx_json_number(const char *s, int64_t n, int64_t *i) {
     int64_t start = *i;
     bool frac = false;
     if (s[*i] == '-') (*i)++;
@@ -5176,7 +5233,7 @@ static bool vx_json_number(const char *s, int64_t n, int64_t *i) {
     return true;
 }
 
-static bool vx_json_value(const char *s, int64_t n, int64_t *i, int depth) {
+VX_FN bool vx_json_value(const char *s, int64_t n, int64_t *i, int depth) {
     vx_json_space(s, n, i);
     if (*i >= n) return vx_json_fail(s, *i, "expected a value, found the end");
     if (depth > 512) return vx_json_fail(s, *i, "nested too deeply");
@@ -5227,7 +5284,7 @@ static bool vx_json_value(const char *s, int64_t n, int64_t *i, int depth) {
 
 // Checks [text] as JSON and records its events. Returns how many there
 // are, or -1 with the reason in vx_json_error.
-static int64_t vx_json_scan(vx_str text) {
+VX_FN int64_t vx_json_scan(vx_str text) {
     vx_json_src = text.ptr;
     vx_json_len = 0;
     int64_t i = 0;
@@ -5240,18 +5297,18 @@ static int64_t vx_json_scan(vx_str text) {
     return vx_json_len;
 }
 
-static vx_str vx_json_error(void) { return vx_str_from_c(vx_json_err); }
+VX_FN vx_str vx_json_error(void) { return vx_str_from_c(vx_json_err); }
 
-static int64_t vx_json_error_line(void) { return vx_json_err_line; }
+VX_FN int64_t vx_json_error_line(void) { return vx_json_err_line; }
 
-static int64_t vx_json_error_column(void) { return vx_json_err_col; }
+VX_FN int64_t vx_json_error_column(void) { return vx_json_err_col; }
 
 // A step from the outermost JSON value to the one being read: a field
 // name, or an item index when [key] has no pointer.
 typedef struct vx_jpath { const struct vx_jpath *up; vx_str key; int64_t index; } vx_jpath;
 
 // Returns [p] written as in `users[2].age`; empty for the outermost value.
-static vx_str vx_json_path(const vx_jpath *p) {
+VX_FN vx_str vx_json_path(const vx_jpath *p) {
     if (!p) return VX_LIT("");
     vx_str up = vx_json_path(p->up);
     char tail[32];
@@ -5273,7 +5330,7 @@ static vx_str vx_json_path(const vx_jpath *p) {
 }
 
 // Returns the path [inner], found inside the value at [outer].
-static vx_str vx_json_join(vx_str outer, vx_str inner) {
+VX_FN vx_str vx_json_join(vx_str outer, vx_str inner) {
     if (outer.len == 0) return inner;
     if (inner.len == 0) return outer;
     bool dot = inner.ptr[0] != '[';
@@ -5291,32 +5348,32 @@ static const char *const vx_json_kinds[] = {"null", "a bool", "an int", "a float
 
 // Returns the reason a value of kind [tag] doesn't fit where [want] is
 // expected.
-static vx_str vx_json_want(const char *want, int32_t tag) {
+VX_FN vx_str vx_json_want(const char *want, int32_t tag) {
     char buf[160];
     snprintf(buf, sizeof buf, "expected %s, found %s", want, tag >= 0 && tag < 7 ? vx_json_kinds[tag] : "a value");
     return vx_str_from_c(buf);
 }
 
 // Returns the reason [name] doesn't name a case of the enum [type].
-static vx_str vx_json_unknown_case(vx_str name, const char *type) {
+VX_FN vx_str vx_json_unknown_case(vx_str name, const char *type) {
     size_t n = (size_t)name.len + strlen(type) + 32;
     char *buf = vx_alloc_atomic(n);
     int len = snprintf(buf, n, "unknown case '%.*s' of %s", (int)name.len, name.ptr, type);
     return (vx_str){buf, len};
 }
 
-static int64_t vx_json_kind(int64_t i) { return vx_json_events[i].kind; }
+VX_FN int64_t vx_json_kind(int64_t i) { return vx_json_events[i].kind; }
 
-static int64_t vx_json_int(int64_t i) {
+VX_FN int64_t vx_json_int(int64_t i) {
     return strtoll(vx_json_src + vx_json_events[i].start, NULL, 10);
 }
 
-static double vx_json_float(int64_t i) {
+VX_FN double vx_json_float(int64_t i) {
     return strtod(vx_json_src + vx_json_events[i].start, NULL);
 }
 
 // Writes code point [cp] to [out] as UTF-8, returning the bytes written.
-static int vx_json_utf8(char *out, uint32_t cp) {
+VX_FN int vx_json_utf8(char *out, uint32_t cp) {
     if (cp < 0x80) { out[0] = (char)cp; return 1; }
     if (cp < 0x800) { out[0] = (char)(0xC0 | cp >> 6); out[1] = (char)(0x80 | (cp & 0x3F)); return 2; }
     if (cp < 0x10000) {
@@ -5329,7 +5386,7 @@ static int vx_json_utf8(char *out, uint32_t cp) {
 }
 
 // Returns the string of event [i], with its escapes decoded.
-static vx_str vx_json_text(int64_t i) {
+VX_FN vx_str vx_json_text(int64_t i) {
     const char *s = vx_json_src + vx_json_events[i].start;
     int64_t n = vx_json_events[i].end - vx_json_events[i].start;
     if (!memchr(s, '\\', (size_t)n)) return vx_str_new(s, n);
@@ -5366,7 +5423,7 @@ static vx_str vx_json_text(int64_t i) {
 }
 
 // Returns [s] as a JSON string literal, quotes included.
-static vx_str vx_json_quote(vx_str s) {
+VX_FN vx_str vx_json_quote(vx_str s) {
     int64_t extra = 2;
     for (int64_t i = 0; i < s.len; i++) {
         unsigned char c = (unsigned char)s.ptr[i];
@@ -5395,7 +5452,7 @@ static vx_str vx_json_quote(vx_str s) {
 }
 
 // Returns [v] written as a JSON number, or "null" when it isn't finite.
-static vx_str vx_json_number_str(double v) {
+VX_FN vx_str vx_json_number_str(double v) {
     if (!isfinite(v)) return VX_LIT("null");
     char buf[32];
     int n = 0;
@@ -5407,12 +5464,12 @@ static vx_str vx_json_number_str(double v) {
     return vx_str_new(buf, n);
 }
 
-static int64_t vx_os_argc(void) { return vx_argc; }
+VX_FN int64_t vx_os_argc(void) { return vx_argc; }
 
-static const char *vx_os_arg(int64_t i) { return i >= 0 && i < vx_argc ? vx_argv[i] : NULL; }
+VX_FN const char *vx_os_arg(int64_t i) { return i >= 0 && i < vx_argc ? vx_argv[i] : NULL; }
 
 __attribute__((noreturn))
-static void vx_os_exit(int64_t code) {
+VX_FN void vx_os_exit(int64_t code) {
     // Leaving from a fatal error hook runs the hooks left, then ends the
     // program as the error would have.
     if (vx_fatal_mine) vx_fatal_next();
@@ -5423,7 +5480,7 @@ static void vx_os_exit(int64_t code) {
 #ifdef _WIN32
 // Returns a copy of the malloc'd string [s] on the collected heap, and
 // frees [s].
-static const char *vx_collected(char *s) {
+VX_FN const char *vx_collected(char *s) {
     size_t n = strlen(s);
     char *out = vx_alloc_atomic(n + 1);
     memcpy(out, s, n + 1);
@@ -5431,7 +5488,7 @@ static const char *vx_collected(char *s) {
     return out;
 }
 
-static const char *vx_os_cwd(void) {
+VX_FN const char *vx_os_cwd(void) {
     wchar_t *w = _wgetcwd(NULL, 0);
     if (!w) { vx_errno = errno; return NULL; }
     const char *out = vx_collected(vx_utf8_of(w, -1));
@@ -5440,7 +5497,7 @@ static const char *vx_os_cwd(void) {
 }
 
 // Returns the environment variable [name], or NULL when it isn't set.
-static const char *vx_os_get_env(const char *name) {
+VX_FN const char *vx_os_get_env(const char *name) {
     wchar_t *wname = vx_utf16_of(name);
     DWORD n = GetEnvironmentVariableW(wname, NULL, 0);
     if (n == 0) {
@@ -5459,7 +5516,7 @@ static const char *vx_os_get_env(const char *name) {
 
 // Sets the environment variable [name] for this program, its C library
 // and the programs it starts.
-static void vx_os_set_env(const char *name, const char *value) {
+VX_FN void vx_os_set_env(const char *name, const char *value) {
     wchar_t *wname = vx_utf16_of(name), *wvalue = vx_utf16_of(value);
     _wputenv_s(wname, wvalue);
     // The C library removes a variable set to "", which Windows keeps.
@@ -5469,9 +5526,9 @@ static void vx_os_set_env(const char *name, const char *value) {
 }
 
 // Returns the exit status of a finished child.
-static int64_t vx_os_status(int status) { return status; }
+VX_FN int64_t vx_os_status(int status) { return status; }
 #else
-static const char *vx_os_cwd(void) {
+VX_FN const char *vx_os_cwd(void) {
     char buf[4096];
     if (!getcwd(buf, sizeof buf)) { vx_errno = errno; return NULL; }
     size_t n = strlen(buf);
@@ -5481,13 +5538,13 @@ static const char *vx_os_cwd(void) {
 }
 
 // Returns the environment variable [name], or NULL when it isn't set.
-static const char *vx_os_get_env(const char *name) { return getenv(name); }
+VX_FN const char *vx_os_get_env(const char *name) { return getenv(name); }
 
-static void vx_os_set_env(const char *name, const char *value) { setenv(name, value, 1); }
+VX_FN void vx_os_set_env(const char *name, const char *value) { setenv(name, value, 1); }
 
 // Returns the exit status of a finished child, or 128 + the signal that
 // stopped it.
-static int64_t vx_os_status(int status) {
+VX_FN int64_t vx_os_status(int status) {
     if (WIFEXITED(status)) return WEXITSTATUS(status);
     if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
     return -1;
@@ -5496,7 +5553,7 @@ static int64_t vx_os_status(int status) {
 
 // Runs [cmd] with the shell; returns its exit status, or -1 if it couldn't
 // start.
-static int64_t vx_os_run(const char *cmd) {
+VX_FN int64_t vx_os_run(const char *cmd) {
 #ifdef VX_IOS
     (void)cmd;
     vx_errno = VX_NO_SPAWN;
@@ -5509,11 +5566,11 @@ static int64_t vx_os_run(const char *cmd) {
 #endif
 }
 
-static int64_t vx_os_last_status;
+VX_DATA int64_t vx_os_last_status;
 
 // Runs [cmd] with the shell and returns what it printed; its exit status
 // is left in vx_os_last_status.
-static const char *vx_os_output(const char *cmd) {
+VX_FN const char *vx_os_output(const char *cmd) {
 #ifdef VX_IOS
     (void)cmd;
     vx_errno = VX_NO_SPAWN;
@@ -5537,7 +5594,7 @@ static const char *vx_os_output(const char *cmd) {
     return buf;
 }
 
-static int64_t vx_os_status_of_last(void) { return vx_os_last_status; }
+VX_FN int64_t vx_os_status_of_last(void) { return vx_os_last_status; }
 
 // --- Regular expressions ---
 //
@@ -5597,17 +5654,17 @@ typedef struct {
     char err[200];
 } vx_re_parser;
 
-static VX_TLS char vx_re_err[256];
+VX_DATA VX_TLS char vx_re_err[256];
 
 // Returns the character index of byte [i] of the pattern, for messages.
-static int64_t vx_re_column(vx_re_parser *ps, int64_t i) {
+VX_FN int64_t vx_re_column(vx_re_parser *ps, int64_t i) {
     vx_str s = {ps->p, ps->n};
     int64_t col = 0;
     for (int64_t b = 0; b < i && b < ps->n; b += vx_utf8_width(s, b)) col++;
     return col;
 }
 
-static int vx_re_fail(vx_re_parser *ps, int64_t at, const char *fmt, ...) {
+VX_FN int vx_re_fail(vx_re_parser *ps, int64_t at, const char *fmt, ...) {
     if (ps->failed) return -1;
     ps->failed = true;
     char msg[160];
@@ -5619,7 +5676,7 @@ static int vx_re_fail(vx_re_parser *ps, int64_t at, const char *fmt, ...) {
     return -1;
 }
 
-static int vx_re_node_new(vx_re_parser *ps, int kind) {
+VX_FN int vx_re_node_new(vx_re_parser *ps, int kind) {
     if (ps->nn == ps->ncap) {
         ps->ncap = ps->ncap ? ps->ncap * 2 : 32;
         ps->nodes = realloc(ps->nodes, (size_t)ps->ncap * sizeof(vx_re_node));
@@ -5629,7 +5686,7 @@ static int vx_re_node_new(vx_re_parser *ps, int kind) {
     return ps->nn++;
 }
 
-static int vx_re_pair(vx_re_parser *ps, int kind, int a, int b) {
+VX_FN int vx_re_pair(vx_re_parser *ps, int kind, int a, int b) {
     if (a < 0) return b;
     if (b < 0) return a;
     int n = vx_re_node_new(ps, kind);
@@ -5638,7 +5695,7 @@ static int vx_re_pair(vx_re_parser *ps, int kind, int a, int b) {
     return n;
 }
 
-static void vx_re_range(vx_re_parser *ps, uint32_t lo, uint32_t hi) {
+VX_FN void vx_re_range(vx_re_parser *ps, uint32_t lo, uint32_t hi) {
     if (ps->nr + 2 > ps->rcap) {
         ps->rcap = ps->rcap ? ps->rcap * 2 : 32;
         ps->ranges = realloc(ps->ranges, (size_t)ps->rcap * sizeof(uint32_t));
@@ -5649,7 +5706,7 @@ static void vx_re_range(vx_re_parser *ps, uint32_t lo, uint32_t hi) {
 }
 
 // Returns the code point at byte [*i] of the pattern and moves past it.
-static uint32_t vx_re_decode(const char *p, int64_t n, int64_t *i) {
+VX_FN uint32_t vx_re_decode(const char *p, int64_t n, int64_t *i) {
     vx_str s = {p, n};
     int64_t w = vx_utf8_width(s, *i);
     unsigned char c = (unsigned char)p[*i];
@@ -5664,7 +5721,7 @@ static uint32_t vx_re_decode(const char *p, int64_t n, int64_t *i) {
 
 // Adds the ranges of the class escape [c] (d, w or s, in either case),
 // negated for the capital letters inside a bracket class.
-static void vx_re_class_escape(vx_re_parser *ps, char c) {
+VX_FN void vx_re_class_escape(vx_re_parser *ps, char c) {
     switch (c | 0x20) {
     case 'd':
         vx_re_range(ps, '0', '9');
@@ -5683,7 +5740,7 @@ static void vx_re_class_escape(vx_re_parser *ps, char c) {
 }
 
 // Adds the complement of the ranges from [start] on, which are sorted.
-static void vx_re_complement(vx_re_parser *ps, int start) {
+VX_FN void vx_re_complement(vx_re_parser *ps, int start) {
     int end = ps->nr;
     uint32_t next = 0;
     for (int k = start; k < end; k += 2) {
@@ -5697,7 +5754,7 @@ static void vx_re_complement(vx_re_parser *ps, int start) {
 
 // Reads the escape after a backslash at [*i] that stands for one
 // character, or returns false for an unknown one.
-static bool vx_re_char_escape(vx_re_parser *ps, uint32_t *out) {
+VX_FN bool vx_re_char_escape(vx_re_parser *ps, uint32_t *out) {
     char c = ps->p[ps->i];
     static const char map[][2] = {{'n', '\n'}, {'t', '\t'}, {'r', '\r'}, {'f', '\f'}, {'v', '\v'}, {'0', 0}};
     for (size_t k = 0; k < sizeof map / sizeof map[0]; k++) {
@@ -5716,7 +5773,7 @@ static bool vx_re_char_escape(vx_re_parser *ps, uint32_t *out) {
 }
 
 // Parses a bracket class; [*i] is just past the [.
-static int vx_re_parse_class(vx_re_parser *ps) {
+VX_FN int vx_re_parse_class(vx_re_parser *ps) {
     int64_t open = ps->i - 1;
     bool neg = false;
     if (ps->i < ps->n && ps->p[ps->i] == '^') {
@@ -5806,10 +5863,10 @@ static int vx_re_parse_class(vx_re_parser *ps) {
     return node;
 }
 
-static int vx_re_parse_alt(vx_re_parser *ps, int depth);
+VX_FN int vx_re_parse_alt(vx_re_parser *ps, int depth);
 
 // Reads a whole number at [*i] for a repeat count; -1 when there is none.
-static int vx_re_count(vx_re_parser *ps) {
+VX_FN int vx_re_count(vx_re_parser *ps) {
     if (ps->i >= ps->n || !isdigit((unsigned char)ps->p[ps->i])) return -1;
     int v = 0;
     while (ps->i < ps->n && isdigit((unsigned char)ps->p[ps->i])) {
@@ -5819,7 +5876,7 @@ static int vx_re_count(vx_re_parser *ps) {
     return v;
 }
 
-static int vx_re_parse_atom(vx_re_parser *ps, int depth) {
+VX_FN int vx_re_parse_atom(vx_re_parser *ps, int depth) {
     int64_t at = ps->i;
     char c = ps->p[ps->i];
     switch (c) {
@@ -5921,7 +5978,7 @@ static int vx_re_parse_atom(vx_re_parser *ps, int depth) {
 }
 
 // Parses an atom and the repeat after it, if any.
-static int vx_re_parse_repeat(vx_re_parser *ps, int depth) {
+VX_FN int vx_re_parse_repeat(vx_re_parser *ps, int depth) {
     int atom = vx_re_parse_atom(ps, depth);
     if (ps->failed || ps->i >= ps->n) return atom;
     int64_t at = ps->i;
@@ -5966,7 +6023,7 @@ static int vx_re_parse_repeat(vx_re_parser *ps, int depth) {
     return node;
 }
 
-static int vx_re_parse_cat(vx_re_parser *ps, int depth) {
+VX_FN int vx_re_parse_cat(vx_re_parser *ps, int depth) {
     int left = -1;
     while (!ps->failed && ps->i < ps->n && ps->p[ps->i] != '|' && !(ps->p[ps->i] == ')' && depth > 0)) {
         left = vx_re_pair(ps, VX_RN_CAT, left, vx_re_parse_repeat(ps, depth));
@@ -5974,7 +6031,7 @@ static int vx_re_parse_cat(vx_re_parser *ps, int depth) {
     return left < 0 ? vx_re_node_new(ps, VX_RN_EMPTY) : left;
 }
 
-static int vx_re_parse_alt(vx_re_parser *ps, int depth) {
+VX_FN int vx_re_parse_alt(vx_re_parser *ps, int depth) {
     if (depth > 200) return vx_re_fail(ps, ps->i, "groups are nested too deeply");
     int left = vx_re_parse_cat(ps, depth);
     while (!ps->failed && ps->i < ps->n && ps->p[ps->i] == '|') {
@@ -5988,7 +6045,7 @@ static int vx_re_parse_alt(vx_re_parser *ps, int depth) {
     return left;
 }
 
-static int vx_re_emit(vx_re_prog *p, vx_re_inst in) {
+VX_FN int vx_re_emit(vx_re_prog *p, vx_re_inst in) {
     if (p->n == p->cap) {
         p->cap = p->cap ? p->cap * 2 : 64;
         p->code = realloc(p->code, (size_t)p->cap * sizeof(vx_re_inst));
@@ -5999,7 +6056,7 @@ static int vx_re_emit(vx_re_prog *p, vx_re_inst in) {
 }
 
 // Writes the program for node [k]; false when it grows too long.
-static bool vx_re_gen(vx_re_parser *ps, vx_re_prog *p, int k) {
+VX_FN bool vx_re_gen(vx_re_parser *ps, vx_re_prog *p, int k) {
     if (p->n > VX_RE_MAX_PROG) return false;
     vx_re_node *nd = &ps->nodes[k];
     switch (nd->kind) {
@@ -6089,7 +6146,7 @@ static bool vx_re_gen(vx_re_parser *ps, vx_re_prog *p, int k) {
     return true;
 }
 
-static void vx_re_prog_free(vx_re_prog *p) {
+VX_FN void vx_re_prog_free(vx_re_prog *p) {
     if (!p) return;
     for (int g = 0; g < p->groups; g++) free(p->names[g]);
     free(p->names);
@@ -6099,7 +6156,7 @@ static void vx_re_prog_free(vx_re_prog *p) {
 }
 
 // Compiles [pattern], or returns NULL with the reason in vx_re_err.
-static vx_re_prog *vx_re_build(vx_str pattern) {
+VX_FN vx_re_prog *vx_re_build(vx_str pattern) {
     vx_re_parser ps = {.p = pattern.ptr, .n = pattern.len};
     if (ps.n >= 4 && memcmp(ps.p, "(?i)", 4) == 0) {
         ps.icase = true;
@@ -6138,11 +6195,11 @@ typedef struct {
     vx_re_prog *prog;
     uint64_t used;
 } vx_re_entry;
-static VX_TLS vx_re_entry vx_re_cache[VX_RE_CACHE];
-static VX_TLS uint64_t vx_re_clock;
+VX_DATA VX_TLS vx_re_entry vx_re_cache[VX_RE_CACHE];
+VX_DATA VX_TLS uint64_t vx_re_clock;
 
 // Returns the program for [pattern], compiling it if it isn't cached.
-static vx_re_prog *vx_re_get(vx_str pattern) {
+VX_FN vx_re_prog *vx_re_get(vx_str pattern) {
     vx_re_entry *slot = &vx_re_cache[0];
     for (int k = 0; k < VX_RE_CACHE; k++) {
         vx_re_entry *e = &vx_re_cache[k];
@@ -6167,16 +6224,16 @@ static vx_re_prog *vx_re_get(vx_str pattern) {
 
 // Compiles [pattern] and returns its number of groups, or -1 with the
 // reason in vx_re_error.
-static int64_t vx_re_compile(vx_str pattern) {
+VX_FN int64_t vx_re_compile(vx_str pattern) {
     vx_re_prog *p = vx_re_get(pattern);
     return p ? p->groups : -1;
 }
 
-static vx_str vx_re_error(void) { return vx_str_from_c(vx_re_err); }
+VX_FN vx_str vx_re_error(void) { return vx_str_from_c(vx_re_err); }
 
 // Returns the name of group [g] of [pattern], counting from 1, or a
 // string with a null pointer for a group without one.
-static vx_str vx_re_name(vx_str pattern, int64_t g) {
+VX_FN vx_str vx_re_name(vx_str pattern, int64_t g) {
     vx_re_prog *p = vx_re_get(pattern);
     if (!p || g < 1 || g > p->groups || !p->names[g - 1]) return (vx_str){NULL, 0};
     return vx_str_from_c(p->names[g - 1]);
@@ -6185,24 +6242,24 @@ static vx_str vx_re_name(vx_str pattern, int64_t g) {
 // Which (instruction, position) pairs the current search has tried: a
 // row of bits for each text position, valid when its generation is the
 // current one, so a new search clears only the rows it reaches.
-static VX_TLS uint8_t *vx_re_bits;
-static VX_TLS uint32_t *vx_re_gens;
-static VX_TLS size_t vx_re_bits_cap, vx_re_gens_cap, vx_re_row_bytes;
-static VX_TLS uint32_t vx_re_gen_now;
+VX_DATA VX_TLS uint8_t *vx_re_bits;
+VX_DATA VX_TLS uint32_t *vx_re_gens;
+VX_DATA VX_TLS size_t vx_re_bits_cap, vx_re_gens_cap, vx_re_row_bytes;
+VX_DATA VX_TLS uint32_t vx_re_gen_now;
 
 // The jobs left to try: a position to try an instruction at, or a slot
 // to restore when backtracking past the save that set it.
 typedef struct { int32_t pc, slot; int64_t pos; } vx_re_job;
-static VX_TLS vx_re_job *vx_re_stack;
-static VX_TLS size_t vx_re_stack_cap;
+VX_DATA VX_TLS vx_re_job *vx_re_stack;
+VX_DATA VX_TLS size_t vx_re_stack_cap;
 
 // The slots of the last match: two byte offsets per group, -1 when unset.
-static VX_TLS int64_t *vx_re_caps;
-static VX_TLS size_t vx_re_caps_cap;
+VX_DATA VX_TLS int64_t *vx_re_caps;
+VX_DATA VX_TLS size_t vx_re_caps_cap;
 
 // Prepares the memory of tried pairs for a search of [rows] positions
 // with a program of [prog_len] instructions.
-static void vx_re_memo(size_t rows, int prog_len) {
+VX_FN void vx_re_memo(size_t rows, int prog_len) {
     size_t row_bytes = ((size_t)prog_len + 7) / 8;
     size_t need = rows * row_bytes;
     // A buffer left large by a long text is given back.
@@ -6230,7 +6287,7 @@ static void vx_re_memo(size_t rows, int prog_len) {
 }
 
 // Marks instruction [pc] at [pos] as tried, and reports whether it was.
-static inline bool vx_re_seen(int32_t pc, int64_t pos) {
+VX_FN inline bool vx_re_seen(int32_t pc, int64_t pos) {
     uint8_t *row = vx_re_bits + (size_t)pos * vx_re_row_bytes;
     if (vx_re_gens[pos] != vx_re_gen_now) {
         memset(row, 0, vx_re_row_bytes);
@@ -6242,7 +6299,7 @@ static inline bool vx_re_seen(int32_t pc, int64_t pos) {
     return false;
 }
 
-static inline void vx_re_push(int32_t pc, int32_t slot, int64_t pos, size_t *len) {
+VX_FN inline void vx_re_push(int32_t pc, int32_t slot, int64_t pos, size_t *len) {
     if (*len == vx_re_stack_cap) {
         vx_re_stack_cap = vx_re_stack_cap ? vx_re_stack_cap * 2 : 256;
         vx_re_stack = realloc(vx_re_stack, vx_re_stack_cap * sizeof(vx_re_job));
@@ -6251,13 +6308,13 @@ static inline void vx_re_push(int32_t pc, int32_t slot, int64_t pos, size_t *len
     vx_re_stack[(*len)++] = (vx_re_job){pc, slot, pos};
 }
 
-static inline bool vx_re_word(const char *s, int64_t n, int64_t i) {
+VX_FN inline bool vx_re_word(const char *s, int64_t n, int64_t i) {
     if (i < 0 || i >= n) return false;
     unsigned char c = (unsigned char)s[i];
     return isalnum(c) || c == '_';
 }
 
-static bool vx_re_in_class(const vx_re_prog *p, const vx_re_inst *in, uint32_t cp) {
+VX_FN bool vx_re_in_class(const vx_re_prog *p, const vx_re_inst *in, uint32_t cp) {
     const uint32_t *r = p->ranges + in->x;
     for (int k = 0; k < in->y; k++) {
         if (cp < r[2 * k]) return false;
@@ -6268,7 +6325,7 @@ static bool vx_re_in_class(const vx_re_prog *p, const vx_re_inst *in, uint32_t c
 
 // Tries to match [p] starting at byte [start] of [text]. With [whole],
 // the match must also reach the end of the text.
-static bool vx_re_run(const vx_re_prog *p, vx_str text, int64_t start, bool whole) {
+VX_FN bool vx_re_run(const vx_re_prog *p, vx_str text, int64_t start, bool whole) {
     const char *s = text.ptr;
     int64_t n = text.len;
     size_t len = 0;
@@ -6329,11 +6386,11 @@ static bool vx_re_run(const vx_re_prog *p, vx_str text, int64_t start, bool whol
 
 // The last byte offset turned into a character index, so the next one in
 // the same text counts on from there.
-static VX_TLS const char *vx_re_index_text;
-static VX_TLS int64_t vx_re_index_byte, vx_re_index_char;
+VX_DATA VX_TLS const char *vx_re_index_text;
+VX_DATA VX_TLS int64_t vx_re_index_byte, vx_re_index_char;
 
 // Returns the character index of byte [b] of [text].
-static int64_t vx_re_chars(vx_str text, int64_t b) {
+VX_FN int64_t vx_re_chars(vx_str text, int64_t b) {
     int64_t i = 0, c = 0;
     if (text.ptr == vx_re_index_text && b >= vx_re_index_byte) {
         i = vx_re_index_byte;
@@ -6347,12 +6404,12 @@ static int64_t vx_re_chars(vx_str text, int64_t b) {
 }
 
 // Forgets the character index kept for vx_re_chars, before a new text.
-static void vx_re_reset(void) { vx_re_index_text = NULL; }
+VX_FN void vx_re_reset(void) { vx_re_index_text = NULL; }
 
 // Searches [text] for [pattern] from byte [from], keeping the groups of
 // the match for vx_re_cap. With [whole], the match must cover the text
 // from [from] to the end.
-static bool vx_re_exec(vx_str pattern, vx_str text, int64_t from, bool whole) {
+VX_FN bool vx_re_exec(vx_str pattern, vx_str text, int64_t from, bool whole) {
     vx_re_prog *p = vx_re_get(pattern);
     if (!p || from < 0 || from > text.len) return false;
     size_t slots = 2 * ((size_t)p->groups + 1);
@@ -6374,24 +6431,24 @@ static bool vx_re_exec(vx_str pattern, vx_str text, int64_t from, bool whole) {
 
 // Returns slot [k] of the last match: the start of group k/2 for even k,
 // its end for odd k, as a byte offset, or -1 when it took no part.
-static int64_t vx_re_cap(int64_t k) {
+VX_FN int64_t vx_re_cap(int64_t k) {
     return k >= 0 && (size_t)k < vx_re_caps_cap ? vx_re_caps[k] : -1;
 }
 
 // Returns bytes [a] to [b] of [text].
-static vx_str vx_re_slice(vx_str text, int64_t a, int64_t b) {
+VX_FN vx_str vx_re_slice(vx_str text, int64_t a, int64_t b) {
     if (a < 0 || b > text.len || b < a) return VX_LIT("");
     return vx_str_new(text.ptr + a, b - a);
 }
 
 // Returns the byte after the character at byte [b] of [text], or -1 at
 // the end.
-static int64_t vx_re_next(vx_str text, int64_t b) {
+VX_FN int64_t vx_re_next(vx_str text, int64_t b) {
     return b < text.len ? b + vx_utf8_width(text, b) : -1;
 }
 
 // Returns the length of [text] in bytes.
-static int64_t vx_re_bytes(vx_str text) { return text.len; }
+VX_FN int64_t vx_re_bytes(vx_str text) { return text.len; }
 
 // --- Async ---
 
@@ -6399,10 +6456,10 @@ static int64_t vx_re_bytes(vx_str text) { return text.len; }
 // registers on the running stack and its stack pointer in [save]. A task
 // starts in vx_task_boot, with the task in a callee-saved register.
 void vx_ctx_switch(void **save, void *to);
-void vx_task_main(vx_task *t);
+VX_PUB void vx_task_main(vx_task *t);
 
 #if defined(__aarch64__)
-__asm__(
+VX_ASM(
     ".text\n"
     ".p2align 2\n"
     ".globl " VX_SYM("vx_ctx_switch") "\n"
@@ -6445,7 +6502,7 @@ __asm__(
 // The Windows x64 convention also keeps rdi, rsi and xmm6 to xmm15, and
 // the thread information block holds the bounds of the running stack:
 // its base, its limit and where its memory starts.
-__asm__(
+VX_ASM(
     ".text\n"
     ".globl " VX_SYM("vx_ctx_switch") "\n"
     VX_SYM("vx_ctx_switch") ":\n"
@@ -6506,7 +6563,7 @@ __asm__(
 #define VX_FRAME_TASK 208 // r12
 #define VX_FRAME_RET 248
 #elif defined(__x86_64__)
-__asm__(
+VX_ASM(
     ".text\n"
     ".globl " VX_SYM("vx_ctx_switch") "\n"
     VX_SYM("vx_ctx_switch") ":\n"
@@ -6536,7 +6593,7 @@ __asm__(
 // ARMv6-M, such as the Cortex-M0+ of the RP2040: Thumb only, no floating
 // point registers, and push and pop reach r8 to r11 only through r0 to r7.
 // r3 pads the frame to 8 bytes, as the procedure call standard keeps sp.
-__asm__(
+VX_ASM(
     ".text\n"
     ".syntax unified\n"
     ".thumb\n"
@@ -6585,7 +6642,7 @@ __asm__(
 #else
 #define VX_ARM_MODE ".arm\n"
 #endif
-__asm__(
+VX_ASM(
     ".text\n"
     ".syntax unified\n"
     ".arm\n"
@@ -6626,7 +6683,7 @@ void vx_task_boot(void);
 #define VX_ASAN 1
 // Tasks switch stacks, which fake stacks don't follow, and the collector
 // owns the heap, so leak reports would only list its memory.
-const char *__asan_default_options(void) { return "detect_stack_use_after_return=0:detect_leaks=0"; }
+VX_PUB const char *__asan_default_options(void) { return "detect_stack_use_after_return=0:detect_leaks=0"; }
 void __sanitizer_start_switch_fiber(void **fake_stack_save, const void *bottom, size_t size);
 void __sanitizer_finish_switch_fiber(void *fake_stack_save, const void **bottom_old, size_t *size_old);
 void __asan_unpoison_memory_region(const volatile void *addr, size_t size);
@@ -6635,50 +6692,50 @@ void __asan_unpoison_memory_region(const volatile void *addr, size_t size);
 #ifdef _WIN32
 // Returns a new task stack of [size] bytes, starting with VX_STACK_GUARD,
 // or NULL.
-static char *vx_stack_new(size_t size) {
+VX_FN char *vx_stack_new(size_t size) {
     char *p = VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     DWORD old;
     if (p) VirtualProtect(p + VX_STACK_GUARD - VX_GUARD_PAGE, VX_GUARD_PAGE, PAGE_READWRITE | PAGE_GUARD, &old);
     return p;
 }
 
-static void vx_stack_free(char *p, size_t size) {
+VX_FN void vx_stack_free(char *p, size_t size) {
     (void)size;
     VirtualFree(p, 0, MEM_RELEASE);
 }
 #elif defined(VX_FREESTANDING)
 // Returns a new task stack of [size] bytes from the arena, starting with
 // its canary, or NULL.
-static char *vx_stack_new(size_t size) {
+VX_FN char *vx_stack_new(size_t size) {
     char *p = malloc(size);
     if (p) *(uint32_t *)p = VX_CANARY;
     return p;
 }
 
-static void vx_stack_free(char *p, size_t size) {
+VX_FN void vx_stack_free(char *p, size_t size) {
     (void)size;
     free(p);
 }
 #else
 // Returns a new task stack of [size] bytes, starting with a guard page,
 // or NULL.
-static char *vx_stack_new(size_t size) {
+VX_FN char *vx_stack_new(size_t size) {
     char *p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (p == MAP_FAILED) return NULL;
     mprotect(p, VX_STACK_GUARD, PROT_NONE);
     return p;
 }
 
-static void vx_stack_free(char *p, size_t size) { munmap(p, size); }
+VX_FN void vx_stack_free(char *p, size_t size) { munmap(p, size); }
 #endif
 
 // Stacks of finished tasks, kept for new ones.
-static VX_TLS char *vx_spare_stacks[64];
-static VX_TLS int vx_spare_len;
+VX_DATA VX_TLS char *vx_spare_stacks[64];
+VX_DATA VX_TLS int vx_spare_len;
 
 // Switches from the running task to [to], which runs until it switches
 // back. [ending] is set when the running task has finished.
-static void vx_switch(vx_task *to, bool ending) {
+VX_FN void vx_switch(vx_task *to, bool ending) {
     vx_task *from = vx_cur;
 #ifdef VX_FREESTANDING
     if (from->stack ? *(uint32_t *)from->stack != VX_CANARY : !vx_mcu_stack_ok()) {
@@ -6704,7 +6761,7 @@ static void vx_switch(vx_task *to, bool ending) {
 #endif
 }
 
-static void vx_task_free(vx_task *t) {
+VX_FN void vx_task_free(vx_task *t) {
     for (size_t i = 0; i < vx_tasks_len; i++) {
         if (vx_tasks[i] == t) {
             vx_tasks[i] = vx_tasks[--vx_tasks_len];
@@ -6728,7 +6785,7 @@ static void vx_task_free(vx_task *t) {
 }
 
 // Runs task [t] until it waits or finishes, then returns.
-static void vx_resume(vx_task *t) {
+VX_FN void vx_resume(vx_task *t) {
     vx_task *self = vx_cur;
     t->caller = self;
     vx_switch(t, false);
@@ -6739,13 +6796,13 @@ static void vx_resume(vx_task *t) {
 
 // Returns from the running task to the one that resumed it, until it is
 // resumed again.
-static void vx_suspend(void) {
+VX_FN void vx_suspend(void) {
     vx_switch(vx_cur->caller, false);
 }
 
-__attribute__((noreturn)) static void vx_task_end(vx_task *t);
+__attribute__((noreturn)) VX_FN void vx_task_end(vx_task *t);
 
-void vx_task_main(vx_task *t) {
+VX_PUB void vx_task_main(vx_task *t) {
 #ifdef VX_ASAN
     const void *bottom;
     size_t size;
@@ -6760,12 +6817,12 @@ void vx_task_main(vx_task *t) {
     vx_task_end(t);
 }
 
-static void vx_future_own(struct vx_future *f, vx_task *t);
+VX_FN void vx_future_own(struct vx_future *f, vx_task *t);
 
-static VX_TLS uint64_t vx_task_ids;
+VX_DATA VX_TLS uint64_t vx_task_ids;
 
 // Returns a task that will run [entry] with [arg] when first resumed.
-static vx_task *vx_task_make(void (*entry)(void *), void *arg) {
+VX_FN vx_task *vx_task_make(void (*entry)(void *), void *arg) {
     vx_task *t = calloc(1, sizeof(vx_task));
     if (!t) vx_out_of_memory();
     t->id = ++vx_task_ids;
@@ -6802,7 +6859,7 @@ static vx_task *vx_task_make(void (*entry)(void *), void *arg) {
 // Starts a task that runs [entry] with [arg] and settles [f], which may be
 // NULL, and runs it until it first waits. It is a child of the running
 // task.
-static void vx_go_f(void (*entry)(void *), void *arg, struct vx_future *f) {
+VX_FN void vx_go_f(void (*entry)(void *), void *arg, struct vx_future *f) {
     vx_task *t = vx_task_make(entry, arg);
     t->parent = vx_cur;
 #ifdef VX_TRACES
@@ -6818,7 +6875,7 @@ static void vx_go_f(void (*entry)(void *), void *arg, struct vx_future *f) {
     vx_resume(t);
 }
 
-static void vx_go(void (*entry)(void *), void *arg) { vx_go_f(entry, arg, NULL); }
+VX_FN void vx_go(void (*entry)(void *), void *arg) { vx_go_f(entry, arg, NULL); }
 
 // A future: the result of async work, filled in once it is done. The
 // value of [size] bytes follows the header.
@@ -6833,10 +6890,10 @@ typedef struct vx_future {
     _Alignas(16) char value[];
 } vx_future;
 
-static void vx_future_own(struct vx_future *f, vx_task *t) { f->task = t; }
+VX_FN void vx_future_own(struct vx_future *f, vx_task *t) { f->task = t; }
 
 // Returns a pending future of a value of [size] bytes laid out as [mask].
-static vx_future *vx_future_new(int64_t size, uint64_t mask) {
+VX_FN vx_future *vx_future_new(int64_t size, uint64_t mask) {
     size_t n = sizeof(vx_future) + (size_t)size;
     vx_future *f = vx_alloc_obj(n, n > 512 ? ~(uint64_t)0 : VX_FIELD(vx_future, err, 1) | VX_SH(mask, offsetof(vx_future, value)));
     f->size = size;
@@ -6844,9 +6901,9 @@ static vx_future *vx_future_new(int64_t size, uint64_t mask) {
 }
 
 // Tasks ready to run, in order.
-static VX_TLS vx_task *vx_ready_head, *vx_ready_tail;
+VX_DATA VX_TLS vx_task *vx_ready_head, *vx_ready_tail;
 
-static void vx_ready(vx_task *t) {
+VX_FN void vx_ready(vx_task *t) {
     t->next = NULL;
     if (vx_ready_tail) {
         vx_ready_tail->next = t;
@@ -6856,7 +6913,7 @@ static void vx_ready(vx_task *t) {
     vx_ready_tail = t;
 }
 
-static void vx_future_settle(vx_future *f, int32_t state) {
+VX_FN void vx_future_settle(vx_future *f, int32_t state) {
     if (f->state != 0) return;
     f->state = state;
     vx_task *w = f->waiters;
@@ -6878,14 +6935,14 @@ static void vx_future_settle(vx_future *f, int32_t state) {
 }
 
 // Completes [f] with the [f->size] bytes at [value].
-static void vx_future_done(vx_future *f, const void *value) {
+VX_FN void vx_future_done(vx_future *f, const void *value) {
     if (f->state != 0) return;
     if (f->size > 0) memcpy(f->value, value, (size_t)f->size);
     vx_remember(f);
     vx_future_settle(f, 1);
 }
 
-static void vx_future_fail(vx_future *f, void *err) {
+VX_FN void vx_future_fail(vx_future *f, void *err) {
     if (f->state != 0) return;
     f->err = err;
     vx_remember(f);
@@ -6894,17 +6951,17 @@ static void vx_future_fail(vx_future *f, void *err) {
 
 // Futures waiting for a message from another isolate. They are kept
 // alive until it arrives.
-static VX_TLS vx_future **vx_remote;
-static VX_TLS size_t vx_remote_len, vx_remote_cap;
+VX_DATA VX_TLS vx_future **vx_remote;
+VX_DATA VX_TLS size_t vx_remote_len, vx_remote_cap;
 
-static void vx_remote_add(vx_future *f) {
+VX_FN void vx_remote_add(vx_future *f) {
     if (vx_remote_len == vx_remote_cap) vx_remote = vx_grow(vx_remote, &vx_remote_cap, sizeof(vx_future *));
     vx_remote[vx_remote_len++] = f;
 }
 
 // Takes [f] off the futures waiting for a message, returning whether it
 // was there.
-static bool vx_remote_remove(vx_future *f) {
+VX_FN bool vx_remote_remove(vx_future *f) {
     for (size_t i = 0; i < vx_remote_len; i++) {
         if (vx_remote[i] == f) {
             vx_remote[i] = vx_remote[--vx_remote_len];
@@ -6916,15 +6973,15 @@ static bool vx_remote_remove(vx_future *f) {
 
 // Cancelled futures whose message is still to come. They are kept alive
 // until it arrives, but don't keep the isolate's loop running.
-static VX_TLS vx_future **vx_orphans;
-static VX_TLS size_t vx_orphans_len, vx_orphans_cap;
+VX_DATA VX_TLS vx_future **vx_orphans;
+VX_DATA VX_TLS size_t vx_orphans_len, vx_orphans_cap;
 
-static void vx_orphan_add(vx_future *f) {
+VX_FN void vx_orphan_add(vx_future *f) {
     if (vx_orphans_len == vx_orphans_cap) vx_orphans = vx_grow(vx_orphans, &vx_orphans_cap, sizeof(vx_future *));
     vx_orphans[vx_orphans_len++] = f;
 }
 
-static void vx_orphan_remove(vx_future *f) {
+VX_FN void vx_orphan_remove(vx_future *f) {
     for (size_t i = 0; i < vx_orphans_len; i++) {
         if (vx_orphans[i] == f) {
             vx_orphans[i] = vx_orphans[--vx_orphans_len];
@@ -6933,14 +6990,14 @@ static void vx_orphan_remove(vx_future *f) {
     }
 }
 
-static void vx_timer_remove(vx_future *f);
-static void vx_cancel(vx_future *f);
-static bool vx_chan_unwait(void *c, vx_future *f);
-static bool vx_drain(void);
+VX_FN void vx_timer_remove(vx_future *f);
+VX_FN void vx_cancel(vx_future *f);
+VX_FN bool vx_chan_unwait(void *c, vx_future *f);
+VX_FN bool vx_drain(void);
 
 // Cancels task [t] and the tasks it started: its future is cancelled now,
 // and the task stops at its next await. A waiting task wakes to stop.
-static void vx_task_cancel(vx_task *t) {
+VX_FN void vx_task_cancel(vx_task *t) {
     if (t->cancelled || t->done) return;
     t->cancelled = true;
     if (t->future) vx_future_settle(t->future, 3);
@@ -6972,7 +7029,7 @@ static void vx_task_cancel(vx_task *t) {
 
 // Cancels [f]: the task settling it stops, and so does every task waiting
 // for it. Settled futures don't change.
-static void vx_cancel(vx_future *f) {
+VX_FN void vx_cancel(vx_future *f) {
     if (f->state != 0) return;
     if (f->task) {
         vx_task_cancel(f->task);
@@ -6991,7 +7048,7 @@ static void vx_cancel(vx_future *f) {
 
 // Finishes the running task [t], which never runs again.
 __attribute__((noreturn))
-static void vx_task_end(vx_task *t) {
+VX_FN void vx_task_end(vx_task *t) {
     if (t->future) t->future->task = NULL;
     t->done = true;
     vx_switch(t->caller, true);
@@ -7001,7 +7058,7 @@ static void vx_task_end(vx_task *t) {
 // Stops the running task, abandoning its stack, after cancelling the
 // tasks it started.
 __attribute__((noreturn))
-static void vx_stop(void) {
+VX_FN void vx_stop(void) {
     vx_task *t = vx_cur;
     t->cancelled = false;
     vx_task_cancel(t);
@@ -7011,13 +7068,13 @@ static void vx_stop(void) {
 // Marks the running task as stopped, as [vx_stop] does, but returns, so
 // that generated code unwinds, running its deferred blocks. The task ends
 // once its function returns.
-static void vx_unwind(void) {
+VX_FN void vx_unwind(void) {
     if (!vx_cur->cancelled) vx_task_cancel(vx_cur);
 }
 
 // Waits until [f] is settled in any way, letting other tasks run
 // meanwhile. Returns false, without waiting, once the task is cancelled.
-static bool vx_wait_until(vx_future *f) {
+VX_FN bool vx_wait_until(vx_future *f) {
     for (;;) {
         if (vx_cur->cancelled) return false;
         if (f->state != 0) return true;
@@ -7035,11 +7092,11 @@ static bool vx_wait_until(vx_future *f) {
 
 // Waits until [f] is settled in any way, letting other tasks run
 // meanwhile. A cancelled task stops here.
-static void vx_wait_settled(vx_future *f) {
+VX_FN void vx_wait_settled(vx_future *f) {
     if (!vx_wait_until(f)) vx_stop();
 }
 
-static void vx_awaited_cancelled(void) {
+VX_FN void vx_awaited_cancelled(void) {
     if (vx_cur == &vx_main_task) {
         fflush(stdout);
         fputs("error: awaited a cancelled task\n", stderr);
@@ -7050,7 +7107,7 @@ static void vx_awaited_cancelled(void) {
 // Waits until [f] is settled, letting other tasks run meanwhile, and
 // returns its error, or NULL when it is done. A cancelled task stops here,
 // and so does one whose future was cancelled.
-static void *vx_await(vx_future *f) {
+VX_FN void *vx_await(vx_future *f) {
     vx_wait_settled(f);
     if (f->state == 3) {
         vx_awaited_cancelled();
@@ -7062,7 +7119,7 @@ static void *vx_await(vx_future *f) {
 // Like [vx_await], for an await in generated code: a cancelled task, and
 // one whose future was cancelled, returns NULL with vx_cur->cancelled set
 // and unwinds.
-static void *vx_await_user(vx_future *f) {
+VX_FN void *vx_await_user(vx_future *f) {
     if (!vx_wait_until(f)) return NULL;
     if (f->state == 3) {
         vx_awaited_cancelled();
@@ -7080,15 +7137,15 @@ typedef struct {
     vx_future *future;
 } vx_timer;
 
-static VX_TLS vx_timer *vx_timers;
-static VX_TLS size_t vx_timers_len, vx_timers_cap;
-static VX_TLS uint64_t vx_timer_seq;
+VX_DATA VX_TLS vx_timer *vx_timers;
+VX_DATA VX_TLS size_t vx_timers_len, vx_timers_cap;
+VX_DATA VX_TLS uint64_t vx_timer_seq;
 
-static bool vx_timer_before(const vx_timer *a, const vx_timer *b) {
+VX_FN bool vx_timer_before(const vx_timer *a, const vx_timer *b) {
     return a->at < b->at || (a->at == b->at && a->seq < b->seq);
 }
 
-static void vx_timer_push(vx_timer t) {
+VX_FN void vx_timer_push(vx_timer t) {
     if (vx_timers_len == vx_timers_cap) vx_timers = vx_grow(vx_timers, &vx_timers_cap, sizeof(vx_timer));
     size_t i = vx_timers_len++;
     while (i > 0 && vx_timer_before(&t, &vx_timers[(i - 1) / 2])) {
@@ -7099,7 +7156,7 @@ static void vx_timer_push(vx_timer t) {
 }
 
 // Takes the timer of [f] off the heap, if it has one.
-static void vx_timer_remove(vx_future *f) {
+VX_FN void vx_timer_remove(vx_future *f) {
     for (size_t i = 0; i < vx_timers_len; i++) {
         if (vx_timers[i].future != f) continue;
         size_t n = vx_timers_len;
@@ -7115,7 +7172,7 @@ static void vx_timer_remove(vx_future *f) {
     }
 }
 
-static vx_timer vx_timer_pop(void) {
+VX_FN vx_timer vx_timer_pop(void) {
     vx_timer top = vx_timers[0], last = vx_timers[--vx_timers_len];
     size_t i = 0, n = vx_timers_len;
     for (;;) {
@@ -7148,14 +7205,14 @@ typedef struct vx_gen {
     bool closing;             // set once a loop left it early, so its body unwinds
 } vx_gen;
 
-static VX_TLS vx_gen **vx_gens;
-static VX_TLS size_t vx_gens_len, vx_gens_cap;
+VX_DATA VX_TLS vx_gen **vx_gens;
+VX_DATA VX_TLS size_t vx_gens_len, vx_gens_cap;
 
 // Stacks cost far more than the iterators that hold them, so a collection
 // also runs once the generators with stacks have doubled since the last.
-static VX_TLS size_t vx_gens_next = 64;
+VX_DATA VX_TLS size_t vx_gens_next VX_INIT(64);
 
-static vx_gen *vx_gen_new(void *src, void (*entry)(void *), const void *desc, int line) {
+VX_FN vx_gen *vx_gen_new(void *src, void (*entry)(void *), const void *desc, int line) {
     vx_gen *g = vx_alloc_obj(sizeof(vx_gen), VX_FIELD(vx_gen, src, 1) | VX_FIELD(vx_gen, out, 1));
     g->vx_t = desc;
     g->src = src;
@@ -7164,14 +7221,14 @@ static vx_gen *vx_gen_new(void *src, void (*entry)(void *), const void *desc, in
     return g;
 }
 
-static void vx_gen_forget(vx_gen *g) {
+VX_FN void vx_gen_forget(vx_gen *g) {
     vx_gen *last = vx_gens[--vx_gens_len];
     vx_gens[g->slot] = last;
     last->slot = g->slot;
     g->task = NULL;
 }
 
-static void vx_gen_main(void *p) {
+VX_FN void vx_gen_main(void *p) {
     vx_gen *g = p;
     g->entry(g);
     g->done = true;
@@ -7180,7 +7237,7 @@ static void vx_gen_main(void *p) {
 
 // Runs the body of [g] until it yields a value into [out], returning true,
 // or ends, returning false.
-static bool vx_gen_next(vx_gen *g, void *out) {
+VX_FN bool vx_gen_next(vx_gen *g, void *out) {
     if (g->done) return false;
     if (g->running) vx_fail(g->line, "a generator can't ask itself for its next value");
     if (!g->task) {
@@ -7202,12 +7259,12 @@ static bool vx_gen_next(vx_gen *g, void *out) {
 }
 
 // Gives the generator's caller the value that its body stored in out.
-static void vx_gen_yield(void) { vx_suspend(); }
+VX_FN void vx_gen_yield(void) { vx_suspend(); }
 
 // Ends the iterator [it], which a for loop leaves, if it is a generator
 // paused at a yield: its body unwinds from there, running its deferred
 // blocks.
-static void vx_gen_close(void *it) {
+VX_FN void vx_gen_close(void *it) {
     for (size_t i = 0; i < vx_gens_len; i++) {
         vx_gen *g = vx_gens[i];
         if (g != it) continue;
@@ -7220,7 +7277,7 @@ static void vx_gen_close(void *it) {
     }
 }
 
-static bool vx_is_marked(const void *p) {
+VX_FN bool vx_is_marked(const void *p) {
     char *start;
     size_t size;
     bool marked, atomic;
@@ -7229,7 +7286,7 @@ static bool vx_is_marked(const void *p) {
 
 // Scans the stacks of the paused generators whose iterators are marked,
 // and what they reach, until no more are found.
-static void vx_gens_mark(void) {
+VX_FN void vx_gens_mark(void) {
     for (bool more = true; more;) {
         more = false;
         for (size_t i = 0; i < vx_gens_len; i++) {
@@ -7243,7 +7300,7 @@ static void vx_gens_mark(void) {
 }
 
 // Frees the stacks of the generators whose iterators are garbage.
-static void vx_gens_sweep(void) {
+VX_FN void vx_gens_sweep(void) {
     for (size_t i = vx_gens_len; i-- > 0;) {
         vx_gen *g = vx_gens[i];
         if (g->scanned) {
@@ -7265,12 +7322,12 @@ typedef struct {
     vx_future *future;
 } vx_fd_waiter;
 
-static VX_TLS vx_fd_waiter *vx_fd_waiters;
-static VX_TLS size_t vx_fd_waiters_len, vx_fd_waiters_cap;
+VX_DATA VX_TLS vx_fd_waiter *vx_fd_waiters;
+VX_DATA VX_TLS size_t vx_fd_waiters_len, vx_fd_waiters_cap;
 
-static void vx_sig_mark(void);
+VX_FN void vx_sig_mark(void);
 
-static void vx_async_mark(void) {
+VX_FN void vx_async_mark(void) {
     vx_sig_mark();
     for (size_t i = 0; i < vx_timers_len; i++) vx_mark_range((const char *)&vx_timers[i].future, (const char *)(&vx_timers[i].future + 1));
     if (vx_remote) vx_mark_range((const char *)vx_remote, (const char *)(vx_remote + vx_remote_len));
@@ -7297,7 +7354,7 @@ typedef struct {
 // once: a future that no task waits for when the loop polls is dropped,
 // which is how a cancelled reader stops waiting. On Windows [fd] is a
 // socket.
-static vx_future *vx_fd_wait(int64_t fd, bool write) {
+VX_FN vx_future *vx_fd_wait(int64_t fd, bool write) {
     vx_future *f = vx_future_new(0, 0);
     if (vx_fd_waiters_len == vx_fd_waiters_cap) vx_fd_waiters = vx_grow(vx_fd_waiters, &vx_fd_waiters_cap, sizeof(vx_fd_waiter));
     vx_fd_waiters[vx_fd_waiters_len++] = (vx_fd_waiter){fd, write ? VX_POLLOUT : VX_POLLIN, f};
@@ -7309,7 +7366,7 @@ static vx_future *vx_fd_wait(int64_t fd, bool write) {
 // same number to the next descriptor opened, and a waiter left behind
 // would then watch that one instead. The woken tasks find their handle
 // closed.
-static void vx_fd_closed(int64_t fd) {
+VX_FN void vx_fd_closed(int64_t fd) {
     size_t kept = 0;
     for (size_t i = 0; i < vx_fd_waiters_len; i++) {
         if (vx_fd_waiters[i].fd == fd) {
@@ -7341,36 +7398,36 @@ typedef struct {
 } vx_sig_handler;
 
 // The handlers of each signal, oldest first.
-static vx_sig_handler *vx_sig_handlers[VX_SIGNALS];
-static size_t vx_sig_handlers_len[VX_SIGNALS], vx_sig_handlers_cap[VX_SIGNALS];
+VX_DATA vx_sig_handler *vx_sig_handlers[VX_SIGNALS];
+VX_DATA size_t vx_sig_handlers_len[VX_SIGNALS], vx_sig_handlers_cap[VX_SIGNALS];
 
 // The futures os.signals streams wait on for each signal, whether a
 // stream was made for it, and how many of the signals came while none
 // waited, for streams to take next.
-static vx_future **vx_sig_waiters[VX_SIGNALS];
-static size_t vx_sig_waiters_len[VX_SIGNALS], vx_sig_waiters_cap[VX_SIGNALS];
-static bool vx_sig_streamed[VX_SIGNALS];
-static int64_t vx_sig_queued[VX_SIGNALS];
+VX_DATA vx_future **vx_sig_waiters[VX_SIGNALS];
+VX_DATA size_t vx_sig_waiters_len[VX_SIGNALS], vx_sig_waiters_cap[VX_SIGNALS];
+VX_DATA bool vx_sig_streamed[VX_SIGNALS];
+VX_DATA int64_t vx_sig_queued[VX_SIGNALS];
 
 // Set for each signal caught, and for any, by the system's handler, which
 // may run on any thread.
-static volatile sig_atomic_t vx_sig_got[VX_SIGNALS], vx_sig_any;
+VX_DATA volatile sig_atomic_t vx_sig_got[VX_SIGNALS], vx_sig_any;
 
 // Set once a signal is caught: the system's handler is installed, and on
 // the main thread, whose loop runs the handlers.
-static bool vx_sig_caught[VX_SIGNALS];
-static VX_TLS bool vx_sig_here;
+VX_DATA bool vx_sig_caught[VX_SIGNALS];
+VX_DATA VX_TLS bool vx_sig_here;
 
 // Set by a library's vex_start: the host owns the process's signals.
-static bool vx_is_library;
+VX_DATA bool vx_is_library;
 
 #if !defined(_WIN32) && !defined(VX_FREESTANDING)
 // The pipe the system's handler writes a byte to, waking the loop's poll.
-static int vx_sig_pipe[2] = {-1, -1};
+VX_DATA int vx_sig_pipe[2] VX_INIT({-1, -1});
 #endif
 
 // Marks the futures of the streams waiting for signals.
-static void vx_sig_mark(void) {
+VX_FN void vx_sig_mark(void) {
     if (!vx_sig_here) return;
     for (int i = 0; i < VX_SIGNALS; i++) {
         if (vx_sig_waiters_len[i] > 0) vx_mark_range((const char *)vx_sig_waiters[i], (const char *)(vx_sig_waiters[i] + vx_sig_waiters_len[i]));
@@ -7379,10 +7436,10 @@ static void vx_sig_mark(void) {
 
 // Reports whether this thread's loop must wake for signals: it is the
 // main thread and catches one.
-static inline bool vx_sig_watching(void) { return vx_sig_here; }
+VX_FN inline bool vx_sig_watching(void) { return vx_sig_here; }
 
 // Runs the handler [arg], a malloc'd copy, as a task.
-static void vx_sig_run(void *arg) {
+VX_FN void vx_sig_run(void *arg) {
     vx_sig_handler h = *(vx_sig_handler *)arg;
     free(arg);
     h.cb(h.ctx);
@@ -7391,7 +7448,7 @@ static void vx_sig_run(void *arg) {
 // Runs the handlers of the signals caught since the last call, each in
 // its own task, the newest first, and completes the futures of the
 // streams waiting for them.
-static void vx_sig_dispatch(void) {
+VX_FN void vx_sig_dispatch(void) {
     if (!vx_sig_here || !vx_sig_any) return;
     vx_sig_any = 0;
 #if !defined(_WIN32) && !defined(VX_FREESTANDING)
@@ -7422,7 +7479,7 @@ static void vx_sig_dispatch(void) {
 
 // Reports whether a task waits for a signal, which keeps the loop running
 // as a timer does.
-static bool vx_sig_waiting(void) {
+VX_FN bool vx_sig_waiting(void) {
     if (!vx_sig_here) return false;
     for (int i = 0; i < VX_SIGNALS; i++) {
         size_t n = 0;
@@ -7436,11 +7493,16 @@ static bool vx_sig_waiting(void) {
     return false;
 }
 
+#ifdef _WIN32
+// WSAPoll, once found.
+VX_DATA int (WINAPI *vx_wsapoll)(vx_wsapollfd *, unsigned long, int);
+#endif
+
 // Waits up to [ms] milliseconds, or without end for -1, until one of the
 // descriptors being waited for is ready, and completes the futures of
 // those that are. An error or hang-up counts as ready, so the reader sees
 // it.
-static void vx_fd_poll(int ms) {
+VX_FN void vx_fd_poll(int ms) {
     size_t n = 0;
     for (size_t i = 0; i < vx_fd_waiters_len; i++) {
         vx_future *f = vx_fd_waiters[i].future;
@@ -7457,16 +7519,15 @@ static void vx_fd_poll(int ms) {
 #ifdef _WIN32
     // WSAPoll comes from ws2_32.dll, which only programs that use sockets
     // load. Without it nothing can be waited for, so every wait completes.
-    static int (WINAPI *wsapoll)(vx_wsapollfd *, unsigned long, int);
-    if (!wsapoll) {
+    if (!vx_wsapoll) {
         HMODULE ws = GetModuleHandleA("ws2_32.dll");
-        if (ws) wsapoll = (int (WINAPI *)(vx_wsapollfd *, unsigned long, int))(void (*)(void))GetProcAddress(ws, "WSAPoll");
+        if (ws) vx_wsapoll = (int (WINAPI *)(vx_wsapollfd *, unsigned long, int))(void (*)(void))GetProcAddress(ws, "WSAPoll");
     }
     vx_wsapollfd *fds = malloc(n * sizeof(vx_wsapollfd));
     if (!fds) vx_out_of_memory();
     for (size_t i = 0; i < n; i++) fds[i] = (vx_wsapollfd){(uintptr_t)vx_fd_waiters[i].fd, vx_fd_waiters[i].events, 0};
-    int ready = wsapoll ? wsapoll(fds, (unsigned long)n, ms) : 0;
-    if (!wsapoll || ready < 0) {
+    int ready = vx_wsapoll ? vx_wsapoll(fds, (unsigned long)n, ms) : 0;
+    if (!vx_wsapoll || ready < 0) {
         for (size_t i = 0; i < n; i++) fds[i].revents = 1;
         ready = 1;
     }
@@ -7497,18 +7558,18 @@ static void vx_fd_poll(int ms) {
 // Reads the 32-bit memory-mapped register at [address], for vex:mmio, which
 // waits for interrupts through [vx_fd_wait]: a microcontroller's `poll`
 // takes interrupt numbers for descriptors.
-static inline int64_t vx_mmio_read32(int64_t address) {
+VX_FN inline int64_t vx_mmio_read32(int64_t address) {
     return *(volatile uint32_t *)(uintptr_t)address;
 }
 
 // Writes the low 32 bits of [value] to the register at [address].
-static inline void vx_mmio_write32(int64_t address, int64_t value) {
+VX_FN inline void vx_mmio_write32(int64_t address, int64_t value) {
     *(volatile uint32_t *)(uintptr_t)address = (uint32_t)value;
 }
 #endif
 
 // Returns a future that completes after [ms] milliseconds.
-static vx_future *vx_sleep(int64_t ms) {
+VX_FN vx_future *vx_sleep(int64_t ms) {
     vx_future *f = vx_future_new(0, 0);
     // A wait too long to count in nanoseconds waits as long as it can.
     int64_t now = vx_time_ns(), at;
@@ -7521,13 +7582,13 @@ static vx_future *vx_sleep(int64_t ms) {
 
 // Reports whether the running code is outside async code: on the main
 // task, or in generators that code there asked for values.
-static bool vx_outside_tasks(void) {
+VX_FN bool vx_outside_tasks(void) {
     vx_task *t = vx_cur;
     while (t->gen) t = t->caller;
     return t == &vx_main_task;
 }
 
-static int64_t vx_poll(void);
+VX_FN int64_t vx_poll(void);
 
 // --- Stopping a library ---
 //
@@ -7537,32 +7598,32 @@ static int64_t vx_poll(void);
 
 // The inbox of the thread that called vex_start, or NULL in a program.
 struct vx_inbox;
-static struct vx_inbox *vx_lib_inbox;
+VX_DATA struct vx_inbox *vx_lib_inbox;
 // The calls into Vex that the host made on this thread and that haven't
 // returned: vex_start's main, vex_poll and exported functions.
-static VX_TLS int vx_lib_depth;
+VX_DATA VX_TLS int vx_lib_depth;
 // Set by vex_stop until the program has ended.
-static bool vx_stopping;
+VX_DATA bool vx_stopping;
 // Where an isolate's thread goes to end its isolate, when vex_stop asks.
-static VX_TLS jmp_buf *vx_iso_exit;
+VX_DATA VX_TLS jmp_buf *vx_iso_exit;
 
 // Ends the running isolate once vex_stop asks, when it runs on its own
 // thread's stack; elsewhere it ends at a later check.
-static inline void vx_stop_check(void) {
+VX_FN inline void vx_stop_check(void) {
     if (__builtin_expect(__atomic_load_n(&vx_stopping, __ATOMIC_ACQUIRE), 0) && vx_iso_exit && vx_cur == &vx_main_task) longjmp(*vx_iso_exit, 1);
 }
 
 // Counts a call the host makes into Vex on this thread, until the
 // variable [vx_lib_leave] cleans up goes out of scope.
-static inline int vx_lib_enter(void) { return ++vx_lib_depth; }
-static inline void vx_lib_leave(int *depth) { (void)depth; vx_lib_depth--; }
+VX_FN inline int vx_lib_enter(void) { return ++vx_lib_depth; }
+VX_FN inline void vx_lib_leave(int *depth) { (void)depth; vx_lib_depth--; }
 #define VX_LIB_CALL(name) vx_entry_check(name); __attribute__((cleanup(vx_lib_leave), unused)) int vx_lib_call_ = vx_lib_enter()
 
 // Starts a test clock at [unix] seconds after 1970-01-01 UTC, for
 // time.testClock. Timers already set keep the time left until they are
 // due. Returns 0, or 1 when one is already running, 2 outside `vex test`
 // and 3 when [unix] is out of range.
-static int64_t vx_clock_start(int64_t start_unix) {
+VX_FN int64_t vx_clock_start(int64_t start_unix) {
 #ifdef VX_TEST_CLOCK
     if (vx_clock_on) return 1;
     if (start_unix < 0 || start_unix > INT64_MAX / 2000000000) return 3;
@@ -7583,7 +7644,7 @@ static int64_t vx_clock_start(int64_t start_unix) {
 // Moves the test clock [ms] milliseconds forward, completing each timer
 // due by then in order and running the tasks it wakes before the next.
 // Returns 0, or 1 inside async code and 2 when no test clock is running.
-static int64_t vx_clock_advance(int64_t ms) {
+VX_FN int64_t vx_clock_advance(int64_t ms) {
 #ifdef VX_TEST_CLOCK
     if (!vx_clock_on) return 2;
     if (!vx_outside_tasks()) return 1;
@@ -7606,7 +7667,7 @@ static int64_t vx_clock_advance(int64_t ms) {
 // until nothing more can run now. Returns the milliseconds until the next
 // timer, or -1 when nothing is pending. Platform code with its own run
 // loop calls it as vex_poll.
-static int64_t vx_poll(void) {
+VX_FN int64_t vx_poll(void) {
     if (!vx_outside_tasks()) return 0;
     for (;;) {
         vx_stop_check();
@@ -7628,24 +7689,24 @@ static int64_t vx_poll(void) {
     return wait <= 0 ? 0 : wait / 1000000 + (wait % 1000000 != 0);
 }
 
-static void vx_idle(void);
+VX_FN void vx_idle(void);
 
 // Runs tasks and timers until nothing is pending, and while C may still
 // call an async fn callback. Once no task is alive, timers left behind,
 // such as those of cancelled tasks, can wake nothing.
-static void vx_loop(void) {
+VX_FN void vx_loop(void) {
     while (vx_poll() >= 0 && (vx_tasks_len > 0 || vx_remote_len > 0 || vx_listeners > 0)) vx_idle();
 }
 
 // Runs the loop for an async main whose future is [f], stopping as soon
 // as main fails so that its error isn't held back by tasks still pending.
-static void vx_loop_main(vx_future *f) {
+VX_FN void vx_loop_main(vx_future *f) {
     while (f->state != 2 && vx_poll() >= 0 && f->state != 2 && (vx_tasks_len > 0 || vx_remote_len > 0 || vx_listeners > 0)) vx_idle();
 }
 
 // Runs tasks and timers until [f] is settled, for `run` in code that isn't
 // async, and returns its error, or NULL.
-static void *vx_run(vx_future *f, int line) {
+VX_FN void *vx_run(vx_future *f, int line) {
     if (!vx_outside_tasks()) vx_fail(line, "run can't be used inside async code; use await");
     while (f->state == 0) {
         if (vx_poll() < 0 && f->state == 0) vx_fail(line, "run: the future can never complete, since nothing is left to run");
@@ -7673,7 +7734,7 @@ typedef struct {
 } vx_stream;
 
 // Returns a stream of values of [esz] bytes laid out as [mask].
-static vx_stream *vx_stream_new(int64_t esz, uint64_t mask) {
+VX_FN vx_stream *vx_stream_new(int64_t esz, uint64_t mask) {
     vx_stream *s = vx_alloc_obj(sizeof(vx_stream), VX_FIELD(vx_stream, queue, 1) | VX_FIELD(vx_stream, arg, 1) | VX_FIELD(vx_stream, done, 1));
     s->queue = vx_list_new(esz, mask, 0, NULL);
     vx_remember(s);
@@ -7682,7 +7743,7 @@ static vx_stream *vx_stream_new(int64_t esz, uint64_t mask) {
 
 // Makes [s] the stream of a stream function, whose body [entry] runs with
 // [arg] once the stream is first read.
-static void vx_stream_start(vx_stream *s, void (*entry)(void *), void *arg) {
+VX_FN void vx_stream_start(vx_stream *s, void (*entry)(void *), void *arg) {
     s->entry = entry;
     s->arg = arg;
     s->done = vx_future_new(0, 0);
@@ -7690,14 +7751,14 @@ static void vx_stream_start(vx_stream *s, void (*entry)(void *), void *arg) {
 }
 
 // Keeps the running task in [slot] until another wakes it.
-static void vx_stream_park(vx_task **slot) {
+VX_FN void vx_stream_park(vx_task **slot) {
     *slot = vx_cur;
     vx_cur->parked = slot;
     vx_suspend();
 }
 
 // Wakes the task kept in [slot], if any.
-static void vx_stream_wake(vx_task **slot) {
+VX_FN void vx_stream_wake(vx_task **slot) {
     vx_task *t = *slot;
     if (!t) return;
     *slot = NULL;
@@ -7706,21 +7767,21 @@ static void vx_stream_wake(vx_task **slot) {
 }
 
 // Adds [value] for the reader of [s], the stream of a controller.
-static void vx_stream_add(vx_stream *s, const void *value, int line) {
+VX_FN void vx_stream_add(vx_stream *s, const void *value, int line) {
     if (s->closed) vx_fail(line, "add() on a closed StreamController");
     vx_list_push(s->queue, value);
     vx_stream_wake(&s->reader);
 }
 
 // Ends [s] once the values already added are read.
-static void vx_stream_close(vx_stream *s) {
+VX_FN void vx_stream_close(vx_stream *s) {
     s->closed = true;
     vx_stream_wake(&s->reader);
 }
 
 // Gives [value] from the body of a stream function, and waits until the
 // reader has taken it, or the task is cancelled and unwinds.
-static void vx_stream_yield(vx_stream *s, const void *value) {
+VX_FN void vx_stream_yield(vx_stream *s, const void *value) {
     vx_list_push(s->queue, value);
     vx_stream_wake(&s->reader);
     while (s->queue->len > 0 && !vx_cur->cancelled) vx_stream_park(&s->producer);
@@ -7728,7 +7789,7 @@ static void vx_stream_yield(vx_stream *s, const void *value) {
 
 // Takes the next value of [s] into [out], waiting for it. Returns false
 // once the stream has ended, or once the task is cancelled and unwinds.
-static bool vx_stream_next(vx_stream *s, void *out, int line) {
+VX_FN bool vx_stream_next(vx_stream *s, void *out, int line) {
     for (;;) {
         if (vx_cur->cancelled) return false;
         if (s->queue->len > 0) {
@@ -7757,7 +7818,7 @@ static bool vx_stream_next(vx_stream *s, void *out, int line) {
 
 // Stops reading [s] when a for await loop ends: a stream function that
 // is still running is cancelled.
-static void vx_stream_stop(vx_stream *s) {
+VX_FN void vx_stream_stop(vx_stream *s) {
     if (!s->entry || s->closed) return;
     s->closed = true;
     s->started = true;
@@ -7770,14 +7831,14 @@ typedef struct {
     vx_future *in;
 } vx_first_arg;
 
-static void vx_first_task(void *p) {
+VX_FN void vx_first_task(void *p) {
     vx_first_arg *a = p;
     vx_wait_settled(a->in);
     vx_future_settle(a->out, 1);
 }
 
 // Returns a future that is done once [x] or [y] is settled in any way.
-static vx_future *vx_first(vx_future *x, vx_future *y) {
+VX_FN vx_future *vx_first(vx_future *x, vx_future *y) {
     vx_future *out = vx_future_new(0, 0);
     vx_future *in[2] = {x, y};
     for (int i = 0; i < 2 && out->state == 0; i++) {
@@ -7798,7 +7859,7 @@ typedef struct {
     uint64_t mask;
 } vx_all_arg;
 
-static void vx_all_task(void *p) {
+VX_FN void vx_all_task(void *p) {
     vx_all_arg *a = p;
     vx_list *values = a->esz > 0 ? vx_list_new(a->esz, a->mask, 0, NULL) : NULL;
     for (int64_t i = 0; i < a->futures->len; i++) {
@@ -7813,7 +7874,7 @@ static void vx_all_task(void *p) {
     vx_future_done(a->result, &values);
 }
 
-static vx_future *vx_all(vx_list *futures, int64_t esz, uint64_t mask) {
+VX_FN vx_future *vx_all(vx_list *futures, int64_t esz, uint64_t mask) {
     vx_all_arg *a = vx_alloc_obj(sizeof(vx_all_arg), VX_FIELD(vx_all_arg, result, 1) | VX_FIELD(vx_all_arg, futures, 1));
     *a = (vx_all_arg){vx_future_new(esz > 0 ? (int64_t)sizeof(vx_list *) : 0, 1), futures, esz, mask};
     vx_remember(a);
@@ -7828,7 +7889,7 @@ typedef struct {
     vx_future *future;
 } vx_any_arg;
 
-static void vx_any_task(void *p) {
+VX_FN void vx_any_task(void *p) {
     vx_any_arg *a = p;
     void *err = vx_await(a->future);
     if (a->result->state != 0) return;
@@ -7839,7 +7900,7 @@ static void vx_any_task(void *p) {
     }
 }
 
-static vx_future *vx_any(vx_list *futures, int64_t esz, uint64_t mask, int line) {
+VX_FN vx_future *vx_any(vx_list *futures, int64_t esz, uint64_t mask, int line) {
     // With no futures, nothing could ever settle the result.
     if (futures->len == 0) vx_fail(line, "any() needs at least one future");
     vx_future *result = vx_future_new(esz, mask);
@@ -7872,7 +7933,7 @@ typedef CONDITION_VARIABLE vx_cond;
 #define vx_cond_broadcast(c) WakeAllConditionVariable(c)
 
 // Waits on [c] for at most [ns] nanoseconds, up to a day.
-static void vx_cond_wait_ns(vx_cond *c, vx_mutex *m, int64_t ns) {
+VX_FN void vx_cond_wait_ns(vx_cond *c, vx_mutex *m, int64_t ns) {
     SleepConditionVariableSRW(c, m, (DWORD)((ns + 999999) / 1000000), 0);
 }
 #elif defined(VX_FREESTANDING)
@@ -7891,7 +7952,7 @@ typedef int vx_cond;
 #define vx_cond_signal(c) ((void)(c))
 #define vx_cond_broadcast(c) ((void)(c))
 
-static void vx_cond_wait_ns(vx_cond *c, vx_mutex *m, int64_t ns) {
+VX_FN void vx_cond_wait_ns(vx_cond *c, vx_mutex *m, int64_t ns) {
     (void)c;
     (void)m;
     vx_board_wait(vx_board_micros() + (uint64_t)(ns / 1000));
@@ -7911,7 +7972,7 @@ typedef pthread_cond_t vx_cond;
 #define vx_cond_broadcast(c) pthread_cond_broadcast(c)
 
 // Waits on [c] for at most [ns] nanoseconds, up to a day.
-static void vx_cond_wait_ns(vx_cond *c, vx_mutex *m, int64_t ns) {
+VX_FN void vx_cond_wait_ns(vx_cond *c, vx_mutex *m, int64_t ns) {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     ns += (int64_t)ts.tv_nsec;
@@ -7937,7 +7998,7 @@ typedef struct {
     size_t seen_len, seen_cap;
 } vx_enc;
 
-static void vx_enc_put(vx_enc *e, const void *p, size_t n) {
+VX_FN void vx_enc_put(vx_enc *e, const void *p, size_t n) {
     if (e->len + n > e->cap) {
         e->cap = e->cap * 2 > e->len + n ? e->cap * 2 : e->len + n + 64;
         e->buf = realloc(e->buf, e->cap);
@@ -7947,16 +8008,16 @@ static void vx_enc_put(vx_enc *e, const void *p, size_t n) {
     e->len += n;
 }
 
-static void vx_enc_i64(vx_enc *e, int64_t v) { vx_enc_put(e, &v, 8); }
+VX_FN void vx_enc_i64(vx_enc *e, int64_t v) { vx_enc_put(e, &v, 8); }
 
-static void vx_enc_str(vx_enc *e, vx_str s) {
+VX_FN void vx_enc_str(vx_enc *e, vx_str s) {
     vx_enc_i64(e, s.len);
     vx_enc_put(e, s.ptr, (size_t)s.len);
 }
 
 // Returns the id of object [p] when it was written before; otherwise
 // remembers it under a new id and returns 0.
-static int64_t vx_enc_find(vx_enc *e, const void *p) {
+VX_FN int64_t vx_enc_find(vx_enc *e, const void *p) {
     if ((e->seen_len + 1) * 2 > e->seen_cap) {
         size_t old_cap = e->seen_cap;
         void *old = e->seen;
@@ -7984,14 +8045,14 @@ static int64_t vx_enc_find(vx_enc *e, const void *p) {
 // Writes a reference to object [p] and returns true when it was sent
 // before; otherwise writes 0, remembers it, and returns false, so the
 // caller writes its contents.
-static bool vx_enc_ref(vx_enc *e, const void *p) {
+VX_FN bool vx_enc_ref(vx_enc *e, const void *p) {
     int64_t id = vx_enc_find(e, p);
     vx_enc_i64(e, id);
     return id != 0;
 }
 
 // Ends encoding and returns the message, which the caller frees.
-static char *vx_enc_done(vx_enc *e) {
+VX_FN char *vx_enc_done(vx_enc *e) {
     free(e->seen);
     return e->buf ? e->buf : calloc(1, 1);
 }
@@ -8004,18 +8065,18 @@ typedef struct {
     int64_t len, cap;
 } vx_dec;
 
-static void vx_dec_get(vx_dec *d, void *out, size_t n) {
+VX_FN void vx_dec_get(vx_dec *d, void *out, size_t n) {
     memcpy(out, d->p, n);
     d->p += n;
 }
 
-static int64_t vx_dec_i64(vx_dec *d) {
+VX_FN int64_t vx_dec_i64(vx_dec *d) {
     int64_t v;
     vx_dec_get(d, &v, 8);
     return v;
 }
 
-static vx_str vx_dec_str(vx_dec *d) {
+VX_FN vx_str vx_dec_str(vx_dec *d) {
     int64_t n = vx_dec_i64(d);
     vx_str s = vx_str_new(d->p, n);
     d->p += n;
@@ -8024,13 +8085,13 @@ static vx_str vx_dec_str(vx_dec *d) {
 
 // Returns the object a back reference names, or NULL when a new object
 // follows.
-static void *vx_dec_ref(vx_dec *d) {
+VX_FN void *vx_dec_ref(vx_dec *d) {
     int64_t id = vx_dec_i64(d);
     return id ? d->objs[id - 1] : NULL;
 }
 
 // Records the new object [o], before its contents are decoded.
-static void vx_dec_obj(vx_dec *d, void *o) {
+VX_FN void vx_dec_obj(vx_dec *d, void *o) {
     if (d->len == d->cap) {
         int64_t cap = d->cap ? d->cap * 2 : 16;
         void **objs = vx_alloc((size_t)cap * sizeof(void *));
@@ -8058,27 +8119,27 @@ typedef struct {
     bool fail;
 } vx_snp;
 
-static void vx_snp_u64(vx_snp *s, uint64_t v) {
+VX_FN void vx_snp_u64(vx_snp *s, uint64_t v) {
     unsigned char b[8];
     for (int i = 0; i < 8; i++) b[i] = (unsigned char)(v >> (8 * i));
     vx_enc_put(&s->e, b, 8);
 }
 
-static void vx_snp_u8(vx_snp *s, uint8_t v) { vx_enc_put(&s->e, &v, 1); }
+VX_FN void vx_snp_u8(vx_snp *s, uint8_t v) { vx_enc_put(&s->e, &v, 1); }
 
-static void vx_snp_f64(vx_snp *s, double v) {
+VX_FN void vx_snp_f64(vx_snp *s, double v) {
     uint64_t u;
     memcpy(&u, &v, 8);
     vx_snp_u64(s, u);
 }
 
-static void vx_snp_str(vx_snp *s, vx_str v) {
+VX_FN void vx_snp_str(vx_snp *s, vx_str v) {
     vx_snp_u64(s, (uint64_t)v.len);
     vx_enc_put(&s->e, v.ptr, (size_t)v.len);
 }
 
 // Writes the header for a root value of shape [shape].
-static void vx_snp_begin(vx_snp *s, uint64_t shape) {
+VX_FN void vx_snp_begin(vx_snp *s, uint64_t shape) {
     vx_enc_put(&s->e, "VXSN", 4);
     uint32_t v = VX_SNAP_VERSION;
     unsigned char b[4] = {(unsigned char)v, (unsigned char)(v >> 8), (unsigned char)(v >> 16), (unsigned char)(v >> 24)};
@@ -8089,7 +8150,7 @@ static void vx_snp_begin(vx_snp *s, uint64_t shape) {
 // Writes a reference to object [p] of shape [shape] and returns true when
 // it was written before; otherwise writes 0 and the shape and returns
 // false, so the caller writes its contents.
-static bool vx_snp_ref(vx_snp *s, const void *p, uint64_t shape) {
+VX_FN bool vx_snp_ref(vx_snp *s, const void *p, uint64_t shape) {
     int64_t id = vx_enc_find(&s->e, p);
     vx_snp_u64(s, (uint64_t)id);
     if (id) return true;
@@ -8098,7 +8159,7 @@ static bool vx_snp_ref(vx_snp *s, const void *p, uint64_t shape) {
 }
 
 // Ends the snapshot and returns its bytes, or NULL when it failed.
-static vx_list *vx_snp_done(vx_snp *s) {
+VX_FN vx_list *vx_snp_done(vx_snp *s) {
     free(s->e.seen);
     vx_list *b = s->fail ? NULL : vx_bytes_new((int64_t)s->e.len, s->e.buf);
     free(s->e.buf);
@@ -8117,7 +8178,7 @@ typedef struct {
 } vx_rst;
 
 // Reports whether [n] more bytes can be read, failing otherwise.
-static bool vx_rst_need(vx_rst *r, uint64_t n) {
+VX_FN bool vx_rst_need(vx_rst *r, uint64_t n) {
     if (r->fail || (uint64_t)(r->end - r->p) < n) {
         r->fail = true;
         return false;
@@ -8125,7 +8186,7 @@ static bool vx_rst_need(vx_rst *r, uint64_t n) {
     return true;
 }
 
-static uint64_t vx_rst_u64(vx_rst *r) {
+VX_FN uint64_t vx_rst_u64(vx_rst *r) {
     if (!vx_rst_need(r, 8)) return 0;
     uint64_t v = 0;
     for (int i = 0; i < 8; i++) v |= (uint64_t)r->p[i] << (8 * i);
@@ -8133,25 +8194,25 @@ static uint64_t vx_rst_u64(vx_rst *r) {
     return v;
 }
 
-static uint8_t vx_rst_u8(vx_rst *r) {
+VX_FN uint8_t vx_rst_u8(vx_rst *r) {
     if (!vx_rst_need(r, 1)) return 0;
     return *r->p++;
 }
 
-static bool vx_rst_bool(vx_rst *r) {
+VX_FN bool vx_rst_bool(vx_rst *r) {
     uint8_t v = vx_rst_u8(r);
     if (v > 1) r->fail = true;
     return v == 1;
 }
 
-static double vx_rst_f64(vx_rst *r) {
+VX_FN double vx_rst_f64(vx_rst *r) {
     uint64_t u = vx_rst_u64(r);
     double v;
     memcpy(&v, &u, 8);
     return v;
 }
 
-static vx_str vx_rst_str(vx_rst *r) {
+VX_FN vx_str vx_rst_str(vx_rst *r) {
     uint64_t n = vx_rst_u64(r);
     if (!vx_rst_need(r, n)) return VX_LIT("");
     vx_str s = vx_str_new((const char *)r->p, (int64_t)n);
@@ -8161,7 +8222,7 @@ static vx_str vx_rst_str(vx_rst *r) {
 
 // Reads a count of items each taking at least [min] bytes, failing when
 // the rest of the snapshot can't hold them.
-static int64_t vx_rst_count(vx_rst *r, uint64_t min) {
+VX_FN int64_t vx_rst_count(vx_rst *r, uint64_t min) {
     uint64_t n = vx_rst_u64(r);
     if (n > INT32_MAX || (min && n > (uint64_t)(r->end - r->p) / min)) r->fail = true;
     return r->fail ? 0 : (int64_t)n;
@@ -8170,7 +8231,7 @@ static int64_t vx_rst_count(vx_rst *r, uint64_t min) {
 // Reads a reference to an object of shape [shape]: returns the object a
 // back reference names, or NULL with [fresh] set when a new object
 // follows. Fails on an unknown id or a different shape.
-static void *vx_rst_ref(vx_rst *r, uint64_t shape, bool *fresh) {
+VX_FN void *vx_rst_ref(vx_rst *r, uint64_t shape, bool *fresh) {
     *fresh = false;
     uint64_t id = vx_rst_u64(r);
     if (r->fail) return NULL;
@@ -8188,7 +8249,7 @@ static void *vx_rst_ref(vx_rst *r, uint64_t shape, bool *fresh) {
 
 // Records the new object [o] of shape [shape], before its contents are
 // read.
-static void vx_rst_obj(vx_rst *r, void *o, uint64_t shape) {
+VX_FN void vx_rst_obj(vx_rst *r, void *o, uint64_t shape) {
     if (r->len == r->cap) {
         int64_t cap = r->cap ? r->cap * 2 : 16;
         void **objs = vx_alloc((size_t)cap * sizeof(void *));
@@ -8204,7 +8265,7 @@ static void vx_rst_obj(vx_rst *r, void *o, uint64_t shape) {
 }
 
 // Starts reading [b], checking its header against the root shape [shape].
-static bool vx_rst_begin(vx_rst *r, vx_list *b, uint64_t shape) {
+VX_FN bool vx_rst_begin(vx_rst *r, vx_list *b, uint64_t shape) {
     r->p = (const unsigned char *)b->data;
     r->end = r->p + b->len;
     if (!vx_rst_need(r, 8) || memcmp(r->p, "VXSN", 4) != 0) return r->fail = true, false;
@@ -8215,7 +8276,7 @@ static bool vx_rst_begin(vx_rst *r, vx_list *b, uint64_t shape) {
 }
 
 // Ends reading, reporting whether every byte was read without a failure.
-static bool vx_rst_done(vx_rst *r) {
+VX_FN bool vx_rst_done(vx_rst *r) {
     free(r->shapes);
     return !r->fail && r->p == r->end;
 }
@@ -8245,12 +8306,12 @@ typedef struct vx_inbox {
     int wake;
 } vx_inbox;
 
-static void vx_wake_note(vx_inbox *to);
+VX_FN void vx_wake_note(vx_inbox *to);
 
 // The inbox of the running isolate.
-static VX_TLS vx_inbox *vx_self;
+VX_DATA VX_TLS vx_inbox *vx_self;
 
-static vx_inbox *vx_inbox_new(void) {
+VX_FN vx_inbox *vx_inbox_new(void) {
     vx_inbox *in = calloc(1, sizeof(vx_inbox));
     if (!in) vx_out_of_memory();
     vx_mutex_init(&in->mu);
@@ -8259,11 +8320,11 @@ static vx_inbox *vx_inbox_new(void) {
 }
 
 // The inbox of the main isolate, whose loop runs signal handlers.
-static vx_inbox *vx_main_box;
+VX_DATA vx_inbox *vx_main_box;
 
-static void vx_inbox_init(void) { vx_main_box = vx_self = vx_inbox_new(); }
+VX_FN void vx_inbox_init(void) { vx_main_box = vx_self = vx_inbox_new(); }
 
-static void vx_post(vx_inbox *to, vx_future *f, char *buf, void (*fill)(const char *, void *), bool failed) {
+VX_FN void vx_post(vx_inbox *to, vx_future *f, char *buf, void (*fill)(const char *, void *), bool failed) {
     vx_msg *m = malloc(sizeof(vx_msg));
     if (!m) vx_out_of_memory();
     *m = (vx_msg){NULL, f, buf, fill, failed, NULL, NULL};
@@ -8279,7 +8340,7 @@ static void vx_post(vx_inbox *to, vx_future *f, char *buf, void (*fill)(const ch
     vx_mutex_unlock(&to->mu);
 }
 
-static void vx_chan_return(void *c, char *buf);
+VX_FN void vx_chan_return(void *c, char *buf);
 
 // --- Callbacks ---
 
@@ -8295,7 +8356,7 @@ typedef struct {
 // passes it to vex_release. When [queued] is set, the calls C makes are
 // queued onto this isolate's event loop, which waits for them meanwhile.
 __attribute__((unused))
-static void *vx_keep_fn(vx_fn f, bool queued) {
+VX_FN void *vx_keep_fn(vx_fn f, bool queued) {
     vx_cb_ctx *c = vx_alloc_obj(sizeof(vx_cb_ctx), VX_FIELD(vx_cb_ctx, fn, VX_PM_FN));
     c->fn = f;
     c->owner = vx_self;
@@ -8315,7 +8376,7 @@ static void *vx_keep_fn(vx_fn f, bool queued) {
 // Returns the closure of the context [ctx], for a call C makes on the
 // thread of the isolate that owns it; another thread stops the program.
 __attribute__((unused))
-static vx_fn vx_cb_fn(void *ctx) {
+VX_FN vx_fn vx_cb_fn(void *ctx) {
     vx_cb_ctx *c = ctx;
     if (c->owner != vx_self) {
         fputs("error: C called a callback from a thread of its own; declare the parameter as async fn to queue its calls\n", stderr);
@@ -8328,7 +8389,7 @@ static vx_fn vx_cb_fn(void *ctx) {
 // [buf], a copy of what C passed, which the isolate frees. Any thread may
 // call it, and none of it touches the heap.
 __attribute__((unused))
-static void vx_cb_post(void *ctx, void (*run)(void *, char *), char *buf) {
+VX_FN void vx_cb_post(void *ctx, void (*run)(void *, char *), char *buf) {
     vx_cb_ctx *c = ctx;
     vx_msg *m = calloc(1, sizeof(vx_msg));
     if (!m) vx_out_of_memory();
@@ -8350,7 +8411,7 @@ static void vx_cb_post(void *ctx, void (*run)(void *, char *), char *buf) {
 // Returns a copy of [n] bytes at [p] in memory of its own, for a queued
 // call, or NULL for NULL.
 __attribute__((unused))
-static char *vx_cb_copy(const void *p, size_t n) {
+VX_FN char *vx_cb_copy(const void *p, size_t n) {
     if (!p) return NULL;
     char *q = malloc(n ? n : 1);
     if (!q) vx_out_of_memory();
@@ -8358,7 +8419,7 @@ static char *vx_cb_copy(const void *p, size_t n) {
     return q;
 }
 
-static void vx_cb_forget(void *ctx, char *buf) {
+VX_FN void vx_cb_forget(void *ctx, char *buf) {
     (void)buf;
     for (size_t i = 0; i < vx_kept_len; i++) {
         if (vx_kept[i] == ctx) {
@@ -8372,7 +8433,7 @@ static void vx_cb_forget(void *ctx, char *buf) {
 // Lets the collector free the callback context [ctx] once C no longer
 // needs it, and the event loop stop waiting for its calls. C code declares
 // it as void vex_release(void *ctx), and may call it from any thread.
-void vex_release(void *ctx) {
+VX_PUB void vex_release(void *ctx) {
     vx_cb_ctx *c = ctx;
     if (c->owner == vx_self) vx_cb_forget(ctx, NULL);
     else vx_cb_post(ctx, vx_cb_forget, NULL);
@@ -8381,7 +8442,7 @@ void vex_release(void *ctx) {
 // Adds the closure behind [cb] and [ctx] to this isolate's fatal error
 // hooks.
 __attribute__((unused))
-static void vx_os_on_fatal(vx_fatal_fn cb, void *ctx) {
+VX_FN void vx_os_on_fatal(vx_fatal_fn cb, void *ctx) {
     if (vx_fatal_hooks_len == vx_fatal_hooks_cap) vx_fatal_hooks = vx_grow(vx_fatal_hooks, &vx_fatal_hooks_cap, sizeof(vx_fatal_hook));
     vx_fatal_hooks[vx_fatal_hooks_len++] = (vx_fatal_hook){cb, ctx};
 }
@@ -8390,7 +8451,7 @@ static void vx_os_on_fatal(vx_fatal_fn cb, void *ctx) {
 // Notes a console event as the signal it stands for: Ctrl-C and
 // Ctrl-Break as interrupt, closing the console as terminate. It runs on a
 // thread of its own, so it can wake the main isolate's loop directly.
-static BOOL WINAPI vx_sig_console(DWORD type) {
+VX_FN BOOL WINAPI vx_sig_console(DWORD type) {
     int i = type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT ? 0 : type == CTRL_CLOSE_EVENT ? 1 : -1;
     if (i < 0 || !vx_sig_caught[i]) return FALSE;
     vx_sig_got[i] = 1;
@@ -8407,7 +8468,7 @@ static BOOL WINAPI vx_sig_console(DWORD type) {
 static const int vx_sig_numbers[VX_SIGNALS] = {SIGINT, SIGTERM, SIGHUP};
 
 // The system's handler: notes the signal and wakes the loop.
-static void vx_sig_note(int sig) {
+VX_FN void vx_sig_note(int sig) {
     int saved = errno;
     for (int i = 0; i < VX_SIGNALS; i++) {
         if (vx_sig_numbers[i] == sig) vx_sig_got[i] = 1;
@@ -8420,10 +8481,13 @@ static void vx_sig_note(int sig) {
 }
 #endif
 
+// Set once the console's control handler is installed.
+VX_DATA bool vx_sig_installed;
+
 // Starts catching signal [i] of os.Signal on the main isolate, in place
 // of the default, which ends the program. Returns 0, 1 on another isolate
 // and 2 in a library.
-static int64_t vx_sig_catch(int64_t i) {
+VX_FN int64_t vx_sig_catch(int64_t i) {
     if (vx_is_library) return 2;
     if (vx_self != vx_main_box) return 1;
     vx_sig_here = true;
@@ -8433,8 +8497,7 @@ static int64_t vx_sig_catch(int64_t i) {
     // there, makes the build fail with a message saying so.
     sigaction(0, NULL, NULL);
 #elif defined(_WIN32)
-    static bool installed;
-    if (!installed) installed = SetConsoleCtrlHandler(vx_sig_console, TRUE);
+    if (!vx_sig_installed) vx_sig_installed = SetConsoleCtrlHandler(vx_sig_console, TRUE);
 #else
     if (vx_sig_pipe[0] < 0) {
         if (pipe(vx_sig_pipe) != 0) vx_fail(0, "can't catch signals: %s", strerror(errno));
@@ -8457,7 +8520,7 @@ static int64_t vx_sig_catch(int64_t i) {
 // Adds the closure behind [cb] and [ctx] to the handlers of signal [sig],
 // for os.onSignal. Returns as [vx_sig_catch] does.
 __attribute__((unused))
-static int64_t vx_os_on_signal(int64_t sig, void (*cb)(void *), void *ctx) {
+VX_FN int64_t vx_os_on_signal(int64_t sig, void (*cb)(void *), void *ctx) {
     int64_t r = vx_sig_catch(sig);
     if (r != 0 || sig < 0 || sig >= VX_SIGNALS) return r;
     if (vx_sig_handlers_len[sig] == vx_sig_handlers_cap[sig]) vx_sig_handlers[sig] = vx_grow(vx_sig_handlers[sig], &vx_sig_handlers_cap[sig], sizeof(vx_sig_handler));
@@ -8468,7 +8531,7 @@ static int64_t vx_os_on_signal(int64_t sig, void (*cb)(void *), void *ctx) {
 // Starts catching signal [sig] for os.signals. Returns as [vx_sig_catch]
 // does.
 __attribute__((unused))
-static int64_t vx_os_watch_signal(int64_t sig) {
+VX_FN int64_t vx_os_watch_signal(int64_t sig) {
     int64_t r = vx_sig_catch(sig);
     if (r == 0 && sig >= 0 && sig < VX_SIGNALS) vx_sig_streamed[sig] = true;
     return r;
@@ -8477,7 +8540,7 @@ static int64_t vx_os_watch_signal(int64_t sig) {
 // Returns a future that completes at the next signal [sig], or at once
 // for one that came while no stream waited.
 __attribute__((unused))
-static vx_future *vx_os_next_signal(int64_t sig) {
+VX_FN vx_future *vx_os_next_signal(int64_t sig) {
     vx_future *f = vx_future_new(0, 0);
     if (sig < 0 || sig >= VX_SIGNALS) return f;
     if (vx_sig_queued[sig] > 0) {
@@ -8492,7 +8555,7 @@ static vx_future *vx_os_next_signal(int64_t sig) {
 
 // Completes the futures of the messages that have arrived. Returns
 // whether there were any.
-static bool vx_drain(void) {
+VX_FN bool vx_drain(void) {
     if (!vx_self) return false;
     vx_mutex_lock(&vx_self->mu);
     vx_msg *m = vx_self->head;
@@ -8539,7 +8602,7 @@ static bool vx_drain(void) {
 
 // Waits until the next timer is due or a message arrives, after vx_poll
 // found nothing to run.
-static void vx_idle(void) {
+VX_FN void vx_idle(void) {
     vx_stop_check();
 #ifdef VX_TEST_CLOCK
     // With nothing outside the isolate left to wake it, a test clock jumps
@@ -8600,7 +8663,7 @@ static void vx_idle(void) {
 // Frees the heap of the running thread, and what its isolate holds
 // outside it, when the isolate ends or vex_stop ends the program. C
 // pointers that values still own are released first.
-static void vx_heap_free(void) {
+VX_FN void vx_heap_free(void) {
     for (size_t i = 0; i < vx_res_cap; i++) {
         vx_res *r = vx_res_tab[i];
         if (r && r->ptr) {
@@ -8692,7 +8755,7 @@ static void vx_heap_free(void) {
 
 // Frees inbox [in] and the messages still in it, once no thread can post
 // to it.
-static void vx_inbox_free(vx_inbox *in) {
+VX_FN void vx_inbox_free(vx_inbox *in) {
     for (vx_msg *m = in->head, *next; m; m = next) {
         next = m->next;
         free(m->buf);
@@ -8718,11 +8781,11 @@ typedef struct vx_iso {
 } vx_iso;
 
 // The isolates' threads and every channel, guarded by [vx_isos_mu].
-static vx_iso *vx_isos;
-static vx_mutex vx_isos_mu = VX_MUTEX_INIT;
+VX_DATA vx_iso *vx_isos;
+VX_DATA vx_mutex vx_isos_mu VX_INIT(VX_MUTEX_INIT);
 
 // Waits for the thread of [iso] to end and frees its record.
-static void vx_iso_join(vx_iso *iso) {
+VX_FN void vx_iso_join(vx_iso *iso) {
 #ifdef _WIN32
     WaitForSingleObject(iso->thread, INFINITE);
     CloseHandle(iso->thread);
@@ -8747,7 +8810,7 @@ typedef struct {
 } vx_start;
 
 __attribute__((noinline))
-static void vx_isolate_body(vx_start *s) {
+VX_FN void vx_isolate_body(vx_start *s) {
     vx_dec d = {s->buf, NULL, 0, 0};
     s->entry(&d, s->parent, s->f);
     vx_loop();
@@ -8762,7 +8825,7 @@ static void vx_isolate_body(vx_start *s) {
     }
 }
 
-static void *vx_isolate_main(void *p) {
+VX_FN void *vx_isolate_main(void *p) {
     vx_start s = *(vx_start *)p;
     free(p);
     char base;
@@ -8811,13 +8874,13 @@ static void *vx_isolate_main(void *p) {
 }
 
 #ifdef _WIN32
-static unsigned __stdcall vx_isolate_thread(void *p) {
+VX_FN unsigned __stdcall vx_isolate_thread(void *p) {
     vx_isolate_main(p);
     return 0;
 }
 #endif
 
-static void vx_isolate_start(vx_isolate_entry entry, vx_enc *e, vx_future *f) {
+VX_FN void vx_isolate_start(vx_isolate_entry entry, vx_enc *e, vx_future *f) {
     vx_start *s = malloc(sizeof(vx_start));
     if (!s) vx_out_of_memory();
     // A library keeps its isolates' threads for vex_stop to join, so it
@@ -8879,7 +8942,7 @@ static void vx_isolate_start(vx_isolate_entry entry, vx_enc *e, vx_future *f) {
 }
 
 // Starts an isolate for isolate.run, and returns the future of its result.
-static vx_future *vx_isolate_run(vx_isolate_entry entry, vx_enc *e, int64_t size, uint64_t mask) {
+VX_FN vx_future *vx_isolate_run(vx_isolate_entry entry, vx_enc *e, int64_t size, uint64_t mask) {
     vx_future *f = vx_future_new(size, mask);
     vx_remote_add(f);
     vx_isolate_start(entry, e, f);
@@ -8913,9 +8976,9 @@ typedef struct vx_chan {
 } vx_chan;
 
 // Every channel made, newest first, which vex_stop frees.
-static vx_chan *vx_chans;
+VX_DATA vx_chan *vx_chans;
 
-static vx_chan *vx_chan_new(void) {
+VX_FN vx_chan *vx_chan_new(void) {
     vx_chan *c = calloc(1, sizeof(vx_chan));
     if (!c) vx_out_of_memory();
     vx_mutex_init(&c->mu);
@@ -8927,7 +8990,7 @@ static vx_chan *vx_chan_new(void) {
     return c;
 }
 
-static void vx_chan_send(vx_chan *c, vx_enc *e, int line) {
+VX_FN void vx_chan_send(vx_chan *c, vx_enc *e, int line) {
     char *buf = vx_enc_done(e);
     vx_mutex_lock(&c->mu);
     if (c->closed) {
@@ -8958,7 +9021,7 @@ static void vx_chan_send(vx_chan *c, vx_enc *e, int line) {
 
 // Takes the receive of future [f] off channel [p], returning false when a
 // message is already on its way to it.
-static bool vx_chan_unwait(void *p, vx_future *f) {
+VX_FN bool vx_chan_unwait(void *p, vx_future *f) {
     vx_chan *c = p;
     vx_mutex_lock(&c->mu);
     vx_waiter *prev = NULL, *w = c->waiters;
@@ -8981,7 +9044,7 @@ static bool vx_chan_unwait(void *p, vx_future *f) {
 
 // Gives the message [buf], sent to a receive that was cancelled, back to
 // channel [p] as its next message.
-static void vx_chan_return(void *p, char *buf) {
+VX_FN void vx_chan_return(void *p, char *buf) {
     vx_chan *c = p;
     vx_mutex_lock(&c->mu);
     vx_waiter *w = c->waiters;
@@ -9002,7 +9065,7 @@ static void vx_chan_return(void *p, char *buf) {
 }
 
 // Takes the oldest waiting message; the channel is locked.
-static char *vx_chan_take(vx_chan *c) {
+VX_FN char *vx_chan_take(vx_chan *c) {
     vx_queued *q = c->head;
     c->head = q->next;
     if (!c->head) c->tail = NULL;
@@ -9013,7 +9076,7 @@ static char *vx_chan_take(vx_chan *c) {
 
 // Returns a future of the next message as an optional of [size] bytes,
 // which [fill] decodes; it is nil once the channel is closed and empty.
-static vx_future *vx_chan_receive(vx_chan *c, void (*fill)(const char *, void *), int64_t size, uint64_t mask) {
+VX_FN vx_future *vx_chan_receive(vx_chan *c, void (*fill)(const char *, void *), int64_t size, uint64_t mask) {
     vx_future *f = vx_future_new(size, mask);
     vx_mutex_lock(&c->mu);
     if (c->head) {
@@ -9045,7 +9108,7 @@ static vx_future *vx_chan_receive(vx_chan *c, void (*fill)(const char *, void *)
 
 // Blocks the thread until a message arrives, and returns it, or NULL once
 // the channel is closed and empty, or once vex_stop ends the program.
-static char *vx_chan_receive_sync(vx_chan *c) {
+VX_FN char *vx_chan_receive_sync(vx_chan *c) {
     vx_mutex_lock(&c->mu);
     while (!c->head && !c->closed && !__atomic_load_n(&vx_stopping, __ATOMIC_ACQUIRE)) vx_cond_wait(&c->cv, &c->mu);
     char *buf = c->head ? vx_chan_take(c) : NULL;
@@ -9053,7 +9116,7 @@ static char *vx_chan_receive_sync(vx_chan *c) {
     return buf;
 }
 
-static void vx_chan_close(vx_chan *c) {
+VX_FN void vx_chan_close(vx_chan *c) {
     vx_mutex_lock(&c->mu);
     if (!c->closed) {
         c->closed = true;
@@ -9082,7 +9145,7 @@ int pthread_getattr_np(pthread_t thread, pthread_attr_t *attr);
 // from, or [fallback] where the system doesn't tell it. The collector
 // scans from there, so C may enter Vex code from frames deeper or
 // shallower than the one that called vex_start.
-static void *vx_thread_stack_top(void *fallback) {
+VX_FN void *vx_thread_stack_top(void *fallback) {
 #if defined(__APPLE__)
     (void)fallback;
     return pthread_get_stackaddr_np(pthread_self());
@@ -9099,19 +9162,21 @@ static void *vx_thread_stack_top(void *fallback) {
 #endif
 }
 
+// Set once Windows is prepared for a library.
+VX_DATA bool vx_windows_ready;
+
 // Prepares the runtime of a library on the thread calling vex_start. A
 // host owns the process, so its fault handlers are left alone.
 __attribute__((noinline, unused))
-static void vx_lib_init(void) {
+VX_FN void vx_lib_init(void) {
     if (vx_started) {
         fputs("error: vex_start was called twice; call vex_stop before starting again\n", stderr);
         _Exit(1);
     }
 #ifdef _WIN32
     // Once per load of the library, since vex_stop leaves it be.
-    static bool windows_ready;
-    if (!windows_ready) vx_windows_init();
-    windows_ready = true;
+    if (!vx_windows_ready) vx_windows_init();
+    vx_windows_ready = true;
 #endif
     char here;
     vx_gc_init(vx_thread_stack_top(&here));
@@ -9124,7 +9189,7 @@ static void vx_lib_init(void) {
 // Stops the program when C calls [name], an exported function or one of
 // the runtime's, before vex_start or on a thread that doesn't run Vex.
 __attribute__((unused))
-static void vx_entry_check(const char *name) {
+VX_FN void vx_entry_check(const char *name) {
     if (vx_self) return;
     fflush(stdout);
     if (!vx_started) {
@@ -9158,20 +9223,20 @@ static void vx_entry_check(const char *name) {
 
 #ifdef VX_WAKE
 // The descriptor vex_wake_fd gave, and on Linux the timerfd in it.
-static VX_TLS int vx_wake_main, vx_wake_timer;
+VX_DATA VX_TLS int vx_wake_main, vx_wake_timer;
 // Set while a timer is armed in it.
-static VX_TLS bool vx_wake_timed;
+VX_DATA VX_TLS bool vx_wake_timed;
 // Set when a descriptor the loop waits for couldn't be added, such as a
 // regular file, so vex_poll still asks to be called again soon.
-static VX_TLS bool vx_wake_blind;
+VX_DATA VX_TLS bool vx_wake_blind;
 // The descriptors added to it, and what each is waited for.
-static VX_TLS vx_fd_waiter *vx_wake_fds;
-static VX_TLS size_t vx_wake_fds_len, vx_wake_fds_cap;
+VX_DATA VX_TLS vx_fd_waiter *vx_wake_fds;
+VX_DATA VX_TLS size_t vx_wake_fds_len, vx_wake_fds_cap;
 #endif
 
 // Makes the descriptor of inbox [to] readable, if a host sleeps on one.
 // The inbox is locked.
-static void vx_wake_note(vx_inbox *to) {
+VX_FN void vx_wake_note(vx_inbox *to) {
 #ifdef VX_WAKE
     if (!to->waking) return;
 #ifdef __APPLE__
@@ -9190,7 +9255,7 @@ static void vx_wake_note(vx_inbox *to) {
 
 // Clears the descriptor of the running isolate's inbox, before vex_poll
 // looks for work, so what arrives after makes it readable again.
-static void vx_wake_drain(void) {
+VX_FN void vx_wake_drain(void) {
 #ifdef VX_WAKE
     if (!vx_self->waking) return;
 #ifdef __APPLE__
@@ -9211,7 +9276,7 @@ static void vx_wake_drain(void) {
 #ifdef VX_WAKE
 // Adds the descriptors the loop waits for to the wake descriptor, in
 // place of those added before, unless they are the same.
-static void vx_wake_watch(void) {
+VX_FN void vx_wake_watch(void) {
     bool same = vx_wake_fds_len == vx_fd_waiters_len;
     for (size_t i = 0; same && i < vx_fd_waiters_len; i++) {
         same = vx_wake_fds[i].fd == vx_fd_waiters[i].fd && vx_wake_fds[i].events == vx_fd_waiters[i].events;
@@ -9265,7 +9330,7 @@ static void vx_wake_watch(void) {
 // the milliseconds until the next timer, and returns what vex_poll
 // returns: -1 rather than a short poll when only the descriptor can bring
 // more work.
-static int64_t vx_wake_arm(int64_t ms) {
+VX_FN int64_t vx_wake_arm(int64_t ms) {
 #ifdef VX_WAKE
     if (!vx_self->waking) return ms;
     vx_wake_watch();
@@ -9300,7 +9365,7 @@ static int64_t vx_wake_arm(int64_t ms) {
 // such as on Windows. Hosts sleep on it with a dispatch read source on
 // Apple systems (a CFFileDescriptor never fires for a kqueue), ALooper or
 // poll, then call vex_poll, which drains it.
-int vex_wake_fd(void) {
+VX_PUB int vex_wake_fd(void) {
     vx_entry_check("vex_wake_fd");
 #ifdef VX_WAKE
     if (vx_self->waking) return vx_wake_main;
@@ -9359,10 +9424,10 @@ int vex_wake_fd(void) {
 
 // Reports the error of an async main that failed, set by a library whose
 // main may throw.
-static void (*vx_main_uncaught)(void *err);
+VX_DATA void (*vx_main_uncaught)(void *err);
 
 // Runs everything that is ready, as vx_poll does, for a host's run loop.
-int64_t vex_poll(void) {
+VX_PUB int64_t vex_poll(void) {
     vx_entry_check("vex_poll");
     // A call from inside a task, through C that async code called, would
     // run nothing and spin its caller, so it stops the program instead.
@@ -9386,7 +9451,7 @@ int64_t vex_poll(void) {
 // descriptor and frees the heaps, channels and the runtime's own memory.
 // The host calls it on the thread that called vex_start, outside any call
 // into Vex.
-void vex_stop(void) {
+VX_PUB void vex_stop(void) {
     vx_entry_check("vex_stop");
     if (vx_self != vx_lib_inbox || vx_lib_depth > 0) {
         vx_fatal("vex_stop was called from Vex code; call it from the host once its calls into Vex have returned", 0, false, NULL, false);
@@ -9481,7 +9546,7 @@ void vex_stop(void) {
     vx_started = false;
 }
 
-static int64_t vx_cores(void) {
+VX_FN int64_t vx_cores(void) {
 #ifdef _WIN32
     long n = (long)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
 #else
@@ -9494,7 +9559,7 @@ static int64_t vx_cores(void) {
 // Runs test [i] of [fns] in a child process, which shares [*marked], and
 // returns its exit status, -1 when it can't start, or -2 when it runs
 // longer than [secs] seconds and is stopped.
-static int64_t vx_test_child(int i, HANDLE marked, int64_t secs) {
+VX_FN int64_t vx_test_child(int i, HANDLE marked, int64_t secs) {
     char spec[64];
     snprintf(spec, sizeof spec, "%d:%llu", i, (unsigned long long)(uintptr_t)marked);
     SetEnvironmentVariableA("VEX_TEST_CHILD", spec);
@@ -9524,7 +9589,7 @@ static int64_t vx_test_child(int i, HANDLE marked, int64_t secs) {
 // Waits for the test in child process [pid] to end, storing how in
 // [status], and returns false when it runs longer than [secs] seconds and
 // is stopped.
-static bool vx_test_wait(pid_t pid, int *status, int64_t secs) {
+VX_FN bool vx_test_wait(pid_t pid, int *status, int64_t secs) {
     int64_t deadline = vx_time_ns() + secs * 1000000000;
     long nap = 1000000;
     for (;;) {
@@ -9544,13 +9609,13 @@ static bool vx_test_wait(pid_t pid, int *status, int64_t secs) {
 
 // The values of `vex:testing`, read by the running test.
 __attribute__((unused))
-static bool vx_testing_update(void) { return vx_test_update; }
+VX_FN bool vx_testing_update(void) { return vx_test_update; }
 __attribute__((unused))
-static const char *vx_testing_name(void) { return vx_test_name ? vx_test_name : ""; }
+VX_FN const char *vx_testing_name(void) { return vx_test_name ? vx_test_name : ""; }
 __attribute__((unused))
-static const char *vx_testing_file(void) { return vx_test_file ? vx_test_file : ""; }
+VX_FN const char *vx_testing_file(void) { return vx_test_file ? vx_test_file : ""; }
 
-static int vx_test_all(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *filter, int64_t secs, bool here);
+VX_FN int vx_test_all(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *filter, int64_t secs, bool here);
 
 // Runs the [n] tests [fns], named [names] and declared in the files
 // [files], whose names contain the text given as the program's first
@@ -9558,7 +9623,7 @@ static int vx_test_all(int n, const char *const names[], const char *const files
 // given as the second argument, 30 by default, fails. A third argument of
 // 1 sets `testing.updateSnapshots`. Returns the exit status: 1 when a test
 // failed.
-static int vx_test_run(int n, const char *const names[], const char *const files[], void (*const fns[])(void)) {
+VX_FN int vx_test_run(int n, const char *const names[], const char *const files[], void (*const fns[])(void)) {
     const char *filter = vx_argc > 1 ? vx_argv[1] : "";
     int64_t secs = vx_argc > 2 ? atoll(vx_argv[2]) : 0;
     if (secs <= 0) secs = 30;
@@ -9589,15 +9654,15 @@ static int vx_test_run(int n, const char *const names[], const char *const files
 
 // When a test running in the process itself passes its time, in
 // [vx_time_ns] nanoseconds, or 0 while none runs.
-static int64_t vx_test_deadline;
-static int64_t vx_test_secs;
+VX_DATA int64_t vx_test_deadline;
+VX_DATA int64_t vx_test_secs;
 
 // Watches the tests run in the process itself, ending the run when one
 // passes its deadline, since nothing else can stop it.
 #ifdef _WIN32
-static unsigned __stdcall vx_test_watch(void *arg) {
+VX_FN unsigned __stdcall vx_test_watch(void *arg) {
 #else
-static void *vx_test_watch(void *arg) {
+VX_FN void *vx_test_watch(void *arg) {
 #endif
     (void)arg;
     for (;;) {
@@ -9619,7 +9684,7 @@ static void *vx_test_watch(void *arg) {
 }
 
 // Starts the watch of [vx_test_watch], returning false when it can't.
-static bool vx_test_watch_start(void) {
+VX_FN bool vx_test_watch_start(void) {
 #ifdef _WIN32
     HANDLE t = (HANDLE)_beginthreadex(NULL, 0, vx_test_watch, NULL, 0, NULL);
     if (!t) return false;
@@ -9640,7 +9705,7 @@ static bool vx_test_watch_start(void) {
 // can't count on fork, so the tests run one after another in this
 // process. Returns the exit status: 1 when a test failed, 2 for bad
 // arguments.
-static int vx_test_main_run(int n, const char *const names[], const char *const files[], void (*const fns[])(void)) {
+VX_FN int vx_test_main_run(int n, const char *const names[], const char *const files[], void (*const fns[])(void)) {
     const char *filter = "";
     int64_t secs = 30;
     for (int i = 1; i < vx_argc; i++) {
@@ -9678,16 +9743,18 @@ usage:
     return 2;
 }
 
+// The failure marks of the tests run in this process.
+VX_DATA int vx_test_here_marked[2];
+
 // Runs the tests [fns] whose names contain [filter], each in a child
 // process, or one after another in this one when [here] is set, failing
 // one that runs longer than [secs] seconds, and prints a summary. Returns the exit status: 1 when a test failed.
-static int vx_test_all(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *filter, int64_t secs, bool here) {
-    static int here_marked[2];
+VX_FN int vx_test_all(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *filter, int64_t secs, bool here) {
 #ifdef _WIN32
     HANDLE shared = NULL;
 #endif
     if (here) {
-        vx_test_marked = here_marked;
+        vx_test_marked = vx_test_here_marked;
     } else {
 #ifdef _WIN32
         SECURITY_ATTRIBUTES inherit = {.nLength = sizeof inherit, .bInheritHandle = TRUE};

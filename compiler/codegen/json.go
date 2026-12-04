@@ -84,10 +84,10 @@ func (g *gen) toJSONFunc(t types.Type) string {
 	}
 	g.codecs[name] = true
 	jt := g.jsonType()
-	fmt.Fprintf(&g.codecDecls, "static %s%s(%s);\n", jt, name, decl(t, "v"))
+	fmt.Fprintf(&g.codecDecls, "VX_FN %s%s(%s);\n", jt, name, decl(t, "v"))
 	var b strings.Builder
 	if m := ownEncode(t); m != nil {
-		fmt.Fprintf(&g.jsonDefs, "static %s%s(%s) { return %s; }\n", jt, name, decl(t, "v"), g.memberCall(m, t, "v"))
+		fmt.Fprintf(&g.jsonDefs, "VX_FN %s%s(%s) { return %s; }\n", jt, name, decl(t, "v"), g.memberCall(m, t, "v"))
 		return name
 	}
 	switch t := t.(type) {
@@ -131,7 +131,7 @@ func (g *gen) toJSONFunc(t types.Type) string {
 	default:
 		panic("codegen: no JSON form for " + t.String())
 	}
-	fmt.Fprintf(&g.jsonDefs, "static %s%s(%s) { %s }\n", jt, name, decl(t, "v"), b.String())
+	fmt.Fprintf(&g.jsonDefs, "VX_FN %s%s(%s) { %s }\n", jt, name, decl(t, "v"), b.String())
 	return name
 }
 
@@ -143,10 +143,10 @@ func (g *gen) jsonFailHelpers() {
 	}
 	g.codecs["vx_jfail"] = true
 	_, je := g.jsonTypes()
-	fmt.Fprintf(&g.codecDecls, "static void *vx_jfail(const vx_jpath *p, vx_str reason) { return %s(vx_json_path(p), reason); }\n", caseFunc(je.Case("mismatch")))
-	fmt.Fprintf(&g.codecDecls, "static void *vx_jwant(const vx_jpath *p, const char *want, %sj) { return vx_jfail(p, vx_json_want(want, j->tag)); }\n", g.jsonType())
+	fmt.Fprintf(&g.codecDecls, "VX_FN void *vx_jfail(const vx_jpath *p, vx_str reason) { return %s(vx_json_path(p), reason); }\n", caseFunc(je.Case("mismatch")))
+	fmt.Fprintf(&g.codecDecls, "VX_FN void *vx_jwant(const vx_jpath *p, const char *want, %sj) { return vx_jfail(p, vx_json_want(want, j->tag)); }\n", g.jsonType())
 	mm := je.Case("mismatch")
-	fmt.Fprintf(&g.codecDecls, "static void *vx_jwithin(const vx_jpath *p, void *err) { %s *e = err; "+
+	fmt.Fprintf(&g.codecDecls, "VX_FN void *vx_jwithin(const vx_jpath *p, void *err) { %s *e = err; "+
 		"if (!p || e->tag != %d) return err; return %s(vx_json_join(vx_json_path(p), e->u.c_mismatch.f_path), e->u.c_mismatch.f_reason); }\n",
 		enumName(je), mm.Index, caseFunc(mm))
 }
@@ -187,7 +187,7 @@ func (g *gen) fromJSONFunc(t types.Type) string {
 	g.codecs[name] = true
 	g.jsonFailHelpers()
 	jt := g.jsonType()
-	sig := fmt.Sprintf("static %s(%sj, const vx_jpath *p, void **vx_err)", decl(t, name), jt)
+	sig := fmt.Sprintf("VX_FN %s(%sj, const vx_jpath *p, void **vx_err)", decl(t, name), jt)
 	fmt.Fprintf(&g.codecDecls, "%s;\n", sig)
 	if j, _ := g.jsonTypes(); t == types.Type(j) {
 		fmt.Fprintf(&g.jsonDefs, "%s { (void)p; (void)vx_err; return j; }\n", sig)

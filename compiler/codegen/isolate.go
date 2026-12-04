@@ -23,8 +23,8 @@ func (g *gen) codec(t types.Type) string {
 	}
 	g.codecs[m] = true
 	ct := ctype(t)
-	fmt.Fprintf(&g.codecDecls, "static void snd_%s(vx_enc *e, %s);\n", m, decl(t, "v"))
-	fmt.Fprintf(&g.codecDecls, "static %s rcv_%s(vx_dec *d);\n", ct, m)
+	fmt.Fprintf(&g.codecDecls, "VX_FN void snd_%s(vx_enc *e, %s);\n", m, decl(t, "v"))
+	fmt.Fprintf(&g.codecDecls, "VX_FN %s rcv_%s(vx_dec *d);\n", ct, m)
 	var snd, rcv strings.Builder
 	switch t := t.(type) {
 	case *types.Optional:
@@ -134,8 +134,8 @@ func (g *gen) codec(t types.Type) string {
 			fmt.Fprintf(&rcv, "%s v; vx_dec_get(d, &v, sizeof v); return v;", ct)
 		}
 	}
-	fmt.Fprintf(&g.codecDefs, "static void snd_%s(vx_enc *e, %s) { %s }\n", m, decl(t, "v"), snd.String())
-	fmt.Fprintf(&g.codecDefs, "static %s rcv_%s(vx_dec *d) { %s }\n", ct, m, rcv.String())
+	fmt.Fprintf(&g.codecDefs, "VX_FN void snd_%s(vx_enc *e, %s) { %s }\n", m, decl(t, "v"), snd.String())
+	fmt.Fprintf(&g.codecDefs, "VX_FN %s rcv_%s(vx_dec *d) { %s }\n", ct, m, rcv.String())
 	return m
 }
 
@@ -152,10 +152,10 @@ func (g *gen) filler(t types.Type, opt bool) string {
 	}
 	g.codecs[name] = true
 	if opt {
-		fmt.Fprintf(&g.codecDefs, "static void %s(const char *buf, void *out) { vx_dec d = {buf, NULL, 0, 0}; %s = rcv_%s(&d); "+
+		fmt.Fprintf(&g.codecDefs, "VX_FN void %s(const char *buf, void *out) { vx_dec d = {buf, NULL, 0, 0}; %s = rcv_%s(&d); "+
 			"*(%s *)out = %s; vx_remember(out); }\n", name, decl(t, "v"), m, ctype(&types.Optional{Elem: t}), wrapOpt(&types.Optional{Elem: t}, "v"))
 	} else {
-		fmt.Fprintf(&g.codecDefs, "static void %s(const char *buf, void *out) { vx_dec d = {buf, NULL, 0, 0}; *(%s *)out = rcv_%s(&d); vx_remember(out); }\n",
+		fmt.Fprintf(&g.codecDefs, "VX_FN void %s(const char *buf, void *out) { vx_dec d = {buf, NULL, 0, 0}; *(%s *)out = rcv_%s(&d); vx_remember(out); }\n",
 			name, ctype(t), m)
 	}
 	return name
@@ -167,11 +167,12 @@ func (g *gen) filler(t types.Type, opt bool) string {
 func (g *gen) isolateCall(e *ast.CallExpr, c *types.Call) string {
 	arg := c.Args[0]
 	ft := g.info.Types[arg].(*types.FuncType)
-	g.nisos++
-	entry := fmt.Sprintf("iso%d", g.nisos)
+	g.cur.nisos++
+	entry := fmt.Sprintf("iso%s_%d", g.cur.tag, g.cur.nisos)
 	enc := g.temp()
 	var pre strings.Builder
 	var body strings.Builder
+	fmt.Fprintf(&g.cur.decls, "static void %s(vx_dec *d, vx_inbox *parent, vx_future *f);\n", entry)
 	fmt.Fprintf(&body, "static void %s(vx_dec *d, vx_inbox *parent, vx_future *f) {", entry)
 	var callee string
 	args := []string{}
@@ -248,7 +249,7 @@ func (g *gen) isolateCall(e *ast.CallExpr, c *types.Call) string {
 		body.WriteString(" (void)parent; (void)f;")
 	}
 	body.WriteString(" }\n")
-	g.codecDefs.WriteString(body.String())
+	g.cur.lams.WriteString(body.String())
 	if run {
 		return fmt.Sprintf("({ %svx_isolate_run(%s, &%s, %s, %s); })", pre.String(), entry, enc, valueSize(ft.Result), layoutOf(ft.Result))
 	}

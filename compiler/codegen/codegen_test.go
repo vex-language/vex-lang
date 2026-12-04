@@ -1831,7 +1831,7 @@ func TestRangeChecksLeftOut(t *testing.T) {
     println(count)
 }
 `)
-	c = c[strings.Index(c, "static void fn_main(void) {"):]
+	c = c[strings.Index(c, "VX_PFN void fn_main(void) {"):]
 	c = c[:strings.Index(c, "\n}\n")]
 	for _, gone := range []string{"vx_mul(v_n, v_n", "VX_AT(bool", "vx_list_mut"} {
 		if strings.Contains(c, gone) {

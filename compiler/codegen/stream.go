@@ -47,7 +47,7 @@ func (g *gen) streamFunction(f *types.Func) {
 	g.line("    vx_stream_close(a->s);")
 	g.line("    vx_future_done(a->s->done, NULL);")
 	g.line("}")
-	g.line("static vx_stream *%s(%s) {", name, strings.Join(sig, ", "))
+	g.line("VX_PFN vx_stream *%s(%s) {", name, strings.Join(sig, ", "))
 	g.line("    ar_%s *a = vx_alloc_obj(sizeof(ar_%s), VXPM_ar_%s);", name, name, name)
 	for _, n := range ns {
 		g.line("    a->%s = %s;", n, n)

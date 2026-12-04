@@ -283,7 +283,7 @@ func (g *gen) queuedCallback(name string, ft *types.FuncType, params []string) {
 	}
 	g.line("")
 	g.line("typedef struct { %s } vx_cbm_%s;", strings.Join(fields, " "), name)
-	g.line("static vx_future *%s(%s);", spawn, strings.Join(sparams, ", "))
+	g.line("VX_FN vx_future *%s(%s);", spawn, strings.Join(sparams, ", "))
 	g.line("static void vx_cbr_%s(void *ctx, char *buf) {", name)
 	g.line("    vx_cbm_%s *m = (vx_cbm_%s *)buf;", name, name)
 	for _, v := range vals {
@@ -387,7 +387,7 @@ func (g *gen) externFunction(f *types.Func) {
 		}
 	}
 	g.line("")
-	g.line("static inline %s {", decl(f.Result, funcName(f)+"("+strings.Join(params, ", ")+")"))
+	g.line("VX_PFN inline %s {", decl(f.Result, funcName(f)+"("+strings.Join(params, ", ")+")"))
 	for _, p := range pre {
 		g.line("    %s", p)
 	}
@@ -455,7 +455,7 @@ type runtimeSig struct {
 // text holding NUL bytes passes through whole.
 var runtimeSigs = func() map[string]runtimeSig {
 	m := map[string]runtimeSig{}
-	re := regexp.MustCompile(`(?m)^static (?:inline )?([A-Za-z_][A-Za-z0-9_ ]*?[ *]+)(vx_[A-Za-z0-9_]+)\(([^)]*)\)`)
+	re := regexp.MustCompile(`(?m)^VX_FN (?:inline )?([A-Za-z_][A-Za-z0-9_ ]*?[ *]+)(vx_[A-Za-z0-9_]+)\(([^)]*)\)`)
 	for _, sm := range re.FindAllStringSubmatch(runtime+cryptoRuntime, -1) {
 		sig := runtimeSig{result: strings.TrimSpace(sm[1])}
 		for _, p := range strings.Split(sm[3], ",") {

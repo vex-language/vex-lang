@@ -52,7 +52,7 @@ func (g *gen) lessFunc(t types.Type, by bool) string {
 	} else {
 		body = "(void)ctx; return " + g.less(t, a, b) + ";"
 	}
-	fmt.Fprintf(&g.codecDefs, "static bool %s(void *ctx, const void *a, const void *b) { %s }\n", name, body)
+	fmt.Fprintf(&g.codecDefs, "VX_FN bool %s(void *ctx, const void *a, const void *b) { %s }\n", name, body)
 	return name
 }
 
@@ -251,7 +251,7 @@ func (g *gen) convertFunc(to, from types.Type) string {
 		v := g.convert(t.Elem, f.Elem, fmt.Sprintf("((%s *)src->data)[i]", ctype(f.Elem)))
 		body = fmt.Sprintf("vx_list *l = %s; for (int64_t i = 0; i < src->len; i++) %s; return l;",
 			newList(t.Elem, "0", "src->len", "NULL"), push(t.Elem, "l", v))
-		fmt.Fprintf(&g.codecDefs, "static vx_list *%s(vx_list *src) { %s }\n", name, body)
+		fmt.Fprintf(&g.codecDefs, "VX_FN vx_list *%s(vx_list *src) { %s }\n", name, body)
 	case *types.Map:
 		f := from.(*types.Map)
 		v := g.convert(t.Value, f.Value, fmt.Sprintf("(*(%s *)(e + src->voff))", ctype(f.Value)))
@@ -259,7 +259,7 @@ func (g *gen) convertFunc(to, from types.Type) string {
 			"for (int64_t i = 0; i < src->used; i++) { char *e = VX_MAP_ENTRY(src, i); if (VX_MAP_SEQ(e) == 0) continue; "+
 			"%s = %s; *(%s *)vx_map_set(m, e + VX_MAP_KEY) = v; } return m;",
 			ctype(t.Value), layoutOf(t.Value), decl(t.Value, "v"), v, ctype(t.Value))
-		fmt.Fprintf(&g.codecDefs, "static vx_map *%s(vx_map *src) { %s }\n", name, body)
+		fmt.Fprintf(&g.codecDefs, "VX_FN vx_map *%s(vx_map *src) { %s }\n", name, body)
 	}
 	return name
 }

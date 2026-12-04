@@ -50,7 +50,7 @@ func TestDebugInfo(t *testing.T) {
 	if v := main["count"]; v.Expr != "(*v_count)" || v.Root != "v_count" || v.Line != 11 {
 		t.Errorf("boxed count: %+v", v)
 	}
-	if fn := dbg.Funcs["lam1"]; fn == nil || fn.Name != "closure in main" || len(fn.Vars) != 1 || fn.Vars[0].Root != "_env" || !fn.Vars[0].Param {
+	if fn := dbg.Funcs["lam0_1"]; fn == nil || fn.Name != "closure in main" || len(fn.Vars) != 1 || fn.Vars[0].Root != "_env" || !fn.Vars[0].Param {
 		t.Errorf("closure: %+v", fn)
 	}
 	cart := main["cart"]
