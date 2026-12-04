@@ -229,7 +229,7 @@ func (c *checker) typedPattern(p *ast.TypedPattern, t Type, b *binder) {
 	c.bindName(b, p.Name, target)
 }
 
-// Checks `x.runtimeType` and `t.name` on a [TypeType] value, or returns
+// Checks `x.runtimeType`, and `t.name` and `t.declaredAt` on a [TypeType] value, or returns
 // nil when [e] is neither. A member of [x]'s own called `runtimeType`
 // takes precedence.
 func (c *checker) typeMember(e *ast.MemberExpr, x Type, writing bool) Type {
@@ -241,6 +241,17 @@ func (c *checker) typeMember(e *ast.MemberExpr, x Type, writing bool) Type {
 		}
 		c.info.Members[e] = &Member{Builtin: "type.name"}
 		return String
+	case name == "declaredAt" && x == TypeType:
+		if writing {
+			c.errorAt(e.Name, "", "a type's declaredAt can't be changed")
+		}
+		s := c.sourceLocation()
+		if s == nil {
+			return nil
+		}
+		c.declaredAt = true
+		c.info.Members[e] = &Member{Builtin: "type.declaredAt"}
+		return &Optional{Elem: s}
 	case name != "runtimeType" || x == Invalid || x == Void:
 		return nil
 	}

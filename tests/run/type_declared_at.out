@@ -1,0 +1,8 @@
+Text type_declared_at.vx:5:8
+Shape type_declared_at.vx:10:6
+Box<int> type_declared_at.vx:15:8
+Box<string> type_declared_at.vx:15:8
+type_declared_at.vx 20 8
+true
+true true
+true true
