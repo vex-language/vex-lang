@@ -13,7 +13,7 @@ func TestCompressCOptions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		opts := prog.CCOptions()
+		opts := prog.CCOptions().Merged()
 		if len(opts.Libraries) != 1 || opts.Libraries[0].Name != "compress" {
 			t.Fatalf("vex:%s: libraries %v", mod, opts.Libraries)
 		}

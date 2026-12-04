@@ -231,5 +231,5 @@ func (l *loader) packageC(p *Package, s *scope) {
 	}
 	l.prog.CPackages = append(l.prog.CPackages, &CPackage{Name: p.Name, Dir: p.Dir,
 		Sources: c.CSources, Libs: c.CLibs, Flags: c.CFlags, Frameworks: c.CFrameworks, Headers: c.CHeaders,
-		Host: c.CHost, Exports: c.CExports})
+		Host: c.CHost, Exports: c.CExports, pkg: p})
 }

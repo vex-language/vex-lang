@@ -2854,6 +2854,8 @@ When `os.isDebug` is true (`vex run`, `vex test` without `--release`, and any bu
 
 A package's `[c]` section works the same way in every program that imports it, whether it comes from git or from a path, with paths relative to the package. Its sources are compiled with its own flags only, once for each build mode (`VEX_DEBUG` included) and target, and kept in the build cache until the source, a header in the package's folder or the flags change. Its `-I`, `-D`, `-U` and `-L` flags also apply to the program's own C, which includes the package's headers, and its libraries and frameworks are linked into the program.
 
+A package's C, and the C and system libraries of a standard library module such as `vex:crypto`, `vex:net` or `vex:sqlite`, are built in only when code the program runs calls one of its extern functions. Code in a branch that is never taken, such as `if os.isDebug { ... }` in a release build, doesn't count, so a module used only there adds no C, frameworks or libraries to the program, and `--archive` doesn't print them for the host. A package stays in whenever this can't be told: when its `[c]` section lists `exports` or `host` sources, when the project has C sources of its own, which may call it, and when no extern function of it or of a package or project depending on it exists.
+
 C code for one system goes in `[c.macos]`, `[c.linux]`, `[c.windows]` or `[c.ios]`, and code for one target in a section named after it, such as `[c.ios-sim-arm64]` or `[c.linux-arm64]`, with the same keys. When building for a target, the lists of `[c]` come first, then those of its system's section, then those of its own:
 
 ```toml
@@ -3598,6 +3600,39 @@ screen.cancel()                 // cancels a and b too
 - `time.timeout(f, ms)` is a future of the value as an optional: the value when `f` finishes in time, otherwise `nil`. Errors from `f` still need `try`. For a `Future<void>` it gives whether `f` finished. A future whose value is already optional can't be timed out, since `nil` would be ambiguous.
 - `f.isDone` is `true` once the future has settled in any way: with its value, with an error or cancelled, as Kotlin's `isCompleted` and Java's `isDone`. Code that isn't async, such as a platform's run loop calling `vex_poll`, uses it to see whether a result is ready without waiting.
 - Cancelling a future that is already done does nothing. A future from `isolate.run` can be cancelled, which drops its result, but the other isolate finishes its work.
+
+**Task scopes.** A `TaskScope` owns tasks that outlive the code that started them, as Kotlin's `CoroutineScope` does. `launch` starts a task in the scope and gives its future; `cancel()` stops every task of the scope at once.
+
+```swift
+struct CartStore {
+    let scope = TaskScope()
+
+    fn save(cart: Cart) -> Future<void, Error> {
+        return scope.launch { try await api.put(cart) }
+    }
+
+    fn close() {
+        scope.cancel()              // stops the saves still running
+    }
+}
+
+button("Save") {
+    await store.save(cart)          // leaving the screen cancels this handler, not the save
+}
+
+test "saves" {
+    let store = CartStore()
+    store.save(Cart())
+    run(store.scope.join())         // waits for every task of the scope
+}
+```
+
+- `scope.launch { ... }` works from async code and plain code alike, and the task runs at once until it first waits, as a call of an async function without `await` does. The block is async; it throws, giving a `Future<T, Error>`, when a `try` or `throw` can leave it. `launch(f)` also takes an async function without parameters.
+- A launched task isn't a child of the task that launched it: cancelling that task doesn't reach it, and the launcher may finish first. A task the launched one starts is its child, as usual; if it is still running when its parent ends, it joins the scope.
+- `cancel()` cancels each live task, oldest first, which stops at its next `await` and runs its deferred blocks, as `f.cancel()` does. A `launch` on a cancelled scope gives a cancelled future and never runs its block. `isCancelled` tells whether `cancel()` was called.
+- `await scope.join()` waits until the scope has no tasks left, including those launched while it waits; tests use `run(scope.join())`. A task of the scope, or a task one of them started, can't call it, since it would wait for itself: that stops the program with an error.
+- An error a task doesn't catch stays in its future and doesn't cancel the others; awaiting the future gives it, as for any task.
+- `taskCount` is the number of tasks of the scope that haven't finished. A task leaves the scope when it ends, and the scope allocates nothing for it. A scope belongs to its isolate, so isolates and channels can't carry one.
 
 **Streams.** A `Stream<T>` gives values over time; it is the async counterpart of a [generator](#iterables-and-generators). An `async fn` that returns a stream gives each value with `yield`, and `for await` reads them.
 

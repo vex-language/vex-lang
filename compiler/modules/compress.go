@@ -67,8 +67,3 @@ var compressLibrary = sync.OnceValue(func() cc.Library {
 		},
 	}
 })
-
-// Adds zlib, which `vex:compress` builds on, to [opts].
-func addCompress(opts *cc.Options) {
-	opts.Libraries = append(opts.Libraries, compressLibrary())
-}
