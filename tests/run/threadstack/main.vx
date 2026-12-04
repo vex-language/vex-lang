@@ -1,0 +1,85 @@
+// Extern functions marked @threadStack run on the thread's own stack when
+// called from a task, and so do the callbacks C makes during them.
+
+import "vex:isolate"
+import "vex:os"
+import "vex:time"
+
+@threadStack
+extern fn onThreadStack() -> bool as "ts_on_thread_stack"
+extern fn onThreadStackDirect() -> bool as "ts_on_thread_stack"
+@threadStack
+extern fn callBack(f: fn(int) -> int, n: int) -> int as "ts_call_back"
+
+extern struct Mix {
+    a: int32
+    b: float64
+    c: int
+}
+
+@threadStack
+extern fn mixed(a: int8, b: int16, c: int32, d: int, e: float32, f: float64, s: string, m: Mix) -> Mix as "ts_mixed"
+@threadStack
+extern fn nothing() as "ts_nothing"
+
+/// Returns a string built from many pieces, so collections run.
+fn churn(n: int) -> string {
+    var parts: [string] = []
+    for i in 0..n {
+        parts.push("item {i}")
+    }
+    return parts.join(",")
+}
+
+/// Prints where the calls run from [place].
+fn check(place: string) -> string {
+    let kept = churn(50)
+    var out = "{place}: {onThreadStack()} {onThreadStackDirect()}"
+    let r = callBack(fn(n: int) -> int {
+        let inner = churn(200)
+        // A nested call is already on the thread's stack.
+        let nested = if onThreadStack() && onThreadStackDirect() { 1 } else { 0 }
+        return n + nested + inner.len - inner.len
+    }, 41)
+    let m = mixed(1, 2, 3, 4, 0.5, 0.25, "abc", Mix(a: 10, b: 1.0, c: 100))
+    nothing()
+    return "{out}, callback {r}, mixed {m.a} {m.b} {m.c}, kept {kept.len}"
+}
+
+async fn inTask(name: string) -> string {
+    await time.sleep(1)
+    var last = ""
+    for _ in 0..20 {
+        last = check(name)
+    }
+    return last
+}
+
+/// Starts a task from a callback during a thread-stack call, which stops
+/// the program.
+fn startFromCallback() {
+    callBack(fn(n: int) -> int {
+        let _ = inTask("never")
+        return n
+    }, 1)
+}
+
+async fn tasks() {
+    println(await inTask("task"))
+    let a = inTask("task a")
+    let b = inTask("task b")
+    println(await a)
+    println(await b)
+    println(await isolate.run(async fn() -> string { return await inTask("isolate task") }))
+    if os.args().contains("--start-in-callback") {
+        let f = async fn() {
+            startFromCallback()
+        }
+        await f()
+    }
+}
+
+fn main() {
+    println(check("main thread"))
+    run(tasks())
+}
