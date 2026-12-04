@@ -55,7 +55,8 @@ rm -rf "$work"
 mkdir -p "$sdk/bin" "$sdk/docs/api"
 
 commit=$(git -C "$repo" rev-parse HEAD 2>/dev/null || echo unknown)
-version=${VEX_VERSION:-0.1.0-dev+$(echo "$commit" | cut -c1-7)}
+count=$(git -C "$repo" rev-list --count HEAD 2>/dev/null || echo 0)
+version=${VEX_VERSION:-0.1.0-dev.$count+$(echo "$commit" | cut -c1-7)}
 exe=
 [ "$goos" = windows ] && exe=.exe
 

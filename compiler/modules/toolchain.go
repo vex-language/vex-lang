@@ -40,6 +40,10 @@ type VexConstraint struct {
 type vexTerm struct {
 	op string
 	v  SemVer
+
+	// The dev build number of a term such as `>=0.2.0-dev.269`, which
+	// orders unreleased builds of 0.2.0; -1 for a release version.
+	dev int
 }
 
 // Parses the constraint [s]: plain versions and versions after `>=`, `>`,
@@ -60,18 +64,52 @@ func parseVexConstraint(s string) (*VexConstraint, string) {
 				break
 			}
 		}
-		v, ok := ParseSemVer(f[len(op):])
-		if !ok || strings.HasPrefix(f[len(op):], "v") || strings.Contains(f, "+") {
+		text, tag, hasTag := strings.Cut(f[len(op):], "-")
+		v, ok := ParseSemVer(text)
+		dev := -1
+		if hasTag {
+			dev = devNumber(tag)
+		}
+		if !ok || strings.HasPrefix(text, "v") || strings.Contains(f, "+") || hasTag && (dev < 0 || v.Parts != 3) {
 			return nil, fmt.Sprintf(msg, s)
 		}
-		c.terms = append(c.terms, vexTerm{op, v})
+		c.terms = append(c.terms, vexTerm{op, v, dev})
 	}
 	return c, ""
 }
 
-// Reports whether version [v] meets [c]; [pre] marks a pre-release of
-// [v], such as `0.2.0-dev`, which comes before `0.2.0` itself.
-func (c *VexConstraint) allows(v SemVer, pre bool) bool {
+// Returns N of the pre-release tag "dev.N", or -1 for any other tag.
+func devNumber(tag string) int {
+	n, ok := strings.CutPrefix(tag, "dev.")
+	if !ok || n == "" || len(n) > 9 {
+		return -1
+	}
+	v := 0
+	for _, r := range n {
+		if r < '0' || r > '9' {
+			return -1
+		}
+		v = v*10 + int(r-'0')
+	}
+	return v
+}
+
+// Reports whether [c] names a dev build number, as `>=0.2.0-dev.269` does.
+func (c *VexConstraint) hasDev() bool {
+	for _, t := range c.terms {
+		if t.dev >= 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// Reports whether version [v] with the pre-release tag [tag] meets [c]. A
+// pre-release, such as `0.2.0-dev`, comes before `0.2.0` itself, and dev
+// builds `0.2.0-dev.N` are ordered by N; a dev build without a number
+// comes before every numbered one.
+func (c *VexConstraint) allows(v SemVer, tag string) bool {
+	pre := tag != ""
 	for _, t := range c.terms {
 		cmp := 0
 		switch {
@@ -79,6 +117,15 @@ func (c *VexConstraint) allows(v SemVer, pre bool) bool {
 			cmp = -1
 		case t.v.Less(v):
 			cmp = 1
+		case t.dev >= 0 && !pre:
+			cmp = 1
+		case t.dev >= 0:
+			n := devNumber(tag)
+			if n < t.dev {
+				cmp = -1
+			} else if n > t.dev {
+				cmp = 1
+			}
 		case pre:
 			cmp = -1
 		}
@@ -102,8 +149,8 @@ func (c *VexConstraint) allows(v SemVer, pre bool) bool {
 	return true
 }
 
-// Splits a toolchain version such as `0.2.0-dev+d7be702` into its
-// release numbers and its pre-release tag, such as "dev", or "" for a
+// Splits a toolchain version such as `0.2.0-dev.269+d7be702` into its
+// release numbers and its pre-release tag, such as "dev.269", or "" for a
 // release.
 func parseToolchainVersion(s string) (v SemVer, tag string, ok bool) {
 	s, _, _ = strings.Cut(s, "+")
@@ -198,14 +245,14 @@ func CheckToolchain(dir string, pkgs map[string]*Package, version, root string) 
 	var list diag.List
 	for _, d := range append([]dependencyProject{{proj.Name, proj}}, deps...) {
 		c := d.proj.Vex
-		if c == nil || c.allows(v, pre) {
+		if c == nil || c.allows(v, tag) {
 			continue
 		}
 		who := "package:" + d.name
 		if d.proj.VersionName != "" {
 			who += " " + d.proj.VersionName
 		}
-		if pre && c.allows(v, false) {
+		if pre && !c.hasDev() && c.allows(v, "") {
 			kind := "pre-release"
 			if strings.HasPrefix(tag, "dev") {
 				kind = "dev build"
