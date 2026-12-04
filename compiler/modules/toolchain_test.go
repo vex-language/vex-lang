@@ -57,6 +57,13 @@ func TestVexConstraintAllows(t *testing.T) {
 		{"0.2", "1.0.0", false, false},
 		{"0.2", "0.1.0", false, false},
 		{"1.2", "1.2.0-dev+abc", false, true},
+		{">=0.1.0-dev.269", "0.1.0-dev.270+abc", true, true},
+		{">=0.1.0-dev.269", "0.1.0-dev.269+abc", true, true},
+		{">=0.1.0-dev.269", "0.1.0-dev.268+abc", false, true},
+		{">=0.1.0-dev.269", "0.1.0-dev+abc", false, true},
+		{">=0.1.0-dev.269", "0.1.0", true, true},
+		{">=0.1.0-dev.269", "0.2.0-dev.5", true, true},
+		{"<0.1.0-dev.300", "0.1.0-dev.299", true, false},
 	}
 	for _, tt := range tests {
 		c, msg := parseVexConstraint(tt.constraint)
@@ -67,10 +74,10 @@ func TestVexConstraintAllows(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s isn't a toolchain version", tt.version)
 		}
-		if got := c.allows(v, tag != ""); got != tt.want {
+		if got := c.allows(v, tag); got != tt.want {
 			t.Errorf("%s allows %s = %v", tt.constraint, tt.version, got)
 		}
-		if got := c.allows(v, false); got != tt.base {
+		if got := c.allows(v, ""); got != tt.base {
 			t.Errorf("%s allows the release of %s = %v", tt.constraint, tt.version, got)
 		}
 	}
@@ -124,5 +131,19 @@ func TestCheckToolchain(t *testing.T) {
 
 	if notes, err := CheckToolchain(t.TempDir(), nil, "0.1.0", "/sdk"); err != nil || notes != nil {
 		t.Errorf("no project file: %v %q", err, notes)
+	}
+}
+
+// A constraint naming a dev build number orders unreleased builds, with no
+// note that a dev build counts as its release.
+func TestCheckToolchainDevNumber(t *testing.T) {
+	app := t.TempDir()
+	os.WriteFile(filepath.Join(app, ProjectFile), []byte("[package]\nname = \"app\"\nversion = \"0.1.0\"\nvex = \">=0.1.0-dev.269\"\n"), 0o644)
+	if notes, err := CheckToolchain(app, nil, "0.1.0-dev.270+abc1234", "/sdk"); err != nil || len(notes) != 0 {
+		t.Errorf("newer build: %v %q", err, notes)
+	}
+	notes, err := CheckToolchain(app, nil, "0.1.0-dev.268+abc1234", "/sdk")
+	if err == nil || len(notes) != 0 || !strings.Contains(err.Error(), "package:app 0.1.0 needs vex >=0.1.0-dev.269, but this is vex 0.1.0-dev.268+abc1234 (/sdk)") {
+		t.Errorf("older build: %v %q", err, notes)
 	}
 }

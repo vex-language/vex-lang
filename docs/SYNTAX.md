@@ -1410,6 +1410,7 @@ error: package:ui 0.3.0 needs vex >=0.2.0, but this is vex 0.1.0 (/opt/vex-0.1.0
 
 - Under `vex build --xcode` the error adds a note naming the `VEX_ROOT` that `Generated.xcconfig` pins, since that is the vex Xcode runs; running `vex build --xcode` once with the newer toolchain writes the file again. The language server shows the error in `package.toml`.
 - A dev build, `0.2.0-dev+<commit>`, counts as its release `0.2.0`. When only that makes a constraint pass, as for `>=0.2.0`, it prints a one-line note to stderr, `note: package:ui 0.3.0 needs vex >=0.2.0; vex 0.2.0-dev+d7be702 is a dev build, so it counts as 0.2.0`.
+- Dev builds made by `build.sh` or the SDK build are numbered by their commit count, `0.2.0-dev.1431+<commit>`, so a package that needs an unreleased feature can name the first build that has it: `vex = ">=0.2.0-dev.1431"`. Numbered builds are ordered by their number, a release is newer than all of its dev builds, and a build without a number, such as one made by `go build`, meets no such constraint; a constraint that names a number gets no note.
 - `vex new` writes `vex = ">=<version>"` with the toolchain's version when it is a release, and no `vex` key from a dev build.
 
 Imports go at the top of a file and belong to that file:
