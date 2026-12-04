@@ -12,7 +12,7 @@ import (
 const coreKey = "\x00core"
 
 // The names the core module gives every file.
-var coreNames = map[string]bool{"Iterable": true, "Iterator": true, "Fields": true, "SourceLocation": true}
+var coreNames = map[string]bool{"Iterable": true, "Iterator": true, "Fields": true, "SourceLocation": true, "TaskScope": true}
 
 // Reports whether [name], written alone, means the core module's
 // declaration: nothing in scope here declares it.

@@ -17,7 +17,7 @@ func TestStorageCOptions(t *testing.T) {
 	}
 	// vex:storage names the app for its folder, and brings SQLite once.
 	prog := load(fstest.MapFS{"my app!.vx": {Data: []byte("import \"vex:storage\"\nimport \"vex:sqlite\"\nfn main() {}\n")}}, "my app!.vx", false)
-	opts := prog.CCOptions()
+	opts := prog.CCOptions().Merged()
 	if len(opts.Libraries) != 1 || !slices.Equal(opts.Flags, []string{`-DVX_APP_NAME="my_app_"`}) {
 		t.Errorf("libraries %v, flags %v", opts.Libraries, opts.Flags)
 	}

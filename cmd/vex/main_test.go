@@ -50,7 +50,7 @@ func TestRuntimeVersion(t *testing.T) {
 		return
 	}
 	// A release build, with the version set as the release scripts set it.
-	exe := filepath.Join(t.TempDir(), "vex")
+	exe := filepath.Join(t.TempDir(), "vex"+exeSuffix())
 	build := exec.Command("go", "build", "-ldflags", "-X github.com/vex-language/vex-lang/compiler/modules.release=9.8.7", "-o", exe, ".")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)

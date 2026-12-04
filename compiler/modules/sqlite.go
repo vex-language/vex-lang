@@ -38,8 +38,3 @@ var sqliteLibrary = sync.OnceValue(func() cc.Library {
 		},
 	}
 })
-
-// Adds SQLite, which `vex:sqlite` builds on, to [opts].
-func addSqlite(opts *cc.Options) {
-	opts.Libraries = append(opts.Libraries, sqliteLibrary())
-}
