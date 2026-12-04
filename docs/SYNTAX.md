@@ -3740,7 +3740,7 @@ for await p in taps.stream {    // ends after taps.close()
 ```
 
 - Calling a stream function gives its stream at once, without `await`. Its body starts when the stream is first read, and pauses at each `yield` until the reader takes the value.
-- `for await` works only in async code. Leaving the loop early, with `break`, `return` or an error, stops the stream: a stream function stops at its next `yield` or `await`, and runs its deferred blocks.
+- `for await` works only in async code. Leaving the loop early, with `break`, `return` or an error, stops the stream: a stream function stops at its next `yield` or `await`, and runs its deferred blocks before the code after the loop, as a generator does.
 - A stream function ends its stream by finishing its body or with a bare `return`. It can't `throw` yet; catch errors inside it, or yield a result value.
 - A `StreamController<T>` makes a stream that other code fills: `add(value)` queues a value, `close()` ends the stream once the queued values are read, and `isClosed` tells whether it was closed. Adding to a closed controller is a runtime error.
 - A stream has one reader at a time. Streams belong to the isolate that made them, so channels can't carry them.

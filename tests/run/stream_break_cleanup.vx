@@ -1,0 +1,78 @@
+import "vex:time"
+
+async fn nums(name: string) -> Stream<int> {
+    defer {
+        println("{name} cleanup")
+    }
+    var i = 0
+    while true {
+        await time.sleep(1)
+        yield i
+        i += 1
+    }
+}
+
+async fn firstOver(limit: int) -> int {
+    for await n in nums("return") {
+        if n > limit {
+            return n
+        }
+    }
+    return -1
+}
+
+async fn failAt(limit: int) throws {
+    for await n in nums("throw") {
+        if n == limit {
+            throw Error("stopped at {n}")
+        }
+    }
+}
+
+async fn twoValues() -> Stream<int> {
+    defer {
+        println("twoValues cleanup")
+    }
+    yield 1
+    yield 2
+}
+
+async fn reader() {
+    for await _ in nums("cancelled reader") {}
+}
+
+async fn main() {
+    for await n in nums("break") {
+        if n == 3 {
+            break
+        }
+    }
+    println("after break")
+
+    println("returned", await firstOver(1))
+
+    try await failAt(2) catch e {
+        println("caught", e)
+    }
+
+    outer: for i in 0..2 {
+        for await n in nums("labeled {i}") {
+            if n == 1 {
+                continue outer
+            }
+        }
+    }
+    println("after labeled")
+
+    for await n in twoValues() {
+        println("got", n)
+        break
+    }
+    println("after twoValues")
+
+    let task = reader()
+    await time.sleep(5)
+    task.cancel()
+    await time.sleep(20)
+    println("after cancel")
+}
