@@ -174,6 +174,7 @@ VX_DATA const char *vx_test_name;   // the test this process runs, or NULL
 VX_DATA const char *vx_test_file;   // the absolute path of the file declaring it
 VX_DATA bool vx_test_update;        // set by `vex test --update-snapshots`
 VX_DATA int *vx_test_marked;        // set once the test is reported as failed
+VX_DATA const char *vx_test_fatal;  // the text the running test's fatal error must hold, or NULL
 
 // Set while the text printed last didn't end its line. A test's child
 // points it into the memory it shares with the parent, so the result line
@@ -197,6 +198,37 @@ VX_FN void vx_test_mark(void) {
     *vx_test_marked = 1;
     vx_end_line();
     printf("\u2717 %s\n", vx_test_name);
+    fflush(stdout);
+}
+
+// Reports the running test as failed for a fatal error, unless it expects
+// one, which [vx_test_fatal_check] then decides.
+VX_FN void vx_test_mark_fatal(void) {
+    if (!vx_test_fatal) vx_test_mark();
+}
+
+// Ends a test that expects a fatal error, passing, when [msg] holds the
+// text it expects; otherwise the test fails, with what it expected.
+VX_FN void vx_test_fatal_check(const char *msg) {
+    if (!vx_test_name || !vx_test_fatal || *vx_test_marked) return;
+    if (strstr(msg ? msg : "", vx_test_fatal)) {
+        fflush(stdout);
+        _exit(0);
+    }
+    vx_test_mark();
+    printf("  expected a fatal error containing \"%s\"\n", vx_test_fatal);
+    fflush(stdout);
+}
+
+// Fails a test that expected a fatal error when it ended without one.
+VX_FN void vx_test_fatal_missed(void) {
+    if (!vx_test_fatal || *vx_test_marked) return;
+    vx_test_mark();
+    if (*vx_test_fatal) {
+        printf("  expected a fatal error containing \"%s\", but the test ended without one\n", vx_test_fatal);
+    } else {
+        printf("  expected a fatal error, but the test ended without one\n");
+    }
     fflush(stdout);
 }
 
@@ -258,7 +290,7 @@ VX_FN void vx_fatal(const char *msg, int line, bool has_line, const vx_trace_buf
 // it, and stops the program.
 __attribute__((noreturn, format(printf, 2, 3)))
 VX_FN void vx_fail(int line, const char *fmt, ...) {
-    vx_test_mark();
+    vx_test_mark_fatal();
     fflush(stdout);
     char small[256];
     va_list ap;
@@ -901,6 +933,7 @@ VX_FN void vx_fatal(const char *msg, int line, bool has_line, const vx_trace_buf
     // is ending, for a dead store and drops it.
     VX_KEEP(msg);
     vx_fatal_claim();
+    vx_test_fatal_check(msg);
     vx_fatal_info.msg = msg;
     vx_fatal_info.line = line;
     vx_fatal_info.has_line = has_line;
@@ -3194,7 +3227,7 @@ __attribute__((noreturn, cold))
 VX_FN void vx_list_stuck(vx_list *l, int line) {
     if (l->cap == VX_CAP_SORTING) vx_fail(line, "the list changed while it was being sorted");
     if (l->cap == VX_CAP_REMOVING) vx_fail(line, "the list changed while removeWhere was running");
-    vx_fail(line, "can't change a constant list; change a copy made with .copy()");
+    vx_fail(line, "can't change a frozen list; change a copy made with .copy()");
 }
 
 // Prepares [l], whose capacity is negative, for a change at [line]: gives
@@ -3223,7 +3256,8 @@ VX_FN inline int64_t vx_list_share(vx_list *l) {
 // Ends the loop over [l] that [vx_list_share] started, when the data it
 // read was [data] and the list's capacity was [cap].
 VX_FN inline void vx_list_done(vx_list *l, const void *data, int64_t cap) {
-    if (cap >= 0 && l->data == data) l->cap = cap;
+    // A list frozen during the loop stays frozen.
+    if (cap >= 0 && l->data == data && l->cap == VX_CAP_SHARED - cap) l->cap = cap;
 }
 
 VX_FN void vx_list_push(vx_list *l, const void *item) {
@@ -3240,10 +3274,19 @@ VX_FN void vx_list_push(vx_list *l, const void *item) {
     vx_remember(l->data);
 }
 
-// Marks [l] as part of a constant: changing it is then an error.
+// Marks [l] as frozen, as the lists of constants are: changing it is then
+// an error.
 VX_FN vx_list *vx_list_freeze(vx_list *l) {
     l->cap = VX_CAP_FROZEN;
     return l;
+}
+
+// Freezes [l] for `freeze()` at [line]. A loop reading it keeps the data
+// it has, which can no longer change; a list being sorted or filtered by
+// removeWhere can't be frozen until that ends.
+VX_FN vx_list *vx_list_freeze_at(vx_list *l, int line) {
+    if (l->cap == VX_CAP_SORTING || l->cap == VX_CAP_REMOVING) vx_list_stuck(l, line);
+    return vx_list_freeze(l);
 }
 
 // Returns [l], ready to change its length or order at [line].
@@ -3973,7 +4016,7 @@ typedef struct {
     uint64_t next_seq;
     uint64_t epoch;    // changes whenever compaction moves entries
     int32_t kind, vsz, ksz, esz, voff;
-    int32_t frozen;    // set for the maps of constants
+    int32_t frozen;    // set by freeze() and for the maps of constants
     uint64_t emask;    // the layout of an entry
     int32_t *index;    // -1 empty, -2 removed, otherwise an entry number
     char *entries;
@@ -4226,7 +4269,7 @@ VX_FN vx_map *vx_map_freeze(vx_map *m) {
 
 // Returns [m], failing at [line] if it is part of a constant.
 VX_FN inline vx_map *vx_map_mut(vx_map *m, int line) {
-    if (__builtin_expect(m->frozen, 0)) vx_fail(line, "can't change a constant map; change a copy made with .copy()");
+    if (__builtin_expect(m->frozen, 0)) vx_fail(line, "can't change a frozen map; change a copy made with .copy()");
     return m;
 }
 
@@ -4260,7 +4303,7 @@ VX_FN vx_map *vx_set_add_list(vx_map *s, vx_list *l) {
 
 // Returns [s], failing at [line] if it is part of a constant.
 VX_FN inline vx_map *vx_set_mut(vx_map *s, int line) {
-    if (__builtin_expect(s->frozen, 0)) vx_fail(line, "can't change a constant set; change a copy made with .copy()");
+    if (__builtin_expect(s->frozen, 0)) vx_fail(line, "can't change a frozen set; change a copy made with .copy()");
     return s;
 }
 
@@ -4719,7 +4762,7 @@ VX_FN int64_t vx_float_to_int(double v, int line) {
 // the last one thrown.
 __attribute__((noreturn))
 VX_FN void vx_uncaught(vx_str message, void *err) {
-    vx_test_mark();
+    vx_test_mark_fatal();
     fflush(stdout);
     char *msg = malloc((size_t)message.len + 1);
     if (msg) {
@@ -9898,15 +9941,17 @@ VX_FN const char *vx_testing_name(void) { return vx_test_name ? vx_test_name : "
 __attribute__((unused))
 VX_FN const char *vx_testing_file(void) { return vx_test_file ? vx_test_file : ""; }
 
-VX_FN int vx_test_all(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *filter, int64_t secs, bool here);
+VX_FN int vx_test_all(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *const fatals[], const char *filter, int64_t secs, bool here);
 
 // Runs the [n] tests [fns], named [names] and declared in the files
 // [files], whose names contain the text given as the program's first
-// argument, and prints a summary. A test that runs longer than the seconds
+// argument, and prints a summary. [fatals] holds, for each test, the text
+// of the fatal error it expects, or NULL; it is NULL when no test expects
+// one. A test that runs longer than the seconds
 // given as the second argument, 30 by default, fails. A third argument of
 // 1 sets `testing.updateSnapshots`. Returns the exit status: 1 when a test
 // failed.
-VX_FN int vx_test_run(int n, const char *const names[], const char *const files[], void (*const fns[])(void)) {
+VX_FN int vx_test_run(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *const fatals[]) {
     const char *filter = vx_argc > 1 ? vx_argv[1] : "";
     int64_t secs = vx_argc > 2 ? atoll(vx_argv[2]) : 0;
     if (secs <= 0) secs = 30;
@@ -9914,7 +9959,7 @@ VX_FN int vx_test_run(int n, const char *const names[], const char *const files[
     if (getenv("VEX_TEST_INLINE")) {
         // Under a debugger each test runs in this process, so that
         // breakpoints inside it are hit; with no watch there is no time limit.
-        return vx_test_all(n, names, files, fns, filter, secs, true);
+        return vx_test_all(n, names, files, fns, fatals, filter, secs, true);
     }
 #ifdef _WIN32
     const char *child = getenv("VEX_TEST_CHILD");
@@ -9926,13 +9971,15 @@ VX_FN int vx_test_run(int n, const char *const names[], const char *const files[
         vx_out_open = vx_test_marked + 1;
         vx_test_name = names[i];
         vx_test_file = files[i];
+        vx_test_fatal = fatals ? fatals[i] : NULL;
         fns[i]();
         vx_loop();
+        vx_test_fatal_missed();
         fflush(stdout);
         _exit(*vx_test_marked ? 1 : 0);
     }
 #endif
-    return vx_test_all(n, names, files, fns, filter, secs, false);
+    return vx_test_all(n, names, files, fns, fatals, filter, secs, false);
 }
 
 // When a test running in the process itself passes its time, in
@@ -9988,7 +10035,7 @@ VX_FN bool vx_test_watch_start(void) {
 // can't count on fork, so the tests run one after another in this
 // process. Returns the exit status: 1 when a test failed, 2 for bad
 // arguments.
-VX_FN int vx_test_main_run(int n, const char *const names[], const char *const files[], void (*const fns[])(void)) {
+VX_FN int vx_test_main_run(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *const fatals[]) {
     const char *filter = "";
     int64_t secs = 30;
     for (int i = 1; i < vx_argc; i++) {
@@ -10019,7 +10066,7 @@ VX_FN int vx_test_main_run(int n, const char *const names[], const char *const f
         fputs("error: can't start the thread that times tests\n", stderr);
         return 1;
     }
-    return vx_test_all(n, names, files, fns, filter, secs, true);
+    return vx_test_all(n, names, files, fns, fatals, filter, secs, true);
 usage:
     fflush(stdout);
     fputs("usage: vex_test_main [-filter text] [-timeout seconds] [--update-snapshots]\n", stderr);
@@ -10031,8 +10078,11 @@ VX_DATA int vx_test_here_marked[2];
 
 // Runs the tests [fns] whose names contain [filter], each in a child
 // process, or one after another in this one when [here] is set, failing
-// one that runs longer than [secs] seconds, and prints a summary. Returns the exit status: 1 when a test failed.
-VX_FN int vx_test_all(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *filter, int64_t secs, bool here) {
+// one that runs longer than [secs] seconds, and prints a summary. A test
+// that expects a fatal error, by [fatals], is skipped when [here] is set,
+// since the error would end the run. Returns the exit status: 1 when a
+// test failed.
+VX_FN int vx_test_all(int n, const char *const names[], const char *const files[], void (*const fns[])(void), const char *const fatals[], const char *filter, int64_t secs, bool here) {
 #ifdef _WIN32
     HANDLE shared = NULL;
 #endif
@@ -10050,10 +10100,15 @@ VX_FN int vx_test_all(int n, const char *const names[], const char *const files[
 #endif
     }
     vx_out_open = vx_test_marked + 1;
-    int ran = 0, failed = 0;
+    int ran = 0, failed = 0, skipped = 0;
     for (int i = 0; i < n; i++) {
         if (!strstr(names[i], filter)) continue;
         ran++;
+        if (here && fatals && fatals[i]) {
+            skipped++;
+            printf("- %s (skipped: it expects a fatal error, which would end this process)\n", names[i]);
+            continue;
+        }
         vx_test_marked[0] = vx_test_marked[1] = 0;
         fflush(stdout);
         fflush(stderr);
@@ -10113,8 +10168,10 @@ VX_FN int vx_test_all(int n, const char *const names[], const char *const files[
         if (pid == 0) {
             vx_test_name = names[i];
             vx_test_file = files[i];
+            vx_test_fatal = fatals ? fatals[i] : NULL;
             fns[i]();
             vx_loop();
+            vx_test_fatal_missed();
             fflush(stdout);
             _exit(*vx_test_marked ? 1 : 0);
         }
@@ -10147,6 +10204,10 @@ VX_FN int vx_test_all(int n, const char *const names[], const char *const files[
         printf(*filter ? "no tests match '%s'\n" : "no tests\n", filter);
         return *filter ? 1 : 0;
     }
-    printf("\n%d %s: %d passed, %d failed\n", ran, ran == 1 ? "test" : "tests", ran - failed, failed);
+    if (skipped > 0) {
+        printf("\n%d %s: %d passed, %d failed, %d skipped\n", ran, ran == 1 ? "test" : "tests", ran - failed - skipped, failed, skipped);
+    } else {
+        printf("\n%d %s: %d passed, %d failed\n", ran, ran == 1 ? "test" : "tests", ran - failed, failed);
+    }
     return failed > 0;
 }

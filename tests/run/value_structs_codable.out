@@ -1,0 +1,13 @@
+{"x":1.5,"y":-2.0}
+Point(x: 1.5, y: -2.0) true
+{"family":"Inter","size":14.0,"weight":"bold","fallback":null}
+Font(family: "Mono", size: 14.0, weight: Weight.regular, fallback: "Courier") Courier
+{"from":{"x":1.5,"y":-2.0},"to":null} true
+Segment(from: Point(x: 0.0, y: 0.0), to: Point(x: 3.0, y: 4.0))
+[Point(x: 1.0, y: 2.0), Point(x: 3.0, y: 4.0)] [{"x":1.0,"y":2.0},{"x":3.0,"y":4.0}]
+nil
+{"title":"a","font":{"family":"Inter","size":14.0,"weight":"bold","fallback":null},"points":[{"x":1.0,"y":2.0},{"x":3.0,"y":4.0}],"marks":{"home":{"x":1.5,"y":-2.0}},"origin":{"x":1.5,"y":-2.0},"day":"2024-5-1"}
+true true true true Day(year: 2024, month: 5, day: 1)
+499500.0 0
+y: missing
+from.x: expected a number, found a string

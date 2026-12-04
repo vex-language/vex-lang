@@ -366,6 +366,7 @@ func (p *parser) parseFile() (file *ast.File) {
 }
 
 // Parses `test "name" { ... }`, optionally with `throws` before the body.
+// A `@expectFatal` attribute before it is parsed by [parser.decl].
 func (p *parser) testDecl() *ast.TestDecl {
 	start := p.next().Pos
 	t := p.next()
@@ -460,11 +461,18 @@ func (p *parser) nameList(im *ast.Import, what string) {
 
 func (p *parser) decl() ast.Decl {
 	if p.at(lexer.At) {
-		dep := p.attributes()
+		dep, fatal := p.attributes()
 		at := p.tok()
 		d := p.decl()
 		if dep != nil && !deprecate(d, dep) && d != nil {
 			p.errorAt(at, "put it before a function, type, constant or member", "@deprecated can't be used here")
+		}
+		if fatal != nil {
+			if t, ok := d.(*ast.TestDecl); ok {
+				t.Fn.ExpectFatal = fatal
+			} else if d != nil {
+				p.errorAt(at, `put it before a test: @expectFatal("message") test "name" { ... }`, "@expectFatal can't be used here")
+			}
 		}
 		return d
 	}
@@ -1015,6 +1023,8 @@ func (p *parser) extensionType() *ast.StructDecl {
 				p.fail(t, fmt.Sprintf("compute it instead: get %s -> T { ... }", name), "an extension type holds only the value in its parentheses")
 			case t.Kind == lexer.Ident && t.Text == "init" && next.Kind == lexer.LBrace:
 				p.fail(t, "check the value in a static fn that creates it", "extension types have no init block")
+			case t.Kind == lexer.Ident && t.Text == "lazy" && next.Kind == lexer.Let:
+				p.fail(t, "compute it each time instead: get name -> T { ... }", "an extension type holds only the value in its parentheses, so it can't have lazy fields")
 			case t.Kind == lexer.Ident && t.Text == "set" && next.Kind == lexer.Ident:
 				p.fail(t, "use a method that returns a new value", "extension types never change, so they can't have setters")
 			}
@@ -1080,6 +1090,9 @@ func (p *parser) enumMember(e *ast.EnumDecl) {
 		pub = true
 	}
 	t := p.tok()
+	if t.Kind == lexer.Ident && t.Text == "lazy" && p.peek(1).Kind == lexer.Let {
+		p.fail(t, "compute it each time instead: get name -> T { ... }", "enums can't have lazy fields: their cases have nowhere to keep the value")
+	}
 	switch t.Kind {
 	case lexer.Fn, lexer.Async:
 		m := p.funcDecl(false)
@@ -1424,6 +1437,13 @@ func (p *parser) member(s *ast.StructDecl) {
 			p.initBlock(s, pub)
 			return
 		}
+		if t.Text == "lazy" && (p.peek(1).Kind == lexer.Let || p.peek(1).Kind == lexer.Var) {
+			m := p.lazyField()
+			m.Pub = pub
+			m.Internal = internal
+			s.Methods = append(s.Methods, m)
+			return
+		}
 		if t.Text == "init" && p.peek(1).Kind == lexer.LParen {
 			p.fail(p.peek(1), "write init { ... }: the fields are its parameters, already set when it runs", "init takes no parameters")
 		}
@@ -1527,6 +1547,35 @@ func (p *parser) initBlock(s *ast.StructDecl, pub bool) {
 	fn.Body = p.block()
 	fn.Span = p.span(t.Pos)
 	s.Init = fn
+}
+
+// Parses `lazy let name: T = value`, a getter that computes [value] on
+// the first read and keeps it.
+func (p *parser) lazyField() *ast.FuncDecl {
+	start := p.next().Pos
+	if kw := p.next(); kw.Kind == lexer.Var {
+		p.fail(kw, "write lazy let: the value is computed once and never assigned", "a lazy field is 'lazy let', not 'lazy var'")
+	}
+	fn := &ast.FuncDecl{Name: p.ident("a field name"), Accessor: ast.Getter, Lazy: true}
+	name := fn.Name.Name
+	if !p.at(lexer.Colon) {
+		p.fail(p.tok(), fmt.Sprintf("write lazy let %s: T = ...", name), "lazy field '%s' needs a type", name)
+	}
+	p.next()
+	fn.Result = p.typeExpr()
+	if !p.at(lexer.Assign) {
+		p.fail(p.tok(), fmt.Sprintf("write lazy let %s: T = ..., the value worked out on the first read", name), "lazy field '%s' needs a value", name)
+	}
+	p.next()
+	fn.ExprBody = p.expr()
+	fn.Span = p.span(start)
+	if p.at(lexer.LBrace) {
+		p.fail(p.tok(), "remove the didSet block", "a lazy field never changes, so it can't have didSet")
+	}
+	if !p.at(lexer.Semi) && !p.at(lexer.Comma) && !p.at(lexer.RBrace) {
+		p.fail(p.tok(), "put each field on its own line", "expected end of field, found %s", describe(p.tok()))
+	}
+	return fn
 }
 
 // Parses `get name -> T` or `set name(value: T)` with its body.
@@ -3359,6 +3408,9 @@ func (p *parser) extensionDecl() *ast.ExtensionDecl {
 				if name := p.peek(i); name.Kind == lexer.Ident && p.peek(i+1).Kind == lexer.Colon {
 					p.fail(name, fmt.Sprintf("compute it instead: get %s -> T { ... }", name.Text), "extensions can't add fields")
 				}
+				if kw := p.peek(i); kw.Kind == lexer.Ident && kw.Text == "lazy" && p.peek(i+1).Kind == lexer.Let {
+					p.fail(kw, "compute it each time instead: get name -> T { ... }", "extensions can't add lazy fields, which need storage")
+				}
 				p.member(body)
 			})
 		}, p.syncStmt)
@@ -3436,8 +3488,12 @@ func (p *parser) attributed(m members, parse func()) {
 		parse()
 		return
 	}
-	dep := p.attributes()
 	at := p.tok()
+	dep, fatal := p.attributes()
+	if fatal != nil {
+		p.errorAt(at, `put it before a test: @expectFatal("message") test "name" { ... }`, "@expectFatal can't be used here")
+	}
+	at = p.tok()
 	before := []int{lenOf(m.fns), lenOf(m.fields), lenOf(m.consts), lenOf(m.cases)}
 	parse()
 	if dep == nil {
@@ -3477,10 +3533,13 @@ func lenOf[T any](s *[]T) int {
 }
 
 // Parses the attributes before a declaration, each followed by an
-// optional newline, and returns the deprecation they give, or nil.
-// `@deprecated` and `@deprecated("use x instead")` are the only ones.
-func (p *parser) attributes() *ast.Deprecation {
+// optional newline, and returns the deprecation and the expected fatal
+// error they give, or nil. `@deprecated` goes before declarations and
+// members, `@expectFatal` before tests; each takes an optional message in
+// parentheses.
+func (p *parser) attributes() (*ast.Deprecation, *ast.ExpectFatal) {
 	var dep *ast.Deprecation
+	var fatal *ast.ExpectFatal
 	for p.at(lexer.At) {
 		start := p.next().Pos
 		name := p.tok()
@@ -3491,32 +3550,43 @@ func (p *parser) attributes() *ast.Deprecation {
 			p.fail(name, `e.g. @deprecated("use other() instead")`, "expected an attribute name after '@', found %s", describe(name))
 		}
 		p.next()
-		if name.Text != "deprecated" {
-			p.errorAt(name, `the only attribute is @deprecated("message")`, "unknown attribute '@%s'", name.Text)
+		example := `e.g. @deprecated("use other() instead")`
+		switch name.Text {
+		case "deprecated":
+		case "expectFatal":
+			example = `e.g. @expectFatal("index out of range")`
+		default:
+			p.errorAt(name, `the attributes are @deprecated("message") and @expectFatal("message")`, "unknown attribute '@%s'", name.Text)
 		}
-		d := &ast.Deprecation{}
+		message := ""
 		if p.at(lexer.LParen) && p.tok().Pos.Offset == name.End {
 			p.next()
 			msg := p.tok()
 			if msg.Kind != lexer.String {
-				p.fail(msg, `e.g. @deprecated("use other() instead")`, "expected a message in quotes, found %s", describe(msg))
+				p.fail(msg, example, "expected a message in quotes, found %s", describe(msg))
 			}
 			p.next()
-			d.Message = msg.Value
+			message = msg.Value
 			p.expect(lexer.RParen)
 		}
-		d.Span = p.span(start)
-		if dep != nil && name.Text == "deprecated" {
-			p.errorAt(name, "keep one", "@deprecated is written twice")
-		}
-		if name.Text == "deprecated" {
-			dep = d
+		span := p.span(start)
+		switch name.Text {
+		case "deprecated":
+			if dep != nil {
+				p.errorAt(name, "keep one", "@deprecated is written twice")
+			}
+			dep = &ast.Deprecation{Span: span, Message: message}
+		case "expectFatal":
+			if fatal != nil {
+				p.errorAt(name, "keep one", "@expectFatal is written twice")
+			}
+			fatal = &ast.ExpectFatal{Span: span, Message: message}
 		}
 		for p.at(lexer.Semi) {
 			p.next()
 		}
 	}
-	return dep
+	return dep, fatal
 }
 
 // Marks declaration [d] deprecated by [dep], and reports whether it can

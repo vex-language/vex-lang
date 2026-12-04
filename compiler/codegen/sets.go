@@ -75,6 +75,8 @@ func (g *gen) setCall(e *ast.CallExpr, c *types.Call, s *types.Set, cs []string,
 		return "vx_map_list(" + cs[0] + ", false)"
 	case "copy":
 		return "vx_map_copy(" + cs[0] + ")"
+	case "freeze":
+		return "vx_map_freeze(" + cs[0] + ")"
 	case "clear":
 		return fmt.Sprintf("vx_map_clear(vx_set_mut(%s, %d))", cs[0], line)
 	}
