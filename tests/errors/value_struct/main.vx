@@ -1,0 +1,97 @@
+import "lib"
+import "vex:datetime"
+
+enum Weight { regular, bold }
+
+enum Fill {
+    solid
+    color(value: int)
+}
+
+interface Shape {}
+
+@valueStruct
+struct Font: Hashable {
+    let size: float
+    let weight: Weight?
+    let family: string
+}
+
+@valueStruct
+struct Line {
+    let from: lib.Point
+    let to: lib.Point
+}
+
+@valueStruct
+struct Big {
+    let a: lib.Point
+    let b: lib.Point
+    let c: lib.Point
+    let d: lib.Point
+    let name: string?
+}
+
+@valueStruct
+struct Changing {
+    let x: int
+    y: int
+    lazy let twice: int = x * 2
+}
+
+@valueStruct
+struct Initialized: Shape {
+    let x: int
+    init {}
+}
+
+@valueStruct
+struct Holder {
+    let node: lib.Node
+    let tags: [string]
+    let fill: Fill
+    let when: datetime.Duration
+}
+
+struct Plain {
+    x: int
+}
+
+@valueStruct
+struct HoldsPlain {
+    let p: Plain
+}
+
+@valueStruct
+struct Chain {
+    let value: int
+    let next: Chain?
+}
+
+@valueStruct
+struct Box<T> {
+    let value: T
+}
+
+@valueStruct
+struct Compared {
+    let id: int
+}
+
+@valueStruct
+extension type Meters(value: float)
+
+fn main() {
+    let c = Compared(id: 1)
+    println(c === c, Box(value: 1).value)
+}
+
+// error: 27:8: Big can't be a value struct: it takes 88 bytes, over the 64-byte limit
+// error: 36:8: Changing can't be a value struct: field 'y' isn't let; 'twice' is a lazy let
+// error: 43:8: Initialized can't be a value struct: it has an init block; it lists Shape, and only Equatable, Hashable and Codable keep it inline
+// error: 49:8: Holder can't be a value struct: field 'node' holds lib.Node, which isn't a value struct; field 'tags' has type [string], which can't be stored inline; field 'fill' holds Fill, whose cases carry values; field 'when' holds datetime.Duration, which isn't a value struct
+// error: 61:8: HoldsPlain can't be a value struct: field 'p' holds Plain, which isn't a value struct
+// error: 66:8: Chain can't be a value struct: field 'next' holds Chain itself
+// error: 72:8: Box can't be a value struct: it is generic
+// error: 77:8: Compared can't be a value struct: its values are compared with === or !==
+// error: 82:16: Meters can't be a value struct: it is an extension type

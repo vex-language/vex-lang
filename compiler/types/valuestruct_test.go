@@ -119,3 +119,58 @@ println(c === c, o !== nil, Box(value: 1).value)
 		t.Errorf("no struct %s", name)
 	}
 }
+
+func TestValueStructAttr(t *testing.T) {
+	info, errs := checkMain(t, `
+@valueStruct
+struct Full {
+    let a: string
+    let b: string
+    let c: string
+    let d: int
+    let e: int
+}
+@valueStruct
+struct Over {
+    let a: string
+    let b: string
+    let c: string
+    let d: int
+    let e: int?
+}
+@valueStruct
+struct Many {
+    let x: int
+    y: int
+    let tags: [int]
+    init {}
+}
+struct Inner {
+    let x: int
+    y: int
+}
+@valueStruct
+struct Outer {
+    let inner: Inner
+}
+`, ``)
+	want := []struct{ msg, hint string }{
+		{"Over can't be a value struct: it takes 72 bytes, over the 64-byte limit",
+			"a 16 + b 16 + c 16 + d 8 + e 16 = 72 bytes; a string takes 16, an optional 8 more except an optional enum, other fields 8"},
+		{"Many can't be a value struct: it has an init block; field 'y' isn't let; field 'tags' has type [int], which can't be stored inline", ""},
+		{"Outer can't be a value struct: field 'inner' holds Inner, which isn't a value struct", "mark Inner @valueStruct to see why"},
+	}
+	if len(errs) != len(want) {
+		t.Fatalf("got %d errors, want %d: %v", len(errs), len(want), errs)
+	}
+	for i, w := range want {
+		if errs[i].Message != w.msg || errs[i].Hint != w.hint {
+			t.Errorf("got %q (hint %q), want %q (hint %q)", errs[i].Message, errs[i].Hint, w.msg, w.hint)
+		}
+	}
+	for _, s := range info.Structs {
+		if s.Name == "Full" && !s.ByValue() {
+			t.Error("Full, at exactly 64 bytes, isn't passed by value")
+		}
+	}
+}

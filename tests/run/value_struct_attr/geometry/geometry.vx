@@ -1,0 +1,6 @@
+/// A point, guaranteed to be stored inline.
+@valueStruct
+pub struct Point: Hashable, Codable {
+    pub let x: float
+    pub let y: float
+}

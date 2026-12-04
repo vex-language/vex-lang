@@ -1,0 +1,20 @@
+// Arguments that don't fit the type arguments the expected type seeds.
+struct State<T> {
+    value: T
+}
+
+fn identity<T>(x: T) -> T => x
+
+fn take(s: State<int?>) {}
+
+fn main() {
+    let a: State<float?> = State("x")
+    let b: string = identity(5)
+    take(State(1.5))
+    let c: [State<int?>] = [State(1), State("y")]
+}
+
+// error: 11:28: expected State<float?>, found State<string>
+// error: 12:21: expected string, found int
+// error: 13:10: argument 's': expected State<int?>, found State<float>
+// error: 14:39: list item 2: expected State<int?>, found State<string>

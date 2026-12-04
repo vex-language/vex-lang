@@ -1,0 +1,117 @@
+// Type arguments seeded from the expected type before the arguments.
+
+interface Shape {
+    fn area() -> float
+}
+
+struct Circle: Shape {
+    r: float
+    fn area() -> float => 3.0 * r * r
+}
+
+struct State<T> {
+    value: T
+}
+
+struct Box<T> {
+    item: T
+}
+
+struct Pair<A, B> {
+    first: A
+    second: B
+}
+
+interface Named {
+    fn name() -> string
+}
+
+struct Tag<T>: Named {
+    item: T
+    fn name() -> string => "tag {item}"
+}
+
+enum Result<T> {
+    ok(value: T)
+    err(message: string)
+}
+
+struct Holder {
+    level: State<float?> = State(1.5)
+    shapes: [Shape] = []
+}
+
+fn identity<T>(x: T) -> T => x
+
+fn listOf<T>(a: T, b: T) -> [T] => [a, b]
+
+fn boxed<T>(x: T) -> Box<T> => Box(item: x)
+
+fn take(s: State<int?>) -> string => "{s.value ?? -1}"
+
+fn make() -> Box<Shape> => Box(item: Circle(r: 1.0))
+
+fn describe(v: float?) -> string {
+    if let v = v {
+        return "{v}"
+    }
+    return "nil"
+}
+
+fn main() {
+    // Annotation.
+    var s: State<float?> = State(12.0)
+    println(describe(s.value))
+    s.value = nil
+    println(describe(s.value))
+
+    // Generic function.
+    let xs: [int?] = listOf(1, 2)
+    println(xs.len)
+    let b: Box<float?> = boxed(2.5)
+    println(describe(b.item))
+    let n: int? = identity(5)
+    println(n ?? 0)
+
+    // Nested generics.
+    let nested: Box<Box<float?>> = Box(item: Box(item: 3.0))
+    println(describe(nested.item.item))
+    let p: Pair<string?, [Shape]> = Pair(first: "a", second: [Circle(r: 1.0)])
+    println("{p.first ?? "-"} {p.second.len}")
+
+    // Parameter type at a call site.
+    println(take(State(7)))
+
+    // Return type, struct to interface.
+    println(make().item.area())
+
+    // Field default.
+    var h = Holder()
+    h.level = State(nil)
+    println(describe(h.level.value))
+    println(describe(Holder().level.value))
+
+    // List and map elements.
+    let states: [State<float?>] = [State(1.0), State(nil)]
+    println(describe(states[0].value) + " " + describe(states[1].value))
+    let byName: [string: Box<Shape>] = ["c": Box(item: Circle(r: 2.0))]
+    if let c = byName["c"] {
+        println(c.item.area())
+    }
+
+    // Assignment target.
+    var later: Box<int?> = Box(item: nil)
+    later = Box(item: 4)
+    println(later.item ?? 0)
+
+    // Generic enum.
+    let r: Result<float?> = .ok(1.0)
+    match r {
+        ok(v) => println(describe(v))
+        err(m) => println(m)
+    }
+
+    // The expected type tells nothing: the arguments decide.
+    let named: Named = Tag(item: 9)
+    println(named.name())
+}
