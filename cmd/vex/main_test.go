@@ -406,6 +406,80 @@ func TestTestOneFileOfProject(t *testing.T) {
 	}
 }
 
+// A test marked @expectFatal passes only when it stops with a fatal error
+// whose message holds the text.
+func TestTestExpectFatal(t *testing.T) {
+	needCC(t)
+	path := writeFile(t, `import "vex:isolate"
+
+@expectFatal("out of range")
+test "index past the end" {
+    let xs = [1, 2, 3]
+    println(xs[5])
+}
+
+@expectFatal
+test "any fatal error" {
+    assert(1 > 2)
+}
+
+@expectFatal("empty stack")
+test "another message" {
+    panic("boom")
+}
+
+@expectFatal("boom")
+test "ends normally" {
+    expect(true)
+}
+
+@expectFatal("boom")
+test "fails an expect first" {
+    expect(1 == 2)
+    panic("boom")
+}
+
+@expectFatal("from an isolate")
+test "in another isolate" {
+    let n = run(isolate.run(fn() -> int {
+        panic("from an isolate")
+    }))
+    expect(n == 1)
+}
+`)
+	code, out, errOut := runCLI("test", path)
+	want := `✓ index past the end
+✓ any fatal error
+✗ another message
+  expected a fatal error containing "empty stack"
+✗ ends normally
+  expected a fatal error containing "boom", but the test ended without one
+✗ fails an expect first
+  ` + path + `:26: expect(1 == 2)
+    left:  1
+    right: 2
+✓ in another isolate
+
+6 tests: 3 passed, 3 failed
+`
+	if code != exitError || out != want || !strings.Contains(errOut, "error: boom") {
+		t.Errorf("code %d\nstdout:\n%s\nwant:\n%s\nstderr %q", code, out, want, errOut)
+	}
+	if code, out, _ := runCLI("test", path, "-filter", "index"); code != exitOK || out != "✓ index past the end\n\n1 test: 1 passed, 0 failed\n" {
+		t.Errorf("filter: code %d, stdout %q", code, out)
+	}
+	for _, tt := range []struct{ src, want string }{
+		{"@expectFatal(\"x\")\nfn f() {}\n", "@expectFatal can't be used here"},
+		{"@expectFatal(1)\ntest \"t\" {}\n", "expected a message in quotes"},
+		{"@expectFatal @expectFatal\ntest \"t\" {}\n", "@expectFatal is written twice"},
+		{"struct S {\n    @expectFatal\n    fn f() {}\n}\n", "@expectFatal can't be used here"},
+	} {
+		if code, _, errOut := runCLI("test", writeFile(t, tt.src)); code != exitError || !strings.Contains(errOut, tt.want) {
+			t.Errorf("%q: code %d, stderr %q", tt.src, code, errOut)
+		}
+	}
+}
+
 // A build leaves stack traces out unless asked; vex run keeps them.
 func TestTestTimeout(t *testing.T) {
 	needCC(t)

@@ -52,21 +52,33 @@ func (g *gen) testMain() { g.testRun("vx_test_run") }
 // returning its exit status.
 func (g *gen) testRun(run string) {
 	if len(g.info.Tests) == 0 {
-		g.line("    return %s(0, NULL, NULL, NULL);", run)
+		g.line("    return %s(0, NULL, NULL, NULL, NULL);", run)
 		return
 	}
 	names := make([]string, len(g.info.Tests))
 	files := make([]string, len(g.info.Tests))
 	fns := make([]string, len(g.info.Tests))
+	fatals := make([]string, len(g.info.Tests))
+	anyFatal := false
 	for i, d := range g.info.Tests {
 		names[i] = cQuote(d.Test)
 		files[i] = cQuote(g.testFile(i, d))
 		fns[i] = fmt.Sprintf("tw_%d", i+1)
+		fatals[i] = "NULL"
+		if d.ExpectFatal != nil {
+			fatals[i] = cQuote(d.ExpectFatal.Message)
+			anyFatal = true
+		}
 	}
 	g.line("    static const char *const names[] = {%s};", strings.Join(names, ", "))
 	g.line("    static const char *const files[] = {%s};", strings.Join(files, ", "))
 	g.line("    static void (*const fns[])(void) = {%s};", strings.Join(fns, ", "))
-	g.line("    return %s(%d, names, files, fns);", run, len(g.info.Tests))
+	if !anyFatal {
+		g.line("    return %s(%d, names, files, fns, NULL);", run, len(g.info.Tests))
+		return
+	}
+	g.line("    static const char *const fatals[] = {%s};", strings.Join(fatals, ", "))
+	g.line("    return %s(%d, names, files, fns, fatals);", run, len(g.info.Tests))
 }
 
 // The C header of a test library, written by `vex test --archive`.
@@ -83,7 +95,7 @@ extern "C" {
 // and returns the exit status vex test would: 0 when every test passed,
 // 1 when one failed and 2 for bad arguments. The tests run one after
 // another in this process, on the calling thread; a runtime error in one
-// ends the process. Call it once, as main's whole body:
+// ends the process, so tests that expect one are skipped. Call it once, as main's whole body:
 // return vex_test_main(argc, argv);
 int vex_test_main(int argc, char **argv);
 
