@@ -254,3 +254,17 @@ func TestRenamedImportFix(t *testing.T) {
 	}
 	t.Errorf("actions: %+v", actions)
 }
+
+// A toolchain the project doesn't accept is reported at the constraint.
+func TestToolchainConstraintDiagnostic(t *testing.T) {
+	dir := writeFiles(t, map[string]string{
+		"package.toml": "[package]\nname = \"app\"\nvex = \">=99.0.0\"\n",
+		"main.vx":      "fn main() {}\n",
+	})
+	c := start(t)
+	c.open(filepath.Join(dir, "main.vx"))
+	ds := c.diagnostics(pathToURI(filepath.Join(dir, "package.toml")))
+	if len(ds) != 1 || !strings.HasPrefix(ds[0].Message, "package:app needs vex >=99.0.0, but this is vex ") || ds[0].Range.Start != (Position{Line: 2, Character: 6}) {
+		t.Errorf("diagnostics: %+v", ds)
+	}
+}
