@@ -7,8 +7,19 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/vex-language/vex-lang/compiler/cc"
 	"github.com/vex-language/vex-lang/compiler/diag"
 )
+
+// Returns the folder the running toolchain is installed in, which holds
+// `bin/vex`.
+func ToolchainRoot() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return cc.SDKRoot(exe)
+}
 
 // The toolchain versions a package works with, from the `vex` key of its
 // [package] section, such as ">=0.2.0" or ">=0.2.0 <0.4.0".
@@ -101,6 +112,16 @@ func parseToolchainVersion(s string) (v SemVer, tag string, ok bool) {
 	return v, tag, ok && v.Parts == 3 && !strings.HasPrefix(s, "v")
 }
 
+// The `vex` constraints of a program's packages that the toolchain
+// doesn't meet, one diagnostic each.
+type ToolchainError struct {
+	List diag.List
+}
+
+func (e *ToolchainError) Error() string { return e.List.Error() }
+
+func (e *ToolchainError) Unwrap() error { return e.List }
+
 // A project file of a program's dependency graph, with the package it
 // belongs to.
 type dependencyProject struct {
@@ -150,8 +171,8 @@ func dependencyProjects(pkgs map[string]*Package) ([]dependencyProject, error) {
 // package it uses, [pkgs] and theirs, against the toolchain [version]
 // installed in folder [root]. A folder without a project file has none.
 //
-// Each constraint the toolchain doesn't meet is an error at the
-// constraint. A dev build such as `0.2.0-dev+d7be702` meets a constraint
+// Each constraint the toolchain doesn't meet is a diagnostic at the
+// constraint, in a [ToolchainError]. A dev build such as `0.2.0-dev+d7be702` meets a constraint
 // that its release `0.2.0` meets, with a note for each constraint that
 // only the release meets.
 func CheckToolchain(dir string, pkgs map[string]*Package, version, root string) ([]string, error) {
@@ -200,7 +221,7 @@ func CheckToolchain(dir string, pkgs map[string]*Package, version, root string) 
 		})
 	}
 	if len(list) > 0 {
-		return notes, list
+		return notes, &ToolchainError{list}
 	}
 	return notes, nil
 }
