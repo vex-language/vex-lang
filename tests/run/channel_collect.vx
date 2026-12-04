@@ -1,0 +1,46 @@
+import "vex:isolate"
+import "vex:runtime"
+
+fn server(requests: Channel<Channel<int>?>) {
+    var served = 0
+    while let reply = requests.receiveSync() {
+        if let r = reply {
+            served += 1
+            r.send(served)
+        }
+    }
+}
+
+async fn main() {
+    var sum = 0
+    for i in 0..300000 {
+        let ch = Channel<int>()
+        ch.send(i % 7)
+        sum += ch.receiveSync() ?? 0
+    }
+    println("local:", sum)
+
+    let requests = Channel<Channel<int>?>()
+    isolate.spawn(fn() {
+        server(requests)
+    })
+    var total = 0
+    for _ in 0..20000 {
+        let reply = Channel<int>()
+        requests.send(reply)
+        total += await reply.receive() ?? 0
+    }
+    requests.close()
+    println("served:", total)
+
+    let ch = Channel<int>()
+    let back = await isolate.run(fn() -> Channel<int> {
+        return ch
+    })
+
+    back.send(5)
+    println(ch.receiveSync() ?? 0)
+
+    runtime.collect()
+    println("live under 8 MB:", runtime.stats().liveBytes < 8 << 20)
+}

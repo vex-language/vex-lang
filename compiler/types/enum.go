@@ -564,7 +564,10 @@ func (c *checker) match(m *ast.MatchExpr, want Type, stmt bool) Type {
 			if sp.kind == sOpaque && !strings.HasPrefix(sp.key, "const ") && !strings.HasPrefix(sp.key, "range ") {
 				key = "value " + sp.key
 			}
-			if !c.exhaust().useful(rows, []*spat{sp}, []Type{subject}) {
+			_, isWild := arm.Pattern.(*ast.WildcardPattern)
+			// The package that declares a @nonExhaustive enum may keep a _
+			// arm for the cases it adds later.
+			if !c.exhaust().useful(rows, []*spat{sp}, []Type{subject}) && !(isWild && nonExhaustive(subject)) {
 				switch {
 				case wildcard > 0:
 					c.errorAt(arm.Pattern, "remove it, or move _ to the end",
@@ -670,6 +673,7 @@ func (c *checker) checkExhaustive(m *ast.MatchExpr, subject Type, rows []patRow)
 	var missing []string
 	var arms []string
 	var hidden Type
+	later := false
 	sealed := e.c.sealedMembers(subject) != nil
 	switch subject.(type) {
 	case *Enum:
@@ -704,6 +708,8 @@ func (c *checker) checkExhaustive(m *ast.MatchExpr, subject Type, rows []patRow)
 				if hidden == nil && !c.visibleType(k.types[0]) {
 					hidden = k.types[0]
 				}
+			case len(spec) == 0 && k.key == laterCases:
+				later = true
 			case len(spec) == 0:
 				missing = append(missing, k.key)
 			default:
@@ -719,6 +725,12 @@ func (c *checker) checkExhaustive(m *ast.MatchExpr, subject Type, rows []patRow)
 		}
 	}
 	switch {
+	case later && len(missing) == 0:
+		c.errorAtPos(m.Pos(), 5, "add _ => ... as the last arm",
+			"a match on %s needs a _ arm, since it is @nonExhaustive and may gain cases", subject)
+	case later:
+		c.errorAtPos(m.Pos(), 5, fmt.Sprintf("add the missing arms and _ => ..., since %s is @nonExhaustive", subject),
+			"match doesn't handle %s", quoteList(missing))
 	case len(missing) == 0:
 	case hidden != nil:
 		c.errorAtPos(m.Pos(), 5, fmt.Sprintf("add _ => ..., since %s is private to %s", hidden, typeModule(hidden)), "match doesn't handle %s", quoteList(missing))

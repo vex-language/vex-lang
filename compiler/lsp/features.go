@@ -242,7 +242,11 @@ func declHeader(s *symbol) string {
 		if d.RawType != nil {
 			list = append([]*ast.NamedType{d.RawType}, list...)
 		}
-		return "enum " + d.Name.Name + typeParamList(d.TypeParams) + supers(list)
+		kw := "enum "
+		if d.NonExhaustive {
+			kw = "@nonExhaustive enum "
+		}
+		return kw + d.Name.Name + typeParamList(d.TypeParams) + supers(list)
 	case *ast.InterfaceDecl:
 		kw := "interface"
 		if d.Sealed {

@@ -461,24 +461,31 @@ func (p *parser) nameList(im *ast.Import, what string) {
 
 func (p *parser) decl() ast.Decl {
 	if p.at(lexer.At) {
-		dep, fatal, ts := p.attributes()
+		a := p.attributes()
 		at := p.tok()
 		d := p.decl()
-		if dep != nil && !deprecate(d, dep) && d != nil {
+		if a.dep != nil && !deprecate(d, a.dep) && d != nil {
 			p.errorAt(at, "put it before a function, type, constant or member", "@deprecated can't be used here")
 		}
-		if fatal != nil {
+		if a.nonExhaustive != nil {
+			if e, ok := d.(*ast.EnumDecl); ok {
+				e.NonExhaustive = true
+			} else if d != nil {
+				p.errorAt(*a.nonExhaustive, "put it before an enum: @nonExhaustive pub enum Name { ... }", "@nonExhaustive can't be used here")
+			}
+		}
+		if a.fatal != nil {
 			if t, ok := d.(*ast.TestDecl); ok {
-				t.Fn.ExpectFatal = fatal
+				t.Fn.ExpectFatal = a.fatal
 			} else if d != nil {
 				p.errorAt(at, `put it before a test: @expectFatal("message") test "name" { ... }`, "@expectFatal can't be used here")
 			}
 		}
-		if ts != nil {
+		if a.threadStack != nil {
 			if fn, ok := d.(*ast.FuncDecl); ok && fn.Extern {
 				fn.ThreadStack = true
 			} else if d != nil {
-				p.errorAt(*ts, "put it before an extern fn", "@threadStack can't be used here")
+				p.errorAt(*a.threadStack, "put it before an extern fn", "@threadStack can't be used here")
 			}
 		}
 		return d
@@ -3496,13 +3503,17 @@ func (p *parser) attributed(m members, parse func()) {
 		return
 	}
 	at := p.tok()
-	dep, fatal, ts := p.attributes()
-	if fatal != nil {
+	a := p.attributes()
+	if a.fatal != nil {
 		p.errorAt(at, `put it before a test: @expectFatal("message") test "name" { ... }`, "@expectFatal can't be used here")
 	}
-	if ts != nil {
-		p.errorAt(*ts, "put it before an extern fn", "@threadStack can't be used here")
+	if a.nonExhaustive != nil {
+		p.errorAt(*a.nonExhaustive, "put it before an enum: @nonExhaustive pub enum Name { ... }", "@nonExhaustive can't be used here")
 	}
+	if a.threadStack != nil {
+		p.errorAt(*a.threadStack, "put it before an extern fn", "@threadStack can't be used here")
+	}
+	dep := a.dep
 	at = p.tok()
 	before := []int{lenOf(m.fns), lenOf(m.fields), lenOf(m.consts), lenOf(m.cases)}
 	parse()
@@ -3542,16 +3553,25 @@ func lenOf[T any](s *[]T) int {
 	return len(*s)
 }
 
+// The attributes written before a declaration or member.
+type attrs struct {
+	dep   *ast.Deprecation
+	fatal *ast.ExpectFatal
+
+	// The name of a `@nonExhaustive` attribute, or nil.
+	nonExhaustive *lexer.Token
+
+	// The name of a `@threadStack` attribute, or nil.
+	threadStack *lexer.Token
+}
+
 // Parses the attributes before a declaration, each followed by an
-// optional newline, and returns the deprecation and the expected fatal
-// error they give, or nil, and the name of a `@threadStack`, or nil.
-// `@deprecated` goes before declarations and members, `@expectFatal`
-// before tests, each with an optional message in parentheses, and
-// `@threadStack` before extern functions.
-func (p *parser) attributes() (*ast.Deprecation, *ast.ExpectFatal, *lexer.Token) {
-	var dep *ast.Deprecation
-	var fatal *ast.ExpectFatal
-	var ts *lexer.Token
+// optional newline. `@deprecated` goes before declarations and members,
+// `@expectFatal` before tests, each with an optional message in
+// parentheses, `@nonExhaustive` before enums and `@threadStack` before
+// extern functions.
+func (p *parser) attributes() attrs {
+	var a attrs
 	for p.at(lexer.At) {
 		start := p.next().Pos
 		name := p.tok()
@@ -3563,10 +3583,10 @@ func (p *parser) attributes() (*ast.Deprecation, *ast.ExpectFatal, *lexer.Token)
 		}
 		p.next()
 		if name.Text == "threadStack" {
-			if ts != nil {
+			if a.threadStack != nil {
 				p.errorAt(name, "keep one", "@threadStack is written twice")
 			}
-			ts = &name
+			a.threadStack = &name
 			for p.at(lexer.Semi) {
 				p.next()
 			}
@@ -3577,8 +3597,20 @@ func (p *parser) attributes() (*ast.Deprecation, *ast.ExpectFatal, *lexer.Token)
 		case "deprecated":
 		case "expectFatal":
 			example = `e.g. @expectFatal("index out of range")`
+		case "nonExhaustive":
+			if a.nonExhaustive != nil {
+				p.errorAt(name, "keep one", "@nonExhaustive is written twice")
+			}
+			if p.at(lexer.LParen) && p.tok().Pos.Offset == name.End {
+				p.errorAt(p.tok(), "write @nonExhaustive alone", "@nonExhaustive takes no arguments")
+			}
+			a.nonExhaustive = &name
+			for p.at(lexer.Semi) {
+				p.next()
+			}
+			continue
 		default:
-			p.errorAt(name, `the attributes are @deprecated("message"), @expectFatal("message") and @threadStack`, "unknown attribute '@%s'", name.Text)
+			p.errorAt(name, `the attributes are @deprecated("message"), @expectFatal("message"), @nonExhaustive and @threadStack`, "unknown attribute '@%s'", name.Text)
 		}
 		message := ""
 		if p.at(lexer.LParen) && p.tok().Pos.Offset == name.End {
@@ -3594,21 +3626,21 @@ func (p *parser) attributes() (*ast.Deprecation, *ast.ExpectFatal, *lexer.Token)
 		span := p.span(start)
 		switch name.Text {
 		case "deprecated":
-			if dep != nil {
+			if a.dep != nil {
 				p.errorAt(name, "keep one", "@deprecated is written twice")
 			}
-			dep = &ast.Deprecation{Span: span, Message: message}
+			a.dep = &ast.Deprecation{Span: span, Message: message}
 		case "expectFatal":
-			if fatal != nil {
+			if a.fatal != nil {
 				p.errorAt(name, "keep one", "@expectFatal is written twice")
 			}
-			fatal = &ast.ExpectFatal{Span: span, Message: message}
+			a.fatal = &ast.ExpectFatal{Span: span, Message: message}
 		}
 		for p.at(lexer.Semi) {
 			p.next()
 		}
 	}
-	return dep, fatal, ts
+	return a
 }
 
 // Marks declaration [d] deprecated by [dep], and reports whether it can

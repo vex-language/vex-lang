@@ -1563,7 +1563,7 @@ warning: 'draw' is deprecated: use render() instead
 - It goes on functions, structs, enums, interfaces, type aliases, extern types, constants, fields, methods, getters, setters, enum cases and interface requirements. On an extension it marks every member the extension adds. The message is optional: `@deprecated` alone warns without one.
 - Each use from another module is a warning at the use, in `vex build`, `vex run`, `vex check` and the editor. Uses inside the declaring module don't warn, as in Dart, so a library can keep calling its own deprecated code. A type that implements a deprecated interface requirement doesn't warn; calls through the interface do.
 - `vex doc` shows the message above the declaration's doc comment.
-- `@deprecated`, [`@expectFatal`](#tests), which goes before a test, and [`@threadStack`](#c-functions), which goes before an extern function, are the only attributes.
+- The other attributes are [`@expectFatal`](#tests), which goes before a test, `@nonExhaustive`, for enums that may gain cases (see [Enums and match](#enums-and-match)), and [`@threadStack`](#c-functions), which goes before an extern function.
 - `vex:` modules come with the compiler:
   - `vex:math`: `abs`, `min`, `max`, `clamp`, `pow` and `gcd` for integers and comparable values; `sqrt`, `cbrt`, `powf`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `floor`, `ceil`, `round`, `trunc`, `absf` and `pi()` for floats
   - `vex:strings`: `repeat`, `join`, `padLeft`, `padRight`, which are also the methods `s.repeat(n)`, `parts.join(sep)`, `s.padStart(width, with: fill)` and `s.padEnd(width, with: fill)`; and `percentEncode(s, component: true, form: false)` and `percentDecode(s, form: false) throws` for RFC 3986 percent-encoding. Component mode, the default, escapes every byte but letters, digits and `-._~`, for a value in a path segment or query; `component: false` keeps the delimiters `:/?#[]@!$&'()*+,;=` too, for a whole URL. `%` is always escaped. `+` is not a space: decoding keeps it, unless `form: true`, which reads `+` as a space and, when encoding, writes a space as `+`, as HTML forms do. `percentDecode` throws for a `%` without two hex digits after it and for bytes that aren't UTF-8
@@ -3027,7 +3027,7 @@ libs = ["sqlite3"]
 
 ### Platform conditionals
 
-`os.target` and `os.arch` are constants naming the system the program is built for, as the enums `os.Target` (`macos`, `linux`, `windows`) and `os.Arch` (`arm64`, `x64`, `armv7`). An `if` or `match` that tests them compiles only the branch for that system. A [microcontroller](#microcontrollers-experimental) build adds `none` and `armv6m`, an iOS build adds `ios` and an Android build adds `android`, which other builds don't have, so their `match` needs no case for them. `os.isSimulator` is `true` in a build for the iOS Simulator and `false` in every other:
+`os.target` and `os.arch` are constants naming the system the program is built for, as the enums `os.Target` (`macos`, `linux`, `windows`, `ios`, `android`, and `none` for a [microcontroller](#microcontrollers-experimental)) and `os.Arch` (`arm64`, `x64`, `armv7`, `armv6m`). An `if` or `match` that tests them compiles only the branch for that system. Both are `@nonExhaustive`, since new systems will come, so a `match` on them ends with `_`. `os.isSimulator` is `true` in a build for the iOS Simulator and `false` in every other:
 
 ```swift
 import "vex:os"
@@ -3433,6 +3433,30 @@ let message = match code {             // a match can be a value
 ```
 
 - A match must handle every case, or end with `_`. On `int`, `float` and `string` it always needs `_`, and on an interface too unless it is [sealed](#interfaces).
+
+**Non-exhaustive enums.** `@nonExhaustive` before an enum says it may gain cases in a later version, as Rust's `#[non_exhaustive]` and the enums of Swift's library modules do. A `match` on it in another package needs a `_` arm, so adding a case later doesn't break the packages that use it:
+
+```swift
+// In package ui:
+@nonExhaustive
+pub enum TitleDisplay {
+    inline
+    large
+}
+
+// In an app:
+let height = match display {
+    inline => 44
+    large => 96
+    _ => 44                        // without it: a match on ui.TitleDisplay needs a _ arm
+}
+```
+
+- Inside the declaring package, every module included, matches stay exhaustive, so the package is told where to handle a case it adds. A `_` after every case is allowed there too, rather than reported as never reached.
+- The rule holds for nested patterns: a match on `(TitleDisplay, bool)` or a `let` pattern that names one case needs `_` as well, and `if case` and `guard case` work as for any enum.
+- The standard library's modules count as one package, so they match each other's enums exhaustively. Its enums that will grow are `@nonExhaustive`: `os.Target`, `os.Arch`, `os.Signal`, `process.Signal`, `process.Stdio`, `serial.Parity`, `compress.Format`, `mqtt.Status`, `mqtt.Packet` and the error enums `NetError`, `HttpError`, `MqttError`, `ProcessError`, `SqliteError`, `StorageError`, `CompressError` and `JsonError`. Enums whose cases are fixed by what they model, such as `json.Json`, `sqlite.Value` and the pin settings of `vex:gpio`, stay exhaustive.
+- Decoding JSON whose case the enum doesn't have throws as for any enum; a program built against an older version never sees a case it doesn't know, since every package is compiled from source.
+- `vex doc` and the editor show `@nonExhaustive enum` in the signature, and the editor's quick fix for a match missing `_` adds `_ => panic("unhandled case")` as the last arm.
 - Bindings follow the order of the case's values, `rect(w, h)`, or name them: `rect(height: h)`.
 - Used as a value, every arm needs an expression of the same type; an arm that calls `panic(...)` is allowed too.
 - Used as a statement, an arm can be a block or a single statement like `return`, `break` or `count += 1`.
@@ -3716,7 +3740,7 @@ for await p in taps.stream {    // ends after taps.close()
 ```
 
 - Calling a stream function gives its stream at once, without `await`. Its body starts when the stream is first read, and pauses at each `yield` until the reader takes the value.
-- `for await` works only in async code. Leaving the loop early, with `break`, `return` or an error, stops the stream: a stream function stops at its next `yield` or `await`, and runs its deferred blocks.
+- `for await` works only in async code. Leaving the loop early, with `break`, `return` or an error, stops the stream: a stream function stops at its next `yield` or `await`, and runs its deferred blocks before the code after the loop, as a generator does.
 - A stream function ends its stream by finishing its body or with a bare `return`. It can't `throw` yet; catch errors inside it, or yield a result value.
 - A `StreamController<T>` makes a stream that other code fills: `add(value)` queues a value, `close()` ends the stream once the queued values are read, and `isClosed` tells whether it was closed. Adding to a closed controller is a runtime error.
 - A stream has one reader at a time. Streams belong to the isolate that made them, so channels can't carry them.
@@ -3771,7 +3795,7 @@ async fn main() {
 - Ints, floats, bools, strings, lists, maps, optionals, structs and enums are copied, deeply. Objects shared or in cycles stay shared and cyclic in the copy. Functions, futures, C handles and interface values can't be copied, and using them in an isolate's closure, its result or a channel is a compile-time error.
 - The program ends when `main` and its tasks are done, even if spawned isolates are still running. Keep `main` waiting on a channel when it needs their results.
 - `isolate.cores()` gives the number of processor cores, for sizing a pool of workers.
-- The memory an isolate used is freed when it ends. A channel's own memory is kept until the program ends.
+- The memory an isolate used is freed when it ends. A channel is freed once no isolate can reach it any more, no receive waits on it and no message on its way holds it; a channel inside a message that is never received is kept until the program ends.
 
 ## Tests
 

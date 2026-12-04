@@ -12,6 +12,7 @@ fn expected() -> int => match os.target {
     macos => 1
     linux => 2
     windows => 3
+    _ => 0
 }
 
 fn opener() -> string {
@@ -42,6 +43,7 @@ fn main() {
     match os.target {
         windows => println(windowsOnly())
         macos || linux => println("unix")
+        _ => println("other")
     }
     let shell = if os.target != .windows { "sh" } else { "cmd {windowsOnly()}" }
     println(shell)
