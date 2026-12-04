@@ -1928,3 +1928,13 @@ func TestValueStructStringLayout(t *testing.T) {
 		}
 	}
 }
+
+// C from no Vex source that follows mapped lines points back at the C
+// file, at its own line.
+func TestPointBack(t *testing.T) {
+	src := "int a;\n#line 1 \"app.vx\"\nint f(void) {\n#line 2 \"app.vx\"\n    return 1;\n}\n\nint g(void) { return 2; }\n"
+	want := "int a;\n#line 1 \"app.vx\"\nint f(void) {\n#line 2\n    return 1;\n#line 7 \"out.c\"\n}\n\nint g(void) { return 2; }\n"
+	if got := PointBack(src, "out.c"); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}

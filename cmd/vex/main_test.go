@@ -499,8 +499,8 @@ func TestBuildModes(t *testing.T) {
 	}
 }
 
-// A debug build points the C of each statement at its Vex line, and the
-// rest back at the kept C file.
+// A debug build points the C of each statement at its Vex line, and any
+// C after them from no Vex source back at the kept C file.
 func TestBuildLineInfo(t *testing.T) {
 	needCC(t)
 	path := writeFile(t, "fn half(n: int) -> int {\n    let x = 10\n    return x / n\n}\n\nfn main() {\n    for i in 0..2 {\n        println(half(i + 1))\n    }\n    println(\"done\")\n}\n")
@@ -549,18 +549,13 @@ func TestBuildLineInfo(t *testing.T) {
 			t.Errorf("no C line holds %s", tt.code)
 		}
 	}
-	back := 0
+	// The program's own units come last and are mapped to the end, so
+	// directives pointing back may be few or none.
 	for i, l := range lines {
 		var n int
-		if _, err := fmt.Sscanf(l, "#line %d "+strconv.Quote(out+".c"), &n); err == nil {
-			back++
-			if n != i+2 {
-				t.Errorf("line %d points back at line %d, want %d", i+1, n, i+2)
-			}
+		if _, err := fmt.Sscanf(l, "#line %d "+strconv.Quote(out+".c"), &n); err == nil && n != i+2 {
+			t.Errorf("line %d points back at line %d, want %d", i+1, n, i+2)
 		}
-	}
-	if back == 0 {
-		t.Error("no directive points back at the C file")
 	}
 	if got, err := exec.Command(out).Output(); err != nil || string(got) != "10\n5\ndone\n" {
 		t.Errorf("debug program: %q, %v", got, err)
