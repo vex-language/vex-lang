@@ -1218,6 +1218,7 @@ println(f.runtimeType)                     // ForEach<int, int>
 - `.name` is the type as written, with its type arguments; printing a `Type` prints its name. A `toString` on the value doesn't change it.
 - On a value whose type is known, such as an `int` or a `Text`, `runtimeType` is that type. A member of the type's own called `runtimeType` takes precedence.
 - A type's identity is a hash of its fully qualified name with its type arguments, such as `ui.ForEach<main.Item, int>`, not an address, so it is the same in every build of the program and when a library is loaded again.
+- `.declaredAt` is where a struct or enum of the program or its packages is declared, as a `SourceLocation?` pointing at its name, so a tool can open a view's source: `v.runtimeType.declaredAt` gives `main.vx:12:8` for `struct Counter` on line 12. An instance of a generic type gives the generic declaration. It is `nil` for built-in and standard library types, such as `int`, `[int]` and `SourceLocation`, and for every type in release builds, which hold no source paths. Each location is a read-only object made when compiling, as with `#callerLocation`, and only debug builds of programs that read `declaredAt` contain them.
 
 **AnyHashable.** `AnyHashable` holds any hashable value with its type erased, as Swift's does: a non-generic tree can keep keys of any type `K: Hashable`. Values convert to it where it is expected, or with `AnyHashable(x)`, and `as?` gives them back:
 

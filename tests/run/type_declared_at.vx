@@ -1,0 +1,36 @@
+/// `Type.declaredAt`: where a user's struct or enum is declared, nil for
+/// built-in types.
+interface View { fn body() -> View }
+
+struct Text: View {
+    s: string
+    fn body() -> View => self
+}
+
+enum Shape: View {
+    circle
+    fn body() -> View => Text("c")
+}
+
+struct Box<T>: View {
+    item: T
+    fn body() -> View => Text("box")
+}
+
+struct Plain {
+    n: int
+}
+
+fn main() {
+    let views: [View] = [Text("a"), Shape.circle, Box(item: 1), Box(item: "s")]
+    for v in views {
+        println(v.runtimeType, v.runtimeType.declaredAt ?? SourceLocation(file: "-", line: 0, column: 0))
+    }
+    let plain = Plain(n: 1)
+    if let at = plain.runtimeType.declaredAt {
+        println(at.file, at.line, at.column)
+    }
+    println(views[0].runtimeType.declaredAt === Text("b").runtimeType.declaredAt)
+    println(1.runtimeType.declaredAt == nil, "s".runtimeType.declaredAt == nil)
+    println([1].runtimeType.declaredAt == nil, SourceLocation(file: "a", line: 1, column: 1).runtimeType.declaredAt == nil)
+}
