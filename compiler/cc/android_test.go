@@ -112,7 +112,7 @@ func TestAndroidArgs(t *testing.T) {
 	}
 }
 
-// An Android library sends its output to logcat under the program's name;
+// An Android library sends its output to logcat under its package's name;
 // a program, which adb shell runs with a terminal, and other systems
 // don't.
 func TestLogcatTag(t *testing.T) {

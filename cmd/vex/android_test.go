@@ -63,3 +63,21 @@ func TestAndroidBuild(t *testing.T) {
 		t.Errorf("--min-os 30: code %d, stderr %q", code, errOut)
 	}
 }
+
+// An Android library logs under its package's name, else under the
+// output's name without lib and the extension.
+func TestLogcatTag(t *testing.T) {
+	for _, c := range []struct {
+		pkg, out, want string
+	}{
+		{"vexapp", filepath.Join("build", "libother.so"), "vexapp"},
+		{"", filepath.Join("build", "libdemo.so"), "demo"},
+		{"", "libdemo.a", "demo"},
+		{"", filepath.Join("out", "player.so"), "player"},
+		{"", "liblib.so", "lib"},
+	} {
+		if got := logcatTag(c.pkg, c.out); got != c.want {
+			t.Errorf("logcatTag(%q, %q) = %q, want %q", c.pkg, c.out, got, c.want)
+		}
+	}
+}
