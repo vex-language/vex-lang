@@ -243,3 +243,27 @@ func TestTrimUnits(t *testing.T) {
 		t.Errorf("far over the limit: %v, want %v", got, want)
 	}
 }
+
+// The runtime can include a C file of the build, which lives in the
+// build's temporary folder: a later build that edits one unit still
+// compiles, and changing the file changes the keys of the units.
+func TestUnitsWithFiles(t *testing.T) {
+	unitCache(t)
+	withHeader := func(b, value string) (*Units, Options) {
+		units := testUnits("1", b)
+		units.Runtime = "#include \"extra.h\"\n" + units.Runtime
+		return units, Options{Files: []File{{Name: "extra.h", Text: []byte("#define EXTRA_VALUE " + value + "\n")}}}
+	}
+	units, opts := withHeader("EXTRA_VALUE", "5")
+	if out, _ := buildUnits(t, units, opts); out != "1\n5\n2 calls\n" {
+		t.Fatalf("first build: %q", out)
+	}
+	units, opts = withHeader("EXTRA_VALUE + 1", "5")
+	if out, stats := buildUnits(t, units, opts); out != "1\n6\n2 calls\n" || stats != (UnitStats{Compiled: 1, Reused: 3}) {
+		t.Errorf("after editing one unit: %q, %+v", out, stats)
+	}
+	units, opts = withHeader("EXTRA_VALUE", "7")
+	if out, stats := buildUnits(t, units, opts); out != "1\n7\n2 calls\n" || stats.Reused != 0 {
+		t.Errorf("after editing the header: %q, %+v", out, stats)
+	}
+}

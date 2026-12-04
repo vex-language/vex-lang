@@ -143,8 +143,10 @@ func compileUnits(command []string, origin Origin, target Target, args []string,
 		obj             string
 		reused          bool
 	}
+	// A precompiled header names the headers it read, which mustn't be
+	// the build's temporary files.
 	var pch string
-	if cache != "" && isClang(command) {
+	if cache != "" && include == "" && isClang(command) {
 		var err error
 		if pch, err = precompileRuntime(command, args, runtimeText, cache, sum("pch", runtimeText)); err != nil {
 			pch = ""
