@@ -129,7 +129,14 @@ int main(int argc, char **argv) {
             }
             stop();
             fflush(stdout);
+            // A joined thread may still be listed for a moment: the join
+            // returns once the thread is done, before the system has
+            // removed it.
             int left = threads();
+            for (int i = 0; i < 200 && left != base; i++) {
+                usleep(5000);
+                left = threads();
+            }
             if (left != base) printf("%d threads left, %d before\n", left, base);
             // Runs after the second give back all they took, once the
             // runtime's first allocations are counted.
