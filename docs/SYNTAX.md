@@ -685,6 +685,22 @@ u.tags.push("admin")             // ok: the list itself can still change
 - A small struct whose fields are all `let` and hold only `int`, `float`, `bool`, `string`, an enum whose cases carry no values, optionals of those, or other such structs (at most 64 bytes in all, where a `string` takes 16 bytes, an optional 8 more except an optional enum, and the other types 8), that lists no interfaces besides `Equatable`, `Hashable` and `Codable` and has no `init` or `lazy let` field, and that no code compares with `===` or `!==`, is stored inline and passed by value instead of being allocated: `struct Size: Equatable { let width: float; let height: float }` costs no more than two floats, in a list, a field or a return value. Nothing can change such a struct or tell two copies apart, so this is invisible apart from the speed; it is how small geometry types such as sizes, points and rectangles, and styles such as `struct Font: Hashable { let size: float; let weight: FontWeight }`, avoid the collector. An enum field holds the case's single static object; an enum with a case that carries values keeps the struct on the heap. A string field shares its text with every copy, as strings always do.
 - A `Hashable` one, such as `struct Font: Hashable { let size: float = 16 }`, still hashes and compares by its fields. Sets and maps keep it inline in their entries; turning it into an `AnyHashable` allocates a box holding a copy, as for an `int`.
 - A `Codable` one, such as `struct Point: Equatable, Codable { let x: float; let y: float }`, encodes and decodes as any Codable struct does, its own `encode` and `decode` included, and stays inline: `json.decode<[Point]>(text)` fills the list with the values themselves.
+- `@valueStruct` before a struct makes sure it stays inline: the struct compiles exactly as without it, and when it doesn't qualify the compiler stops with an error that lists every reason, such as the size against the 64-byte limit (with each field's size in the hint), a field that isn't `let`, a `lazy let`, an `init`, an interface it lists, a field type that can't be inline, a field holding a struct that isn't a value struct (mark that one too to see why), or `===` on it. Generic structs and extension types are never value structs. It takes no arguments, and `vex doc` and the editor show it in the struct's signature.
+
+```swift
+@valueStruct
+pub struct Font: Hashable {
+    let family: string
+    let size: float
+    let weight: FontWeight
+}
+
+@valueStruct
+struct Style {
+    let font: Font
+    color: int                   // error: Style can't be a value struct: field 'color' isn't let
+}
+```
 
 **Fields only the struct changes.** `private(set)` lets a field be read wherever it is visible but only assigned inside the struct's own methods, as in Swift:
 
@@ -1563,7 +1579,7 @@ warning: 'draw' is deprecated: use render() instead
 - It goes on functions, structs, enums, interfaces, type aliases, extern types, constants, fields, methods, getters, setters, enum cases and interface requirements. On an extension it marks every member the extension adds. The message is optional: `@deprecated` alone warns without one.
 - Each use from another module is a warning at the use, in `vex build`, `vex run`, `vex check` and the editor. Uses inside the declaring module don't warn, as in Dart, so a library can keep calling its own deprecated code. A type that implements a deprecated interface requirement doesn't warn; calls through the interface do.
 - `vex doc` shows the message above the declaration's doc comment.
-- The other attributes are [`@expectFatal`](#tests) and [`@debugOnly`](#tests), which go before a test, `@nonExhaustive`, for enums that may gain cases (see [Enums and match](#enums-and-match)), and [`@threadStack`](#c-functions), which goes before an extern function.
+- The other attributes are [`@expectFatal`](#tests) and [`@debugOnly`](#tests), which go before a test, `@nonExhaustive`, for enums that may gain cases (see [Enums and match](#enums-and-match)), [`@valueStruct`](#structs), which checks that a struct is stored inline, and [`@threadStack`](#c-functions), which goes before an extern function.
 - `vex:` modules come with the compiler:
   - `vex:math`: `abs`, `min`, `max`, `clamp`, `pow` and `gcd` for integers and comparable values; `sqrt`, `cbrt`, `powf`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `floor`, `ceil`, `round`, `trunc`, `absf` and `pi()` for floats
   - `vex:strings`: `repeat`, `join`, `padLeft`, `padRight`, which are also the methods `s.repeat(n)`, `parts.join(sep)`, `s.padStart(width, with: fill)` and `s.padEnd(width, with: fill)`; and `percentEncode(s, component: true, form: false)` and `percentDecode(s, form: false) throws` for RFC 3986 percent-encoding. Component mode, the default, escapes every byte but letters, digits and `-._~`, for a value in a path segment or query; `component: false` keeps the delimiters `:/?#[]@!$&'()*+,;=` too, for a whole URL. `%` is always escaped. `+` is not a space: decoding keeps it, unless `form: true`, which reads `+` as a space and, when encoding, writes a space as `+`, as HTML forms do. `percentDecode` throws for a `%` without two hex digits after it and for bytes that aren't UTF-8

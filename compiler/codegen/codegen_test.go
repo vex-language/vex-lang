@@ -1988,3 +1988,17 @@ fn main() {
 		t.Error("a plain extern goes through the thread's stack")
 	}
 }
+
+// `@valueStruct` on a struct that is passed by value changes nothing in
+// the C.
+func TestValueStructAttrSameC(t *testing.T) {
+	src := "struct Font {\n    let family: string\n    let size: float\n}\n\nfn main() {\n    let f = Font(family: \"a\", size: 2)\n    println(f.family, [f].len)\n}\n"
+	plain := generate(t, src)
+	marked := generate(t, "@valueStruct "+src)
+	if plain != marked {
+		t.Error("@valueStruct changed the generated C")
+	}
+	if !strings.Contains(marked, "struct S_Font { vx_str f_family; double f_size; };") {
+		t.Error("Font isn't stored inline")
+	}
+}
