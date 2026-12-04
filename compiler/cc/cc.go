@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -223,6 +224,10 @@ type Options struct {
 	// The system to build for; the zero value means the host.
 	Target Target
 
+	// The logcat tag of an Android library's output, normally the
+	// program's name; empty for "vex".
+	LogTag string
+
 	// The oldest OS version an Apple target's program runs on, such as
 	// 18.0; empty for [DefaultIOSMinOS] on iOS and clang's default on
 	// macOS.
@@ -285,8 +290,11 @@ func (o Options) HostLinkArgs() []string {
 	out = append(out, o.objcLinkArgs()...)
 	out = append(out, o.LinkArgs...)
 	out = append(out, "-lm")
-	if o.target().OS == "windows" {
+	switch o.target().OS {
+	case "windows":
 		out = append(out, "-lbcrypt")
+	case "android":
+		out = append(out, "-llog")
 	}
 	return out
 }
@@ -391,10 +399,28 @@ func (o Options) modeFlags() []string {
 
 // Returns the macros every C file of the program is compiled with.
 func (o Options) defines() []string {
+	var out []string
 	if o.VexDebug {
-		return []string{"-DVEX_DEBUG=1"}
+		out = append(out, "-DVEX_DEBUG=1")
 	}
-	return nil
+	if tag := o.logcatTag(); tag != "" {
+		out = append(out, "-DVX_LOGCAT_TAG="+strconv.QuoteToASCII(tag))
+	}
+	return out
+}
+
+// Returns the logcat tag that the stdout and stderr of an Android library
+// built with [o] go to, or "" when they stay as they are: in a program,
+// which `adb shell` runs with a terminal, and outside Android. Release
+// builds log too, for now; this is where a setting would turn that off.
+func (o Options) logcatTag() string {
+	if o.target().OS != "android" || o.Output == Program {
+		return ""
+	}
+	if o.LogTag == "" {
+		return "vex"
+	}
+	return o.LogTag
 }
 
 // Compiles the C source [src] into the executable [out]. Flags in
@@ -429,6 +455,15 @@ func CompileWith(src, out string, opts Options) error {
 	}
 	if target.OS == "ios" && opts.Output == Program {
 		return fmt.Errorf("an iOS app is built and launched by Xcode, so vex can't build a program for %s; build a static library with --archive and link it into the app", target)
+	}
+	if target.OS == "android" {
+		// The NDK's clang knows Android's headers and libraries; another
+		// clang would need them named.
+		clang, err := androidCompiler(target)
+		if err != nil {
+			return err
+		}
+		command = []string{clang}
 	}
 	cross, err := crossFor(command, target, opts.Sysroot, opts.MinOS)
 	if err != nil {
@@ -493,7 +528,7 @@ func CompileWith(src, out string, opts Options) error {
 				name = filepath.Base(out)
 			}
 			args = append(args, "-Wl,-install_name,@rpath/"+name)
-		case "linux":
+		case "linux", "android":
 			args = append(args, "-Wl,-soname,"+filepath.Base(out))
 		case "windows":
 			args = append(args, "-Wl,--out-implib,"+out+".a")
@@ -559,6 +594,9 @@ func CompileWith(src, out string, opts Options) error {
 		// A failed compile leaves the C compiler to report it below.
 		opts = opts.Merged()
 		args = append(args, "-o", out, input)
+	}
+	if target.OS == "android" && slices.ContainsFunc(orig.Natives, func(n *Native) bool { return n.Name == "vex:crypto" && !n.Dropped }) {
+		return fmt.Errorf("vex:crypto isn't available for %s yet: the Android NDK has no system cryptography library to build it on", target)
 	}
 	if len(files) > 0 {
 		args = append(args, "-I", dir)
@@ -652,6 +690,10 @@ func CompileWith(src, out string, opts Options) error {
 		args = append(args, "-lbcrypt")
 	}
 	args = append(args, cross.back...)
+	if target.OS == "android" && !opts.Debug && len(opts.Sanitize) == 0 && opts.Output != Archive {
+		// A debug build keeps its symbols for debuggers and stack traces.
+		args = append(args, "-s")
+	}
 	if opts.Output == Archive {
 		args = withoutLibraries(args, len(command)-1)
 	}

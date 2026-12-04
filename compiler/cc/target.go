@@ -12,7 +12,7 @@ import (
 
 // A system to build programs for, such as linux-arm64.
 type Target struct {
-	// The operating system: macos, linux, windows or ios.
+	// The operating system: macos, linux, windows, ios or android.
 	OS string
 
 	// The processor architecture: arm64, x64, armv7, 32-bit ARM with
@@ -35,6 +35,7 @@ var Targets = []Target{
 	{OS: "macos", Arch: "arm64"}, {OS: "macos", Arch: "x64"}, {OS: "windows", Arch: "x64"},
 	{OS: "none", Arch: "armv6m", Board: "rp2040"}, {OS: "none", Arch: "armv6m", Board: "mps2-an385"},
 	{OS: "ios", Arch: "arm64"}, {OS: "ios", Arch: "arm64", Simulator: true}, {OS: "ios", Arch: "x64", Simulator: true},
+	{OS: "android", Arch: "arm64"}, {OS: "android", Arch: "armv7"}, {OS: "android", Arch: "x64"},
 }
 
 // The iOS version programs are built for when `--min-os` names none.
@@ -43,7 +44,8 @@ const DefaultIOSMinOS = "18.0"
 var minOSPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]+){0,2}$`)
 
 // Returns an error unless [version] is an OS version such as 18.0 or
-// 15.4.1.
+// 15.4.1. Android targets take an API level, checked by
+// [ParseAndroidAPI].
 func ParseMinOS(version string) error {
 	if !minOSPattern.MatchString(version) {
 		return fmt.Errorf("--min-os takes a version such as 18.0, not %q", version)
@@ -148,7 +150,7 @@ func (t Target) cpu() string {
 	case "armv7":
 		return "armv7"
 	case "arm64":
-		if t.OS == "linux" {
+		if t.OS == "linux" || t.OS == "android" {
 			return "aarch64"
 		}
 		return "arm64"
@@ -179,6 +181,8 @@ func (t Target) triple() string {
 		return t.cpu() + "-w64-mingw32"
 	case "ios":
 		return t.cpu() + "-apple-ios"
+	case "android":
+		return t.androidTriple(DefaultAndroidMinOS)
 	}
 	return t.cpu() + "-apple-macos"
 }
@@ -218,6 +222,8 @@ func crossFor(command []string, t Target, sysroot, minOS string) (crossArgs, err
 	switch t.OS {
 	case "linux":
 		return linuxArgs(command, t, sysroot)
+	case "android":
+		return androidArgs(t, minOS), nil
 	case "macos":
 		args := crossArgs{front: []string{"-arch", t.cpu()}}
 		if minOS != "" {
