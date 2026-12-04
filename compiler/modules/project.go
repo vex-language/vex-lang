@@ -56,6 +56,11 @@ type Project struct {
 	// the `bind` entries of [c].
 	CBinds []CBind
 
+	// Whether the extern functions of the package run on the thread's own
+	// stack when called from a task, from the `thread-stack` key; nil
+	// when it isn't set. [Project.CFor] gives it for its target, never nil.
+	ThreadStack *bool
+
 	// The C code for one system or target only, from sections such as
 	// [c.macos] or [c.ios-sim-arm64], by the name of the system or target.
 	CTargets map[string]*Project
@@ -193,6 +198,19 @@ func (p *Project) CFor(t Target) *Project {
 			c.CHeaders = append(c.CHeaders, b.Header)
 		}
 	}
+	// On Android, JNI calls fail on a task's stack, so the externs of a
+	// package with C for Android run on the thread's stack unless it says
+	// otherwise.
+	on := t.OS == "android" && (p.CTargets["android"] != nil || p.CTargets[t.String()] != nil)
+	if p.ThreadStack != nil {
+		on = *p.ThreadStack
+	}
+	for _, name := range []string{t.OS, t.String()} {
+		if s := p.CTargets[name]; s != nil && s.ThreadStack != nil {
+			on = *s.ThreadStack
+		}
+	}
+	c.ThreadStack = &on
 	for _, name := range []string{t.OS, t.String()} {
 		if s := p.CTargets[name]; s != nil {
 			c.CHeaders = append(c.CHeaders, s.CHeaders...)
@@ -476,6 +494,15 @@ func parseProject(f *diag.File) (*Project, diag.List) {
 				}
 				dst = proj.CTargets[section[2:]]
 			}
+			if key == "thread-stack" {
+				if val != "true" && val != "false" {
+					fail(vcol, len(val), "thread-stack = true", "the value of 'thread-stack' must be true or false")
+					continue
+				}
+				on := val == "true"
+				dst.ThreadStack = &on
+				continue
+			}
 			if key == "bind" {
 				if section != "c" {
 					fail(col, len(key), "move it to [c]", "'bind' goes in [c], not [%s]", section)
@@ -546,7 +573,7 @@ func parseProject(f *diag.File) (*Project, diag.List) {
 			case "exports":
 				dst.CExports = list
 			default:
-				fail(col, len(key), "known keys are sources, host, libs, frameworks, flags, headers, exports and bind", "unknown key '%s' in [%s]", key, section)
+				fail(col, len(key), "known keys are sources, host, libs, frameworks, flags, headers, exports, bind and thread-stack", "unknown key '%s' in [%s]", key, section)
 			}
 			continue
 		}
