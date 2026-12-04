@@ -366,7 +366,8 @@ func (p *parser) parseFile() (file *ast.File) {
 }
 
 // Parses `test "name" { ... }`, optionally with `throws` before the body.
-// A `@expectFatal` attribute before it is parsed by [parser.decl].
+// Its `@expectFatal` and `@debugOnly` attributes are parsed by
+// [parser.decl].
 func (p *parser) testDecl() *ast.TestDecl {
 	start := p.next().Pos
 	t := p.next()
@@ -479,6 +480,13 @@ func (p *parser) decl() ast.Decl {
 				t.Fn.ExpectFatal = a.fatal
 			} else if d != nil {
 				p.errorAt(at, `put it before a test: @expectFatal("message") test "name" { ... }`, "@expectFatal can't be used here")
+			}
+		}
+		if a.debugOnly != nil {
+			if t, ok := d.(*ast.TestDecl); ok {
+				t.Fn.DebugOnly = true
+			} else if d != nil {
+				p.errorAt(*a.debugOnly, `put it before a test: @debugOnly test "name" { ... }`, "@debugOnly can't be used here")
 			}
 		}
 		if a.threadStack != nil {
@@ -3513,6 +3521,9 @@ func (p *parser) attributed(m members, parse func()) {
 	if a.threadStack != nil {
 		p.errorAt(*a.threadStack, "put it before an extern fn", "@threadStack can't be used here")
 	}
+	if a.debugOnly != nil {
+		p.errorAt(*a.debugOnly, `put it before a test: @debugOnly test "name" { ... }`, "@debugOnly can't be used here")
+	}
 	dep := a.dep
 	at = p.tok()
 	before := []int{lenOf(m.fns), lenOf(m.fields), lenOf(m.consts), lenOf(m.cases)}
@@ -3563,13 +3574,16 @@ type attrs struct {
 
 	// The name of a `@threadStack` attribute, or nil.
 	threadStack *lexer.Token
+
+	// The name of a `@debugOnly` attribute, or nil.
+	debugOnly *lexer.Token
 }
 
 // Parses the attributes before a declaration, each followed by an
 // optional newline. `@deprecated` goes before declarations and members,
 // `@expectFatal` before tests, each with an optional message in
-// parentheses, `@nonExhaustive` before enums and `@threadStack` before
-// extern functions.
+// parentheses, `@debugOnly` before tests, `@nonExhaustive` before enums
+// and `@threadStack` before extern functions.
 func (p *parser) attributes() attrs {
 	var a attrs
 	for p.at(lexer.At) {
@@ -3609,8 +3623,20 @@ func (p *parser) attributes() attrs {
 				p.next()
 			}
 			continue
+		case "debugOnly":
+			if a.debugOnly != nil {
+				p.errorAt(name, "keep one", "@debugOnly is written twice")
+			}
+			if p.at(lexer.LParen) && p.tok().Pos.Offset == name.End {
+				p.errorAt(p.tok(), "write @debugOnly alone", "@debugOnly takes no arguments")
+			}
+			a.debugOnly = &name
+			for p.at(lexer.Semi) {
+				p.next()
+			}
+			continue
 		default:
-			p.errorAt(name, `the attributes are @deprecated("message"), @expectFatal("message"), @nonExhaustive and @threadStack`, "unknown attribute '@%s'", name.Text)
+			p.errorAt(name, `the attributes are @deprecated("message"), @expectFatal("message"), @debugOnly, @nonExhaustive and @threadStack`, "unknown attribute '@%s'", name.Text)
 		}
 		message := ""
 		if p.at(lexer.LParen) && p.tok().Pos.Offset == name.End {
