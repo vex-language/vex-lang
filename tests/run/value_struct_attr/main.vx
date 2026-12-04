@@ -1,0 +1,43 @@
+import "geometry"
+import "vex:json"
+import "vex:runtime"
+
+enum Weight { regular, bold }
+
+/// A rectangle of two points from another module, 32 bytes.
+@valueStruct
+struct Rect: Equatable {
+    let origin: geometry.Point
+    let corner: geometry.Point
+}
+
+/// Exactly at the 64-byte limit.
+@valueStruct pub struct Font: Hashable {
+    let family: string
+    let fallback: string?
+    let size: float
+    let weight: Weight
+    let style: Weight?
+}
+
+fn area(r: Rect) -> float => (r.corner.x - r.origin.x) * (r.corner.y - r.origin.y)
+
+fn main() throws {
+    let r = Rect(origin: geometry.Point(x: 0, y: 0), corner: geometry.Point(x: 2, y: 3))
+    println(area(r), r == Rect(origin: r.origin, corner: r.corner))
+
+    let f = Font(family: "Inter", fallback: nil, size: 14, weight: .bold, style: nil)
+    let fonts: Set<Font> = [f, f]
+    println(fonts.len, f.family, f.weight)
+
+    let p: geometry.Point = try json.decode("\{\"x\": 1.5, \"y\": 2\}")
+    println(p.x + p.y, json.encode(p))
+
+    let before = runtime.stats()
+    var sum = 0.0
+    for i in 0..1000 {
+        let k = float(i)
+        sum += area(Rect(origin: geometry.Point(x: 0, y: 0), corner: geometry.Point(x: k, y: 1)))
+    }
+    println(sum, runtime.stats().since(before).allocations)
+}

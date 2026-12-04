@@ -1,5 +1,12 @@
 package types
 
+import (
+	"fmt"
+	"strings"
+
+	"github.com/vex-language/vex-lang/compiler/ast"
+)
+
 // The most 8-byte words a struct passed by value may take, so copying it
 // costs no more than a few register moves.
 const maxValueWords = 8
@@ -22,7 +29,7 @@ func (s *Struct) ByValue() bool { return s.byValue }
 func (c *checker) markValueStructs() {
 	words := map[*Struct]int{}
 	for _, s := range c.info.Structs {
-		if c.valueCandidate(s) {
+		if len(c.notValueReasons(s, false)) == 0 {
 			s.byValue = true
 		}
 	}
@@ -38,45 +45,161 @@ func (c *checker) markValueStructs() {
 			}
 		}
 	}
+	c.checkValueStructAttrs()
 }
 
-// Reports whether [s] could be passed by value, given that the structs its
-// fields hold are.
-func (c *checker) valueCandidate(s *Struct) bool {
+// Returns why [s] can't be passed by value, or nil when it can be, given
+// that the structs its fields hold are. With [nested] it also names each
+// field whose struct isn't passed by value.
+func (c *checker) notValueReasons(s *Struct, nested bool) []string {
 	d := s.Decl
-	if d == nil || d.Extern || d.Union || d.Extension || s.Args != nil || s.abstract || s.Underlying() != nil ||
-		s.Init != nil || len(s.Interfaces) > 0 || len(s.Members) > 0 || s == c.info.Error || c.identical[s] || len(s.Fields) == 0 {
-		return false
+	if d == nil || s.abstract {
+		return []string{"it has no declaration"}
+	}
+	var why []string
+	switch {
+	case d.Union:
+		why = append(why, "it is an extern union")
+	case d.Extern:
+		why = append(why, "it is an extern struct")
+	case d.Extension:
+		why = append(why, "it is an extension type")
+	}
+	if s.Args != nil {
+		why = append(why, "it is generic")
+	}
+	if s == c.info.Error {
+		why = append(why, "it is Error")
 	}
 	// Each call site's location is one static object, and stays `===`.
 	if core := c.rootUnit.imports[coreKey]; core != nil && s == core.structs["SourceLocation"] {
-		return false
+		why = append(why, "each call site's location is one shared object")
 	}
+	if s.Init != nil {
+		why = append(why, "it has an init block")
+	}
+	listed := false
 	for _, te := range d.Interfaces {
 		if te.Module != "" || len(te.Args) > 0 || te.Name != "Equatable" && te.Name != "Hashable" && te.Name != "Codable" {
-			return false
+			why = append(why, "it lists "+ast.TypeString(te)+", and only Equatable, Hashable and Codable keep it inline")
+			listed = true
+		}
+	}
+	if len(s.Interfaces) > 0 && !listed {
+		why = append(why, "it implements "+s.Interfaces[0].String())
+	}
+	if c.identical[s] {
+		why = append(why, "its values are compared with === or !==")
+	}
+	if len(s.Fields) == 0 && !d.Union && !d.Extension {
+		why = append(why, "it has no fields")
+	}
+	for _, f := range s.Fields {
+		switch {
+		case !f.Let:
+			why = append(why, "field '"+f.Name+"' isn't let")
+		case f.ByInit && s.Init == nil:
+			why = append(why, "field '"+f.Name+"' is set by init")
+		case f.DidSet != nil:
+			why = append(why, "field '"+f.Name+"' has a didSet block")
+		}
+		t := unwrapOpt(f.Type)
+		if e, ok := t.(*Enum); ok {
+			if e.Args != nil || e.abstract {
+				why = append(why, "field '"+f.Name+"' holds "+e.String()+", a generic enum")
+			} else if !plainEnum(e) {
+				why = append(why, "field '"+f.Name+"' holds "+e.String()+", whose cases carry values")
+			}
+		} else if inner, ok := t.(*Struct); ok && nested && !inner.byValue {
+			if inner == s {
+				why = append(why, "field '"+f.Name+"' holds "+s.Name+" itself")
+			} else {
+				why = append(why, "field '"+f.Name+"' holds "+inner.String()+", which isn't a value struct")
+			}
+		} else if t == nil {
+			why = append(why, "field '"+f.Name+"' has no type")
+		} else if _, ok := t.(*Struct); !ok && t != Int && t != Float && t != Bool && t != String {
+			why = append(why, "field '"+f.Name+"' has type "+f.Type.String()+", which can't be stored inline")
 		}
 	}
 	for _, m := range s.Methods {
 		// A lazy field keeps its value in the object.
 		if m.Decl.Lazy {
-			return false
+			why = append(why, "'"+m.Name+"' is a lazy let")
 		}
 	}
-	for _, f := range s.Fields {
-		if !f.Let || f.ByInit || f.DidSet != nil {
-			return false
+	return why
+}
+
+// Reports each struct marked `@valueStruct` that isn't passed by value,
+// naming every reason.
+func (c *checker) checkValueStructAttrs() {
+	saved := c.unit
+	defer func() {
+		if saved != nil {
+			c.setUnit(saved)
 		}
-		t := unwrapOpt(f.Type)
-		if e, ok := t.(*Enum); ok {
-			if !plainEnum(e) {
-				return false
+	}()
+	var structs map[*ast.StructDecl]*Struct
+	for _, d := range c.decls {
+		sd, ok := d.(*ast.StructDecl)
+		if !ok || !sd.ValueStruct || c.units[sd] == nil {
+			continue
+		}
+		if structs == nil {
+			structs = map[*ast.StructDecl]*Struct{}
+			for _, s := range c.info.Structs {
+				if s.Args == nil {
+					structs[s.Decl] = s
+				}
 			}
-		} else if _, ok := t.(*Struct); !ok && t != Int && t != Float && t != Bool && t != String {
-			return false
+		}
+		c.setUnit(c.units[sd])
+		if len(sd.TypeParams) > 0 {
+			c.errorAt(sd.Name, "only a struct without type parameters is stored inline", "%s can't be a value struct: it is generic", sd.Name.Name)
+			continue
+		}
+		s := structs[sd]
+		if s == nil || s.byValue {
+			continue
+		}
+		why, hint := c.whyNotValue(s)
+		c.errorAt(sd.Name, hint, "%s can't be a value struct: %s", sd.Name.Name, strings.Join(why, "; "))
+	}
+}
+
+// Returns why [s] isn't passed by value, and a hint: the size of each
+// field when [s] is too large, or which struct to mark `@valueStruct` to
+// learn why a field's struct isn't passed by value.
+func (c *checker) whyNotValue(s *Struct) (why []string, hint string) {
+	why = c.notValueReasons(s, true)
+	sized := true
+	for _, f := range s.Fields {
+		inner, ok := unwrapOpt(f.Type).(*Struct)
+		if !ok || inner.byValue {
+			continue
+		}
+		sized = false
+		if hint == "" && inner != s && inner.Decl != nil && !inner.Decl.ValueStruct && inner.Args == nil && samePackage(inner.Module, s.Module) {
+			hint = "mark " + inner.String() + " @valueStruct to see why"
 		}
 	}
-	return true
+	if !sized || len(s.Fields) == 0 {
+		return why, hint
+	}
+	n := 0
+	parts := make([]string, len(s.Fields))
+	memo := map[*Struct]int{}
+	for i, f := range s.Fields {
+		w := fieldWords(f, memo, map[*Struct]bool{s: true})
+		n += w
+		parts[i] = fmt.Sprintf("%s %d", f.Name, w*8)
+	}
+	if n > maxValueWords {
+		why = append(why, fmt.Sprintf("it takes %d bytes, over the %d-byte limit", n*8, maxValueWords*8))
+		hint = fmt.Sprintf("%s = %d bytes; a string takes 16, an optional 8 more except an optional enum, other fields 8", strings.Join(parts, " + "), n*8)
+	}
+	return why, hint
 }
 
 // Reports whether no case of [e] carries values. Each case is then a
@@ -107,25 +230,33 @@ func valueWords(s *Struct, memo map[*Struct]int, visiting map[*Struct]bool) int 
 	visiting[s] = true
 	n := 0
 	for _, f := range s.Fields {
-		t := f.Type
-		if o, ok := t.(*Optional); ok {
-			t = o.Elem
-			// An optional enum is its pointer, NULL for nil.
-			if _, ok := t.(*Enum); !ok {
-				n++
-			}
-		}
-		if inner, ok := t.(*Struct); ok {
-			n += valueWords(inner, memo, visiting)
-		} else if t == String {
-			// A pointer to the text and a length.
-			n += 2
-		} else {
-			n++
-		}
+		n += fieldWords(f, memo, visiting)
 	}
 	delete(visiting, s)
 	memo[s] = n
+	return n
+}
+
+// Returns the 8-byte words field [f] takes inside a value struct; see
+// [valueWords].
+func fieldWords(f *Field, memo map[*Struct]int, visiting map[*Struct]bool) int {
+	n := 0
+	t := f.Type
+	if o, ok := t.(*Optional); ok {
+		t = o.Elem
+		// An optional enum is its pointer, NULL for nil.
+		if _, ok := t.(*Enum); !ok {
+			n++
+		}
+	}
+	if inner, ok := t.(*Struct); ok {
+		n += valueWords(inner, memo, visiting)
+	} else if t == String {
+		// A pointer to the text and a length.
+		n += 2
+	} else {
+		n++
+	}
 	return n
 }
 

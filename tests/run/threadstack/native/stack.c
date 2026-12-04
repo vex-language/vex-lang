@@ -1,6 +1,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 #ifdef _WIN32
+// GetCurrentThreadStackLimits needs Windows 8 or later.
+#define _WIN32_WINNT 0x0A00
 #include <windows.h>
 #else
 #include <pthread.h>
@@ -31,14 +33,21 @@ __attribute__((noinline)) bool ts_on_thread_stack(void) {
     lo = l;
     hi = h;
 #else
-    pthread_attr_t attr;
-    void *addr;
-    size_t size;
-    if (pthread_getattr_np(pthread_self(), &attr) != 0) return false;
-    pthread_attr_getstack(&attr, &addr, &size);
-    pthread_attr_destroy(&attr);
-    lo = (uintptr_t)addr;
-    hi = lo + size;
+    // The bounds are kept per thread: musl finds the main thread's by
+    // probing page by page, which takes seconds under qemu-user.
+    static __thread uintptr_t lo_kept, hi_kept;
+    if (!hi_kept) {
+        pthread_attr_t attr;
+        void *addr;
+        size_t size;
+        if (pthread_getattr_np(pthread_self(), &attr) != 0) return false;
+        pthread_attr_getstack(&attr, &addr, &size);
+        pthread_attr_destroy(&attr);
+        lo_kept = (uintptr_t)addr;
+        hi_kept = lo_kept + size;
+    }
+    lo = lo_kept;
+    hi = hi_kept;
 #endif
     return sp >= lo && sp < hi;
 }
