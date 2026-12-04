@@ -150,7 +150,7 @@ fn visit() -> int {
 }
 ```
 
-- Each variable is set up the first time it is used, not before `main`, so unused ones cost nothing and the order of declarations doesn't matter. A starting value that ends up using its own variable stops the program with an error.
+- Each variable is set up the first time it is used, not before `main`, so unused ones cost nothing and the order of declarations doesn't matter. That holds across modules and packages too: there is no module start-up order, and a starting value that uses another module's variable sets that one up first. A starting value that ends up using its own variable stops the program with an error.
 - Each isolate has its own copy, set up on its first use there. Changes in one isolate are never seen by another, so no locks are needed.
 - `let` variables can't be assigned again, but a list or map they hold can still change, as with a local `let`.
 - A starting value can't use `await` or pass errors up with `try`; use `try?` or `try ... catch`.

@@ -1,0 +1,18 @@
+import "package:kit"
+
+// Globals and field defaults that start from another package's values.
+pub struct Style {
+    pub font: kit.Font = kit.Font.body
+    pub sizes = kit.Font.sizes
+    pub format: fn(string) -> string = kit.shout
+}
+
+pub struct Prefixer {
+    pub p: string
+
+    pub fn apply(s: string) -> string => p + s
+}
+
+pub let base = Style()
+pub let derived = kit.loaded + 1
+pub let prefix = Prefixer(p: "> ")
