@@ -76,6 +76,13 @@ func (m *Module) SourcePath(f *diag.File) string {
 	return filepath.ToSlash(f.Name)
 }
 
+// Reports whether the module's extern functions run on the thread's own
+// stack when called from a task, as the `thread-stack` key of its package
+// or project file says for the program's target.
+func (m *Module) ThreadStack() bool {
+	return !m.std && m.scope != nil && m.scope.threadStack
+}
+
 // Returns a value that is the same for the modules of one package or
 // project and differs between packages, or nil for the standard library.
 func (m *Module) PackageID() any {
@@ -571,6 +578,7 @@ func loadFS(fsys fs.FS, root, shown string, isDir bool, opts Options) (*Program,
 		l.prog.Name = proj.Name
 		l.main.name = proj.Name
 		c := proj.CFor(l.prog.Target)
+		l.main.threadStack = *c.ThreadStack
 		l.prog.CSources, l.prog.CLibs, l.prog.CFlags, l.prog.CFrameworks = c.CSources, c.CLibs, c.CFlags, c.CFrameworks
 		l.prog.CHeaders, l.prog.CHost, l.prog.CExports = c.CHeaders, c.CHost, c.CExports
 		for _, src := range slices.Concat(l.prog.CSources, l.prog.CHost) {

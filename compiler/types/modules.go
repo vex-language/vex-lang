@@ -37,6 +37,10 @@ type Module struct {
 	// Set for a module of the standard library.
 	std bool
 
+	// Set when its extern functions run on the thread's own stack when
+	// called from a task, as its package says for the program's target.
+	ThreadStack bool
+
 	// Set for the package's public module, which `package:name` imports.
 	pkgRoot bool
 
@@ -324,7 +328,7 @@ func CheckProgram(prog *modules.Program) (*Info, error) {
 	c.info.CHeaders = prog.CHeaderPaths()
 	mods := map[*modules.Module]*Module{}
 	for i, pm := range prog.Modules {
-		mods[pm] = &Module{Path: pm.Path, Name: pm.Name, Index: i, pkg: pm.PackageID(), pkgName: pm.PackageName(), test: pm.Test(), bench: pm.Bench(), private: pm.Private(), pkgRoot: pm.PackageRoot(), std: pm.Std(), view: c.view, tables: newTables()}
+		mods[pm] = &Module{Path: pm.Path, Name: pm.Name, Index: i, pkg: pm.PackageID(), pkgName: pm.PackageName(), test: pm.Test(), bench: pm.Bench(), private: pm.Private(), pkgRoot: pm.PackageRoot(), std: pm.Std(), ThreadStack: pm.ThreadStack(), view: c.view, tables: newTables()}
 	}
 	for pm, m := range mods {
 		for _, ex := range pm.Exports {

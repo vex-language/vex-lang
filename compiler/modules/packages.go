@@ -88,6 +88,10 @@ type scope struct {
 
 	// The package, or nil for the project.
 	pkg *Package
+
+	// Set when its extern functions run on the thread's own stack when
+	// called from a task, for the program's target.
+	threadStack bool
 }
 
 // Returns the path of the file at [p] as [Module.SourcePath] gives it.
@@ -224,6 +228,7 @@ func (l *loader) packageC(p *Package, s *scope) {
 		return
 	}
 	c := proj.CFor(l.prog.Target)
+	s.threadStack = *c.ThreadStack
 	if len(c.CSources)+len(c.CLibs)+len(c.CFlags)+len(c.CFrameworks)+len(c.CHeaders)+len(c.CHost)+len(c.CExports) == 0 {
 		return
 	}

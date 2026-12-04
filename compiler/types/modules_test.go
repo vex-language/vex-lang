@@ -241,3 +241,32 @@ fn main() {
 		t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+func TestGlobalsReachedFromGenericCalls(t *testing.T) {
+	fsys := fstest.MapFS{
+		"app/package.toml": {Data: []byte("[package]\nname = \"app\"\n")},
+		"app/lay/lay.vx":   {Data: []byte("pub let big = [1, 2]\n")},
+		"app/main.vx":      {Data: []byte("import \"lay\"\n\nstruct Key<T> {\n    value: T\n}\n\nlet key = Key(lay.big)\n\nfn main() {\n    println(key.value)\n}\n")},
+	}
+	prog, err := modules.LoadFS(fsys, "app", "app", true)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	info, err := CheckProgram(prog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[*Const]bool{}
+	for _, k := range info.Consts {
+		if seen[k] {
+			t.Errorf("%s is listed twice", k.Name)
+		}
+		seen[k] = true
+		if info.Types[k.Decl.Value] == nil {
+			t.Errorf("the value of %s has no type", k.Name)
+		}
+	}
+	if len(seen) != 2 {
+		t.Errorf("got %d globals, want 2", len(seen))
+	}
+}
