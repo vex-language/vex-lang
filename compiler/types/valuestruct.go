@@ -57,6 +57,12 @@ func (c *checker) valueCandidate(s *Struct) bool {
 			return false
 		}
 	}
+	for _, m := range s.Methods {
+		// A lazy field keeps its value in the object.
+		if m.Decl.Lazy {
+			return false
+		}
+	}
 	for _, f := range s.Fields {
 		if !f.Let || f.ByInit || f.DidSet != nil {
 			return false

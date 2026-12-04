@@ -1,0 +1,26 @@
+struct A {
+    lazy var x: int = 1
+}
+struct B {
+    lazy let x = 1
+}
+struct C {
+    lazy let x: int
+}
+extension int {
+    lazy let twice: int = self * 2
+}
+extension type Id(value: int) {
+    lazy let next: int = value + 1
+}
+enum E {
+    a
+    lazy let x: int = 1
+}
+
+// error: 2:10: a lazy field is 'lazy let', not 'lazy var'
+// error: 5:16: lazy field 'x' needs a type
+// error: 8:20: lazy field 'x' needs a value
+// error: 11:5: extensions can't add lazy fields, which need storage
+// error: 14:5: an extension type holds only the value in its parentheses, so it can't have lazy fields
+// error: 18:5: enums can't have lazy fields: their cases have nowhere to keep the value

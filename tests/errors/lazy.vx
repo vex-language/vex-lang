@@ -1,0 +1,27 @@
+struct Order {
+    let items: [float]
+    lazy let total: float = items.sum()
+    lazy let count: int = "many"
+    set total(value: float) {}
+    total2: float = 0
+    lazy let total2: float = 1
+    lazy let size: int = items.len
+}
+
+extern struct Point {
+    x: int32
+    lazy let twice: int = 2
+}
+
+fn main() {
+    let o = Order(items: [1], total: 3)
+    o.size = 2
+    println(o.total)
+}
+
+// error: 4:27: result of count: expected int, found string
+// error: 5:9: 'total' is a lazy let, so it can't have a setter
+// error: 7:14: 'total2' is already a field of Order
+// error: 13:14: an extern struct can't have lazy fields
+// error: 17:31: Order has no parameter 'total'
+// error: 18:7: can't assign to 'size': a lazy let is set by its first read

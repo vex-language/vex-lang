@@ -1818,6 +1818,19 @@ func TestFrozenConstants(t *testing.T) {
 	}
 }
 
+// A lazy field that reads itself while being worked out stops the program
+// at its declaration instead of recursing.
+func TestLazyReadsItself(t *testing.T) {
+	src := "struct Loop {\n    let n: int\n    lazy let x: int = x + n\n}\n\nfn main() {\n    println(Loop(n: 1).x)\n}\n"
+	_, errOut, code := run(t, src, "")
+	if code != 1 {
+		t.Errorf("exit code %d, want 1", code)
+	}
+	if want := "error: lazy field 'x' was read while it was being computed\n --> main.vx:3\n"; !strings.HasPrefix(errOut, want) {
+		t.Errorf("stderr\n got: %q\nwant prefix: %q", errOut, want)
+	}
+}
+
 // A loop whose bounds are known has its overflow and bounds checks left
 // out, and a loop whose aren't keeps them.
 func TestRangeChecksLeftOut(t *testing.T) {
