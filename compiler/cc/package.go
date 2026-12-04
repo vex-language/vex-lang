@@ -34,6 +34,21 @@ type Package struct {
 
 	// The flags its sources are compiled with, folders made absolute.
 	Flags []string
+
+	// The `.c` and `.m` files that stay in the host app across reloads,
+	// by absolute path; see [Options.HostSources].
+	Host []string
+}
+
+// Returns [pkgs] with their host sources as their only sources.
+func hostPackages(pkgs []Package) []Package {
+	var out []Package
+	for _, p := range pkgs {
+		if len(p.Host) > 0 {
+			out = append(out, Package{Name: p.Name, Dir: p.Dir, Sources: p.Host, Flags: p.Flags})
+		}
+	}
+	return out
 }
 
 // The extensions of the files a package's sources may include, whose

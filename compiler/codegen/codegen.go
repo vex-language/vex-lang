@@ -2774,6 +2774,8 @@ func (g *gen) callCode(e *ast.CallExpr) string {
 			return g.atLine(line, g.isolateCall(e, c))
 		case "time.timeout":
 			return g.atLine(line, g.timeoutCall(e, c))
+		case "reload.shapeOf", "reload.snapshot", "reload.restore":
+			return g.reloadCall(e, c)
 		case "Channel":
 			return "vx_chan_new()"
 		case "Set":

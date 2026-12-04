@@ -43,6 +43,14 @@ type Project struct {
 	// or "native/config.h".
 	CHeaders []string
 
+	// C and Objective-C sources that stay in the host app when a
+	// reloadable library is replaced, from the `host` key.
+	CHost []string
+
+	// Symbols a shared or reloadable library keeps exported, from the
+	// `exports` key.
+	CExports []string
+
 	// C headers whose declarations `vex bind c` writes to .vx files, from
 	// the `bind` entries of [c].
 	CBinds []CBind
@@ -135,6 +143,8 @@ func (p *Project) CFor(t Target) *Project {
 		CFlags:      slices.Clip(p.CFlags),
 		CFrameworks: slices.Clip(p.CFrameworks),
 		CHeaders:    slices.Clip(p.CHeaders),
+		CHost:       slices.Clip(p.CHost),
+		CExports:    slices.Clip(p.CExports),
 		CBinds:      p.CBinds,
 	}
 	for _, b := range p.CBinds {
@@ -150,6 +160,8 @@ func (p *Project) CFor(t Target) *Project {
 			c.CLibs = append(c.CLibs, s.CLibs...)
 			c.CFlags = append(c.CFlags, s.CFlags...)
 			c.CFrameworks = append(c.CFrameworks, s.CFrameworks...)
+			c.CHost = append(c.CHost, s.CHost...)
+			c.CExports = append(c.CExports, s.CExports...)
 		}
 	}
 	return c
@@ -193,7 +205,6 @@ type CBind struct {
 
 var (
 	cLib = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+-]*$`)
-
 	// The forms each allowed C compiler flag may take. None can load code
 	// into the compiler, pass options on to other tools, or write files.
 	cFlagForms = []*regexp.Regexp{
@@ -380,6 +391,16 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 			}
 			for _, item := range list {
 				switch key {
+				case "host":
+					if item == "" || path.IsAbs(item) || strings.Contains(item, "\\") || strings.HasPrefix(path.Clean(item), "..") {
+						fail(vcol, 1, "list files inside the project, relative to it, with /", "'%s' is outside the project", item)
+					} else if ext := path.Ext(item); ext != ".c" && ext != ".m" {
+						fail(vcol, 1, "list .c and Objective-C .m files", "'%s' isn't a C source file", item)
+					}
+				case "exports":
+					if !cIdent.MatchString(item) {
+						fail(vcol, 1, `name a C function or variable, e.g. "app_bridge_init"`, "'%s' isn't a C symbol name", item)
+					}
 				case "sources":
 					if item == "" || path.IsAbs(item) || strings.Contains(item, "\\") || strings.HasPrefix(path.Clean(item), "..") {
 						fail(vcol, 1, "list files inside the project, relative to it, with /", "'%s' is outside the project", item)
@@ -415,8 +436,12 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 				dst.CFrameworks = list
 			case "headers":
 				dst.CHeaders = list
+			case "host":
+				dst.CHost = list
+			case "exports":
+				dst.CExports = list
 			default:
-				fail(col, len(key), "known keys are sources, libs, frameworks, flags, headers and bind", "unknown key '%s' in [%s]", key, section)
+				fail(col, len(key), "known keys are sources, host, libs, frameworks, flags, headers, exports and bind", "unknown key '%s' in [%s]", key, section)
 			}
 			continue
 		}
