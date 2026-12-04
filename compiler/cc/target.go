@@ -1,12 +1,14 @@
 package cc
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -247,7 +249,29 @@ func crossFor(command []string, t Target, sysroot, minOS string) (crossArgs, err
 	if sysroot != "" {
 		args.front = append(args.front, "--sysroot="+sysroot)
 	}
+	if t.OS == "windows" {
+		if err := checkCrossHeaders(command, t, args); err != nil {
+			return crossArgs{}, err
+		}
+	}
 	return args, nil
+}
+
+// Returns an error telling what to install when the C compiler [command]
+// with [args] can't find the C library's headers for [t], so a build
+// stops before compiling anything. Other failures are left to the build.
+func checkCrossHeaders(command []string, t Target, args crossArgs) error {
+	probe := slices.Concat(command[1:], args.front, []string{"-E", "-x", "c", "-o", os.DevNull, "-"})
+	cmd := exec.Command(command[0], probe...)
+	cmd.Stdin = strings.NewReader("#include <ctype.h>\n")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	if msg := crossFailure(t, args, string(out)); msg != "" {
+		return errors.New(msg)
+	}
+	return nil
 }
 
 // Returns the arguments of a static build for Linux target [t] with musl
