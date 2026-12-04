@@ -528,6 +528,9 @@ func (c *checker) moduleCall(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 	if m.Path == "vex:time" && name == "timeout" {
 		return c.timeoutCall(e, want)
 	}
+	if m.Path == "vex:"+modules.ReloadName {
+		return c.reloadCall(e, id, want)
+	}
 	if len(e.TypeArgs) > 0 && m.genFuncs[name] == nil && m.genStructs[name] == nil {
 		c.errorAt(e.TypeArgs[0], "remove the <...>", "'%s.%s' is not generic, so it takes no type arguments", id.Module, name)
 	}

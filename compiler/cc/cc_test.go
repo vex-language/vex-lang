@@ -217,6 +217,36 @@ func TestSwiftFiles(t *testing.T) {
 	}
 }
 
+// --opt replaces the optimization level --debug or the default chooses,
+// keeping the debug information.
+func TestOptLevel(t *testing.T) {
+	cases := []struct {
+		opts Options
+		want string
+	}{
+		{Options{}, "-O3"},
+		{Options{Opt: "1"}, "-O1"},
+		{Options{Debug: true}, "-O0 -g -gno-column-info"},
+		{Options{Debug: true, Opt: "2"}, "-O2 -g -gno-column-info"},
+		{Options{Opt: "0", Sanitize: []string{"address"}}, "-O0 -fsanitize=address -fno-sanitize-recover=all -fno-omit-frame-pointer -g -gno-column-info"},
+	}
+	for _, c := range cases {
+		if got := strings.Join(c.opts.modeFlags(), " "); got != c.want {
+			t.Errorf("%+v: got %q, want %q", c.opts, got, c.want)
+		}
+	}
+	for _, level := range []string{"0", "1", "2", "3"} {
+		if err := ParseOpt(level); err != nil {
+			t.Errorf("ParseOpt(%q): %v", level, err)
+		}
+	}
+	for _, level := range []string{"", "4", "-1", "s", "fast", "03"} {
+		if err := ParseOpt(level); err == nil {
+			t.Errorf("ParseOpt(%q) accepted it", level)
+		}
+	}
+}
+
 // Objective-C sources of an Apple build add Foundation and the
 // Objective-C runtime to what the host links, once.
 func TestHostLinkArgsObjC(t *testing.T) {

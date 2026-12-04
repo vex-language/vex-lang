@@ -1,0 +1,11 @@
+6000.0 0 allocations
+4 1 plain true
+few allocations
+true 1 false Font(size: 16.0, weight: FontWeight.bold, style: nil)
+Font(size: 16.0, weight: FontWeight.regular, style: Style.italic) Italic slanted
+[Font(size: 12.0, weight: FontWeight.bold, style: nil), Font(size: 12.0, weight: FontWeight.regular, style: nil), Font(size: 12.0, weight: FontWeight.bold, style: nil)] bold 12.0 regular 12.0
+true Label(text: "hi", font: Font(size: 16.0, weight: FontWeight.regular, style: nil), wrap: Wrap.none)
+true Font(size: 16.0, weight: FontWeight.bold, style: nil)
+Font(size: 20.0, weight: FontWeight.bold, style: Style.italic) true true
+true true
+{"size":1.0,"style":"slanted"} true

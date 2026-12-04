@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -246,6 +247,53 @@ func TestIsDebug(t *testing.T) {
 			t.Errorf("%v: output %q, %v", tt.args, got, err)
 		}
 		os.Remove(out + ".c")
+	}
+}
+
+// --opt sets the C optimization level of the program's own C, its
+// project's C and its packages' C apart from --debug, which still decides
+// os.isDebug.
+func TestOptLevel(t *testing.T) {
+	needCC(t)
+	useCache(t)
+	t.Setenv("VEX_BUILD_CACHE", filepath.Join(t.TempDir(), "build"))
+	base := t.TempDir()
+	probe := "#include <stdint.h>\nint64_t %s_optimized(void) {\n#ifdef __OPTIMIZE__\n    return 1;\n#else\n    return 0;\n#endif\n}\n"
+	writeProject(t, base, map[string]string{
+		"probe/package.toml": "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n\n[c]\nsources = [\"probe.c\"]\n",
+		"probe/probe.c":      fmt.Sprintf(probe, "pkg"),
+		"probe/probe.vx":     "extern fn pkg_optimized() -> int\n\npub fn optimized() -> int => pkg_optimized()\n",
+		"app/package.toml":   "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[c]\nsources = [\"app.c\"]\n\n[dependencies]\nprobe = { path = \"../probe\" }\n",
+		"app/app.c":          fmt.Sprintf(probe, "app"),
+		"app/main.vx":        "import \"package:probe\"\nimport \"vex:os\"\n\nextern fn app_optimized() -> int\n\nfn main() {\n    println(\"{os.isDebug} {app_optimized()} {probe.optimized()}\")\n}\n",
+	})
+	app := filepath.Join(base, "app")
+	exe := filepath.Join(t.TempDir(), "app")
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "false 1 1\n"},
+		{[]string{"--opt", "0"}, "false 0 0\n"},
+		{[]string{"--debug"}, "true 0 0\n"},
+		{[]string{"--debug", "--opt", "2"}, "true 1 1\n"},
+	} {
+		args := append([]string{"build", app, "-o", exe}, tt.args...)
+		if code, out, errOut := runCLI(args...); code != exitOK {
+			t.Fatalf("%v: code %d, stdout %q, stderr %q", tt.args, code, out, errOut)
+		}
+		got, err := exec.Command(cc.Executable(exe)).Output()
+		if err != nil || string(got) != tt.want {
+			t.Errorf("%v: output %q, %v", tt.args, got, err)
+		}
+	}
+	if code, out, errOut := runCLI("run", "--opt", "1", app); code != exitOK || out != "true 1 1\n" {
+		t.Errorf("run --opt 1: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	for _, args := range [][]string{{"build", "--opt", "4", app}, {"run", "--opt", "fast", app}, {"test", "--opt", "-1", app}} {
+		if code, _, errOut := runCLI(args...); code != exitUsage || !strings.Contains(errOut, "use 0, 1, 2 or 3") {
+			t.Errorf("%q: code %d, stderr %q", args, code, errOut)
+		}
 	}
 }
 
