@@ -257,6 +257,10 @@ type StructDecl struct {
 	// union.
 	Union bool
 
+	// Set by `@valueStruct`: the struct must be stored inline and passed
+	// by value, and it is an error when it can't be.
+	ValueStruct bool
+
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
 
