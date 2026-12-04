@@ -95,7 +95,7 @@ func TestTestArchiveErrors(t *testing.T) {
 		{[]string{"-o", "x.a"}, "--min-os and -o build a test library; add --archive"},
 		{[]string{"--archive", "--update-snapshots"}, "with --archive, -filter, -timeout and --update-snapshots are arguments of vex_test_main"},
 		{[]string{"--archive", "-filter", "t"}, "are arguments of vex_test_main"},
-		{[]string{"--archive", "--target", other, "--min-os", "18.0"}, "--min-os is for iOS and macOS targets, not " + other},
+		{[]string{"--archive", "--target", other, "--min-os", "18.0"}, "--min-os is for iOS, macOS and Android targets, not " + other},
 	} {
 		args := append([]string{"test", path}, tt.args...)
 		if code, _, errOut := runCLI(args...); code != exitUsage || !strings.Contains(errOut, tt.want) {
