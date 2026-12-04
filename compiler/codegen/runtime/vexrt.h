@@ -519,6 +519,26 @@ VX_DATA VX_TLS vx_task *vx_cur;
 VX_DATA VX_TLS vx_task **vx_tasks;          // every task that has started and not finished
 VX_DATA VX_TLS size_t vx_tasks_len, vx_tasks_cap;
 
+// A call that runs on the thread's own stack while a task is running,
+// for C that checks the stack pointer against the thread's stack bounds,
+// such as Android's JNI. The assembly reads the first three fields.
+typedef struct vx_tstack_call {
+    void (*run)(struct vx_tstack_call *);
+    void *to;                 // where the call's frames start on the thread's stack
+    void *save;               // the task's stack pointer during the call
+    void (*fn)(void *);
+    void *arg;
+    void *tib[3];             // the thread's stack bounds, on Windows
+    void *asan_fake;
+    const void *asan_bottom;
+    size_t asan_size;
+} vx_tstack_call;
+
+// The thread-stack call running, or NULL. While it runs, the task's stack
+// is scanned from [vx_tstack_call.save] and the thread's from the call's
+// frames, and no task may switch.
+VX_DATA VX_TLS vx_tstack_call *vx_tstack_cur;
+
 VX_FN void vx_trace_add(vx_trace_buf *b, const char *name, int line, bool task) {
     if (b->n > 0) {
         vx_trace_entry *last = &b->e[b->n - 1];
@@ -1569,6 +1589,7 @@ VX_FN void vx_mark_roots(void) {
     // The stacks of the tasks that aren't running, the program's own
     // included, from their saved registers up.
     if (vx_cur != &vx_main_task) vx_mark_range(vx_main_task.sp, vx_main_task.top);
+    if (vx_tstack_cur) vx_mark_range(vx_tstack_cur->save, vx_cur->top);
     for (size_t i = 0; i < vx_tasks_len; i++) {
         if (vx_tasks[i] != vx_cur) vx_mark_range(vx_tasks[i]->sp, vx_tasks[i]->top);
     }
@@ -2452,7 +2473,7 @@ VX_FN LONG WINAPI vx_on_fault(EXCEPTION_POINTERS *e) {
     uintptr_t guard = vx_cur && vx_cur->stack ? (uintptr_t)vx_cur->stack + VX_STACK_GUARD - VX_GUARD_PAGE : 0;
     bool task_guard = code == STATUS_GUARD_PAGE_VIOLATION && guard && addr >= guard && addr < guard + VX_GUARD_PAGE;
     if (code != EXCEPTION_STACK_OVERFLOW && !task_guard) return EXCEPTION_CONTINUE_SEARCH;
-    bool in_task = vx_cur && vx_cur->stack;
+    bool in_task = vx_cur && vx_cur->stack && !vx_tstack_cur;
     if (vx_fatal_hooked()) vx_fatal_signal(NULL, in_task ? 2 : 1, 0, 0);
     vx_overflow_report(in_task);
     _exit(1);
@@ -2536,7 +2557,7 @@ VX_FN void vx_on_fault(int sig, siginfo_t *info, void *ctx) {
     (void)ctx;
     uintptr_t addr = (uintptr_t)info->si_addr, base = (uintptr_t)vx_stack_base;
     bool task_guard = vx_cur && vx_cur->stack && addr >= (uintptr_t)vx_cur->stack && addr < (uintptr_t)vx_cur->stack + VX_STACK_GUARD;
-    if (task_guard || ((!vx_cur || vx_cur == &vx_main_task) && addr < base && base - addr <= vx_stack_limit + ((size_t)1 << 20))) {
+    if (task_guard || ((!vx_cur || vx_cur == &vx_main_task || vx_tstack_cur) && addr < base && base - addr <= vx_stack_limit + ((size_t)1 << 20))) {
         if (vx_fatal_hooked()) vx_fatal_signal(NULL, task_guard ? 2 : 1, 0, 0);
         vx_overflow_report(task_guard);
         _exit(1);
@@ -6912,9 +6933,21 @@ VX_FN void vx_stack_free(char *p, size_t size) { munmap(p, size); }
 VX_DATA VX_TLS char *vx_spare_stacks[64];
 VX_DATA VX_TLS int vx_spare_len;
 
+// Stops the program when a task would switch during a thread-stack call:
+// a callback C made during the call runs on the thread's stack, below the
+// frames of the suspended main task, so it can't suspend there.
+__attribute__((noinline, cold, noreturn))
+VX_FN void vx_tstack_fatal(void) {
+    fflush(stdout);
+    fputs("error: a callback C called during a thread-stack call tried to await or start a task; such callbacks must finish without suspending\n", stderr);
+    vx_logcat_drain();
+    _Exit(1);
+}
+
 // Switches from the running task to [to], which runs until it switches
 // back. [ending] is set when the running task has finished.
 VX_FN void vx_switch(vx_task *to, bool ending) {
+    if (__builtin_expect(vx_tstack_cur != NULL, 0)) vx_tstack_fatal();
     vx_task *from = vx_cur;
 #ifdef VX_FREESTANDING
     if (from->stack ? *(uint32_t *)from->stack != VX_CANARY : !vx_mcu_stack_ok()) {
@@ -6937,6 +6970,151 @@ VX_FN void vx_switch(vx_task *to, bool ending) {
     vx_ctx_switch(&from->sp, to->sp);
 #ifdef VX_ASAN
     __sanitizer_finish_switch_fiber(from->asan_fake, NULL, NULL);
+#endif
+}
+
+// --- Thread-stack calls ---
+//
+// vx_tstack_switch moves to the thread's own stack at [vx_tstack_call.to],
+// keeping the task's stack pointer in [vx_tstack_call.save], calls
+// [vx_tstack_call.run] with the call, then comes back to the task's stack.
+// On Windows it also gives the thread information block the thread's
+// stack bounds for the call.
+void vx_tstack_switch(vx_tstack_call *c);
+
+#if defined(VX_FREESTANDING)
+#elif defined(__aarch64__)
+VX_ASM(
+    ".text\n"
+    ".p2align 2\n"
+    ".globl " VX_SYM("vx_tstack_switch") "\n"
+    VX_SYM("vx_tstack_switch") ":\n"
+    "    stp x29, x30, [sp, #-32]!\n"
+    "    mov x29, sp\n"
+    "    str x19, [sp, #16]\n"
+    "    mov x19, sp\n"
+    "    str x19, [x0, #16]\n"
+    "    ldr x16, [x0, #0]\n"
+    "    ldr x17, [x0, #8]\n"
+    "    mov sp, x17\n"
+    "    blr x16\n"
+    "    mov sp, x19\n"
+    "    ldr x19, [sp, #16]\n"
+    "    ldp x29, x30, [sp], #32\n"
+    "    ret\n");
+#elif defined(__x86_64__) && defined(_WIN32)
+VX_ASM(
+    ".text\n"
+    ".globl " VX_SYM("vx_tstack_switch") "\n"
+    VX_SYM("vx_tstack_switch") ":\n"
+    "    pushq %rbp\n"
+    "    movq %rsp, %rbp\n"
+    "    pushq %rbx\n"
+    "    pushq %gs:0x08\n"
+    "    pushq %gs:0x10\n"
+    "    pushq %gs:0x1478\n"
+    "    movq %rsp, 16(%rcx)\n"
+    "    movq %rsp, %rbx\n"
+    "    movq 40(%rcx), %rax\n"
+    "    movq %rax, %gs:0x1478\n"
+    "    movq 48(%rcx), %rax\n"
+    "    movq %rax, %gs:0x10\n"
+    "    movq 56(%rcx), %rax\n"
+    "    movq %rax, %gs:0x08\n"
+    "    movq 8(%rcx), %rsp\n"
+    "    subq $32, %rsp\n"   // the space a callee may use for its arguments
+    "    call *(%rcx)\n"
+    "    movq %rbx, %rsp\n"
+    "    popq %gs:0x1478\n"
+    "    popq %gs:0x10\n"
+    "    popq %gs:0x08\n"
+    "    popq %rbx\n"
+    "    popq %rbp\n"
+    "    ret\n");
+#elif defined(__x86_64__)
+VX_ASM(
+    ".text\n"
+    ".globl " VX_SYM("vx_tstack_switch") "\n"
+    VX_SYM("vx_tstack_switch") ":\n"
+    "    pushq %rbp\n"
+    "    movq %rsp, %rbp\n"
+    "    pushq %rbx\n"
+    "    subq $8, %rsp\n"
+    "    movq %rsp, 16(%rdi)\n"
+    "    movq %rsp, %rbx\n"
+    "    movq 8(%rdi), %rsp\n"
+    "    call *(%rdi)\n"
+    "    movq %rbx, %rsp\n"
+    "    addq $8, %rsp\n"
+    "    popq %rbx\n"
+    "    popq %rbp\n"
+    "    ret\n");
+#elif defined(__arm__)
+VX_ASM(
+    ".text\n"
+    ".syntax unified\n"
+    ".arm\n"
+    ".p2align 2\n"
+    ".globl vx_tstack_switch\n"
+    ".type vx_tstack_switch, %function\n"
+    "vx_tstack_switch:\n"
+    "    push {r4, r5, r11, lr}\n"
+    "    mov r4, sp\n"
+    "    str r4, [r0, #8]\n"
+    "    ldr r5, [r0, #0]\n"
+    "    ldr r1, [r0, #4]\n"
+    "    mov sp, r1\n"
+    "    blx r5\n"
+    "    mov sp, r4\n"
+    "    pop {r4, r5, r11, lr}\n"
+    "    bx lr\n"
+    ".size vx_tstack_switch, . - vx_tstack_switch\n"
+    VX_ARM_MODE);
+#endif
+
+// Runs the thread-stack call [c] on the thread's stack.
+VX_FN void vx_tstack_run(vx_tstack_call *c) {
+#ifdef VX_ASAN
+    __sanitizer_finish_switch_fiber(NULL, &c->asan_bottom, &c->asan_size);
+#endif
+    c->fn(c->arg);
+#ifdef VX_ASAN
+    __sanitizer_start_switch_fiber(NULL, c->asan_bottom, c->asan_size);
+#endif
+}
+
+// Calls [fn] with [arg] on the thread's own stack, the one the operating
+// system gave the thread, for C that checks the stack pointer against the
+// thread's stack bounds, such as Android's JNI. Code already on that
+// stack, the main task's or a thread-stack call's, calls [fn] directly.
+// A task's frames on the thread's stack start below the main task's,
+// which is suspended while the task runs.
+VX_FN void vx_on_thread_stack(void (*fn)(void *), void *arg) {
+#ifdef VX_FREESTANDING
+    fn(arg);
+#else
+    if (!vx_cur || vx_cur == &vx_main_task || vx_tstack_cur) {
+        fn(arg);
+        return;
+    }
+    vx_tstack_call c = {.run = vx_tstack_run, .fn = fn, .arg = arg};
+    // Past any red zone below the main task's saved registers.
+    c.to = (void *)(((uintptr_t)vx_main_task.sp - 256) & ~(uintptr_t)15);
+#ifdef VX_FRAME_TIB
+    memcpy(c.tib, (char *)vx_main_task.sp + VX_FRAME_TIB, sizeof c.tib);
+#endif
+    char *base = vx_stack_base;
+    vx_stack_base = vx_main_task.top;
+    vx_tstack_cur = &c;
+#ifdef VX_ASAN
+    __sanitizer_start_switch_fiber(&c.asan_fake, vx_main_task.asan_bottom, vx_main_task.asan_size);
+#endif
+    vx_tstack_switch(&c);
+#ifdef VX_ASAN
+    __sanitizer_finish_switch_fiber(c.asan_fake, NULL, NULL);
+#endif
+    vx_tstack_cur = NULL;
+    vx_stack_base = base;
 #endif
 }
 
