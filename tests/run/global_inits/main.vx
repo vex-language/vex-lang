@@ -1,4 +1,4 @@
-import "package:kit"
+import "kit"
 import "style"
 
 struct Key<T> {

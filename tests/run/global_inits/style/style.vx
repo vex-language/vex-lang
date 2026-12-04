@@ -1,4 +1,4 @@
-import "package:kit"
+import "../kit"
 
 // Globals and field defaults that start from another package's values.
 pub struct Style {

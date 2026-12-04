@@ -1,5 +1,2 @@
 [package]
 name = "global_inits"
-
-[dependencies]
-kit = { path = "packages/kit" }
