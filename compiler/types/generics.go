@@ -186,7 +186,9 @@ func (c *checker) scratch(keepErrors bool, f func()) {
 		c.errs = nil
 	}
 	locals := len(c.locals)
+	c.scratching++
 	defer func() {
+		c.scratching--
 		// Locals declared here are used only in the maps put back below.
 		if keepErrors {
 			c.warnUnused(locals)

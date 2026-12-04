@@ -67,6 +67,10 @@ type checker struct {
 	// Set inside a `defer` block, which can't return or throw.
 	inDefer bool
 
+	// How many [checker.scratch] calls are running, whose tables are
+	// thrown away.
+	scratching int
+
 	// The field whose type is being worked out from its default, or nil.
 	inferring *Field
 
