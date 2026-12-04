@@ -637,11 +637,19 @@ int64_t vxh_proc_write(vxh_proc *p, const uint8_t *buf, int64_t len) {
         vxh_fail(VXH_P_CLOSED, "closed");
         return -1;
     }
+    // Once no other process has the pseudo-terminal open, Linux still
+    // takes writes, and only poll tells it hung up.
+    if (p->pty) {
+        struct pollfd pf = {.fd = p->fds[0], .events = POLLOUT};
+        if (poll(&pf, 1, 0) > 0 && (pf.revents & POLLHUP)) {
+            vxh_fail(VXH_P_CLOSED, "the program closed its input");
+            return -1;
+        }
+    }
     ssize_t n = write(p->fds[0], buf, (size_t)len);
     if (n > 0) p->at_line_start = buf[n - 1] == '\n';
     if (n >= 0) return n;
-    // Linux fails writes to a pseudo-terminal that no other process has
-    // open with EIO.
+    // macOS fails them with EIO.
     if (p->pty && errno == EIO) {
         vxh_fail(VXH_P_CLOSED, "the program closed its input");
         return -1;
