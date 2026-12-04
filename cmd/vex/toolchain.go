@@ -26,6 +26,9 @@ var (
 // Notes on constraints only a dev build's release meets go to [stderr].
 func checkToolchain(dir string, pkgs map[string]*modules.Package, stderr io.Writer) error {
 	notes, err := modules.CheckToolchain(dir, pkgs, modules.Version(), modules.ToolchainRoot())
+	if stderr == io.Discard {
+		return err
+	}
 	toolchainMu.Lock()
 	defer toolchainMu.Unlock()
 	for _, n := range notes {
