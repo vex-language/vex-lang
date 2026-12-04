@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/vex-language/vex-lang/compiler/ast"
 	"github.com/vex-language/vex-lang/compiler/types"
 )
 
@@ -14,7 +15,9 @@ import (
 // by id. Descriptors of interface values point to the tyinfo of their
 // type, and so do those of AnyHashable boxes. The instances of a generic
 // type share a family id, hashed from its qualified name, which `x is
-// Name` without type arguments compares.
+// Name` without type arguments compares. In debug builds that read
+// `declaredAt`, the tyinfo of a user's struct or enum also points to a
+// function giving the static `SourceLocation` of its declaration.
 //
 // An AnyHashable is a pointer to a box holding its value after a pointer
 // to the value type's `vx_hdesc`, whose functions compare, hash and print
@@ -34,7 +37,7 @@ type dynTypes struct {
 // Writes the C type of type identities, which records and optionals
 // holding a `Type` need before the other dynamic types.
 func (g *gen) tyinfoType() {
-	g.line("typedef struct { vx_str name; uint64_t id, family; } vx_tyinfo;")
+	g.line("typedef struct { vx_str name; uint64_t id, family; const void *(*at)(void); } vx_tyinfo;")
 }
 
 // Writes the C types of descriptors and AnyHashable boxes, and the helpers
@@ -69,8 +72,37 @@ func (g *gen) writeTypeInfos() {
 	g.dyn.written = true
 	for _, m := range sortedKeys(g.dyn.infos) {
 		t := g.dyn.infos[m]
-		g.line("static const vx_tyinfo ty_%s = { VX_LIT(%s), %s, %s };", m, cQuote(typeName(t)), typeID(canonical(t)), typeID(familyName(t)))
+		at := ""
+		if loc := g.typeLocation(t); loc != nil {
+			g.line("static const void *tyat_%s(void);", m)
+			fmt.Fprintf(&g.codecDefs, "static const void *tyat_%s(void) { return %s; }\n", m, g.staticLocation(loc))
+			at = ", tyat_" + m
+		}
+		g.line("static const vx_tyinfo ty_%s = { VX_LIT(%s), %s, %s%s };", m, cQuote(typeName(t)), typeID(canonical(t)), typeID(familyName(t)), at)
 	}
+}
+
+// Returns the call creating the `SourceLocation` of [t]'s declaration, or
+// nil when `declaredAt` gives nil for it.
+func (g *gen) typeLocation(t types.Type) *ast.CallExpr {
+	switch t := t.(type) {
+	case *types.Struct:
+		if t.Decl != nil {
+			return g.info.TypeLocations[t.Decl]
+		}
+	case *types.Enum:
+		if t.Decl != nil {
+			return g.info.TypeLocations[t.Decl]
+		}
+	}
+	return nil
+}
+
+// Returns C code for `declaredAt` of [x], a `Type` value, whose type is
+// [opt], an optional `SourceLocation`.
+func (g *gen) declaredAt(opt types.Type, x string) string {
+	v := g.temp()
+	return fmt.Sprintf("({ const vx_tyinfo *%s = %s; %s->at ? (%s)%s->at() : NULL; })", v, x, v, ctype(opt), v)
 }
 
 // Returns the C constant of the id hashed from [name], a type's canonical

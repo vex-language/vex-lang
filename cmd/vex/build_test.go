@@ -250,6 +250,35 @@ func TestIsDebug(t *testing.T) {
 	}
 }
 
+// A release build gives nil for every `declaredAt` and writes no source
+// locations of types into the C.
+func TestDeclaredAtRelease(t *testing.T) {
+	src := "struct Point {\n    x: int\n}\n\nfn main() {\n    let at = Point(x: 1).runtimeType.declaredAt\n    println(at == nil, at?.line ?? 0)\n}\n"
+	path := writeFile(t, src)
+	for _, release := range []bool{false, true} {
+		var errOut strings.Builder
+		prog, info, code := loadWith(modules.Options{Release: release}, path, &errOut)
+		if code != exitOK {
+			t.Fatalf("release %v: code %d, stderr %q", release, code, errOut.String())
+		}
+		c := generate(prog, info, codegen.Options{})
+		if got := strings.Contains(c, "tyat_"); got == release {
+			t.Errorf("release %v: the C has type locations: %v", release, got)
+		}
+	}
+	needCC(t)
+	exe := filepath.Join(t.TempDir(), "app")
+	if code, _, errOut := runCLI("build", path, "-o", exe); code != exitOK {
+		t.Fatalf("release build: code %d, stderr %q", code, errOut)
+	}
+	if out, err := exec.Command(exe).Output(); err != nil || string(out) != "true 0\n" {
+		t.Errorf("release: %q, %v", out, err)
+	}
+	if code, out, errOut := runCLI("run", path); code != exitOK || out != "false 1\n" {
+		t.Errorf("debug: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
 // --opt sets the C optimization level of the program's own C, its
 // project's C and its packages' C apart from --debug, which still decides
 // os.isDebug.

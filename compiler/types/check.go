@@ -108,6 +108,9 @@ type checker struct {
 	// of a parameter or field, the only place they may be.
 	callerOK map[*ast.CallerLocation]bool
 
+	// Set when the program reads a type's `declaredAt`.
+	declaredAt bool
+
 	// The module and file being checked, the modules the file imports,
 	// and the module's top-level names.
 	view    *viewer
@@ -258,6 +261,7 @@ func (c *checker) run() (*Info, error) {
 	}()
 	c.errs = append(c.errs, c.clashes...)
 	c.markValueStructs()
+	c.typeLocations()
 	c.fileTable()
 	c.warnUnused(0)
 	c.warnUnusedImports()
