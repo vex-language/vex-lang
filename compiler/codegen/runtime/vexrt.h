@@ -211,7 +211,11 @@ typedef struct vx_frame {
     int line;                 // where this function last called another
 } vx_frame;
 
-#if defined(__APPLE__) || defined(VX_FREESTANDING)
+// Programs reach it through the faster initial-exec model. Libraries, built
+// as position-independent code that isn't an executable's, keep the default:
+// initial-exec marks a library as needing static TLS, which dlopen can't
+// give one with as much thread-local data as the runtime has.
+#if defined(__APPLE__) || defined(VX_FREESTANDING) || (defined(__PIC__) && !defined(__PIE__))
 VX_DATA VX_TLS vx_frame *vx_top;
 #else
 VX_DATA VX_TLS vx_frame *vx_top __attribute__((tls_model("initial-exec")));
@@ -4804,8 +4808,51 @@ VX_FN ssize_t vx_getline(char **line, size_t *cap, FILE *f) {
     (*line)[n] = 0;
     return (ssize_t)n;
 }
-#else
+#elif defined(VX_FREESTANDING)
 #define vx_getline getline
+#else
+// Input read ahead of the line [vx_getline] returned, guarded by
+// [vx_in_mu]. Standard input is read with read(2) rather than through
+// stdin's FILE, whose lock a reader holds while it waits: the C library
+// takes that lock in exit() and fflush(NULL), which would then wait
+// forever for an isolate blocked in input().
+VX_DATA pthread_mutex_t vx_in_mu VX_INIT(PTHREAD_MUTEX_INITIALIZER);
+VX_DATA char vx_in_buf[4096];
+VX_DATA size_t vx_in_pos, vx_in_len;
+
+// Reads a line from standard input into [*line], growing it, as getline
+// does.
+VX_FN ssize_t vx_getline(char **line, size_t *cap, FILE *f) {
+    (void)f;
+    pthread_mutex_lock(&vx_in_mu);
+    size_t n = 0;
+    for (;;) {
+        if (vx_in_pos == vx_in_len) {
+            ssize_t got = read(0, vx_in_buf, sizeof vx_in_buf);
+            if (got < 0 && errno == EINTR) continue;
+            if (got <= 0) break;
+            vx_in_pos = 0;
+            vx_in_len = (size_t)got;
+        }
+        char *start = vx_in_buf + vx_in_pos;
+        size_t avail = vx_in_len - vx_in_pos;
+        char *nl = memchr(start, '\n', avail);
+        size_t take = nl ? (size_t)(nl - start) + 1 : avail;
+        if (n + take + 1 > *cap) {
+            while (n + take + 1 > *cap) *cap = *cap ? *cap * 2 : 128;
+            *line = realloc(*line, *cap);
+            if (!*line) vx_out_of_memory();
+        }
+        memcpy(*line + n, start, take);
+        n += take;
+        vx_in_pos += take;
+        if (nl) break;
+    }
+    pthread_mutex_unlock(&vx_in_mu);
+    if (n == 0) return -1;
+    (*line)[n] = 0;
+    return (ssize_t)n;
+}
 #endif
 
 // Reads one line from standard input without its line break; "" at the end
