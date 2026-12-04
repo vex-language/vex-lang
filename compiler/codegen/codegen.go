@@ -93,6 +93,11 @@ type gen struct {
 	// The prototypes of the wrappers of functions used as values.
 	wrapDecls strings.Builder
 
+	// The wrappers of extern functions, which every unit that calls one
+	// compiles, so a C function that this target lacks is only named by
+	// the units that call it.
+	externDefs strings.Builder
+
 	// The translation units the code is written into, by name, and the
 	// one being written.
 	units map[string]*unit
@@ -414,6 +419,10 @@ func GenerateUnits(info *types.Info, srcName string, opts Options) *Split {
 		if f.Decl.Variadic {
 			continue
 		}
+		if f.Decl.Extern {
+			g.line("static inline %s;", g.signature(f, false))
+			continue
+		}
 		g.line("VX_PFN %s;", g.signature(f, false))
 		if f.Async && !f.Streams() {
 			g.line("VX_PFN %s;", spawnSig(f))
@@ -432,6 +441,7 @@ func GenerateUnits(info *types.Info, srcName string, opts Options) *Split {
 	}
 	g.b.WriteString(g.codecDecls.String())
 	g.b.WriteString(g.codecDefs.String())
+	g.b.WriteString(g.externDefs.String())
 	g.constsStruct(info)
 	g.varsStruct(info)
 	g.b.WriteString(g.jsonDefs.String())
@@ -1091,8 +1101,10 @@ func (g *gen) function(f *types.Func) {
 		return
 	}
 	if f.Decl.Extern {
-		g.enter(g.b)
+		outer := g.b
+		g.enter(&g.externDefs)
 		g.externFunction(f)
+		g.b = outer
 		return
 	}
 	if f.Decl.Export {

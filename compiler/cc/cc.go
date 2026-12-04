@@ -480,7 +480,9 @@ func CompileWith(src, out string, opts Options) error {
 		}
 	}
 	if opts.incremental(target) {
-		compile := slices.Concat(flags, compileOnly(cross.front), opts.modeFlags(), strings.Fields(os.Getenv("VEX_CFLAGS")), opts.Flags)
+		// Data without a starting value gets a definition of its own, not
+		// a common symbol, so it stays hidden like the rest.
+		compile := slices.Concat(flags, []string{"-fno-common"}, compileOnly(cross.front), opts.modeFlags(), strings.Fields(os.Getenv("VEX_CFLAGS")), opts.Flags)
 		include := ""
 		if len(opts.Files) > 0 {
 			include = dir
@@ -491,6 +493,12 @@ func CompileWith(src, out string, opts Options) error {
 		}
 		args = append(args, "-o", out)
 		args = append(args, objs...)
+		if opts.Output != Archive {
+			// A function no code calls is left out, as it is when the
+			// program is one unit, so it may name a C function this
+			// target lacks.
+			args = append(args, "-Wl,-dead_strip")
+		}
 	} else {
 		args = append(args, "-o", out, cfile)
 	}

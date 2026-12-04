@@ -387,7 +387,7 @@ func (g *gen) externFunction(f *types.Func) {
 		}
 	}
 	g.line("")
-	g.line("VX_PFN inline %s {", decl(f.Result, funcName(f)+"("+strings.Join(params, ", ")+")"))
+	g.line("static inline %s {", decl(f.Result, funcName(f)+"("+strings.Join(params, ", ")+")"))
 	for _, p := range pre {
 		g.line("    %s", p)
 	}
