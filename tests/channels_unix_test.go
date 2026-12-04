@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -20,9 +22,17 @@ func TestChannelsAreCollected(t *testing.T) {
 	if _, err := cc.Command(); err != nil {
 		t.Skip(err)
 	}
+	if strings.Contains(os.Getenv("VEX_CFLAGS"), "sanitize=address") {
+		t.Skip("the address sanitizer's quarantine keeps freed memory resident")
+	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "channels.vx")
-	src := `fn main() {
+	// On Linux the program reports its own peak from /proc: the peak in
+	// the child's resource usage also counts that of this test process,
+	// which Linux carries over when the child calls exec.
+	src := `import "vex:fs"
+
+fn main() {
     var n = 0
     for i in 0..1000000 {
         let ch = Channel<int>()
@@ -31,6 +41,12 @@ func TestChannelsAreCollected(t *testing.T) {
         ch.close()
     }
     println(n)
+    let status = try fs.read("/proc/self/status") catch _ { "" }
+    for line in status.split("\n") {
+        if line.startsWith("VmHWM:") {
+            println(line.replace("VmHWM:", "").replace("kB", "").trim())
+        }
+    }
 }
 `
 	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
@@ -49,12 +65,20 @@ func TestChannelsAreCollected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(out) != "499999500000\n" {
+	lines := strings.Fields(string(out))
+	if len(lines) == 0 || lines[0] != "499999500000" {
 		t.Fatalf("got %q", out)
 	}
 	peak := cmd.ProcessState.SysUsage().(*syscall.Rusage).Maxrss
 	if runtime.GOOS == "linux" {
-		peak *= 1024
+		if len(lines) != 2 {
+			t.Fatalf("no peak in %q", out)
+		}
+		kb, err := strconv.ParseInt(lines[1], 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		peak = kb * 1024
 	}
 	// Kept channels took about 160 MB.
 	if peak > 64<<20 {
