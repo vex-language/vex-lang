@@ -366,6 +366,7 @@ func (p *parser) parseFile() (file *ast.File) {
 }
 
 // Parses `test "name" { ... }`, optionally with `throws` before the body.
+// A `@expectFatal` attribute before it is parsed by [parser.decl].
 func (p *parser) testDecl() *ast.TestDecl {
 	start := p.next().Pos
 	t := p.next()
@@ -460,11 +461,18 @@ func (p *parser) nameList(im *ast.Import, what string) {
 
 func (p *parser) decl() ast.Decl {
 	if p.at(lexer.At) {
-		dep, ts := p.attributes()
+		dep, fatal, ts := p.attributes()
 		at := p.tok()
 		d := p.decl()
 		if dep != nil && !deprecate(d, dep) && d != nil {
 			p.errorAt(at, "put it before a function, type, constant or member", "@deprecated can't be used here")
+		}
+		if fatal != nil {
+			if t, ok := d.(*ast.TestDecl); ok {
+				t.Fn.ExpectFatal = fatal
+			} else if d != nil {
+				p.errorAt(at, `put it before a test: @expectFatal("message") test "name" { ... }`, "@expectFatal can't be used here")
+			}
 		}
 		if ts != nil {
 			if fn, ok := d.(*ast.FuncDecl); ok && fn.Extern {
@@ -3487,11 +3495,15 @@ func (p *parser) attributed(m members, parse func()) {
 		parse()
 		return
 	}
-	dep, ts := p.attributes()
+	at := p.tok()
+	dep, fatal, ts := p.attributes()
+	if fatal != nil {
+		p.errorAt(at, `put it before a test: @expectFatal("message") test "name" { ... }`, "@expectFatal can't be used here")
+	}
 	if ts != nil {
 		p.errorAt(*ts, "put it before an extern fn", "@threadStack can't be used here")
 	}
-	at := p.tok()
+	at = p.tok()
 	before := []int{lenOf(m.fns), lenOf(m.fields), lenOf(m.consts), lenOf(m.cases)}
 	parse()
 	if dep == nil {
@@ -3531,11 +3543,14 @@ func lenOf[T any](s *[]T) int {
 }
 
 // Parses the attributes before a declaration, each followed by an
-// optional newline, and returns the deprecation they give, or nil, and
-// the name of a `@threadStack`, or nil. The others are `@deprecated` and
-// `@deprecated("use x instead")`.
-func (p *parser) attributes() (*ast.Deprecation, *lexer.Token) {
+// optional newline, and returns the deprecation and the expected fatal
+// error they give, or nil, and the name of a `@threadStack`, or nil.
+// `@deprecated` goes before declarations and members, `@expectFatal`
+// before tests, each with an optional message in parentheses, and
+// `@threadStack` before extern functions.
+func (p *parser) attributes() (*ast.Deprecation, *ast.ExpectFatal, *lexer.Token) {
 	var dep *ast.Deprecation
+	var fatal *ast.ExpectFatal
 	var ts *lexer.Token
 	for p.at(lexer.At) {
 		start := p.next().Pos
@@ -3557,32 +3572,43 @@ func (p *parser) attributes() (*ast.Deprecation, *lexer.Token) {
 			}
 			continue
 		}
-		if name.Text != "deprecated" {
-			p.errorAt(name, `the attributes are @deprecated("message") and @threadStack`, "unknown attribute '@%s'", name.Text)
+		example := `e.g. @deprecated("use other() instead")`
+		switch name.Text {
+		case "deprecated":
+		case "expectFatal":
+			example = `e.g. @expectFatal("index out of range")`
+		default:
+			p.errorAt(name, `the attributes are @deprecated("message"), @expectFatal("message") and @threadStack`, "unknown attribute '@%s'", name.Text)
 		}
-		d := &ast.Deprecation{}
+		message := ""
 		if p.at(lexer.LParen) && p.tok().Pos.Offset == name.End {
 			p.next()
 			msg := p.tok()
 			if msg.Kind != lexer.String {
-				p.fail(msg, `e.g. @deprecated("use other() instead")`, "expected a message in quotes, found %s", describe(msg))
+				p.fail(msg, example, "expected a message in quotes, found %s", describe(msg))
 			}
 			p.next()
-			d.Message = msg.Value
+			message = msg.Value
 			p.expect(lexer.RParen)
 		}
-		d.Span = p.span(start)
-		if dep != nil && name.Text == "deprecated" {
-			p.errorAt(name, "keep one", "@deprecated is written twice")
-		}
-		if name.Text == "deprecated" {
-			dep = d
+		span := p.span(start)
+		switch name.Text {
+		case "deprecated":
+			if dep != nil {
+				p.errorAt(name, "keep one", "@deprecated is written twice")
+			}
+			dep = &ast.Deprecation{Span: span, Message: message}
+		case "expectFatal":
+			if fatal != nil {
+				p.errorAt(name, "keep one", "@expectFatal is written twice")
+			}
+			fatal = &ast.ExpectFatal{Span: span, Message: message}
 		}
 		for p.at(lexer.Semi) {
 			p.next()
 		}
 	}
-	return dep, ts
+	return dep, fatal, ts
 }
 
 // Marks declaration [d] deprecated by [dep], and reports whether it can

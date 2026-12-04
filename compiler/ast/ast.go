@@ -164,6 +164,10 @@ type FuncDecl struct {
 	// [TestDecl] stands for; empty otherwise.
 	Test string
 
+	// The `@expectFatal(...)` attribute of the test this function runs,
+	// or nil.
+	ExpectFatal *ExpectFatal
+
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
 
@@ -444,6 +448,14 @@ type InterfaceDecl struct {
 
 	// The `@deprecated(...)` attribute written before it, or nil.
 	Deprecated *Deprecation
+}
+
+// A `@expectFatal` attribute before a test, which passes only when the
+// test stops with a fatal error whose message contains [Message], or with
+// any fatal error when it is "".
+type ExpectFatal struct {
+	Span
+	Message string
 }
 
 // A `@deprecated` attribute, with the message that names what to use
