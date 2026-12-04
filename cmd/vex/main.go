@@ -86,7 +86,9 @@ the iOS version the app's [app] table or its packages' [platforms] ask for,
 and the deployment target when IPHONEOS_DEPLOYMENT_TARGET isn't set. When
 the link flags change, the build stops and asks to build again; a new
 version doesn't, and a new deployment target warns that it applies from the
-next build. Set ENABLE_USER_SCRIPT_SANDBOXING = NO.
+next build. Set ENABLE_USER_SCRIPT_SANDBOXING = NO. Xcode runs the vex
+VEX_ROOT names, so when a package's vex = "..." constraint needs a newer
+one, run vex build --xcode once with it to write Generated.xcconfig again.
 Outside Xcode, give the settings as flags, as tools do before the first
 build:
   --platform name       iphoneos, iphonesimulator or macosx
