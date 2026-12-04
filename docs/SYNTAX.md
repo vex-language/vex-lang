@@ -3582,6 +3582,39 @@ screen.cancel()                 // cancels a and b too
 - `f.isDone` is `true` once the future has settled in any way: with its value, with an error or cancelled, as Kotlin's `isCompleted` and Java's `isDone`. Code that isn't async, such as a platform's run loop calling `vex_poll`, uses it to see whether a result is ready without waiting.
 - Cancelling a future that is already done does nothing. A future from `isolate.run` can be cancelled, which drops its result, but the other isolate finishes its work.
 
+**Task scopes.** A `TaskScope` owns tasks that outlive the code that started them, as Kotlin's `CoroutineScope` does. `launch` starts a task in the scope and gives its future; `cancel()` stops every task of the scope at once.
+
+```swift
+struct CartStore {
+    let scope = TaskScope()
+
+    fn save(cart: Cart) -> Future<void, Error> {
+        return scope.launch { try await api.put(cart) }
+    }
+
+    fn close() {
+        scope.cancel()              // stops the saves still running
+    }
+}
+
+button("Save") {
+    await store.save(cart)          // leaving the screen cancels this handler, not the save
+}
+
+test "saves" {
+    let store = CartStore()
+    store.save(Cart())
+    run(store.scope.join())         // waits for every task of the scope
+}
+```
+
+- `scope.launch { ... }` works from async code and plain code alike, and the task runs at once until it first waits, as a call of an async function without `await` does. The block is async; it throws, giving a `Future<T, Error>`, when a `try` or `throw` can leave it. `launch(f)` also takes an async function without parameters.
+- A launched task isn't a child of the task that launched it: cancelling that task doesn't reach it, and the launcher may finish first. A task the launched one starts is its child, as usual; if it is still running when its parent ends, it joins the scope.
+- `cancel()` cancels each live task, oldest first, which stops at its next `await` and runs its deferred blocks, as `f.cancel()` does. A `launch` on a cancelled scope gives a cancelled future and never runs its block. `isCancelled` tells whether `cancel()` was called.
+- `await scope.join()` waits until the scope has no tasks left, including those launched while it waits; tests use `run(scope.join())`. A task of the scope, or a task one of them started, can't call it, since it would wait for itself: that stops the program with an error.
+- An error a task doesn't catch stays in its future and doesn't cancel the others; awaiting the future gives it, as for any task.
+- `taskCount` is the number of tasks of the scope that haven't finished. A task leaves the scope when it ends, and the scope allocates nothing for it. A scope belongs to its isolate, so isolates and channels can't carry one.
+
 **Streams.** A `Stream<T>` gives values over time; it is the async counterpart of a [generator](#iterables-and-generators). An `async fn` that returns a stream gives each value with `yield`, and `for await` reads them.
 
 ```swift

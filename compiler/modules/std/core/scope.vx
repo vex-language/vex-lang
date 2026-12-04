@@ -1,0 +1,43 @@
+extern type ScopeCore as "vx_scope"
+
+extern fn cNew() -> ScopeCore as "vx_scope_new"
+extern fn cCancel(s: ScopeCore) as "vx_scope_cancel"
+extern fn cCancelled(s: ScopeCore) -> bool as "vx_scope_cancelled"
+extern fn cCount(s: ScopeCore) -> int as "vx_scope_count"
+extern fn cInside(s: ScopeCore) -> bool as "vx_scope_inside"
+extern fn cIdle(s: ScopeCore) -> Future<void> as "vx_scope_idle"
+
+/// A group of tasks that live apart from the task that started them, as
+/// Kotlin's `CoroutineScope`. `launch { ... }` starts a task in the scope,
+/// from async code or plain code alike, and gives its future. Cancelling
+/// the task that called `launch` doesn't reach the scope's tasks;
+/// [cancel] stops them all at once.
+pub struct TaskScope {
+    let core: ScopeCore = cNew()
+
+    // `launch(body)` is built into the compiler: it starts the async
+    // function [body] as a task of the scope and gives its future.
+
+    /// Cancels every task of the scope that is still running, which stops
+    /// at its next await. Tasks launched afterwards are cancelled before
+    /// they start.
+    pub fn cancel() {
+        cCancel(core)
+    }
+
+    /// Whether [cancel] was called.
+    pub get isCancelled -> bool => cCancelled(core)
+
+    /// The number of tasks of the scope that haven't finished.
+    pub get taskCount -> int => cCount(core)
+
+    /// Waits until every task of the scope has finished, those launched
+    /// meanwhile included. A task of the scope can't call it, since it
+    /// would wait for itself.
+    pub async fn join() {
+        if cInside(core) {
+            panic("TaskScope.join can't be called from a task of the same scope")
+        }
+        await cIdle(core)
+    }
+}

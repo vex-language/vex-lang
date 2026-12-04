@@ -491,6 +491,9 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		method := s.Method(name)
 		switch {
 		case method == nil:
+			if name == "launch" && coreStruct(s, "TaskScope") {
+				return c.launchCall(e, m, want)
+			}
 			if f := s.Field(name); f != nil {
 				if _, ok := f.Type.(*FuncType); ok {
 					return c.callValue(e)
