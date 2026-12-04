@@ -460,11 +460,18 @@ func (p *parser) nameList(im *ast.Import, what string) {
 
 func (p *parser) decl() ast.Decl {
 	if p.at(lexer.At) {
-		dep := p.attributes()
+		dep, ts := p.attributes()
 		at := p.tok()
 		d := p.decl()
 		if dep != nil && !deprecate(d, dep) && d != nil {
 			p.errorAt(at, "put it before a function, type, constant or member", "@deprecated can't be used here")
+		}
+		if ts != nil {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Extern {
+				fn.ThreadStack = true
+			} else if d != nil {
+				p.errorAt(*ts, "put it before an extern fn", "@threadStack can't be used here")
+			}
 		}
 		return d
 	}
@@ -3480,7 +3487,10 @@ func (p *parser) attributed(m members, parse func()) {
 		parse()
 		return
 	}
-	dep := p.attributes()
+	dep, ts := p.attributes()
+	if ts != nil {
+		p.errorAt(*ts, "put it before an extern fn", "@threadStack can't be used here")
+	}
 	at := p.tok()
 	before := []int{lenOf(m.fns), lenOf(m.fields), lenOf(m.consts), lenOf(m.cases)}
 	parse()
@@ -3521,10 +3531,12 @@ func lenOf[T any](s *[]T) int {
 }
 
 // Parses the attributes before a declaration, each followed by an
-// optional newline, and returns the deprecation they give, or nil.
-// `@deprecated` and `@deprecated("use x instead")` are the only ones.
-func (p *parser) attributes() *ast.Deprecation {
+// optional newline, and returns the deprecation they give, or nil, and
+// the name of a `@threadStack`, or nil. The others are `@deprecated` and
+// `@deprecated("use x instead")`.
+func (p *parser) attributes() (*ast.Deprecation, *lexer.Token) {
 	var dep *ast.Deprecation
+	var ts *lexer.Token
 	for p.at(lexer.At) {
 		start := p.next().Pos
 		name := p.tok()
@@ -3535,8 +3547,18 @@ func (p *parser) attributes() *ast.Deprecation {
 			p.fail(name, `e.g. @deprecated("use other() instead")`, "expected an attribute name after '@', found %s", describe(name))
 		}
 		p.next()
+		if name.Text == "threadStack" {
+			if ts != nil {
+				p.errorAt(name, "keep one", "@threadStack is written twice")
+			}
+			ts = &name
+			for p.at(lexer.Semi) {
+				p.next()
+			}
+			continue
+		}
 		if name.Text != "deprecated" {
-			p.errorAt(name, `the only attribute is @deprecated("message")`, "unknown attribute '@%s'", name.Text)
+			p.errorAt(name, `the attributes are @deprecated("message") and @threadStack`, "unknown attribute '@%s'", name.Text)
 		}
 		d := &ast.Deprecation{}
 		if p.at(lexer.LParen) && p.tok().Pos.Offset == name.End {
@@ -3560,7 +3582,7 @@ func (p *parser) attributes() *ast.Deprecation {
 			p.next()
 		}
 	}
-	return dep
+	return dep, ts
 }
 
 // Marks declaration [d] deprecated by [dep], and reports whether it can

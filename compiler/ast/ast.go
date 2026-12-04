@@ -122,6 +122,10 @@ type FuncDecl struct {
 	// takes any number of further arguments, as C's `printf` does.
 	Variadic bool
 
+	// Set for `@threadStack extern fn`, which runs on the thread's own
+	// stack when called from a task.
+	ThreadStack bool
+
 	// Set for `export fn`, which C code can call by its name.
 	Export bool
 
