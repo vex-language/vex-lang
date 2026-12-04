@@ -1,0 +1,35 @@
+// Mistakes with @valueStruct.
+@valueStruct
+fn f() {}
+
+@valueStruct
+@valueStruct
+struct Twice {
+    let x: int
+}
+
+@valueStruct(true)
+struct Arguments {
+    let x: int
+}
+
+@valueStruct
+enum E { a, b }
+
+struct S {
+    @valueStruct
+    let x: int
+}
+
+@valueStruct
+pub struct Fine {
+    let x: int
+}
+
+fn main() {}
+
+// error: 2:2: @valueStruct can't be used here
+// error: 6:2: @valueStruct is written twice
+// error: 11:13: @valueStruct takes no arguments
+// error: 16:2: @valueStruct can't be used here
+// error: 20:6: @valueStruct can't be used here
