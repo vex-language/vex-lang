@@ -20,6 +20,7 @@ extern fn cClose(fd: int) as "vxh_serial_close"
 extern fn cWait(fd: int, write: bool) -> Future<void> as "vx_fd_wait"
 
 /// The parity bit sent after each character.
+@nonExhaustive
 pub enum Parity: int {
     /// No parity bit, the usual choice.
     none = 0

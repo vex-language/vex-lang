@@ -188,6 +188,27 @@ type ctor struct {
 	open   bool
 }
 
+// The key of the constructor that stands for the cases a
+// `@nonExhaustive` enum may gain later. It is also how it is shown, since
+// only `_` matches it.
+const laterCases = "_"
+
+// Reports whether [e] is `@nonExhaustive` and declared in another
+// package, so a match on it here can't list every case. The standard
+// library's modules change together, so they count as one package here.
+func (c *checker) openEnum(e *Enum) bool {
+	if e.Decl == nil || !e.Decl.NonExhaustive || samePackage(e.Module, c.mod) {
+		return false
+	}
+	return e.Module == nil || c.mod == nil || !e.Module.std || !c.mod.std
+}
+
+// Reports whether [t] is a `@nonExhaustive` enum, in any package.
+func nonExhaustive(t Type) bool {
+	e, ok := t.(*Enum)
+	return ok && e.Decl != nil && e.Decl.NonExhaustive
+}
+
 type exhauster struct{ c *checker }
 
 func (c *checker) exhaust() exhauster { return exhauster{c} }
@@ -215,6 +236,10 @@ func (e exhauster) ctors(t Type, col []*spat) []ctor {
 				k.names = append(k.names, f.Name)
 			}
 			out[i] = k
+		}
+		if e.c.openEnum(t) {
+			// Cases the enum may gain later, which only `_` matches.
+			out = append(out, ctor{key: laterCases})
 		}
 		return out
 	case *Record:

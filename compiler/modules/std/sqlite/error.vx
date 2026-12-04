@@ -1,6 +1,7 @@
 import "vex:json"
 
 /// A failure of SQLite, by its kind, with SQLite's message.
+@nonExhaustive
 pub enum SqliteError {
     /// The database file can't be opened or created.
     cantOpen(message: string)
