@@ -198,6 +198,9 @@ type CPackage struct {
 	Headers    []string
 	Host       []string
 	Exports    []string
+
+	// The package, whose extern functions may call the C.
+	pkg *Package
 }
 
 // Returns the C headers of the project file and of the packages as the
@@ -241,6 +244,13 @@ func absFlag(dir, f string) string {
 // A package's sources are compiled on their own, with its flags only. Its
 // -I, -D, -U and -L flags also reach the program's own C, which includes
 // the package's headers, and its libraries and frameworks are linked.
+//
+// The C of each standard library module and package goes into a
+// [cc.Native] of its own, which the build leaves out when no code the
+// program runs calls its extern functions. A package stays whenever that
+// can't be told: when it exports symbols or keeps host sources, when the
+// project has C sources of its own, which may call it, and when no extern
+// function could reach it.
 func (p *Program) CCOptions() cc.Options {
 	opts := cc.Options{Libs: p.CLibs, Frameworks: p.CFrameworks, Target: p.Target, VexDebug: p.Debug}
 	for _, s := range p.CSources {
@@ -254,6 +264,7 @@ func (p *Program) CCOptions() cc.Options {
 		// Include and library folders are relative to the project.
 		opts.Flags = append(opts.Flags, absFlag(p.Dir, f))
 	}
+	symbols := p.packageSymbols()
 	for _, c := range p.CPackages {
 		pkg := cc.Package{Name: c.Name, Dir: c.Dir}
 		for _, s := range c.Sources {
@@ -274,39 +285,124 @@ func (p *Program) CCOptions() cc.Options {
 				opts.Flags = append(slices.Clip(opts.Flags), f)
 			}
 		}
-		for _, l := range c.Libs {
-			if !slices.Contains(opts.Libs, l) {
-				opts.Libs = append(slices.Clip(opts.Libs), l)
+		syms := symbols[c.pkg]
+		if c.pkg == nil || len(syms) == 0 || len(c.Host)+len(c.Exports)+len(p.CSources)+len(p.CHost) > 0 {
+			for _, l := range c.Libs {
+				if !slices.Contains(opts.Libs, l) {
+					opts.Libs = append(slices.Clip(opts.Libs), l)
+				}
 			}
-		}
-		for _, f := range c.Frameworks {
-			if !slices.Contains(opts.Frameworks, f) {
-				opts.Frameworks = append(slices.Clip(opts.Frameworks), f)
+			for _, f := range c.Frameworks {
+				if !slices.Contains(opts.Frameworks, f) {
+					opts.Frameworks = append(slices.Clip(opts.Frameworks), f)
+				}
 			}
+			opts.Packages = append(opts.Packages, pkg)
+			continue
 		}
-		opts.Packages = append(opts.Packages, pkg)
+		opts.Natives = append(opts.Natives, &cc.Native{Name: "package:" + c.Name, Symbols: syms,
+			Packages: []cc.Package{pkg}, Libs: slices.Clip(c.Libs), Frameworks: slices.Clip(c.Frameworks)})
 	}
 	for _, m := range p.Modules {
-		switch {
-		case m.std && m.Name == "compress":
-			addCompress(&opts)
-		case m.std && m.Name == "crypto":
-			p.addCrypto(&opts)
-		case m.std && slices.Contains(hardwareModules, m.Name):
-			addC(&opts, "std/"+m.Name)
-		case m.std && m.Name == "net":
-			p.addNet(&opts)
-		case m.std && m.Name == "process":
-			addC(&opts, "std/process")
-		case m.std && m.Name == "sqlite":
-			addSqlite(&opts)
-		case m.std && m.Name == "storage":
-			p.addStorage(&opts)
-		case m.std && slices.Contains(mcuModules, m.Name):
-			opts.MCUModules = append(opts.MCUModules, m.Name)
+		if !m.std {
+			continue
 		}
+		n := &cc.Native{Name: m.Path, Symbols: externSymbols(m)}
+		switch {
+		case m.Name == "compress":
+			n.Libraries = append(n.Libraries, compressLibrary())
+		case m.Name == "crypto":
+			p.addCrypto(n)
+		case slices.Contains(hardwareModules, m.Name):
+			addC(n, "std/"+m.Name)
+		case m.Name == "net":
+			p.addNet(n)
+		case m.Name == "process":
+			addC(n, "std/process")
+		case m.Name == "sqlite":
+			n.Libraries = append(n.Libraries, sqliteLibrary())
+		case m.Name == "storage":
+			p.addStorage(&opts)
+			continue
+		case slices.Contains(mcuModules, m.Name):
+			opts.MCUModules = append(opts.MCUModules, m.Name)
+			continue
+		default:
+			continue
+		}
+		opts.Natives = append(opts.Natives, n)
 	}
 	return opts
+}
+
+// Returns the C names of the extern functions the files of [m] declare
+// and of the functions that release its extern types.
+func externSymbols(m *Module) []string {
+	var out []string
+	for _, t := range m.Trees {
+		for _, d := range t.Decls {
+			name := ""
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				if d.Extern {
+					name = d.CName
+					if name == "" {
+						name = d.Name.Name
+					}
+				}
+			case *ast.ExternTypeDecl:
+				name = d.Release
+			}
+			if name != "" && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
+// Returns, for each package with C code, the C names of the extern
+// functions whose definitions it may hold: those declared by the modules
+// of the package and of the packages and project that depend on it.
+func (p *Program) packageSymbols() map[*Package][]string {
+	out := map[*Package][]string{}
+	if len(p.CPackages) == 0 {
+		return out
+	}
+	for _, m := range p.Modules {
+		if m.std || m.scope == nil {
+			continue
+		}
+		syms := externSymbols(m)
+		if len(syms) == 0 {
+			continue
+		}
+		reach := map[*Package]bool{}
+		var walk func(deps map[string]*Package)
+		walk = func(deps map[string]*Package) {
+			for _, d := range deps {
+				if d != nil && !reach[d] {
+					reach[d] = true
+					walk(d.Deps)
+				}
+			}
+		}
+		if pkg := m.scope.pkg; pkg != nil {
+			reach[pkg] = true
+		}
+		walk(m.scope.deps)
+		for _, c := range p.CPackages {
+			if c.pkg == nil || !reach[c.pkg] {
+				continue
+			}
+			for _, s := range syms {
+				if !slices.Contains(out[c.pkg], s) {
+					out[c.pkg] = append(out[c.pkg], s)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // The standard library modules that reach devices through C files of
@@ -317,52 +413,55 @@ var hardwareModules = []string{"gpio", "i2c", "serial", "spi"}
 // hardware, which other builds reject.
 var mcuModules = []string{"mmio", "rp2040"}
 
-// Adds the `.c` files of the standard library folder [dir] to [opts].
-func addC(opts *cc.Options, dir string) {
+// Adds the `.c` files of the standard library folder [dir] to [n].
+func addC(n *cc.Native, dir string) {
 	entries, _ := fs.ReadDir(stdFS, dir)
 	for _, e := range entries {
 		if path.Ext(e.Name()) == ".c" {
 			text, _ := fs.ReadFile(stdFS, dir+"/"+e.Name())
-			opts.Files = append(opts.Files, cc.File{Name: e.Name(), Text: text})
+			n.Files = append(n.Files, cc.File{Name: e.Name(), Text: text})
 		}
 	}
 }
 
-// Adds what `vex:crypto` builds on to [opts]: Monocypher's sources, the
+// Adds what `vex:crypto` builds on to [n]: Monocypher's sources, the
 // code that reaches the system's own cryptography library (CryptoKit
-// through Swift on Apple systems, CNG on Windows), and that library.
-func (p *Program) addCrypto(opts *cc.Options) {
+// through Swift on Apple systems, CNG on Windows), and that library. The
+// program's C reaches them through the vxc_ functions and Monocypher's
+// crypto_ ones.
+func (p *Program) addCrypto(n *cc.Native) {
+	n.Symbols = append(n.Symbols, "vxc_*", "crypto_*")
 	for _, dir := range []string{"std/crypto", "std/crypto/monocypher"} {
 		entries, _ := fs.ReadDir(stdFS, dir)
 		for _, e := range entries {
 			ext := path.Ext(e.Name())
 			if ext == ".c" || ext == ".h" || ext == ".swift" && p.Target.Apple() {
 				text, _ := fs.ReadFile(stdFS, dir+"/"+e.Name())
-				opts.Files = append(opts.Files, cc.File{Name: e.Name(), Text: text})
+				n.Files = append(n.Files, cc.File{Name: e.Name(), Text: text})
 			}
 		}
 	}
 	switch p.Target.OS {
 	case "macos", "ios":
-		opts.LinkArgs = append(opts.LinkArgs, "-framework", "Security", "-framework", "CoreFoundation")
+		n.LinkArgs = append(n.LinkArgs, "-framework", "Security", "-framework", "CoreFoundation")
 	case "linux":
-		opts.LinkArgs = append(opts.LinkArgs, "-lcrypto")
+		n.LinkArgs = append(n.LinkArgs, "-lcrypto")
 	case "windows":
-		opts.LinkArgs = append(opts.LinkArgs, "-lbcrypt")
+		n.LinkArgs = append(n.LinkArgs, "-lbcrypt")
 	}
 }
 
-// Adds what `vex:net` builds on to [opts]: its C file and the system's
+// Adds what `vex:net` builds on to [n]: its C file and the system's
 // sockets and TLS libraries.
-func (p *Program) addNet(opts *cc.Options) {
-	addC(opts, "std/net")
+func (p *Program) addNet(n *cc.Native) {
+	addC(n, "std/net")
 	switch p.Target.OS {
 	case "macos", "ios":
-		opts.LinkArgs = append(opts.LinkArgs, "-framework", "Security", "-framework", "CoreFoundation")
+		n.LinkArgs = append(n.LinkArgs, "-framework", "Security", "-framework", "CoreFoundation")
 	case "windows":
-		opts.LinkArgs = append(opts.LinkArgs, "-lws2_32", "-lsecur32", "-lcrypt32", "-lncrypt")
+		n.LinkArgs = append(n.LinkArgs, "-lws2_32", "-lsecur32", "-lcrypt32", "-lncrypt")
 	default:
-		opts.LinkArgs = append(opts.LinkArgs, "-lssl", "-lcrypto")
+		n.LinkArgs = append(n.LinkArgs, "-lssl", "-lcrypto")
 	}
 }
 

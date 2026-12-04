@@ -15,12 +15,12 @@ func TestSqliteCOptions(t *testing.T) {
 		}
 		return prog
 	}
-	plain := load(fstest.MapFS{"app.vx": {Data: []byte("fn main() {}\n")}}, "app.vx", false).CCOptions()
+	plain := load(fstest.MapFS{"app.vx": {Data: []byte("fn main() {}\n")}}, "app.vx", false).CCOptions().Merged()
 	if len(plain.Libraries)+len(plain.Flags) > 0 {
 		t.Errorf("a program without vex:sqlite brings %v and %v", plain.Libraries, plain.Flags)
 	}
 
-	opts := load(fstest.MapFS{"app.vx": {Data: []byte("import \"vex:sqlite\"\nfn main() {}\n")}}, "app.vx", false).CCOptions()
+	opts := load(fstest.MapFS{"app.vx": {Data: []byte("import \"vex:sqlite\"\nfn main() {}\n")}}, "app.vx", false).CCOptions().Merged()
 	if len(opts.Libraries) != 1 || opts.Libraries[0].Name != "sqlite" || len(opts.Flags) > 0 {
 		t.Fatalf("libraries %v, flags %v", opts.Libraries, opts.Flags)
 	}
