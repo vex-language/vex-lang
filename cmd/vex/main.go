@@ -168,7 +168,8 @@ func init() {
 		{"run", "[flags] [file or folder] [-- args]", "Compile and run a program", runRun,
 			"Flags, before the program:\n" + modeHelp + benchHelp},
 		{"build", "[file or folder] [-o out] [flags]", "Build a native executable or library", runBuild,
-			"Flags:\n  -o out            where to write the program (default: its name)\n" +
+			"Flags:\n  -o out            where to write the program (default: its name); missing\n" +
+				"                    folders are created, and a name ending in / is a folder\n" +
 				"  --archive         build a static library, lib<name>.a, and its C header\n" +
 				"                    <name>.h, for a host app such as an iOS or Android one\n" +
 				"  --shared          build a shared library, lib<name>.dylib, lib<name>.so or\n" +

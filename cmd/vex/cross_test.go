@@ -84,6 +84,24 @@ func TestBuildTargetErrors(t *testing.T) {
 	}
 }
 
+// A Windows build whose compiler has no MinGW headers stops at the hint,
+// without the compiler's errors.
+func TestBuildWindowsWithoutMinGW(t *testing.T) {
+	needCC(t)
+	if cc.Host().OS == "windows" {
+		t.Skip("builds for the host")
+	}
+	path := writeFile(t, "fn main() {}\n")
+	exe := filepath.Join(t.TempDir(), "app.exe")
+	code, _, errOut := runCLI("build", path, "--target=windows-x64", "--sysroot", t.TempDir(), "-o", exe)
+	if code != exitError || !strings.Contains(errOut, "LLVM-MinGW") && !strings.Contains(errOut, "needs clang") || strings.Contains(errOut, "error:") {
+		t.Errorf("code %d, stderr %q", code, errOut)
+	}
+	if _, err := os.Stat(exe); err == nil {
+		t.Error("wrote a program")
+	}
+}
+
 func TestBuildHeapErrors(t *testing.T) {
 	path := writeFile(t, "fn main() {}\n")
 	if code, _, errOut := runCLI("build", path, "--heap=64k"); code != exitUsage || !strings.Contains(errOut, "--heap is for microcontroller targets") {
