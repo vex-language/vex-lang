@@ -1,0 +1,11 @@
+/// A point stored inline.
+@valueStruct
+pub struct Point: Equatable {
+    pub let x: float
+    pub let y: float
+}
+
+/// A node shared by reference.
+pub struct Node {
+    pub value: int
+}
