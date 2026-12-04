@@ -135,6 +135,17 @@ package.toml follow --target.
   ios-sim-x64       (x64), with the simulator SDK. os.target is ios and
                     os.isSimulator is true. vex:process and os.run throw,
                     since iOS apps can't start programs
+  android-arm64     Android phones and tablets (arm64-v8a), older 32-bit
+  android-armv7     ones (armeabi-v7a) and the x86-64 emulator (x86_64),
+  android-x64       built by the clang of the Android NDK, found through
+                    ANDROID_NDK_HOME, ANDROID_NDK_ROOT, the newest in
+                    $ANDROID_HOME/ndk, or Android Studio's SDK. --min-os is
+                    the API level (default: android-min of the app's
+                    [platforms], else 26). --shared builds lib<name>.so for
+                    System.loadLibrary, with 16 KB pages; its stdout and
+                    stderr go to logcat, tagged with its name. A program runs
+                    from adb shell. os.target is android. TLS in vex:net and
+                    vex:crypto aren't available yet
   rp2040            experimental: a Raspberry Pi Pico's RP2040, with no
                     operating system, as <out>.elf, or with -o <name>.uf2
                     as a UF2 file for its USB boot loader (see vex help
@@ -170,10 +181,12 @@ func init() {
 				"  --traces          list the calls that led to a runtime error; on with --debug\n" +
 				"  --target os-arch  the system to build for: linux-x64, linux-arm64,\n" +
 				"                    linux-armv7, macos-arm64, macos-x64, windows-x64,\n" +
-				"                    ios-arm64, ios-sim-arm64, ios-sim-x64, or the boards\n" +
-				"                    rp2040 and mps2-an385 (default: this one)\n" +
+				"                    ios-arm64, ios-sim-arm64, ios-sim-x64, android-arm64,\n" +
+				"                    android-armv7, android-x64, or the boards rp2040 and\n" +
+				"                    mps2-an385 (default: this one)\n" +
 				"  --min-os version  the oldest iOS or macOS version the code runs on, such\n" +
-				"                    as 17.0 (default: 18.0 for iOS, clang's for macOS)\n" +
+				"                    as 17.0 (default: 18.0 for iOS, clang's for macOS), or\n" +
+				"                    the Android API level, such as 24 (default: 26)\n" +
 				"  --sysroot dir     the C library of a Linux target (see below)\n" +
 				"  --heap size       the heap of a board, such as 128k (default 64k)\n" +
 				"  --xcode           build an Xcode app's library, header and Generated.xcconfig\n" +
