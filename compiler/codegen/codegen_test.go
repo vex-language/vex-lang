@@ -1789,13 +1789,20 @@ func TestGeneratedCodeIsWarningFree(t *testing.T) {
 
 func TestFrozenConstants(t *testing.T) {
 	cases := []struct{ name, src, want string }{
-		{"push through alias", "const xs = [1]\nfn main() {\n    var ys = xs\n    ys.push(2)\n}\n", "can't change a constant list; change a copy made with .copy()\n --> main.vx:4"},
-		{"pop through alias", "const xs = [1]\nfn main() {\n    var ys = xs\n    ys.pop()\n}\n", "can't change a constant list; change a copy made with .copy()\n --> main.vx:4"},
-		{"set nested list", "const grid = [[1]]\nfn main() {\n    let row = grid[0]\n    row[0] = 5\n}\n", "can't change a constant list; change a copy made with .copy()\n --> main.vx:4"},
-		{"set map through alias", "const m = [\"a\": 1]\nfn main() {\n    var n = m\n    n[\"b\"] = 2\n}\n", "can't change a constant map; change a copy made with .copy()\n --> main.vx:4"},
-		{"remove from map", "const m = [\"a\": 1]\nfn main() {\n    var n = m\n    n.remove(\"a\")\n}\n", "can't change a constant map; change a copy made with .copy()\n --> main.vx:4"},
-		{"insert into set", "const s: Set<int> = [1]\nfn main() {\n    var t = s\n    t.insert(2)\n}\n", "can't change a constant set; change a copy made with .copy()\n --> main.vx:4"},
-		{"remove from set", "const s: Set<int> = [1]\nfn main() {\n    var t = s\n    t.remove(1)\n}\n", "can't change a constant set; change a copy made with .copy()\n --> main.vx:4"},
+		{"push through alias", "const xs = [1]\nfn main() {\n    var ys = xs\n    ys.push(2)\n}\n", "can't change a frozen list; change a copy made with .copy()\n --> main.vx:4"},
+		{"pop through alias", "const xs = [1]\nfn main() {\n    var ys = xs\n    ys.pop()\n}\n", "can't change a frozen list; change a copy made with .copy()\n --> main.vx:4"},
+		{"set nested list", "const grid = [[1]]\nfn main() {\n    let row = grid[0]\n    row[0] = 5\n}\n", "can't change a frozen list; change a copy made with .copy()\n --> main.vx:4"},
+		{"set map through alias", "const m = [\"a\": 1]\nfn main() {\n    var n = m\n    n[\"b\"] = 2\n}\n", "can't change a frozen map; change a copy made with .copy()\n --> main.vx:4"},
+		{"remove from map", "const m = [\"a\": 1]\nfn main() {\n    var n = m\n    n.remove(\"a\")\n}\n", "can't change a frozen map; change a copy made with .copy()\n --> main.vx:4"},
+		{"insert into set", "const s: Set<int> = [1]\nfn main() {\n    var t = s\n    t.insert(2)\n}\n", "can't change a frozen set; change a copy made with .copy()\n --> main.vx:4"},
+		{"remove from set", "const s: Set<int> = [1]\nfn main() {\n    var t = s\n    t.remove(1)\n}\n", "can't change a frozen set; change a copy made with .copy()\n --> main.vx:4"},
+		{"push to frozen list", "fn main() {\n    var xs = [1].freeze()\n    xs.push(2)\n}\n", "can't change a frozen list; change a copy made with .copy()\n --> main.vx:3"},
+		{"set frozen element", "fn main() {\n    var xs = [1]\n    xs.freeze()\n    xs[0] = 2\n}\n", "can't change a frozen list; change a copy made with .copy()\n --> main.vx:4"},
+		{"sort frozen list", "fn main() {\n    var xs = [2, 1]\n    xs.freeze()\n    xs.sort()\n}\n", "can't change a frozen list; change a copy made with .copy()\n --> main.vx:4"},
+		{"frozen in loop", "fn main() {\n    var xs = [1, 2]\n    for x in xs {\n        xs.freeze()\n    }\n    xs.push(3)\n}\n", "can't change a frozen list; change a copy made with .copy()\n --> main.vx:6"},
+		{"freeze while sorting", "fn main() {\n    var xs = [2, 1]\n    xs.sort(by: fn(a, b) {\n        xs.freeze()\n        return a < b\n    })\n}\n", "the list changed while it was being sorted\n --> main.vx:4\n  at closure in main (main.vx:4)\n  at main (main.vx:3)"},
+		{"set frozen map", "fn main() {\n    var m = [\"a\": 1]\n    m.freeze()\n    m[\"b\"] = 2\n}\n", "can't change a frozen map; change a copy made with .copy()\n --> main.vx:4"},
+		{"insert into frozen set", "fn main() {\n    var s: Set<int> = [1]\n    s.freeze()\n    s.insert(2)\n}\n", "can't change a frozen set; change a copy made with .copy()\n --> main.vx:4"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

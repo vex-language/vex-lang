@@ -125,7 +125,7 @@ mine.push(11)
 - A constant's value is made of literals, other constants, operators, string interpolation, records, enum cases, and lists and maps of those. It can't call functions or use `if`, `for` or `...` inside a list.
 - `int`, `bool` and `string` constants are worked out by the compiler and written into the code where they are used. Overflow and division by zero are compile errors.
 - Lists, maps and other values are built once when the program starts, before `main`, and shared by every isolate.
-- Constant lists and maps can't change: `primes.push(11)` is a compile error, and changing one through another name fails when the program runs. Use `.copy()` for a changeable copy.
+- Constant lists and maps can't change: `primes.push(11)` is a compile error, and changing one through another name fails when the program runs, as for a list frozen with `freeze()`. Use `.copy()` for a changeable copy.
 - Constants can be declared in any order; one that depends on itself is an error.
 - In a pattern, a name that refers to a constant matches values equal to it, unless a local variable has the same name.
 - Generic structs and enums can't have constants.
@@ -310,6 +310,7 @@ let letters = words.reduce(0, fn(n, w) => n + w.len)
 | `.len`, `.isEmpty`, `.first`, `.last` | Properties; `first` and `last` are `nil` for an empty list |
 | `.push(x)`, `.pop()`, `.insert(x, at: i)`, `.remove(at: i)`, `.removeWhere(f)`, `.clear()` | Change the list in place; `remove` and `pop` give the element removed |
 | `.sort()`, `.sort(by: f)` | Sort in place. `sort()` needs elements that `<` orders: numbers, strings, enums whose cases carry no values, and structs and enums that define `operator <`. `by:` takes whether `a` goes before `b`. Sorting is stable: equal elements keep their order |
+| `.freeze()`, `.isFrozen` | Makes the list unchangeable and returns it, and whether it is; see [Freezing](#lists) below |
 | `.sorted()`, `.sorted(by: f)`, `.reversed()`, `.slice(from, to)`, `.copy()`, `.cast<T>()` | New lists; the original is unchanged. `slice` takes the elements from `from` up to `to`, as `xs[from..to]` does (see [Slicing](#ranges)); `cast` converts each element to `T` (see below) |
 | `.contains(x)`, `.indexOf(x)` | Whether `x` is in the list, and the index of the first match as an `int?`; elements need `==` |
 | `.find(f)`, `.any(f)`, `.all(f)` | The first element `f` accepts, as an optional; whether any or every element passes |
@@ -321,6 +322,21 @@ let letters = words.reduce(0, fn(n, w) => n + w.len)
 - An index out of range stops the program, for `insert`, `remove` and `slice` as for `xs[i]`.
 - `sort()`, `sorted()`, `min()` and `max()` put a float NaN after every number, so the result doesn't depend on where the NaN starts.
 - Changing the list from inside the function passed to `sort(by:)` or `removeWhere`, even setting one element, stops the program; the function sees the list as it was before the call. `filter`, `map`, `find` and the others visit the elements there were at the start, as a `for` loop does.
+
+**Freezing.** `freeze()` makes a list unchangeable from then on, through every name for it, and returns the list itself; `isFrozen` tells whether it is. It takes the same time for any length, since it marks the list rather than copying or visiting it. Maps and sets have both too.
+
+```swift
+let items = loadItems().freeze()     // [Item], and frozen
+items.push(extra)                    // stops the program: can't change a frozen list
+var mine = items.copy()              // a changeable copy
+println(items.isFrozen, mine.isFrozen)   // true false
+```
+
+- A frozen list fails at the line that changes it, as a constant list does: `push`, `pop`, `insert`, `remove`, `removeWhere`, `clear`, `sort` and setting an element. Reading, `==`, `copy()`, `sorted()` and the other methods that make new lists work as before.
+- Freezing is for good: nothing unfreezes a list. `copy()` gives one that can change. The elements themselves aren't frozen: a frozen `[[int]]` still lets its inner lists change unless they are frozen too.
+- Constant lists, maps and sets are frozen, so `primes.isFrozen` is `true`.
+- A list can be frozen inside a loop over it, and stays frozen when the loop ends; freezing it from the function passed to `sort(by:)` or `removeWhere` stops the program, as changing it does.
+- A copy sent to another isolate, or brought back by `reload.restore`, is a new list and isn't frozen.
 
 **Converting lists.** A list can be used where a list of another element type is expected when every element converts on its own: a `[Circle]` as a `[Shape]` when `Circle` implements `Shape`, or an `[int]` as an `[int?]`. The list is copied with each element converted, so the copy and the original change separately; otherwise a `Square` pushed onto the `[Shape]` would land in the `[Circle]`. `cast<T>()` makes the same copy where no type is written:
 
@@ -418,8 +434,9 @@ for e in stock.entries { println(e.key, e.value) }
 | `.filter { k, v in ... }` | A new map of the entries the function accepts |
 | `.mapValues { v in ... }` | A new map with the same keys, in the same order, and what the function returns as values. The function can't return an optional |
 | `.entries` | The entries as a list of `({K key, V value})` records, in order |
+| `.freeze()`, `.isFrozen` | Makes the map unchangeable and returns it, and whether it is; see [Freezing](#lists) |
 
-- `getOrPut`, `update`, `remove` and `clear` change the map, so they can't be used on a constant map. `filter`, `mapValues` and `entries` leave it as it is.
+- `getOrPut`, `update`, `remove` and `clear` change the map, so they can't be used on a constant map, and fail on a frozen one, as setting a key does. `filter`, `mapValues` and `entries` leave it as it is.
 - `filter` and `mapValues` visit the entries there were at the start, as a `for` loop does.
 - `update` never adds a key. To count with it, add the key when the result is `nil`: `if m.update(k, fn(n) => n + 1) == nil { m[k] = 1 }`. In an `if` condition the function goes in the parentheses, since a `{` there starts the body.
 
@@ -453,11 +470,12 @@ let list = primes.toList()
 | `.union(other)`, `.intersection(other)`, `.subtracting(other)` | New sets; `other` is a set or a list of the same items |
 | `.isSubset(of: other)` | Whether every item is in `other`, a set or a list |
 | `.toList()`, `.copy()` | A new list or set with the same items |
+| `.freeze()`, `.isFrozen` | Makes the set unchangeable and returns it, and whether it is; see [Freezing](#lists) |
 
 - Sets keep the order items were first added, for loops, `toList()` and printing, which shows a set like a list: `[2, 3, 5, 7]`. Removing an item and inserting it again moves it to the end. A loop sees the items that were there when it started.
 - Items can be any map key type: `int`, `string`, `bool`, an enum whose cases carry no values, a record of key types, or a struct or enum that lists `Hashable` (see [Equality and hashing](#equality-and-hashing)).
 - Two sets are `==` when they hold the same items, whatever their order. `union`, `intersection` and `subtracting` keep the order of the set they are called on, with `union` adding the new items after.
-- Sets are shared references, like lists and maps. A constant set can't change; `copy()` gives one that can.
+- Sets are shared references, like lists and maps. A constant or frozen set can't change; `copy()` gives one that can.
 - A set is Codable when its items are, and is written as a JSON list.
 - A struct, enum or interface called `Set` hides the built-in one in its module.
 
@@ -859,6 +877,7 @@ let grid: [(int, int): string] = [(0, 0): "origin"]
 - A struct that writes its own `operator ==` and lists `Hashable` must also write `fn hash() -> int`, so that equal values hash the same. `hash` takes no parameters.
 - `hash(a, b, ...)` combines the hashes of its arguments into an `int`. Inside a type whose `hash` method takes parameters, `hash(x)` calls that method.
 - Lists compare element by element, maps entry by entry and sets item by item whatever their order, optionals by their value or both `nil`, and records field by field. Each works when its elements have `==`.
+- `==` on a list, map, set, `Bytes`, enum with values or struct with a derived `==` first checks whether both sides are the same object, and if so is `true` without visiting an element or field. This is guaranteed, not an optimization that may come and go: comparing an unchanged state with itself costs the same for a million elements as for one, so a framework can compare old and new state on every rebuild. It reaches inside too: two different lists holding the same inner lists compare those in constant time. It follows that a list holding a float NaN is `==` to itself, as in Swift, though `[float.nan] == [float.nan]` is `false`. A struct that writes its own `operator ==` decides for itself.
 - `===` and `!==` tell whether two references are the same object: structs, lists, maps, sets, `Bytes`, interface values, C handles, enums whose cases carry values (a case of such an enum that carries none is one object, identical wherever it is used), and functions. They don't apply to ints, strings and other values.
 - They work on optionals of these too, as in Swift: two `nil`s are identical and `nil` is never identical to an object, so `old === new` with `old: Element?` and `new: Element` tells whether `old` holds that same element, and `child === nil` whether there is none.
 - Function values are identical when they are copies of one value: `let g = f` gives `f === g`. Two closures made separately are different, even from the same code, since each has its own captured variables; closures that capture nothing and tear-offs of the same function are one value wherever they are made.

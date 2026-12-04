@@ -638,7 +638,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		}
 		if hint := mapMethodHint(recv, name); hint != "" {
 			c.errorAt(m.Name, hint, "%s has no method '%s'", recv, name)
-		} else if name == "len" || name == "keys" || name == "values" || name == "entries" || name == "first" || name == "last" || name == "isEmpty" || name == "graphemeCount" || name == "isCancelled" || name == "isDone" || name == "stream" || name == "isClosed" {
+		} else if name == "len" || name == "keys" || name == "values" || name == "entries" || name == "first" || name == "last" || name == "isEmpty" || name == "isFrozen" || name == "graphemeCount" || name == "isCancelled" || name == "isDone" || name == "stream" || name == "isClosed" {
 			c.errorAt(m.Name, "write it without (): ."+name, "%s is a property, not a method", name)
 		} else {
 			c.errorAt(m.Name, didYouMean(name, builtinMemberNames(recv)), "%s has no method '%s'", recv, name)
@@ -1223,7 +1223,7 @@ func builtinMember(recv Type, name string) *memberSig {
 			return &memberSig{[]slot{{name: "item", typ: l.Elem}}, Bool}
 		case "filter":
 			return &memberSig{[]slot{{name: "keep", typ: &FuncType{Params: []Type{l.Elem}, Result: Bool}}}, &List{Elem: l.Elem}}
-		case "copy", "reversed":
+		case "copy", "reversed", "freeze":
 			return &memberSig{nil, l}
 		case "sort":
 			return &memberSig{[]slot{{name: "by", typ: lessFunc(l.Elem), optional: true}}, Void}
@@ -1287,7 +1287,7 @@ func builtinMember(recv Type, name string) *memberSig {
 			return &memberSig{[]slot{{name: "key", typ: m.Key}}, Bool}
 		case "remove":
 			return &memberSig{[]slot{{name: "key", typ: m.Key}}, &Optional{Elem: m.Value}}
-		case "copy":
+		case "copy", "freeze":
 			return &memberSig{nil, m}
 		case "clear":
 			return &memberSig{nil, Void}
@@ -1377,13 +1377,13 @@ func builtinMemberNames(recv Type) []string {
 		return nil
 	}
 	if _, ok := recv.(*List); ok {
-		return []string{"len", "first", "last", "isEmpty", "push", "pop", "insert", "remove", "removeWhere", "clear",
+		return []string{"len", "first", "last", "isEmpty", "isFrozen", "push", "pop", "insert", "remove", "removeWhere", "clear",
 			"contains", "indexOf", "find", "any", "all", "filter", "map", "flatMap", "reduce",
-			"sort", "sorted", "reversed", "min", "max", "sum", "join", "slice", "copy", "cast"}
+			"sort", "sorted", "reversed", "min", "max", "sum", "join", "slice", "copy", "cast", "freeze"}
 	}
 	if _, ok := recv.(*Map); ok {
-		return []string{"len", "isEmpty", "keys", "values", "entries", "contains", "remove", "clear", "copy",
-			"getOrPut", "update", "filter", "mapValues"}
+		return []string{"len", "isEmpty", "isFrozen", "keys", "values", "entries", "contains", "remove", "clear", "copy",
+			"freeze", "getOrPut", "update", "filter", "mapValues"}
 	}
 	if _, ok := recv.(*Set); ok {
 		return setMemberNames
