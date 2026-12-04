@@ -3070,7 +3070,7 @@ __attribute__((noreturn, cold))
 VX_FN void vx_list_stuck(vx_list *l, int line) {
     if (l->cap == VX_CAP_SORTING) vx_fail(line, "the list changed while it was being sorted");
     if (l->cap == VX_CAP_REMOVING) vx_fail(line, "the list changed while removeWhere was running");
-    vx_fail(line, "can't change a constant list; change a copy made with .copy()");
+    vx_fail(line, "can't change a frozen list; change a copy made with .copy()");
 }
 
 // Prepares [l], whose capacity is negative, for a change at [line]: gives
@@ -3099,7 +3099,8 @@ VX_FN inline int64_t vx_list_share(vx_list *l) {
 // Ends the loop over [l] that [vx_list_share] started, when the data it
 // read was [data] and the list's capacity was [cap].
 VX_FN inline void vx_list_done(vx_list *l, const void *data, int64_t cap) {
-    if (cap >= 0 && l->data == data) l->cap = cap;
+    // A list frozen during the loop stays frozen.
+    if (cap >= 0 && l->data == data && l->cap == VX_CAP_SHARED - cap) l->cap = cap;
 }
 
 VX_FN void vx_list_push(vx_list *l, const void *item) {
@@ -3116,10 +3117,19 @@ VX_FN void vx_list_push(vx_list *l, const void *item) {
     vx_remember(l->data);
 }
 
-// Marks [l] as part of a constant: changing it is then an error.
+// Marks [l] as frozen, as the lists of constants are: changing it is then
+// an error.
 VX_FN vx_list *vx_list_freeze(vx_list *l) {
     l->cap = VX_CAP_FROZEN;
     return l;
+}
+
+// Freezes [l] for `freeze()` at [line]. A loop reading it keeps the data
+// it has, which can no longer change; a list being sorted or filtered by
+// removeWhere can't be frozen until that ends.
+VX_FN vx_list *vx_list_freeze_at(vx_list *l, int line) {
+    if (l->cap == VX_CAP_SORTING || l->cap == VX_CAP_REMOVING) vx_list_stuck(l, line);
+    return vx_list_freeze(l);
 }
 
 // Returns [l], ready to change its length or order at [line].
@@ -3849,7 +3859,7 @@ typedef struct {
     uint64_t next_seq;
     uint64_t epoch;    // changes whenever compaction moves entries
     int32_t kind, vsz, ksz, esz, voff;
-    int32_t frozen;    // set for the maps of constants
+    int32_t frozen;    // set by freeze() and for the maps of constants
     uint64_t emask;    // the layout of an entry
     int32_t *index;    // -1 empty, -2 removed, otherwise an entry number
     char *entries;
@@ -4102,7 +4112,7 @@ VX_FN vx_map *vx_map_freeze(vx_map *m) {
 
 // Returns [m], failing at [line] if it is part of a constant.
 VX_FN inline vx_map *vx_map_mut(vx_map *m, int line) {
-    if (__builtin_expect(m->frozen, 0)) vx_fail(line, "can't change a constant map; change a copy made with .copy()");
+    if (__builtin_expect(m->frozen, 0)) vx_fail(line, "can't change a frozen map; change a copy made with .copy()");
     return m;
 }
 
@@ -4136,7 +4146,7 @@ VX_FN vx_map *vx_set_add_list(vx_map *s, vx_list *l) {
 
 // Returns [s], failing at [line] if it is part of a constant.
 VX_FN inline vx_map *vx_set_mut(vx_map *s, int line) {
-    if (__builtin_expect(s->frozen, 0)) vx_fail(line, "can't change a constant set; change a copy made with .copy()");
+    if (__builtin_expect(s->frozen, 0)) vx_fail(line, "can't change a frozen set; change a copy made with .copy()");
     return s;
 }
 

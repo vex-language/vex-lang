@@ -1140,6 +1140,9 @@ func (c *checker) member(e *ast.MemberExpr) Type {
 		case "len":
 			c.info.Members[e] = &Member{Builtin: "len"}
 			return Int
+		case "isFrozen":
+			c.info.Members[e] = &Member{Builtin: "isFrozen"}
+			return Bool
 		case "isEmpty":
 			c.info.Members[e] = &Member{Builtin: "isEmpty"}
 			return Bool
@@ -1152,6 +1155,9 @@ func (c *checker) member(e *ast.MemberExpr) Type {
 		case "len":
 			c.info.Members[e] = &Member{Builtin: "len"}
 			return Int
+		case "isFrozen":
+			c.info.Members[e] = &Member{Builtin: "isFrozen"}
+			return Bool
 		case "keys":
 			c.info.Members[e] = &Member{Builtin: "keys"}
 			return &List{Elem: x.Key}
@@ -1170,6 +1176,9 @@ func (c *checker) member(e *ast.MemberExpr) Type {
 		case "len":
 			c.info.Members[e] = &Member{Builtin: "len"}
 			return Int
+		case "isFrozen":
+			c.info.Members[e] = &Member{Builtin: "isFrozen"}
+			return Bool
 		case "isEmpty":
 			c.info.Members[e] = &Member{Builtin: "isEmpty"}
 			return Bool
