@@ -158,6 +158,7 @@ pub fn onFatalError(hook: fn(FatalError)) {
 
 /// A signal asking the program to stop, which [onSignal] and [signals]
 /// catch.
+@nonExhaustive
 pub enum Signal {
     /// Ctrl-C in a terminal: SIGINT, or Ctrl-C and Ctrl-Break in a
     /// Windows console.

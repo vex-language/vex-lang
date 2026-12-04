@@ -42,11 +42,13 @@ async fn main() {
         linux => "linux"
         macos => "macos"
         windows => "windows"
+        _ => "other"
     }
     let cpu = match os.arch {
         arm64 => "arm64"
         x64 => "x64"
         armv7 => "armv7"
+        _ => "other"
     }
     println("{system}-{cpu}")
     println(await twice(21))

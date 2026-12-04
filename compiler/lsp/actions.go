@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/diag"
+	"github.com/vex-language/vex-lang/compiler/lexer"
 )
 
 // Hints whose advice is an edit the server can make.
@@ -98,6 +99,10 @@ func quickFix(src string, d diag.Diagnostic, start, end int) (string, []TextEdit
 		if text == m[3] {
 			return "Change to '" + m[1] + "'", edit(start, end, m[1])
 		}
+	case strings.Contains(hint, "_ => ...") && text == "match":
+		if at, indent := lastArmSpot(src, start); at >= 0 {
+			return "Add a _ arm", edit(at, at, indent+`_ => panic("unhandled case")`+"\n")
+		}
 	case noParens.MatchString(hint) && text == "(":
 		if close := matchingParen(src, start); close > 0 {
 			return "Remove the parentheses", []TextEdit{
@@ -135,4 +140,51 @@ func matchingParen(src string, open int) int {
 		}
 	}
 	return -1
+}
+
+// Returns where an arm goes after the last one of the match whose
+// keyword is at [match] in [src], the start of the line of its closing
+// brace, with the indentation of its arms; -1 when the brace doesn't
+// stand on its own line.
+func lastArmSpot(src string, match int) (int, string) {
+	toks, _ := lexer.Tokenize(diag.NewFile("", src))
+	depth := 0
+	open := false
+	for _, t := range toks {
+		if t.Pos.Offset <= match {
+			continue
+		}
+		switch t.Kind {
+		case lexer.LParen, lexer.LBracket:
+			if !open {
+				depth++
+				continue
+			}
+		case lexer.RParen, lexer.RBracket:
+			if !open {
+				depth--
+				continue
+			}
+		}
+		switch {
+		case t.Kind == lexer.LBrace && !open && depth == 0:
+			open, depth = true, 1
+		case t.Kind == lexer.LBrace && open:
+			depth++
+		case t.Kind == lexer.RBrace && open:
+			depth--
+			if depth > 0 {
+				continue
+			}
+			lineStart := strings.LastIndexByte(src[:t.Pos.Offset], '\n') + 1
+			indent := src[lineStart:t.Pos.Offset]
+			if strings.TrimLeft(indent, " \t") != "" {
+				return -1, ""
+			}
+			return lineStart, indent + "    "
+		case t.Kind == lexer.EOF:
+			return -1, ""
+		}
+	}
+	return -1, ""
 }

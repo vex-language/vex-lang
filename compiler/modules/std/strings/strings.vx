@@ -11,3 +11,79 @@ pub fn padLeft(s: string, width: int, fill: string = " ") -> string => s.padStar
 
 /// Returns [s] with [fill] added after it until it is [width] characters long.
 pub fn padRight(s: string, width: int, fill: string = " ") -> string => s.padEnd(width, with: fill)
+
+/// Returns [s] percent-encoded as RFC 3986 says, each byte of its UTF-8
+/// written as `%XX` with upper-case hex digits.
+///
+/// With [component], for a value inside a path segment or a query, only
+/// letters, digits and `-._~` stay as they are: `percentEncode("a b/c")`
+/// is `a%20b%2Fc`. Without it, for a whole URL, the delimiters
+/// `:/?#[]@!$&'()*+,;=` stay too, so `percentEncode("/a b?x=1",
+/// component: false)` is `/a%20b?x=1`. `%` is always encoded, so text that
+/// is already encoded is encoded again. With [form], as HTML forms send
+/// `application/x-www-form-urlencoded` data, a space becomes `+` and `+`
+/// becomes `%2B`.
+pub fn percentEncode(s: string, component: bool = true, form: bool = false) -> string {
+    let out = Bytes()
+    for c in s.toBytes() {
+        if form && c == 0x20 {
+            out.push(0x2b)
+        } else if isUnreserved(c) || !component && isReserved(c) && !(form && c == 0x2b) {
+            out.push(c)
+        } else {
+            out.push(0x25)
+            out.push(hexDigit(c >> 4))
+            out.push(hexDigit(c & 15))
+        }
+    }
+    return out.decodeUtf8() ?? s
+}
+
+/// Returns [s] with its `%XX` escapes decoded, throwing when a `%` isn't
+/// followed by two hex digits or the bytes aren't UTF-8.
+///
+/// `+` stays a `+`, as RFC 3986 says, unless [form] is set: in
+/// `application/x-www-form-urlencoded` data, such as a query sent by an
+/// HTML form, it stands for a space.
+pub fn percentDecode(s: string, form: bool = false) throws -> string {
+    let b = s.toBytes()
+    let out = Bytes()
+    var i = 0
+    while i < b.len {
+        let c = b[i]
+        if c == 0x25 {
+            if i + 2 >= b.len || !isHexDigit(b[i + 1]) || !isHexDigit(b[i + 2]) {
+                throw Error("invalid percent escape at byte {i}: a % must be followed by two hex digits")
+            }
+            out.push(hexValue(b[i + 1]) * 16 + hexValue(b[i + 2]))
+            i += 3
+        } else {
+            out.push(if form && c == 0x2b { 0x20 } else { c })
+            i += 1
+        }
+    }
+    guard let text = out.decodeUtf8() else {
+        throw Error("percent escapes don't decode to UTF-8 text")
+    }
+    return text
+}
+
+/// Returns whether [b] may appear in a URL component without encoding:
+/// letters, digits and `-._~`.
+fn isUnreserved(b: int) -> bool => (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a) || b == 0x2d || b == 0x2e || b == 0x5f || b == 0x7e
+
+/// Returns whether [b] is one of the delimiters RFC 3986 reserves,
+/// `:/?#[]@!$&'()*+,;=`.
+fn isReserved(b: int) -> bool => ":/?#[]@!$&'()*+,;=".toBytes().toList().contains(b)
+
+fn isHexDigit(b: int) -> bool => (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x46) || (b >= 0x61 && b <= 0x66)
+
+/// Returns the upper-case hex digit for [n], from 0 to 15.
+fn hexDigit(n: int) -> int => if n < 10 { 0x30 + n } else { 0x37 + n }
+
+fn hexValue(b: int) -> int {
+    if b <= 0x39 {
+        return b - 0x30
+    }
+    return (b | 0x20) - 0x61 + 10
+}

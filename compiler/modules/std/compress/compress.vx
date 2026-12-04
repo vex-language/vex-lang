@@ -18,6 +18,7 @@ extern fn cError(s: Handle) -> string as "vxz_error"
 const outputStep = 65536
 
 /// A container around DEFLATE data.
+@nonExhaustive
 pub enum Format {
     /// RFC 1952: a header, the data and a CRC-32, as `.gz` files and
     /// HTTP's `Content-Encoding: gzip` hold it. Members joined one after
@@ -38,6 +39,7 @@ fn code(format: Format) -> int => match format {
 }
 
 /// Why compressed data can't be decoded.
+@nonExhaustive
 pub enum CompressError {
     /// The data isn't in the format, or it is damaged: a checksum or size
     /// that doesn't match, an invalid code, or data after the end.

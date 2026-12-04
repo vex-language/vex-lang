@@ -535,6 +535,9 @@ func (b *builder) decl(d ast.Decl) *Decl {
 		if d.Extern {
 			x.Signature = "extern " + x.Signature
 		}
+		if d.NonExhaustive {
+			x.Signature = "@nonExhaustive " + x.Signature
+		}
 		x.Params = typeParamNames(d.TypeParams)
 		for _, c := range d.Cases {
 			m := b.new(Case, c.Name.Name, c, c.Doc)
