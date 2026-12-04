@@ -2,6 +2,7 @@ package cc
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -216,6 +217,37 @@ func TestCrossFailure(t *testing.T) {
 		if got := crossFailure(tt.target, linux, tt.output); tt.want == "" && got != "" || !strings.Contains(got, tt.want) {
 			t.Errorf("crossFailure(%q) = %q, want %q", tt.output, got, tt.want)
 		}
+	}
+}
+
+// A Windows build from another system whose compiler lacks MinGW's
+// headers stops with what to install, before compiling anything.
+func TestWindowsNeedsMinGWHeaders(t *testing.T) {
+	if Host().OS == "windows" {
+		t.Skip("builds for the host")
+	}
+	clang, err := exec.LookPath("clang")
+	if err != nil {
+		t.Skip("clang isn't installed")
+	}
+	win := Target{OS: "windows", Arch: "x64"}
+	sysroot := t.TempDir()
+	_, err = crossFor([]string{clang}, win, sysroot, "")
+	if err == nil || !strings.Contains(err.Error(), "LLVM-MinGW") || strings.Contains(err.Error(), "ctype.h") {
+		t.Errorf("without headers: %v", err)
+	}
+	include := filepath.Join(sysroot, win.triple(), "include")
+	mkdirs(t, sysroot, win.triple()+"/include")
+	if err := os.WriteFile(filepath.Join(include, "ctype.h"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args, err := crossFor([]string{clang}, win, sysroot, "")
+	if err != nil || !slices.Contains(args.front, "--sysroot="+sysroot) {
+		t.Errorf("with headers: %v, %v", args.front, err)
+	}
+	err = CompileWith("int main(void) { return 0; }", filepath.Join(t.TempDir(), "app.exe"), Options{Target: win, Sysroot: t.TempDir()})
+	if err == nil || strings.Contains(err.Error(), "file not found") {
+		t.Errorf("CompileWith: %v", err)
 	}
 }
 

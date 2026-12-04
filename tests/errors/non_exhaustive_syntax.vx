@@ -1,0 +1,32 @@
+// Mistakes with @nonExhaustive.
+@nonExhaustive
+struct S {
+    x: int
+}
+
+@nonExhaustive
+@nonExhaustive
+enum E {
+    a
+}
+
+@nonExhaustive(true)
+enum F {
+    b
+}
+
+enum G {
+    @nonExhaustive
+    c
+}
+
+@nonExhaustive
+fn f() {}
+
+fn main() {}
+
+// error: 2:2: @nonExhaustive can't be used here
+// error: 8:2: @nonExhaustive is written twice
+// error: 13:15: @nonExhaustive takes no arguments
+// error: 19:6: @nonExhaustive can't be used here
+// error: 23:2: @nonExhaustive can't be used here

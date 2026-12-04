@@ -22,6 +22,7 @@ const kindBytes = 4
 const kindJson = 5
 
 /// A failure of a [Storage].
+@nonExhaustive
 pub enum StorageError {
     /// The store's name can't be a file name.
     invalidName(name: string)

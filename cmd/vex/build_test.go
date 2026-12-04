@@ -76,6 +76,46 @@ func TestBuildDebugKeepsOtherCFiles(t *testing.T) {
 	}
 }
 
+// Every kind of output goes into folders that don't exist yet, which the
+// build creates, and an output ending in a separator names a new folder.
+func TestBuildCreatesOutputFolders(t *testing.T) {
+	needCC(t)
+	path := writeFile(t, "fn main() { println(\"hi\") }\n")
+	dir := t.TempDir()
+	kinds := []struct {
+		flag, file string
+	}{
+		{"", cc.Executable("app")},
+		{"--shared", "libapp.so"},
+		{"--archive", "libapp.a"},
+	}
+	if runtime.GOOS == "darwin" {
+		kinds = append(kinds, struct{ flag, file string }{"--reloadable", "libapp.dylib"})
+	}
+	for _, k := range kinds {
+		out := filepath.Join(dir, "out"+k.flag, "nested", k.file)
+		args := []string{"build", path, "-o", out}
+		if k.flag != "" {
+			args = append(args, k.flag)
+		}
+		if code, _, errOut := runCLI(args...); code != exitOK {
+			t.Errorf("%q: code %d, stderr %q", k.flag, code, errOut)
+			continue
+		}
+		if _, err := os.Stat(out); err != nil {
+			t.Errorf("%q: %v", k.flag, err)
+		}
+	}
+	folder := filepath.Join(dir, "newdir", "bin") + string(filepath.Separator)
+	if code, _, errOut := runCLI("build", path, "-o", folder); code != exitOK {
+		t.Fatalf("folder: code %d, stderr %q", code, errOut)
+	}
+	name := strings.TrimSuffix(filepath.Base(path), ".vx")
+	if _, err := os.Stat(filepath.Join(folder, cc.Executable(name))); err != nil {
+		t.Errorf("folder: %v", err)
+	}
+}
+
 func TestBuildOutputFolder(t *testing.T) {
 	src := "fn main() { println(\"hi\") }\n"
 	dir := t.TempDir()
@@ -93,8 +133,7 @@ func TestBuildOutputFolder(t *testing.T) {
 		want string
 	}{
 		{[]string{project, "-o", filepath.Join(project, "p2")}, "is a folder"},
-		{[]string{script, "-o", filepath.Join(dir, "nodir", "out")}, "there is no folder"},
-		{[]string{script, "-o", filepath.Join(dir, "newdir") + string(filepath.Separator)}, "there is no folder"},
+		{[]string{script, "-o", filepath.Join(dir, "ro", "keep", "out")}, "can't create the folder"},
 	} {
 		code, _, errOut := runCLI(append([]string{"build"}, tt.args...)...)
 		if code != exitUsage || !strings.Contains(errOut, tt.want) {

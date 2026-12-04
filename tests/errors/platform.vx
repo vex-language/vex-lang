@@ -10,6 +10,7 @@ fn main() {
     let name = match os.target {
         macos => "mac"
         linux => "linux"
+        windows => "windows"
     }
     if os.arch == .x86 {
         println(name)
@@ -19,6 +20,6 @@ fn main() {
 
 // error: 5:22: expected int, found string
 // error: 7:8: can't compare os.Target with string
-// error: 10:16: match doesn't handle 'windows'
-// error: 14:20: os.Arch has no case or static member 'x86'
-// error: 17:5: can't change constant 'target'
+// error: 10:16: match doesn't handle 'ios', 'android' and 'none'
+// error: 15:20: os.Arch has no case or static member 'x86'
+// error: 18:5: can't change constant 'target'

@@ -770,6 +770,37 @@ fn main() {
 	}
 }
 
+func TestAddWildcardArm(t *testing.T) {
+	src := `import "vex:os"
+
+fn main() {
+    let name = match os.target {
+        macos => "mac"
+        linux => "linux"
+    }
+    println(name)
+}
+`
+	dir := writeFiles(t, map[string]string{"main.vx": src})
+	c := start(t)
+	uri := c.open(filepath.Join(dir, "main.vx"))
+	if len(c.diagnostics(uri)) == 0 {
+		t.Fatal("no diagnostics")
+	}
+	var actions []codeAction
+	decodeInto(t, c.request("textDocument/codeAction", codeActionParams{TextDocument: textDocumentIdentifier{URI: uri}, Range: Range{End: Position{Line: 9}}}), &actions)
+	for _, a := range actions {
+		if a.Title == "Add a _ arm" {
+			want := "        linux => \"linux\"\n        _ => panic(\"unhandled case\")\n    }\n"
+			if got := applyEdits(src, a.Edit.Changes[uri]); !strings.Contains(got, want) {
+				t.Errorf("after the fix:\n%s", got)
+			}
+			return
+		}
+	}
+	t.Errorf("no action to add a _ arm in %+v", actions)
+}
+
 func TestSingleFileAndBrokenCode(t *testing.T) {
 	// Requests on broken code answer without crashing.
 	src := "struct A {\n    x: int\n\nfn main( {\n    let a = A(x: \n    a.\n}\n"

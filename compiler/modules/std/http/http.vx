@@ -12,6 +12,7 @@ import "vex:json" as jsonlib
 import "vex:net"
 
 /// Why a request failed.
+@nonExhaustive
 pub enum HttpError {
     /// The URL can't be used: not `http` or `https`, or malformed.
     invalidUrl(url: string, reason: string)

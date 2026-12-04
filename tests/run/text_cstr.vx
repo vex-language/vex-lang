@@ -1,0 +1,28 @@
+import "vex:runtime"
+
+extern fn strlen(s: string) -> int
+
+/// Returns a joined string of [n] letters, left unreachable by the caller so
+/// its memory is reused with the letters still in it.
+fn junk(n: int, i: int) -> int {
+    let s = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz".substring(0, n) + "{i % 10}"
+    return s.len
+}
+
+fn main() {
+    var total = 0
+    var copies = 0
+    for i in 0..300 {
+        for n in 0..200 {
+            total += junk(30, n)
+        }
+        runtime.collect()
+        let label = "row number {i} in the list"
+        let joined = label + "!"
+        let before = runtime.stats()
+        total += strlen(label) + strlen(joined)
+        copies += runtime.stats().since(before).allocations
+    }
+    println(total)
+    println("copies for C: {copies}")
+}

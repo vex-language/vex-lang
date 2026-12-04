@@ -1,0 +1,16 @@
+/// Records as map keys and set elements: equal records find the same entry,
+/// and named fields match in any order.
+fn main() {
+    var grid: [(int, int): string] = [:]
+    grid[(0, 0)] = "origin"
+    grid[(1, 2)] = "a"
+    grid[(1, 2)] = "b"
+    println(grid.len, grid[(1, 2)] ?? "none", grid[(2, 1)] ?? "none")
+    var named: [({string name, int age}): int] = [:]
+    named[(name: "ann", age: 3)] = 1
+    println(named[(age: 3, name: "ann")] ?? 0)
+    let nested: [((int, string), bool): int] = [((1, "x"), true): 5]
+    println(nested.contains(((1, "x"), true)), nested[((1, "x"), false)] ?? -1)
+    let seen: Set<(int, int)> = [(1, 1), (1, 1), (2, 3)]
+    println(seen.len, seen.contains((2, 3)))
+}

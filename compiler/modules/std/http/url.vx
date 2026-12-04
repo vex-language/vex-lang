@@ -1,3 +1,5 @@
+import "vex:strings"
+
 /// An `http` or `https` URL, split into its parts.
 pub struct Url: Equatable {
     /// `http` or `https`.
@@ -141,9 +143,9 @@ pub struct Url: Equatable {
             if pair.isEmpty {
                 continue
             }
-            let kv = pair.replace("+", " ").split("=", limit: 2)
-            let name = decodeComponent(kv[0]) ?? kv[0]
-            let value = if kv.len > 1 { decodeComponent(kv[1]) ?? kv[1] } else { "" }
+            let kv = pair.split("=", limit: 2)
+            let name = formDecode(kv[0])
+            let value = if kv.len > 1 { formDecode(kv[1]) } else { "" }
             out[name] = value
         }
         return out
@@ -180,6 +182,10 @@ pub struct Url: Equatable {
     /// Returns the URL as text, without its fragment.
     fn toString() -> string => "{scheme}://{authority}{target}"
 }
+
+/// Returns [s] decoded as form data, with `+` as a space, or with only
+/// `+` replaced when an escape is broken.
+fn formDecode(s: string) -> string => try? strings.percentDecode(s, form: true) ?? s.replace("+", " ")
 
 /// Returns whether [s] starts with a scheme such as `https:`.
 fn hasScheme(s: string) -> bool {
@@ -241,33 +247,9 @@ fn encodeWith(s: string, allowed: string) -> string {
 pub fn encodeComponent(s: string) -> string => encodeWith(s, "")
 
 /// Returns [s] with its percent escapes decoded, or nil when an escape is
-/// broken or the result isn't UTF-8. `+` stays as it is.
-pub fn decodeComponent(s: string) -> string? {
-    let b = s.toBytes()
-    let out = Bytes()
-    var i = 0
-    while i < b.len {
-        let c = b[i]
-        if c == 0x25 {
-            if i + 2 >= b.len || !isHexDigit(b[i + 1]) || !isHexDigit(b[i + 2]) {
-                return nil
-            }
-            out.push(hexValue(b[i + 1]) * 16 + hexValue(b[i + 2]))
-            i += 3
-        } else {
-            out.push(c)
-            i += 1
-        }
-    }
-    return out.decodeUtf8()
-}
-
-fn hexValue(b: int) -> int {
-    if b <= 0x39 {
-        return b - 0x30
-    }
-    return (b | 0x20) - 0x61 + 10
-}
+/// broken or the result isn't UTF-8. `+` stays as it is; see
+/// [strings.percentDecode], which throws instead.
+pub fn decodeComponent(s: string) -> string? => try? strings.percentDecode(s)
 
 /// Returns [params] as a query string, each name and value encoded with
 /// [encodeComponent]: `encodeQuery(["q": "a b", "n": "1"])` is

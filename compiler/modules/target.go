@@ -18,29 +18,31 @@ type Target = cc.Target
 func Host() Target { return cc.Host() }
 
 // Returns the source of the enums and constants of `vex:os` that name
-// [t] and whether the build is a [debug] one. A microcontroller target
-// adds the cases `none` and `armv6m`, an iOS target the case `ios` and an
-// Android target the case `android`, which other builds don't have, so
-// their `match` statements need no case for them.
+// [t] and whether the build is a [debug] one. Both enums list every
+// system and architecture on every target and are `@nonExhaustive`, so
+// a `match` on them has a `_` arm and keeps building when one is added.
 func targetSource(t Target, debug bool) string {
-	systems, archs := "macos, linux, windows", "arm64, x64, armv7"
-	switch {
-	case t.Freestanding():
-		systems += ", none"
-		archs += ", armv6m"
-	case t.OS == "ios", t.OS == "android":
-		systems += ", " + t.OS
-	}
 	return fmt.Sprintf(`/// An operating system a program can be built for. `+"`os.target`"+` is the one
-/// the program is built for.
+/// the program is built for; `+"`none`"+` is a microcontroller without one.
+@nonExhaustive
 pub enum Target {
-    %s
+    macos
+    linux
+    windows
+    ios
+    android
+    none
 }
 
 /// A processor architecture a program can be built for. `+"`os.arch`"+` is the
-/// one the program is built for; `+"`armv7`"+` is 32-bit ARM.
+/// one the program is built for; `+"`armv7`"+` is 32-bit ARM and `+"`armv6m`"+` the
+/// Cortex-M0+ of microcontrollers.
+@nonExhaustive
 pub enum Arch {
-    %s
+    arm64
+    x64
+    armv7
+    armv6m
 }
 
 /// The operating system the program is built for. Branches that test it
@@ -58,5 +60,5 @@ pub const isDebug = %t
 /// Whether the program is built for the iOS Simulator rather than a
 /// device; false for every other target.
 pub const isSimulator = %t
-`, systems, archs, t.OS, t.Arch, debug, t.Simulator)
+`, t.OS, t.Arch, debug, t.Simulator)
 }
