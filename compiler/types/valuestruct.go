@@ -48,6 +48,10 @@ func (c *checker) valueCandidate(s *Struct) bool {
 		s.Init != nil || len(s.Interfaces) > 0 || len(s.Members) > 0 || s == c.info.Error || c.identical[s] || len(s.Fields) == 0 {
 		return false
 	}
+	// Each call site's location is one static object, and stays `===`.
+	if core := c.rootUnit.imports[coreKey]; core != nil && s == core.structs["SourceLocation"] {
+		return false
+	}
 	for _, te := range d.Interfaces {
 		if te.Module != "" || len(te.Args) > 0 || te.Name != "Equatable" && te.Name != "Hashable" && te.Name != "Codable" {
 			return false
