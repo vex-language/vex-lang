@@ -1,0 +1,66 @@
+// Programs started with pty: true run on a pseudo-terminal: they see a
+// terminal on all three streams, so stdio flushes each line, and what they
+// print to either stream is read from stdout.
+import "vex:process"
+import "vex:time"
+
+async fn nextLine(p: process.Process) -> string {
+    let line = try? await p.stdout.readLine()
+    return line ?? "end"
+}
+
+async fn main() throws {
+    // sed holds its output back when it goes to a pipe, and writes each
+    // line at once to a terminal.
+    let piped = try process.start(["sed", "s/^/got /"], stdin: .pipe, stdout: .pipe)
+    try await piped.stdin.writeString("first\n")
+    println("pipe:", await time.timeout(nextLine(piped), 300) ?? "nothing yet")
+    piped.stdin.close()
+    println("pipe:", await nextLine(piped))
+    await piped.wait()
+
+    let sed = try process.start(["sed", "s/^/got /"], pty: true)
+    try await sed.stdin.writeString("first\n")
+    println("pty:", await time.timeout(nextLine(sed), 10000) ?? "timed out")
+    try await sed.stdin.writeString("second\n")
+    println("pty:", await nextLine(sed))
+    sed.stdin.close()
+    println("pty:", await nextLine(sed), await sed.wait())
+
+    // Lines arrive while the program still runs.
+    let slow = try process.start(["sh", "-c", "echo one; sleep 1; echo two"], pty: true)
+    println(await nextLine(slow), slow.hasExited)
+    println(await nextLine(slow), await nextLine(slow), await slow.wait())
+
+    // All three streams are the terminal, which is the controlling one.
+    let tty = try process.start(["sh", "-c", "test -t 0 && test -t 1 && test -t 2 && echo terminal; tty > /dev/null && echo controlling; echo oops >&2; exit 7"], pty: true)
+    print(try await tty.stdout.readText())
+    println(await tty.wait())
+    try await tty.stderr.readAll() catch e {
+        println(e)
+    }
+
+    // Input without a final newline still arrives when stdin closes.
+    let cat = try process.start(["cat"], pty: true)
+    try await cat.stdin.writeString("hello\n")
+    println(await nextLine(cat))
+    try await cat.stdin.writeString("partial")
+    cat.stdin.close()
+    println(try await cat.stdout.readText(), await cat.wait())
+
+    // Output waits for the reader, also after the program exits, and more
+    // than the terminal holds gets through.
+    let late = try process.start(["sh", "-c", "echo late"], pty: true)
+    println(await late.wait(), try await late.stdout.readText())
+    let big = try process.start(["sh", "-c", "yes | head -n 50000"], pty: true)
+    let all = try await big.stdout.readAll()
+    println(all.len, await big.wait())
+
+    // Writing once the program is gone fails.
+    let gone = try process.start(["true"], pty: true)
+    await gone.wait()
+    await time.sleep(50)
+    try await gone.stdin.writeString("late\n") catch e {
+        println(e)
+    }
+}

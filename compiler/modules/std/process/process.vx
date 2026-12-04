@@ -13,7 +13,7 @@ extern type Handle as "vxh_proc" release "vxh_proc_free"
 
 extern fn cError() -> string as "vxh_proc_error"
 extern fn cKind() -> int as "vxh_proc_kind"
-extern fn cStart(args: [string], env: [string], clear: bool, dir: string?, stdin: int, stdout: int, stderr: int) -> Handle? as "vxh_proc_start"
+extern fn cStart(args: [string], env: [string], clear: bool, dir: string?, stdin: int, stdout: int, stderr: int, pty: bool) -> Handle? as "vxh_proc_start"
 extern fn cPid(h: Handle) -> int as "vxh_proc_pid"
 extern fn cFd(h: Handle, i: int) -> int as "vxh_proc_fd"
 extern fn cClose(h: Handle, i: int) as "vxh_proc_close"
@@ -392,13 +392,20 @@ fn check(args: [string], env: [string: string], dir: string?) throws(ProcessErro
 /// [clearEnv] is set. The program runs in the folder [dir], this
 /// program's by default, and its three standard streams go where
 /// [stdin], [stdout] and [stderr] say.
-pub fn start(args: [string], dir: string? = nil, env: [string: string] = [:], clearEnv: bool = false, stdin: Stdio = .inherit, stdout: Stdio = .inherit, stderr: Stdio = .inherit) throws(ProcessError) -> Process {
+///
+/// With [pty] set, the three streams are instead one pseudo-terminal, as
+/// under `script`: the program sees a terminal, so it prints a line at a
+/// time and may use colour, and [Process.stdout] reads what it prints to
+/// either stream while [Process.stdin] writes its input. Echo is off and
+/// lines end in `\n` as printed; closing stdin sends the end-of-file
+/// character. Linux and macOS only.
+pub fn start(args: [string], dir: string? = nil, env: [string: string] = [:], clearEnv: bool = false, stdin: Stdio = .inherit, stdout: Stdio = .inherit, stderr: Stdio = .inherit, pty: bool = false) throws(ProcessError) -> Process {
     try check(args, env, dir)
     var pairs: [string] = []
     for name, value in env {
         pairs.push("{name}={value}")
     }
-    guard let h = cStart(args, pairs, clearEnv, dir, stdin.code(), stdout.code(), stderr.code()) else {
+    guard let h = cStart(args, pairs, clearEnv, dir, stdin.code(), stdout.code(), stderr.code(), pty) else {
         throw lastError(args[0])
     }
     return Process(h: h, pid: cPid(h), stdin: Writer(h: h), stdout: Reader(h: h, i: 1, name: "stdout"), stderr: Reader(h: h, i: 2, name: "stderr"))
