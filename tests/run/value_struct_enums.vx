@@ -1,0 +1,100 @@
+// A struct holding enums whose cases carry no values is still stored by
+// value: the field is the case's static object, so making one, storing it
+// in a set or using it as a map key allocates nothing.
+import "vex:isolate"
+import "vex:json"
+import "vex:runtime"
+
+enum FontWeight { regular, bold }
+
+interface Named {
+    fn name() -> string
+}
+
+enum Style: string, Named, Hashable, Codable {
+    normal
+    italic = "slanted"
+
+    fn name() -> string => match self {
+        normal => "Normal"
+        italic => "Italic"
+    }
+}
+
+struct Font: Hashable {
+    let size: float = 16
+    let weight: FontWeight = .regular
+    let style: Style? = nil
+}
+
+extern enum Wrap {
+    none
+    word
+}
+
+struct Label: Equatable {
+    let text: string
+    let font: Font
+    let wrap: Wrap = .word
+}
+
+// A case with values keeps the enum, and so the struct, on the heap.
+enum Fill: Equatable {
+    solid
+    color(value: int)
+}
+
+struct Paint {
+    let fill: Fill
+}
+
+struct Coded: Codable {
+    let size: float
+    let style: Style
+}
+
+fn heavier(f: Font) -> Font => f.copy(weight: .bold)
+
+fn describe(f: Font) -> string => match f {
+    Font(weight: bold) => "bold {f.size}"
+    _ => "regular {f.size}"
+}
+
+async fn main() throws {
+    let before = runtime.stats()
+    var total = 0.0
+    for i in 0..999 {
+        let f = Font(size: 12, weight: if i % 2 == 0 { .bold } else { .regular })
+        if f.weight == .bold { total += f.size }
+    }
+    println("{total} {runtime.stats().since(before).allocations} allocations")
+    let fonts = [Font(size: 12, weight: .bold), Font(size: 12), Font(size: 12, weight: .bold)]
+
+    let set = Set<Font>()
+    let map: [Font: string] = [:]
+    let mid = runtime.stats()
+    for i in 0..99 {
+        set.insert(Font(weight: if i % 3 == 0 { .bold } else { .regular }, style: if i % 2 == 0 { .italic } else { nil }))
+        map[Font(style: .normal)] = "plain"
+    }
+    let grew = runtime.stats().since(mid).allocations
+    println(set.len, map.len, map[Font(style: .normal)] ?? "none", set.contains(Font(weight: .bold, style: .italic)))
+    println(if grew < 20 { "few allocations" } else { "{grew} allocations" })
+
+    let a = Font()
+    let b = Font(size: 16, weight: .regular, style: nil)
+    println(a == b, Set<Font>([a, b]).len, a == heavier(a), heavier(a))
+    println(Font(style: .italic), Font(style: .italic).style?.name() ?? "none", Font(style: .italic).style?.rawValue ?? "")
+    println(fonts, describe(fonts[0]), describe(fonts[1]))
+    println(Label(text: "hi", font: heavier(a)) == Label(text: "hi", font: Font(weight: .bold)), Label(text: "hi", font: a, wrap: .none))
+
+    // Optional structs and enums, and the other isolate gets a copy.
+    let maybe: Font? = Font(weight: .bold)
+    println(maybe?.weight == .bold, maybe ?? a)
+    let sent = await isolate.run { Font(size: 20, weight: .bold, style: .italic) }
+    println(sent, sent.weight == .bold, sent.style == .italic)
+
+    println(Paint(fill: .color(value: 3)).fill == .color(value: 3), Paint(fill: .solid).fill == .solid)
+    let text = json.encode(Coded(size: 1, style: .italic))
+    println(text, try json.decode<Coded>(text).style == .italic)
+}
