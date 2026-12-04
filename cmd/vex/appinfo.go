@@ -23,6 +23,16 @@ type appInfo struct {
 	AndroidMin     int    `json:"androidMin,omitempty"`
 	AndroidTarget  int    `json:"androidTarget,omitempty"`
 	AndroidCompile int    `json:"androidCompile,omitempty"`
+
+	// The sections of package.toml that packages own, by section name.
+	Sections map[string]ownedSection `json:"sections,omitempty"`
+}
+
+// A section of package.toml that a package owns, with its values as
+// JSON.
+type ownedSection struct {
+	Package string         `json:"package"`
+	Values  map[string]any `json:"values"`
 }
 
 // The --build-name and --build-number flags, which replace the version
@@ -54,7 +64,7 @@ func readAppInfo(dir string, v versionFlags, stderr io.Writer) (appInfo, []strin
 	var notes []string
 	file := filepath.Join(dir, modules.ProjectFile)
 	if src, err := os.ReadFile(file); err == nil {
-		proj, errs := modules.ParseProject(diag.NewFile(file, string(src)))
+		proj, errs := modules.ParseProjectUnchecked(diag.NewFile(file, string(src)))
 		if len(errs) > 0 {
 			return appInfo{}, nil, errs
 		}
@@ -65,6 +75,10 @@ func readAppInfo(dir string, v versionFlags, stderr io.Writer) (appInfo, []strin
 		if err := checkToolchain(dir, pkgs, stderr); err != nil {
 			return appInfo{}, nil, err
 		}
+		owned, errs := proj.OwnedSections(pkgs)
+		if len(errs) > 0 {
+			return appInfo{}, nil, errs
+		}
 		p, n, err := modules.ResolvePlatforms(proj, pkgs)
 		if err != nil {
 			return appInfo{}, nil, err
@@ -72,6 +86,16 @@ func readAppInfo(dir string, v versionFlags, stderr io.Writer) (appInfo, []strin
 		notes = n
 		info = appInfo{VersionName: proj.VersionName, BuildNumber: proj.BuildNumber, IOS: p.IOS,
 			AndroidMin: p.AndroidMin, AndroidTarget: p.AndroidTarget, AndroidCompile: p.AndroidCompile}
+		for _, s := range owned {
+			if info.Sections == nil {
+				info.Sections = map[string]ownedSection{}
+			}
+			values := map[string]any{}
+			for k, v := range s.Values {
+				values[modules.TOMLKey(k)] = modules.TOMLValue(v)
+			}
+			info.Sections[s.Name] = ownedSection{Package: s.Package, Values: values}
+		}
 	}
 	if v.name != "" {
 		info.VersionName = v.name

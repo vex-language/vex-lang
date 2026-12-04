@@ -682,8 +682,9 @@ u.tags.push("admin")             // ok: the list itself can still change
 - `let` stops the field from being assigned, not the value inside it from changing: a `let` list can still be pushed to.
 - A default that is `nil` or an empty `[]` or `[:]` needs a type: `parent: Node? = nil`.
 - Fields of generic structs always need a type.
-- A small struct whose fields are all `let` and hold only `int`, `float`, `bool`, `string`, an enum whose cases carry no values, optionals of those, or other such structs (at most 64 bytes in all, where a `string` takes 16 bytes, an optional 8 more except an optional enum, and the other types 8), that lists no interfaces besides `Equatable` and `Hashable` and has no `init`, and that no code compares with `===` or `!==`, is stored inline and passed by value instead of being allocated: `struct Size: Equatable { let width: float; let height: float }` costs no more than two floats, in a list, a field or a return value. Nothing can change such a struct or tell two copies apart, so this is invisible apart from the speed; it is how small geometry types such as sizes, points and rectangles, and styles such as `struct Font: Hashable { let size: float; let weight: FontWeight }`, avoid the collector. An enum field holds the case's single static object; an enum with a case that carries values keeps the struct on the heap. A string field shares its text with every copy, as strings always do.
+- A small struct whose fields are all `let` and hold only `int`, `float`, `bool`, `string`, an enum whose cases carry no values, optionals of those, or other such structs (at most 64 bytes in all, where a `string` takes 16 bytes, an optional 8 more except an optional enum, and the other types 8), that lists no interfaces besides `Equatable`, `Hashable` and `Codable` and has no `init`, and that no code compares with `===` or `!==`, is stored inline and passed by value instead of being allocated: `struct Size: Equatable { let width: float; let height: float }` costs no more than two floats, in a list, a field or a return value. Nothing can change such a struct or tell two copies apart, so this is invisible apart from the speed; it is how small geometry types such as sizes, points and rectangles, and styles such as `struct Font: Hashable { let size: float; let weight: FontWeight }`, avoid the collector. An enum field holds the case's single static object; an enum with a case that carries values keeps the struct on the heap. A string field shares its text with every copy, as strings always do.
 - A `Hashable` one, such as `struct Font: Hashable { let size: float = 16 }`, still hashes and compares by its fields. Sets and maps keep it inline in their entries; turning it into an `AnyHashable` allocates a box holding a copy, as for an `int`.
+- A `Codable` one, such as `struct Point: Equatable, Codable { let x: float; let y: float }`, encodes and decodes as any Codable struct does, its own `encode` and `decode` included, and stays inline: `json.decode<[Point]>(text)` fills the list with the values themselves.
 
 **Fields only the struct changes.** `private(set)` lets a field be read wherever it is visible but only assigned inside the struct's own methods, as in Swift:
 
@@ -1392,6 +1393,27 @@ capabilities = ["push"]
 
 These tables belong to the framework. vex checks only their TOML syntax (keys, and values that are strings in quotes, numbers, `true` or `false`, lists or inline tables) and passes them on to the framework's commands, so the keys and what they mean are documented by the framework. The exceptions are the platform keys below, which vex reads from `[app]`.
 
+**Sections packages own.** A package can own sections of the project files of the apps that use it, such as a UI framework's `[assets]`, by listing them in the `owns` key of its own `[package]`:
+
+```toml
+[package]                # in the framework's package.toml
+name = "ui"
+owns = ["assets"]
+```
+
+```toml
+[assets]                 # in an app that depends on ui
+images = ["images", "icons/app.png"]
+
+[assets.fonts]
+"Inter Bold" = { file = "fonts/inter.ttf", weight = 700 }
+```
+
+- A project may use a section, and any `[name.sub]` table under it, when a package it depends on, directly or through other packages, owns it, and so may the package itself, for its own use. vex checks only the TOML syntax, as for `[app]`; the package documents the keys.
+- Anywhere else it stays an error, `unknown section [assets]`. When another package of the build owns the name, as for a package that writes `[assets]` without depending on `ui`, the hint says so: `[assets] is owned by package:ui; add it as a dependency`.
+- A package can't own a section vex reads itself (`package`, `c`, `deploy`, `dependencies`, `dev-dependencies`, `platforms` or `app`), and a name with a dot is an error. Two packages of one build owning the same name is an error naming both.
+- The package's tools read the tables with `vex build --print-app-info --json` (see below), which adds a `sections` object keyed by section name, each with the owning package and its values as JSON: `"sections":{"assets":{"package":"ui","values":{"images":["images","icons/app.png"]}},"assets.fonts":{...}}`. The language server shows no diagnostic for them.
+
 **Versions and platforms.** An app's `version` can end in its build number, `version = "1.2.0+7"`, as in Flutter's `pubspec.yaml`: `1.2.0` is the version name people see and `7` the build number the stores compare (1 when left out; a whole number from 1 to 2100000000). Package versions are compared without it, as semantic versions ignore build metadata, so `1.2.0+7` meets `version = "1.2"`.
 
 A package declares the oldest systems it supports in `[platforms]`, and an app gets the highest each of its packages asks for, directly or through other packages, unless its `[app]` table sets the key itself:
@@ -1411,7 +1433,7 @@ android-min = 26
 ```
 
 - Other keys in `[platforms]` are errors. When packages ask for different values, the highest wins and `vex check` prints a note naming each, such as `note: ios: using 18.0 from pay over 17.0 by maps`.
-- `vex build --xcode` writes the version and the iOS version into Xcode's settings (see [Targets](#platform-conditionals)), and `vex build --print-app-info --json [project]` prints them for other tools, building nothing: `{"versionName":"1.2.0","buildNumber":7,"ios":"18.0","androidMin":26,"androidTarget":34,"androidCompile":35}`, leaving out keys nothing sets. `--build-name 1.3.0` and `--build-number 12` replace the version name and build number in both, as for a CI build.
+- `vex build --xcode` writes the version and the iOS version into Xcode's settings (see [Targets](#platform-conditionals)), and `vex build --print-app-info --json [project]` prints them for other tools, building nothing: `{"versionName":"1.2.0","buildNumber":7,"ios":"18.0","androidMin":26,"androidTarget":34,"androidCompile":35}`, leaving out keys nothing sets, with the [sections packages own](#modules) under `sections`. `--build-name 1.3.0` and `--build-number 12` replace the version name and build number in both, as for a CI build.
 
 **Toolchain version.** A package says which versions of vex it works with in the `vex` key of `[package]`, as Dart's `environment: sdk:` does:
 

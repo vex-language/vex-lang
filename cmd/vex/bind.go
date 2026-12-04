@@ -235,7 +235,7 @@ func bindProject(dir string) *modules.Project {
 	if err != nil {
 		return nil
 	}
-	proj, errs := modules.ParseProject(diag.NewFile(path, string(src)))
+	proj, errs := modules.ParseProjectUnchecked(diag.NewFile(path, string(src)))
 	if len(errs) > 0 || len(proj.CBinds) == 0 {
 		return nil
 	}
