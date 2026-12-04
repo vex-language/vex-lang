@@ -1,0 +1,19 @@
+tap waits
+tap cancelled: true, live: 1
+saved 1
+save 1 ends
+joined, live: 0
+saved 2
+save 2 ends
+b: 20, a: -1
+plain: 7
+live: 4
+stop 0
+stop 1
+stop 2
+child stops
+cancelled: true, late: true, live: 0
+first done
+second done
+join done
+isolate: 3

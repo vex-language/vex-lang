@@ -114,9 +114,10 @@ func TestIntLiteralsInFloatContext(t *testing.T) {
 }
 
 func TestCalls(t *testing.T) {
-	info, errs := checkMain(t, userDecl+`
+	src := userDecl + `
 fn greet(name: string, greeting: string = "Hi") -> string => "{greeting}, {name}!"
-`, `
+
+fn main() {
     greet("Sam")
     greet("Sam", greeting: "Welcome")
     greet(greeting: "Yo", name: "Kim")
@@ -126,12 +127,30 @@ fn greet(name: string, greeting: string = "Hi") -> string => "{greeting}, {name}
     xs.push(2)
     println(u, xs, xs.contains(2), "x".contains("x"))
     assert(xs.len == 2)
-`)
+}
+`
+	f := diag.NewFile("test.vx", src)
+	tree, err := parser.Parse(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, errs := Check(f, tree)
 	if errs != nil {
 		t.Fatalf("unexpected errors:\n%v", errs)
 	}
+	// [Info.Calls] lists the core module's calls too.
+	own := map[*ast.CallExpr]bool{}
+	ast.Inspect(tree, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok {
+			own[c] = true
+		}
+		return true
+	})
 	kinds := map[CallKind]int{}
 	for call, c := range info.Calls {
+		if !own[call] {
+			continue
+		}
 		kinds[c.Kind]++
 		if c.Kind == FuncCall && len(c.Args) != 2 {
 			t.Errorf("greet call has %d bound args, want 2 (defaults filled)", len(c.Args))
@@ -165,9 +184,10 @@ func TestImplicitSelf(t *testing.T) {
 	if fields < 4 || methods < 3 {
 		t.Errorf("implicit self uses: %d fields, %d methods", fields, methods)
 	}
-	// The core module's SourceLocation.toString is the sixth.
-	if len(info.Selves) != 6 {
-		t.Errorf("got %d methods with self, want 6", len(info.Selves))
+	// The core module's SourceLocation.toString and the four TaskScope
+	// methods that read its tasks make ten.
+	if len(info.Selves) != 10 {
+		t.Errorf("got %d methods with self, want 10", len(info.Selves))
 	}
 }
 

@@ -502,6 +502,8 @@ struct vx_task {
     struct vx_future *waiting;// the future it waits for, while it waits
     vx_task **parked;         // where it is kept while it waits on a stream
     vx_task *parent;          // the task that started it; cancelling one cancels the other
+    struct vx_scope *scope;   // the task scope it was launched in, or NULL
+    vx_task *scope_prev, *scope_next;  // in its scope's list of live tasks
     vx_frame *frames;         // its innermost call, while it isn't running
     const char *origin;       // the function that started it, for traces
     int origin_line;
@@ -6928,6 +6930,43 @@ VX_FN void vx_switch(vx_task *to, bool ending) {
 #endif
 }
 
+// A task scope: tasks launched from it aren't children of the task that
+// launched them, so they outlive its cancellation, and are cancelled
+// together by the scope instead. Its tasks are linked through their own
+// fields, so it allocates nothing per task.
+typedef struct vx_scope {
+    vx_task *head;            // the live tasks; not traced, as tasks aren't on the heap
+    struct vx_future *idle;   // settled once no task is left, while join waits
+    bool cancelled;
+} vx_scope;
+
+// The scope the next task started by [vx_go_f] is launched in.
+VX_DATA VX_TLS vx_scope *vx_launch_scope;
+
+VX_FN void vx_scope_link(vx_scope *s, vx_task *t) {
+    t->scope = s;
+    t->scope_prev = NULL;
+    t->scope_next = s->head;
+    if (s->head) s->head->scope_prev = t;
+    s->head = t;
+}
+
+VX_FN void vx_future_done(struct vx_future *f, const void *value);
+
+// Takes [t] out of its scope, waking those waiting for the scope to empty.
+VX_FN void vx_scope_unlink(vx_task *t) {
+    vx_scope *s = t->scope;
+    if (t->scope_prev) t->scope_prev->scope_next = t->scope_next;
+    else s->head = t->scope_next;
+    if (t->scope_next) t->scope_next->scope_prev = t->scope_prev;
+    t->scope = NULL;
+    if (!s->head && s->idle) {
+        struct vx_future *idle = s->idle;
+        s->idle = NULL;
+        vx_future_done(idle, NULL);
+    }
+}
+
 VX_FN void vx_task_free(vx_task *t) {
     for (size_t i = 0; i < vx_tasks_len; i++) {
         if (vx_tasks[i] == t) {
@@ -6935,10 +6974,15 @@ VX_FN void vx_task_free(vx_task *t) {
             break;
         }
     }
-    // Its children now belong to its own parent.
+    // Its children now belong to its own parent. Those of a scope's task
+    // join the scope, which can still cancel and wait for them.
     for (size_t i = 0; i < vx_tasks_len; i++) {
-        if (vx_tasks[i]->parent == t) vx_tasks[i]->parent = t->parent;
+        vx_task *c = vx_tasks[i];
+        if (c->parent != t) continue;
+        c->parent = t->parent;
+        if (t->scope && !c->scope) vx_scope_link(t->scope, c);
     }
+    if (t->scope) vx_scope_unlink(t);
     if (vx_spare_len < 64) {
 #ifdef VX_ASAN
         // Frames that ended without returning leave their redzones behind.
@@ -7023,12 +7067,22 @@ VX_FN vx_task *vx_task_make(void (*entry)(void *), void *arg) {
     return t;
 }
 
+VX_FN void vx_future_settle(struct vx_future *f, int32_t state);
+
 // Starts a task that runs [entry] with [arg] and settles [f], which may be
 // NULL, and runs it until it first waits. It is a child of the running
-// task.
+// task, unless [vx_launch_scope] names a scope to launch it in; in a
+// cancelled scope it doesn't start, and [f] is cancelled.
 VX_FN void vx_go_f(void (*entry)(void *), void *arg, struct vx_future *f) {
+    vx_scope *s = vx_launch_scope;
+    vx_launch_scope = NULL;
+    if (s && s->cancelled) {
+        if (f) vx_future_settle(f, 3);
+        return;
+    }
     vx_task *t = vx_task_make(entry, arg);
-    t->parent = vx_cur;
+    if (s) vx_scope_link(s, t);
+    else t->parent = vx_cur;
 #ifdef VX_TRACES
     if (vx_top) {
         t->origin = vx_top->name;
@@ -7211,6 +7265,63 @@ VX_FN void vx_cancel(vx_future *f) {
     // A channel posts under its lock, so its message is already here, and
     // goes back to the channel now.
     if (f->chan) vx_drain();
+}
+
+// Returns a new task scope, with no tasks.
+VX_FN void *vx_scope_new(void) {
+    return vx_alloc_obj(sizeof(vx_scope), VX_FIELD(vx_scope, idle, 1));
+}
+
+// Starts the function value [fn] with [spawn], its spawner, as a task of
+// the scope [s], and returns its future.
+VX_FN vx_future *vx_scope_launch(vx_scope *s, vx_future *(*spawn)(vx_fn), vx_fn fn) {
+    vx_launch_scope = s;
+    vx_future *f = spawn(fn);
+    vx_launch_scope = NULL;
+    return f;
+}
+
+// Cancels every live task of the scope [p], and every task launched in it
+// from now on.
+VX_FN void vx_scope_cancel(void *p) {
+    vx_scope *s = p;
+    s->cancelled = true;
+    // The oldest is last, and they stop in the order they were launched.
+    vx_task *t = s->head;
+    while (t && t->scope_next) t = t->scope_next;
+    for (; t; t = t->scope_prev) vx_task_cancel(t);
+}
+
+VX_FN bool vx_scope_cancelled(void *p) { return ((vx_scope *)p)->cancelled; }
+
+// Returns how many tasks of the scope [p] haven't finished.
+VX_FN int64_t vx_scope_count(void *p) {
+    int64_t n = 0;
+    for (vx_task *t = ((vx_scope *)p)->head; t; t = t->scope_next) n++;
+    return n;
+}
+
+// Reports whether the running task belongs to the scope [p], or was
+// started by a task that does.
+VX_FN bool vx_scope_inside(void *p) {
+    for (vx_task *t = vx_cur; t; t = t->parent) {
+        if (t->scope == p) return true;
+    }
+    return false;
+}
+
+// Returns a future that completes once the scope [p] has no live tasks.
+VX_FN vx_future *vx_scope_idle(void *p) {
+    vx_scope *s = p;
+    if (s->idle) return s->idle;
+    vx_future *f = vx_future_new(0, 0);
+    if (!s->head) {
+        vx_future_done(f, NULL);
+        return f;
+    }
+    s->idle = f;
+    vx_remember(s);
+    return f;
 }
 
 // Finishes the running task [t], which never runs again.
@@ -7496,6 +7607,9 @@ VX_FN void vx_sig_mark(void);
 
 VX_FN void vx_async_mark(void) {
     vx_sig_mark();
+    for (size_t i = 0; i < vx_tasks_len; i++) {
+        if (vx_tasks[i]->scope) vx_mark_range((const char *)&vx_tasks[i]->scope, (const char *)(&vx_tasks[i]->scope + 1));
+    }
     for (size_t i = 0; i < vx_timers_len; i++) vx_mark_range((const char *)&vx_timers[i].future, (const char *)(&vx_timers[i].future + 1));
     if (vx_remote) vx_mark_range((const char *)vx_remote, (const char *)(vx_remote + vx_remote_len));
     for (size_t i = 0; i < vx_fd_waiters_len; i++) vx_mark_range((const char *)&vx_fd_waiters[i].future, (const char *)(&vx_fd_waiters[i].future + 1));
