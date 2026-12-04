@@ -27,8 +27,9 @@ type Project struct {
 	// when the version has none.
 	BuildNumber int
 
-	// The Vex version the package needs, such as "0.2".
-	Vex string
+	// The toolchain versions the package works with, from the `vex` key;
+	// nil when it sets none.
+	Vex *VexConstraint
 
 	// C code built into the program: source files relative to the project
 	// folder, libraries to link, and extra flags for the C compiler.
@@ -482,7 +483,13 @@ func ParseProject(f *diag.File) (*Project, diag.List) {
 			}
 			proj.Version, proj.VersionName, proj.BuildNumber = s, name, n
 		case "vex":
-			proj.Vex = s
+			c, msg := parseVexConstraint(s)
+			if msg != "" {
+				fail(vcol, len(val), `write vex = ">=0.2.0", or a range such as ">=0.2.0 <0.4.0"`, "%s", msg)
+				continue
+			}
+			c.File, c.Pos = f, f.PosOf(start+vcol-1)
+			proj.Vex = c
 		case "description", "repository", "license", "homepage":
 		default:
 			fail(col, len(key), "known keys are name, version, vex, description, repository, license, homepage", "unknown key '%s' in [package]", key)
