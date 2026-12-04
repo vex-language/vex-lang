@@ -407,6 +407,10 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	// An output naming a folder, such as the project's own folder, puts
 	// the program inside it. A folder that merely shares the program's
 	// name, or holds its modules, is an error.
+	if err := makeOutputFolder(*out); err != nil {
+		fmt.Fprintf(stderr, "vex: can't create the folder %s\n", *out)
+		return exitUsage
+	}
 	if info, err := os.Stat(*out); err == nil && info.IsDir() {
 		if !named && !same(*out, prog.Dir) || moduleFolder(*out, prog) {
 			fmt.Fprintf(stderr, "vex: %s is a folder; choose another name with -o\n", *out)
@@ -428,12 +432,12 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	case !uf2:
 		*out = sys.Executable(*out)
 	}
-	if msg := checkOutput(*out, sources); msg != "" {
+	if msg := prepareOutput(*out, sources); msg != "" {
 		fmt.Fprintf(stderr, "vex: %s\n", msg)
 		return exitUsage
 	}
 	if output != cc.Program {
-		if msg := checkOutput(libraryHeader(*out), sources); msg != "" {
+		if msg := prepareOutput(libraryHeader(*out), sources); msg != "" {
 			fmt.Fprintf(stderr, "vex: %s\n", msg)
 			return exitUsage
 		}
@@ -444,7 +448,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	if output == cc.Reloadable {
 		opts.HostArchive = hostArchiveFile(*out)
 		opts.InstallName = "lib" + name + ".dylib"
-		if msg := checkOutput(opts.HostArchive, sources); msg != "" {
+		if msg := prepareOutput(opts.HostArchive, sources); msg != "" {
 			fmt.Fprintf(stderr, "vex: %s\n", msg)
 			return exitUsage
 		}
@@ -806,9 +810,10 @@ func moduleFolder(dir string, prog *modules.Program) bool {
 	return false
 }
 
-// Returns why the program can't be written to [out], or "" when it can.
-// [sources] are the program's own files, which it must not replace.
-func checkOutput(out string, sources []string) string {
+// Returns why the program can't be written to [out], or "" when it can,
+// creating the folders it goes in when they are missing. [sources] are
+// the program's own files, which it must not replace.
+func prepareOutput(out string, sources []string) string {
 	if info, err := os.Stat(out); err == nil && info.IsDir() {
 		return fmt.Sprintf("%s is a folder; choose another name with -o", out)
 	}
@@ -818,9 +823,8 @@ func checkOutput(out string, sources []string) string {
 		}
 	}
 	dir := filepath.Dir(out)
-	info, err := os.Stat(dir)
-	if err != nil || !info.IsDir() {
-		return fmt.Sprintf("can't write %s: there is no folder %s", out, dir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Sprintf("can't write %s: can't create the folder %s", out, dir)
 	}
 	f, err := os.CreateTemp(dir, ".vex-")
 	if err != nil {
@@ -829,6 +833,15 @@ func checkOutput(out string, sources []string) string {
 	f.Close()
 	os.Remove(f.Name())
 	return ""
+}
+
+// Creates the folder [out] names when it ends in a path separator, so
+// the output goes inside it like an existing folder.
+func makeOutputFolder(out string) error {
+	if out == "" || !os.IsPathSeparator(out[len(out)-1]) {
+		return nil
+	}
+	return os.MkdirAll(out, 0o755)
 }
 
 // Returns why a debug build can't keep its C code in [path], or "" when
@@ -1033,6 +1046,10 @@ func buildTestArchive(prog *modules.Program, info *types.Info, opts cc.Options, 
 	}
 	name = archiveStem(name) + "_test"
 	// An output naming a folder puts the library inside it.
+	if err := makeOutputFolder(out); err != nil {
+		fmt.Fprintf(stderr, "vex: can't create the folder %s\n", out)
+		return exitUsage
+	}
 	named := out != ""
 	if info, err := os.Stat(out); named && err == nil && info.IsDir() {
 		out, named = filepath.Join(out, name), false
@@ -1042,7 +1059,7 @@ func buildTestArchive(prog *modules.Program, info *types.Info, opts cc.Options, 
 	out = libraryFile(out, named, opts.Target, cc.Archive)
 	sources := append(slices.Clip(prog.Sources), opts.Sources...)
 	for _, f := range []string{out, libraryHeader(out)} {
-		if msg := checkOutput(f, sources); msg != "" {
+		if msg := prepareOutput(f, sources); msg != "" {
 			fmt.Fprintf(stderr, "vex: %s\n", msg)
 			return exitUsage
 		}
