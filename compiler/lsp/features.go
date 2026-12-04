@@ -236,6 +236,9 @@ func declHeader(s *symbol) string {
 		if d.Extension {
 			kw = "extension type"
 		}
+		if d.ValueStruct {
+			kw = "@valueStruct " + kw
+		}
 		return kw + " " + d.Name.Name + typeParamList(d.TypeParams) + supers(d.Interfaces)
 	case *ast.EnumDecl:
 		list := d.Interfaces
