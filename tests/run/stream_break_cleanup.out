@@ -1,0 +1,14 @@
+break cleanup
+after break
+return cleanup
+returned 2
+throw cleanup
+caught Error(message: "stopped at 2")
+labeled 0 cleanup
+labeled 1 cleanup
+after labeled
+got 1
+twoValues cleanup
+after twoValues
+cancelled reader cleanup
+after cancel

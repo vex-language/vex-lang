@@ -8108,12 +8108,18 @@ VX_FN bool vx_stream_next(vx_stream *s, void *out, int line) {
 }
 
 // Stops reading [s] when a for await loop ends: a stream function that
-// is still running is cancelled.
+// is still running is cancelled, and the loop waits until its body has
+// unwound, so its defers run before the code after the loop, as a
+// generator's do.
 VX_FN void vx_stream_stop(vx_stream *s) {
     if (!s->entry || s->closed) return;
     s->closed = true;
     s->started = true;
+    vx_task *body = s->done->task;
     vx_cancel(s->done);
+    if (!body || body == vx_cur || vx_cur == &vx_main_task) return;
+    // The body's end closes the stream, which wakes the reader.
+    while (s->done->task) vx_stream_park(&s->reader);
 }
 
 // The work of [vx_first] for one of its futures.
