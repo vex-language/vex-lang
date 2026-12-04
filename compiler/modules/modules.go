@@ -661,6 +661,21 @@ type loader struct {
 
 	// The path in [fsys] of each file read.
 	paths map[*diag.File]string
+
+	// The sections the packages of the build own, by package.
+	owners *ownerIndex
+}
+
+// Returns the sections the packages [pkgs] own, directly or through the
+// packages they use, reading their project files from the loader's
+// files.
+func (l *loader) sectionOwners(pkgs map[string]*Package) (map[string]string, diag.List) {
+	if l.owners == nil {
+		l.owners = newOwnerIndex(func(file string) ([]byte, error) {
+			return fs.ReadFile(l.fsys, strings.TrimPrefix(filepath.ToSlash(file), l.opts.volume))
+		})
+	}
+	return l.owners.owners(pkgs)
 }
 
 // Reports whether [m] may become test support by importing vex:testing: a
@@ -1073,7 +1088,9 @@ func (l *loader) project(dir string) (*Project, error) {
 	}
 	l.source(p)
 	f := diag.NewFile(l.display(p), string(src))
-	proj, errs := ParseProject(f)
+	proj, errs := ParseProjectUnchecked(f)
+	owners, oerrs := l.sectionOwners(l.opts.Packages)
+	errs = append(append(errs, oerrs...), proj.checkSections(owners, owners)...)
 	if len(errs) > 0 {
 		return nil, errs
 	}

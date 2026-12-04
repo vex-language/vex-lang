@@ -48,7 +48,7 @@ func readManifest(dir string) (*manifest, error) {
 
 // Parses project file [f].
 func parseManifest(f *diag.File) (*manifest, error) {
-	proj, errs := modules.ParseProject(f)
+	proj, errs := modules.ParseProjectUnchecked(f)
 	m := &manifest{name: proj.Name, file: f}
 	seen := map[string]int{}
 	section := ""

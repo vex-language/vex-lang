@@ -270,3 +270,19 @@ func TestToolchainConstraintDiagnostic(t *testing.T) {
 		t.Errorf("diagnostics: %+v", ds)
 	}
 }
+
+// A section a package owns has no diagnostic; one nothing owns does.
+func TestOwnedSectionDiagnostic(t *testing.T) {
+	dir := writeFiles(t, map[string]string{
+		"app/package.toml": "[package]\nname = \"app\"\n\n[dependencies]\nui = { path = \"../ui\" }\n\n[assets]\nimages = [\"images\"]\n\n[asets]\n",
+		"app/main.vx":      "import \"package:ui\"\nfn main() { ui.f() }\n",
+		"ui/package.toml":  "[package]\nname = \"ui\"\nowns = [\"assets\"]\n",
+		"ui/ui.vx":         "pub fn f() {}\n",
+	})
+	c := start(t)
+	c.diagnostics(c.open(filepath.Join(dir, "app", "main.vx")))
+	ds := c.diags[pathToURI(filepath.Join(dir, "app", "package.toml"))]
+	if len(ds) != 1 || ds[0].Message != "unknown section [asets]" || ds[0].Range.Start != (Position{Line: 9, Character: 0}) {
+		t.Errorf("diagnostics: %+v", ds)
+	}
+}

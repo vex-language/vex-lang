@@ -106,7 +106,9 @@ $(SRCROOT)/$(INFOPLIST_FILE) sets to a literal value.
 App info: vex build --print-app-info --json [project folder] prints the
 app's versionName, buildNumber, ios, androidMin, androidTarget and
 androidCompile as JSON, resolved from package.toml and its packages,
-leaving out what nothing sets, and builds nothing. --build-name and
+leaving out what nothing sets, and builds nothing. The sections of
+package.toml that packages own (owns = ["assets"] in a package) are under
+"sections", by section name, with the owning package and the values. --build-name and
 --build-number replace the version here too.
 `
 

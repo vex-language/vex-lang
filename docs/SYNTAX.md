@@ -1373,6 +1373,27 @@ capabilities = ["push"]
 
 These tables belong to the framework. vex checks only their TOML syntax (keys, and values that are strings in quotes, numbers, `true` or `false`, lists or inline tables) and passes them on to the framework's commands, so the keys and what they mean are documented by the framework. The exceptions are the platform keys below, which vex reads from `[app]`.
 
+**Sections packages own.** A package can own sections of the project files of the apps that use it, such as a UI framework's `[assets]`, by listing them in the `owns` key of its own `[package]`:
+
+```toml
+[package]                # in the framework's package.toml
+name = "ui"
+owns = ["assets"]
+```
+
+```toml
+[assets]                 # in an app that depends on ui
+images = ["images", "icons/app.png"]
+
+[assets.fonts]
+"Inter Bold" = { file = "fonts/inter.ttf", weight = 700 }
+```
+
+- A project may use a section, and any `[name.sub]` table under it, when a package it depends on, directly or through other packages, owns it, and so may the package itself, for its own use. vex checks only the TOML syntax, as for `[app]`; the package documents the keys.
+- Anywhere else it stays an error, `unknown section [assets]`. When another package of the build owns the name, as for a package that writes `[assets]` without depending on `ui`, the hint says so: `[assets] is owned by package:ui; add it as a dependency`.
+- A package can't own a section vex reads itself (`package`, `c`, `deploy`, `dependencies`, `dev-dependencies`, `platforms` or `app`), and a name with a dot is an error. Two packages of one build owning the same name is an error naming both.
+- The package's tools read the tables with `vex build --print-app-info --json` (see below), which adds a `sections` object keyed by section name, each with the owning package and its values as JSON: `"sections":{"assets":{"package":"ui","values":{"images":["images","icons/app.png"]}},"assets.fonts":{...}}`. The language server shows no diagnostic for them.
+
 **Versions and platforms.** An app's `version` can end in its build number, `version = "1.2.0+7"`, as in Flutter's `pubspec.yaml`: `1.2.0` is the version name people see and `7` the build number the stores compare (1 when left out; a whole number from 1 to 2100000000). Package versions are compared without it, as semantic versions ignore build metadata, so `1.2.0+7` meets `version = "1.2"`.
 
 A package declares the oldest systems it supports in `[platforms]`, and an app gets the highest each of its packages asks for, directly or through other packages, unless its `[app]` table sets the key itself:
@@ -1392,7 +1413,7 @@ android-min = 26
 ```
 
 - Other keys in `[platforms]` are errors. When packages ask for different values, the highest wins and `vex check` prints a note naming each, such as `note: ios: using 18.0 from pay over 17.0 by maps`.
-- `vex build --xcode` writes the version and the iOS version into Xcode's settings (see [Targets](#platform-conditionals)), and `vex build --print-app-info --json [project]` prints them for other tools, building nothing: `{"versionName":"1.2.0","buildNumber":7,"ios":"18.0","androidMin":26,"androidTarget":34,"androidCompile":35}`, leaving out keys nothing sets. `--build-name 1.3.0` and `--build-number 12` replace the version name and build number in both, as for a CI build.
+- `vex build --xcode` writes the version and the iOS version into Xcode's settings (see [Targets](#platform-conditionals)), and `vex build --print-app-info --json [project]` prints them for other tools, building nothing: `{"versionName":"1.2.0","buildNumber":7,"ios":"18.0","androidMin":26,"androidTarget":34,"androidCompile":35}`, leaving out keys nothing sets, with the [sections packages own](#modules) under `sections`. `--build-name 1.3.0` and `--build-number 12` replace the version name and build number in both, as for a CI build.
 
 **Toolchain version.** A package says which versions of vex it works with in the `vex` key of `[package]`, as Dart's `environment: sdk:` does:
 
