@@ -3189,6 +3189,7 @@ let names = people.map { p in
 - A block names its parameters before `in`, on the line of the `{`: `{ a, b in ... }`. Their types come from the function the call expects.
 - A block for a function of one parameter can leave it unnamed and call it `it`, as in Kotlin. A variable named `it` that is already in scope wins; name the parameter then.
 - When the function returns a value, the block's last expression is that value. `return` works too. An `if` with an `else`, or a `match`, that ends the block is the value too: `pick { w in if w > 600 { "wide" } else { "narrow" } }`. When the function's result type isn't fixed, as with a generic `T`, it comes from the branches.
+- Only the last expression is the value; one before it that makes a value and drops it is an error, so `{ i in Row(i); Cell(i) }` can't silently lose the `Row`: the compiler says "the value of Row(...) is unused". This covers a struct made without an `init` block, an enum case, `copy(...)` and a lookup by raw value, as well as values with no effect at all (a literal, a name, an operator expression, a closure). Write `let _ = Row(i)` to drop one on purpose. A call of a function or method is never reported, even when it returns a value, because it may be there for its effects.
 - In the head of `if`, `while`, `for` and `match`, a `{` starts the body, so a call there needs parentheses: `if xs.any(fn(x) => x > 1) { ... }`.
 
 **Builder blocks.** When a trailing block fills a list parameter, it builds that list: each line is one element. `let`, `var`, `if`, `for` and `...` work inside, with braces as in ordinary code:
@@ -3304,6 +3305,8 @@ while let job = queue.next() {            // loops until the value is nil
 let name = findUser(2)?.name ?? "guest"   // ?. gives nil if the left side is nil; ?? gives a default
 let boss = user?.manager?.name            // string?: each step after an optional needs ?.
 user?.greet()                             // runs only when user isn't nil
+user?.age = 31                            // assigns only when user isn't nil
+user?.manager?.age += 1                   // each ?. may stop the statement
 let top = scores?[0]                      // ?[ ] indexes an optional list, map or string
 
 if user == nil { ... }
@@ -3353,7 +3356,8 @@ for line in lines {
 - A `case` condition doesn't have to cover every value, and leaves a later `match` on the same value checking every case as before.
 - The names a `guard` binds can't be used in its `else` block, which must leave.
 - `user.name` on a `User?` is an error. Use `user?.name`, `if let` or `guard let`.
-- `xs?[i]` is nil when `xs` is nil, and otherwise `xs[i]`: an index out of range still stops the program. On a map, `m?[k]` is nil when the map is nil or the key is missing. Assigning through `?[ ]` is an error, as through `?.`.
+- `xs?[i]` is nil when `xs` is nil, and otherwise `xs[i]`: an index out of range still stops the program. On a map, `m?[k]` is nil when the map is nil or the key is missing.
+- `a?.b = c`, `a?.b.c = c`, `a?[i] = c` and compound forms such as `a?.n += 1` assign only when `a` isn't nil. `a` is read once, and when it is nil nothing happens and the right side isn't worked out, as in Swift. It means `if let t = a { t.b = c }`, so the usual rules apply to the assignment itself: the value must fit the field, a `let` field can't be changed, and `a` must be optional (`?.` on a plain value is an error: write `.`). With several links, as in `a?.b?.c = 1`, a nil at any of them stops the statement. `self` is never optional, so there is no `self?.x = ...`; a closure that holds an optional value writes `box?.x = ...` the same way.
 - There's no force unwrap: every optional is checked.
 - `?` comes last in a type: `[int?]` is a list of optional ints, and `[int]?` is an optional list. Write `(fn() -> int)?` for an optional function that returns a value; `fn()?` needs no parentheses.
 - Optionals print as their value or `nil`.
