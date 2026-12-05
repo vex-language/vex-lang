@@ -376,6 +376,7 @@ let color = if selected { blue } else { gray }   // if gives a value; there is n
 for i in 0..5 { }           // 0 to 4
 for i in 1..=5 { }          // 1 to 5
 for fruit in fruits { }
+for c in "héllo" { }        // each character
 for i, fruit in fruits { }  // with the index
 
 while running {

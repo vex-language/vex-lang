@@ -97,6 +97,8 @@ func (g *gen) listMember(e *ast.CallExpr, c *types.Call, l *types.List, cs []str
 			list, start, f, cs[1], list, g.lessFunc(l.Elem, true), f, result)
 	case "reversed":
 		return "vx_list_reversed(" + cs[0] + ")"
+	case "enumerated":
+		return g.enumeratedList(g.info.Types[e].(*types.List).Elem, l.Elem, cs[0])
 	case "insert":
 		return fmt.Sprintf("({ vx_list *%s = vx_list_mut(%s, %d); %s = %s; vx_list_insert(%s, &%s, %s, %d); })",
 			list, cs[0], line, decl(l.Elem, x), cs[1], list, x, cs[2], line)

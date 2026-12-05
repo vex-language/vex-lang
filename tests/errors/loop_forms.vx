@@ -1,0 +1,13 @@
+// Mistakes with the list and string loop forms.
+fn main() {
+    let xs = [1, 2]
+    for i in 5 {}
+    for (i, x) in zip(xs) {}
+    for (i, x) in zip(xs, 3) {}
+    let n = xs.indices.size
+}
+
+// error: 4:14: can't loop over a value of type int
+// error: 5:19: zip takes 2 lists
+// error: 6:27: zip needs lists, found int
+// error: 7:24: Range has no member 'size'
