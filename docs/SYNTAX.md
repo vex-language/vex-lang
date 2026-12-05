@@ -3802,7 +3802,7 @@ async fn main() {
 }
 ```
 
-`isolate.run(f)` gives a `Future<T>` of what `f` returns, or `Future<T, E>` when it throws. It takes a closure or the name of a top-level function with no parameters. What the closure uses is copied when it starts, and its result is copied back.
+`isolate.run(f)` gives a `Future<T>` of what `f` returns, or `Future<T, E>` when it throws. It takes a closure or the name of a top-level function with no parameters. What the closure uses is copied when it starts. Its result, or its error, comes back without a copy: the isolate ends with it, so the memory holding it is handed to the waiting isolate, which takes it in in time that doesn't grow with the result's size. The program sees what a copy would give, frozen lists, maps and sets included, which come back changeable. The result is copied instead when the isolate still has tasks or callbacks pending, or when it holds a constant, which belongs to the main isolate.
 
 **Channels** carry messages between isolates that keep running. `isolate.spawn(f)` starts an isolate that runs until `f` and its tasks are done:
 
@@ -3835,7 +3835,7 @@ async fn main() {
 - Ints, floats, bools, strings, lists, maps, optionals, structs and enums are copied, deeply. Objects shared or in cycles stay shared and cyclic in the copy. Functions, futures, C handles and interface values can't be copied, and using them in an isolate's closure, its result or a channel is a compile-time error.
 - The program ends when `main` and its tasks are done, even if spawned isolates are still running. Keep `main` waiting on a channel when it needs their results.
 - `isolate.cores()` gives the number of processor cores, for sizing a pool of workers.
-- The memory an isolate used is freed when it ends. A channel is freed once no isolate can reach it any more, no receive waits on it and no message on its way holds it; a channel inside a message that is never received is kept until the program ends.
+- The memory an isolate used is freed when it ends, except what holds an `isolate.run` result, which joins the waiting isolate's heap. A channel is freed once no isolate can reach it any more, no receive waits on it and no message on its way holds it; a channel inside a message that is never received is kept until the program ends.
 
 ## Tests
 
