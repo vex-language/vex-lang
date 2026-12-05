@@ -537,6 +537,8 @@ struct vx_task {
     void *arg;
     bool done;
     bool cancelled;           // stops at its next await
+    uint32_t unwinds;         // how often a call it made unwound, cancelled
+    uint32_t deferring;       // the awaits in deferred blocks it is in
     struct vx_future *future; // the future it settles, or NULL
     struct vx_future *waiting;// the future it waits for, while it waits
     vx_task **parked;         // where it is kept while it waits on a stream
@@ -8164,9 +8166,10 @@ VX_FN void *vx_await(vx_future *f) {
 
 // Like [vx_await], for an await in generated code: a cancelled task, and
 // one whose future was cancelled, returns NULL with vx_cur->cancelled set
-// and unwinds.
+// and unwinds. A future that already settled gives its result even in a
+// cancelled task, for an await in a deferred block.
 VX_FN void *vx_await_user(vx_future *f) {
-    if (!vx_wait_until(f)) return NULL;
+    if (f->state == 0 && !vx_wait_until(f)) return NULL;
     if (f->state == 3) {
         vx_awaited_cancelled();
         vx_unwind();

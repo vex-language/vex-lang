@@ -3717,7 +3717,7 @@ let screen = loadScreen()
 screen.cancel()                 // cancels a and b too
 ```
 
-- A cancelled task stops at its next `await` that waits for a future or a timer; the code after it never runs, but its deferred blocks do, as Swift and Kotlin run `defer` and `finally`. An `await` inside them returns at once. Work that never awaits runs to its end.
+- A cancelled task stops at its next `await` that waits for a future or a timer; the code after it never runs, but its deferred blocks do, as Swift and Kotlin run `defer` and `finally`. An `await` inside them returns at once: it gives the value of a future that has finished and of an async function that returns without waiting, also in the async functions the block calls, and a timer such as `time.sleep` ends at once. An `await` with no value to give, of a future still running or of an async function that had to stop, ends that deferred block, after the blocks deferred inside it, and the code goes on with the next one; an `await` of a `Future<void>` just returns. A `for await` loop inside them ends. Work that never awaits runs to its end.
 - A task waiting for a cancelled future stops too, so cancellation reaches the code that needed the result. In code that isn't async, `run` of a cancelled future stops the program with an error; check `f.isCancelled` first.
 - Cancelling a task also cancels every task it started that is still running, and theirs in turn.
 - `time.timeout(f, ms)` is a future of the value as an optional: the value when `f` finishes in time, otherwise `nil`. Errors from `f` still need `try`. For a `Future<void>` it gives whether `f` finished. A future whose value is already optional can't be timed out, since `nil` would be ambiguous.

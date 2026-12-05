@@ -1,0 +1,107 @@
+// An await in a deferred block of a cancelled task doesn't wait: a value
+// that is ready is given, a timer returns at once, and an await with no
+// value to give ends that deferred block.
+import "vex:time"
+
+async fn quick() -> int => 5
+
+async fn slow() -> int {
+    defer { println("slow cleanup") }
+    await time.sleep(1000)
+    return 9
+}
+
+async fn chain() -> int {
+    let v = await quick()
+    return v + 1
+}
+
+async fn work(ready: Future<int>) {
+    defer {
+        println("outer start")
+        await time.sleep(1000)
+        println("outer after sleep")
+    }
+    defer {
+        defer { println("nested cleanup") }
+        println("a")
+        let v = await quick()
+        println("b", v)
+        println("c", await chain())
+        println("d", await ready)
+        let w = await slow()
+        println("never", w)
+    }
+    await time.sleep(1000)
+}
+
+async fn pending(f: Future<int>) {
+    defer {
+        println("pending start")
+        let v = await f
+        println("pending never", v)
+    }
+    await time.sleep(1000)
+}
+
+async fn loops() {
+    defer {
+        var seen = 0
+        for await n in nums("inner") {
+            seen += 1
+            if n == 1 { break }
+        }
+        println("loop in defer saw", seen)
+    }
+    await time.sleep(1000)
+}
+
+async fn nums(name: string) -> Stream<int> {
+    defer {
+        println("{name} stream start")
+        await time.sleep(5)
+        let v = await quick()
+        println("{name} stream end", v)
+    }
+    var i = 0
+    while true {
+        yield i
+        i += 1
+    }
+}
+
+async fn calm() {
+    defer {
+        let start = time.nanos()
+        await time.sleep(20)
+        println("calm waited", time.nanos() - start >= 15000000)
+    }
+    println("calm body")
+}
+
+async fn main() {
+    let ready = quick()
+    let f = work(ready)
+    await time.sleep(10)
+    f.cancel()
+    await time.sleep(20)
+    println("main after cancel")
+
+    let never = slow()
+    let p = pending(never)
+    await time.sleep(5)
+    p.cancel()
+    never.cancel()
+    await time.sleep(5)
+
+    for await n in nums("outer") { if n == 1 { break } }
+    println("after loop")
+
+    let l = loops()
+    await time.sleep(5)
+    l.cancel()
+    await time.sleep(20)
+
+    await calm()
+    println("end")
+}

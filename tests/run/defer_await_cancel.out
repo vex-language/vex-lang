@@ -1,0 +1,18 @@
+a
+b 5
+c 6
+d 5
+slow cleanup
+nested cleanup
+outer start
+outer after sleep
+main after cancel
+pending start
+slow cleanup
+outer stream start
+outer stream end 5
+after loop
+loop in defer saw 0
+calm body
+calm waited true
+end

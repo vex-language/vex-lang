@@ -1545,7 +1545,7 @@ async fn main() {
 	// Unwinding a cancelled task lets the list change in place again
 	// and ends the generator, as a break would.
 	for _, leave := range []string{`vx_list_done\(`, `vx_gen_close\(`} {
-		re := regexp.MustCompile(`if \(__builtin_expect\(vx_cur->cancelled, 0\)\) \{ ` + leave)
+		re := regexp.MustCompile(`if \(__builtin_expect\(vx_cur->cancelled[^{]*, 0\)\) \{ ` + leave)
 		if !re.MatchString(c) {
 			t.Errorf("no %s when a cancelled task unwinds", leave)
 		}
