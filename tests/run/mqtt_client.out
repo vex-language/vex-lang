@@ -11,7 +11,7 @@ retained left: 0
 raw: Bytes(4 bytes: 20 02 00 00)
 bad: ["Status.connected", "Status.disconnected"], connected: false
 bad publishes: the connection was lost: MQTT protocol error: PUBLISH to the topic "#", which isn't a topic name
-pings in 2.3 seconds: true
+first ping after the keep-alive: true
 pinger log: ["connect pinger user -", "subscribe [(\"pinger/#\", 1)]"]
 resend log: ["connect resend user -", "publish sensors/r qos 1 retain false dup true"]
 subscriber acks: ["puback", "puback", "pubrec", "pubcomp", "puback", "puback"]
