@@ -138,6 +138,16 @@ void vex_start(void);
 // milliseconds until the next timer, or -1 when nothing is pending.
 int64_t vex_poll(void);
 
+// Runs ready work as vex_poll does, until nothing more is ready or
+// vex_now_ns() reaches deadline_ns, checked between tasks: a task runs on
+// to its next wait. Returns 0 while work is left ready, so the host polls
+// again next frame, otherwise what vex_poll returns.
+int64_t vex_poll_until(int64_t deadline_ns);
+
+// Returns the monotonic clock vex_poll_until's deadline is measured on, in
+// nanoseconds. It may be called from any thread, before vex_start too.
+int64_t vex_now_ns(void);
+
 // Lets Vex free the context of a callback that C no longer calls.
 void vex_release(void *ctx);
 
