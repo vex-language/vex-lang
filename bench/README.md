@@ -47,6 +47,7 @@ go run ./bench/nbody 1000
 | `fannkuch` | Fannkuch-redux of 10 | Swapping list elements in place |
 | `mandelbrot` | Mandelbrot set on a 3000 × 3000 grid | Tight float loops |
 | `strings` | Builds, joins, splits, replaces and searches strings | Interpolation, string methods, `+` |
+| `loops` | Loops over a list, map, set, ranges and a custom Iterable, and `any`, `all`, `reduce` and `find` with capturing closures | Iteration and list helpers, which should allocate nothing |
 | `maps` | 2 million inserts, 4 million lookups and 1 million removals, then word counts | Hash maps with int and string keys |
 | `sort` | Sorts 3 million ints and 750,000 strings | `sort()`, `sorted()` |
 | `json` | Encodes 1000 records to JSON and decodes them, 200 times | `vex:json` against `encoding/json` |

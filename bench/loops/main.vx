@@ -1,0 +1,54 @@
+/// Loops over lists, maps, sets, ranges and a custom Iterable, and runs
+/// list helpers with closures that capture locals, as a frame's diffing
+/// and layout code does.
+import "vex:os"
+
+/// Counts down from [n] to 1.
+struct Countdown: Iterable<int> {
+    n: int
+
+    fn iterator() -> Iterator<int> => CountdownIterator(left: n)
+}
+
+struct CountdownIterator: Iterator<int> {
+    left: int
+
+    fn next() -> int? {
+        if left == 0 { return nil }
+        left -= 1
+        return left + 1
+    }
+}
+
+fn main() {
+    let args = os.args()
+    let rounds = if args.isEmpty { 3000 } else { int(args[0]) }
+    let size = 100_000
+    var xs: [int] = []
+    var m: [int: int] = [:]
+    var s = Set<int>()
+    for i in 0..size {
+        xs.push(i % 1000)
+        if i % 10 == 0 {
+            m[i] = i % 7
+            s.insert(i)
+        }
+    }
+    var total = 0
+    var found = 0
+    for r in 0..rounds {
+        for x in xs { total = total &+ x }
+        for i, x in xs { total = total &+ (i ^ x) }
+        for k, v in m { total = total &+ k &* v }
+        for x in s { total = total &+ x }
+        for i in (0..size).step(3) { total = total &+ i }
+        for i in (0..size).reversed() { total = total &+ (i & r) }
+        for x in Countdown(n: size) { total = total &+ x }
+        let limit = 990 + r % 20
+        if xs.any(fn(x) => x > limit) { found += 1 }
+        if xs.all(fn(x) => x < limit) { found += 1 }
+        total = total &+ xs.reduce(0) { a, x in a &+ (x ^ r) }
+        if let at = xs.find(fn(x) => x == limit - 1) { total = total &+ at }
+    }
+    println("loops({rounds}) = {total} {found}")
+}

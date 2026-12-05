@@ -1,0 +1,73 @@
+loops
+list: 0 0
+list with index: 0 0
+list of strings: 0 0
+map keys: 0 0
+map keys and values: 0 0
+map .keys: 2 2
+map .values: 2 2
+map .entries: 2 2
+set: 0 0
+range: 0 0
+range inclusive: 0 0
+range step: 0 0
+range reversed: 0 0
+range value: 0 0
+string chars: 2 2
+string toBytes: 2 2
+Bytes: 0 0
+user Iterable: 0 0
+user Iterable with index: 0 0
+Iterable interface value: 1 1
+Iterable parameter: 1 1
+generic Iterable parameter: 0 0
+generic list parameter: 0 0
+generator: 1 1
+enumerated: 3 3
+Iterable map: 3 3
+list of records: 0 0
+list of value structs: 0 0
+helpers
+contains: 0 0
+contains string: 0 0
+indexOf: 0 0
+find: 0 0
+any: 0 0
+all: 0 0
+reduce: 0 0
+sum: 0 0
+min: 0 0
+any capturing a local: 0 0
+any capturing a var: 0 0
+any capturing a var declared in a loop: 0 0
+closure kept in a variable: 10 1010
+map: 2 2
+filter: 3 9
+sorted: 4 4
+sorted by: 4 4
+sort by: 2 2
+reversed: 2 2
+slice: 2 2
+copy: 2 2
+flatMap: 24 2030
+join: 2 2
+set toList: 2 2
+range toList: 2 2
+Bytes toList: 2 2
+map filter: 5 17
+map mapValues: 3 3
+map update capturing a local: 0 0
+getOrPut capturing a local: 2 2
+sort by capturing a local: 2 2
+reduce capturing in a loop: 0 0
+int key lookups: 0 0
+string key lookups: 0 0
+struct key lookups: 0 0
+value struct key lookups: 0 0
+set contains: 0 0
+string compare and hash: 0 0
+struct compare and hash: 0 0
+optional unwrapping: 0 0
+value struct temporaries: 0 0
+calls to a closure: 0 0
+string interpolation: 20 2020

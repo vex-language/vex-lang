@@ -79,13 +79,20 @@ func (c *checker) callbackSig(te *ast.FuncType) *FuncType {
 	return ft
 }
 
+// The functions a library's runtime exports, which an export fn can't be
+// named.
+var runtimeEntryNames = map[string]bool{
+	"vex_start": true, "vex_poll": true, "vex_poll_until": true, "vex_now_ns": true,
+	"vex_release": true, "vex_wake_fd": true, "vex_stop": true,
+}
+
 // Reports types in the signature of extern or export function [f] that
 // can't cross into C.
 func (c *checker) nativeTypes(f *Func) {
 	what, hint := "passed to C", "C functions take int, float, bool, string, string?, sized numbers such as int32, extern types, extern structs and enums, pointers, Bytes, [string] and fn(...) callbacks"
 	if f.Decl.Export {
 		switch name := f.Decl.Name.Name; {
-		case name == "vex_poll" || name == "vex_release":
+		case runtimeEntryNames[name]:
 			c.errorAt(f.Decl.Name, "use another name", "'%s' is already exported by the Vex runtime", name)
 		case cLibraryNames[name]:
 			c.errorAt(f.Decl.Name, "use another name, such as my_"+name, "export function '%s' would clash with the C library function of that name", name)
