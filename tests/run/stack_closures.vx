@@ -1,0 +1,132 @@
+// stress: 50
+var kept: [fn() -> int] = []
+var leaked: [Walker] = []
+
+/// Walks the strings of a list, keeping each in a new list as it goes.
+struct Words: Iterable<string> {
+    items: [string]
+
+    fn iterator() -> Iterator<string> => WordIterator(items: items, at: 0, seen: [])
+}
+
+struct WordIterator: Iterator<string> {
+    items: [string]
+    at: int
+    seen: [string]
+
+    fn next() -> string? {
+        if at == items.len { return nil }
+        let word = "{items[at]}!"
+        seen.push(word)
+        at += 1
+        return word
+    }
+}
+
+/// An iterator whose next stores itself, so it must stay on the heap.
+struct Walk: Iterable<int> {
+    n: int
+
+    fn iterator() -> Iterator<int> => Walker(left: n)
+}
+
+struct Walker: Iterator<int> {
+    left: int
+
+    fn next() -> int? {
+        if left == 0 { return nil }
+        leaked.push(self)
+        left -= 1
+        return left
+    }
+}
+
+/// An iterator whose next calls another of its methods.
+struct Steps: Iterable<int> {
+    n: int
+
+    fn iterator() -> Iterator<int> => Stepper(left: n)
+}
+
+struct Stepper: Iterator<int> {
+    left: int
+
+    fn step() -> int {
+        left -= 1
+        return left
+    }
+
+    fn next() -> int? => if left == 0 { nil } else { step() }
+}
+
+fn firstLong(words: Words) -> string {
+    for w in words {
+        if w.len > 3 { return w }
+    }
+    return "none"
+}
+
+fn main() {
+    var count = 0
+    let xs = [3, 1, 4, 1, 5, 9, 2, 6]
+    let big = xs.filter { x in
+        count += 1
+        return x > 3
+    }
+    println(big, count)
+
+    // A closure inside a helper's closure keeps the variable alive after.
+    var total = 0
+    let doubled = xs.map { x in
+        kept.push(fn() -> int {
+            total += x
+            return total
+        })
+        return x * 2
+    }
+    println(doubled)
+    for f in kept { f() }
+    println(total)
+
+    var rows: [[int]] = []
+    for i in 0..5 {
+        var hits = 0
+        let row = xs.map { x in
+            if x > i { hits += 1 }
+            return x * i
+        }
+        rows.push(row)
+        println(i, hits)
+    }
+    println(rows[4])
+
+    var order: [string] = []
+    var names = ["b": 2, "a": 1, "c": 3]
+    names.update("a") { v in
+        order.push("update")
+        return v + count
+    }
+    let got = names.getOrPut("d") { names.len * 10 }
+    println(names, got, order)
+    let sorted = xs.sorted { a, b in
+        if a % 2 == b % 2 { a < b } else { a % 2 < b % 2 }
+    }
+    println(sorted)
+
+    let words = Words(items: ["a", "bc", "def", "ghij", "kl"])
+    var joined: [string] = []
+    for i, w in words {
+        joined.push("{i}:{w}")
+        if i == 3 { break }
+    }
+    println(joined)
+    println(firstLong(words))
+
+    var left: [int] = []
+    for x in Walk(n: 3) { left.push(x) }
+    println(left, leaked.len, leaked[0].left)
+
+    var steps: [int] = []
+    for x in Steps(n: 4) { steps.push(x) }
+    println(steps)
+}
