@@ -76,6 +76,7 @@ var micro = map[string]struct {
 	want string
 }{
 	"isolates": {[]string{"100", "3"}, "isolates(100) = 4195367"},
+	"json":     {[]string{"200", "3"}, "json(200) = 58921"},
 }
 
 // Builds each program of micro/, which time parts of the runtime from
