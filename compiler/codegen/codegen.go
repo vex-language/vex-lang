@@ -3066,12 +3066,14 @@ func (g *gen) builtin(c *types.Call, result types.Type, line int) string {
 	})
 }
 
-// The built-in members that call a function argument only while they
-// run, and never keep it, by the kind of receiver.
-var callingMembers = map[string]map[string]bool{
-	"list": {"sort": true, "sorted": true, "removeWhere": true, "find": true, "any": true, "all": true,
-		"filter": true, "map": true, "flatMap": true, "reduce": true},
-	"map": {"getOrPut": true, "update": true, "filter": true, "mapValues": true},
+// The argument positions of the built-in members that take a function
+// they only call while they run, and never keep or return, by the kind of
+// receiver. Other arguments, such as the starting value of `reduce` or the
+// key of `getOrPut`, may be kept and are not listed.
+var callingMembers = map[string]map[string][]int{
+	"list": {"sort": {0}, "sorted": {0}, "removeWhere": {0}, "find": {0}, "any": {0}, "all": {0},
+		"filter": {0}, "map": {0}, "flatMap": {0}, "reduce": {1}},
+	"map": {"getOrPut": {1}, "update": {1}, "filter": {0}, "mapValues": {0}},
 }
 
 // Generates the call [e] of the built-in member [c]. A closure written as
@@ -3092,9 +3094,9 @@ func (g *gen) memberBuiltin(e *ast.CallExpr, c *types.Call, line int) string {
 	return "({ " + strings.Join(decls, " ") + " " + code + "; })"
 }
 
-// Adds to [g.stackLits] the closures written as arguments of [c], a
-// built-in member call, when the member never keeps them, and reports
-// whether it is such a member.
+// Adds to [g.stackLits] the closures written as the arguments of [c], a
+// built-in member call, that the member only calls and never keeps, and
+// reports whether it takes such an argument.
 func (g *gen) markStackLits(c *types.Call) bool {
 	kind := ""
 	switch g.info.Types[c.Recv].(type) {
@@ -3103,11 +3105,15 @@ func (g *gen) markStackLits(c *types.Call) bool {
 	case *types.Map:
 		kind = "map"
 	}
-	if !callingMembers[kind][c.Builtin] {
+	at, ok := callingMembers[kind][c.Builtin]
+	if !ok {
 		return false
 	}
-	for _, a := range c.Args {
-		if lit, ok := a.(*ast.FuncLit); ok && !lit.Async {
+	for _, i := range at {
+		if i >= len(c.Args) {
+			continue
+		}
+		if lit, ok := c.Args[i].(*ast.FuncLit); ok && !lit.Async {
 			g.stackLits[lit] = true
 		}
 	}

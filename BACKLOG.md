@@ -355,6 +355,7 @@ Goal: code that runs inside a frame can't allocate, block or wait, checked at co
 - [x] **V-901** Fuzz targets as a release gate: Go native fuzzers for the lexer, parser and `vex fmt` (never a panic, positioned errors, idempotent formatting that keeps the tree's shape), the type checker (no panic or hang), code generation (no panic) and JSON decoding (straight into a type and through a `Json` value must agree), seeded from `tests/run`, `tests/errors` and the examples, and run time-boxed by the CI fuzz job (S)
 - [x] **V-902** Non-finite floats in JSON: decoding a number too large for a `float` is a `mismatch` error on both the direct and the `Json` routes, and encoding infinity or NaN stops the program instead of writing `null`, which doesn't decode back (S)
 - [x] **V-904** Awaits in deferred blocks of a cancelled task return at once with their value when it is there (`await quick()` gives 5, `time.sleep` ends at once, also in the async functions the block calls), as the docs say, instead of the first `await` silently ending the block; one with no value ends that block only, for tasks and for streams left early (S)
+- [x] **V-903** Stack closures and iterators never escape: only the function arguments a built-in member calls and never keeps get a stack environment (not `reduce`'s starting value or `getOrPut`'s key), and an iterator struct with a `didSet` field stays on the heap, since `didSet` sees `self` (S)
 
 ---
 

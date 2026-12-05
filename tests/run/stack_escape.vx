@@ -1,0 +1,167 @@
+// stress: 20
+var fns: [fn() -> int] = []
+var leaked: [Walker] = []
+var peeks: [fn() -> int] = []
+
+/// Picks a closure through reduce, whose starting value is returned.
+fn pick(fs: [fn() -> int], seed: int) -> fn() -> int {
+    let s = "seed {seed}"
+    return fs.reduce(fn() -> int => s.len + seed, fn(acc, f) => acc)
+}
+
+/// Returns the closure that getOrPut stores as a map value.
+fn stored(seed: int) -> fn() -> int {
+    var hits = seed
+    let m: [string: fn() -> int] = [:]
+    return m.getOrPut("k", fn() => fn() -> int {
+        hits += 1
+        return hits
+    })
+}
+
+/// Keeps closures that map makes, each capturing the same variable.
+fn makers(xs: [int]) -> [fn() -> int] {
+    var total = 1000
+    return xs.map { x in
+        total += x
+        return fn() -> int => total + x
+    }
+}
+
+/// Keeps the closure that update stores as the new value.
+fn updated(seed: int) -> fn() -> int {
+    var n = seed
+    var m: [string: fn() -> int] = ["k": fn() => 0]
+    m.update("k") { old in fn() -> int => n + old() }
+    n += 1
+    return m["k"] ?? fn() => -1
+}
+
+/// Reduces with a starting closure and a callback both capturing a
+/// variable, so its box must outlive the call.
+fn mixed(xs: [int]) -> fn() -> int {
+    var c = 0
+    let f = xs.reduce(fn() -> int => c) { acc, x in
+        c += x
+        return acc
+    }
+    c += 100
+    return f
+}
+
+/// Reduces with named arguments in the other order.
+fn named(xs: [int], k: int) -> fn() -> int {
+    let tag = "k{k}"
+    return xs.reduce(fn() -> int => tag.len * k) { acc, x in acc }
+}
+
+/// Stores itself from a didSet on a field written by next.
+struct Walk: Iterable<int> {
+    n: int
+
+    fn iterator() -> Iterator<int> => Walker(left: n, tag: "walker-{n}")
+}
+
+struct Walker: Iterator<int> {
+    left: int {
+        didSet { leaked.push(self) }
+    }
+    tag: string
+
+    fn next() -> int? {
+        if left == 0 { return nil }
+        left -= 1
+        return left
+    }
+}
+
+/// Keeps a closure over `self` made in a didSet.
+struct Peek: Iterable<int> {
+    n: int
+
+    fn iterator() -> Iterator<int> => Peeker(left: n, base: n * 10)
+}
+
+struct Peeker: Iterator<int> {
+    left: int {
+        didSet { peeks.push(fn() -> int => base + left) }
+    }
+    base: int
+
+    fn next() -> int? {
+        if left == 0 { return nil }
+        left -= 1
+        return left
+    }
+}
+
+/// Keeps a closure that reads a field, so captures `self`.
+struct Grab: Iterable<int> {
+    n: int
+
+    fn iterator() -> Iterator<int> => Grabber(left: n)
+}
+
+struct Grabber: Iterator<int> {
+    left: int
+
+    fn next() -> int? {
+        if left == 0 { return nil }
+        left -= 1
+        fns.push(fn() -> int => left * 7)
+        return left
+    }
+}
+
+/// Writes a computed property from next, whose setter keeps `self`.
+struct Prop: Iterable<int> {
+    n: int
+
+    fn iterator() -> Iterator<int> => Proper(raw: n)
+}
+
+struct Proper: Iterator<int> {
+    raw: int
+    get left -> int => raw
+    set left(v: int) {
+        fns.push(fn() -> int => raw + 1000)
+        raw = v
+    }
+
+    fn next() -> int? {
+        if left == 0 { return nil }
+        left -= 1
+        return left
+    }
+}
+
+fn smash(n: int) -> int {
+    var a = [n, n, n, n, n, n, n, n, n, n, n, n]
+    var s = 0
+    for v in a { s += v }
+    let q = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz{n}"
+    return s + [q, q, q].len
+}
+
+fn walk(it: Iterable<int>) -> int {
+    var t = 0
+    for v in it { t += v }
+    return t
+}
+
+fn main() {
+    let a = pick([], 7)
+    let b = stored(42)
+    let c = makers([1, 2, 3])
+    let d = updated(5)
+    let e = mixed([1, 2, 3])
+    let f = named([1], 3)
+    println(walk(Walk(n: 3)), walk(Peek(n: 3)), walk(Grab(n: 2)), walk(Prop(n: 2)))
+    println(smash(0x41414141))
+    println(a(), b(), b(), c[0](), c[2](), d(), e(), f())
+    for w in leaked { println(w.left, w.tag) }
+    for p in peeks { print(p(), "") }
+    println()
+    for g in fns { print(g(), "") }
+    println()
+}
