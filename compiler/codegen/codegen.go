@@ -1821,6 +1821,9 @@ func (g *gen) forStmt(s *ast.ForStmt) {
 		g.bytesLoop(s)
 		return
 	}
+	if g.pairLoop(s) || g.charsLoop(s) {
+		return
+	}
 	if it := g.info.Iterables[s]; it != nil {
 		g.iterableLoop(s, it)
 		return
@@ -2640,6 +2643,8 @@ func (g *gen) value(e ast.Expr) string {
 			if _, ok := g.info.Types[e.X].(*types.Map); ok {
 				return "((" + g.expr(e.X) + ")->len == 0)"
 			}
+		case "indices":
+			return "vx_range_new(0, (" + g.expr(e.X) + ")->len, false)"
 		case "entries":
 			return g.mapEntries(g.info.Types[e.X].(*types.Map), g.expr(e.X))
 		case "isCancelled":
@@ -3039,6 +3044,9 @@ func (g *gen) builtin(c *types.Call, result types.Type, line int) string {
 		case "jsonRead":
 			return fmt.Sprintf("%s(%s, &%s)", g.jsonDecodeFunc(result), cs[0], g.tries[len(g.tries)-1].err)
 		case "jsonText":
+		case "zip":
+			ta, tb := g.info.Types[c.Args[0]].(*types.List), g.info.Types[c.Args[1]].(*types.List)
+			return g.zippedList(result.(*types.List).Elem, ta.Elem, tb.Elem, cs[0], cs[1])
 			return fmt.Sprintf("%s(%s, %s)", g.jsonEncodeFunc(g.info.Types[c.Args[0]]), cs[0], cs[1])
 		case "AnyHashable":
 			return cs[0]

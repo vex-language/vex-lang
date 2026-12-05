@@ -1149,6 +1149,9 @@ func (c *checker) member(e *ast.MemberExpr) Type {
 		case "first", "last":
 			c.info.Members[e] = &Member{Builtin: name}
 			return &Optional{Elem: x.Elem}
+		case "indices":
+			c.info.Members[e] = &Member{Builtin: "indices"}
+			return Range
 		}
 	case *Map:
 		switch name {

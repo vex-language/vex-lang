@@ -1,0 +1,73 @@
+fn show(xs: [int]) -> string => xs.map { str(it) }.join(",")
+
+fn main() {
+    let xs = [10, 20, 30]
+    let ys = ["a", "b"]
+    let empty: [int] = []
+
+    for i in xs.indices { print(i, "") }
+    println("")
+    for i in empty.indices { println("never {i}") }
+    println(xs.indices, xs.indices.len, empty.indices.isEmpty)
+
+    for (i, x) in xs.enumerated() { print("{i}={x}", "") }
+    println("")
+    for (i, x) in xs.enumerated() {
+        if i == 0 { continue }
+        if i == 2 { break }
+        println("{i} {x}")
+    }
+    for (i, _) in empty.enumerated() { println("never {i}") }
+    println(xs.enumerated())
+    let pairs = xs.enumerated()
+    println(pairs.len, pairs[2].$1, pairs[2].$2)
+
+    for (x, y) in zip(xs, ys) { println("{x} {y}") }
+    for (y, x) in zip(ys, xs) { println("{y} {x}") }
+    for (x, y) in zip(xs, empty) { println("never {x} {y}") }
+    println(zip(xs, ys))
+    println(zip(ys, ys).len, zip(xs, xs))
+
+    // Elements added during a loop aren't visited.
+    var grow = [1, 2]
+    for (i, x) in grow.enumerated() { grow.push(x + i + 10) }
+    println(show(grow))
+    var other = [5, 6, 7]
+    for (a, b) in zip(grow, other) {
+        other.push(a)
+        grow.push(b)
+    }
+    println(show(grow), show(other))
+    var same = [1, 2, 3]
+    for (a, b) in zip(same, same) { same.push(a * b) }
+    println(show(same))
+
+    fn firstBig(limit: int) -> int {
+        for (i, x) in xs.enumerated() {
+            if x > limit { return i }
+        }
+        return -1
+    }
+    println(firstBig(15), firstBig(99))
+
+    let text = "aé€😀\u{e9}"
+    var count = 0
+    for c in text {
+        count += 1
+        print("{c}.{c.len}", "|")
+    }
+    println("")
+    println(count, text.len)
+    for c in "" { println("never {c}") }
+    for i, c in "xyz" { print("{i}{c}", " ") }
+    println("")
+    for c in "a-b-c" {
+        if c == "-" { continue }
+        if c == "c" { break }
+        println(c)
+    }
+    for c in "ab".chars() { print(c, ";") }
+    println("")
+    let n = "héllo"
+    for c in n { println(c.upper()) }
+}

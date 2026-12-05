@@ -180,6 +180,31 @@ fn main() {
         for c in s.chars() { sink += c.len }
         return runtime.stats().since(before).allocations
     }
+    report("list indices") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        for i in xs.indices { sink += i }
+        return runtime.stats().since(before).allocations
+    }
+    report("list enumerated") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        for (i, x) in xs.enumerated() { sink += i + x }
+        return runtime.stats().since(before).allocations
+    }
+    report("zip") { n in
+        let xs = ints(n)
+        let ys = names(n)
+        let before = runtime.stats()
+        for (x, y) in zip(xs, ys) { sink += x + y.len }
+        return runtime.stats().since(before).allocations
+    }
+    report("string characters") { n in
+        let s = "é".repeat(n)
+        let before = runtime.stats()
+        for c in s { sink += c.len }
+        return runtime.stats().since(before).allocations
+    }
     report("string toBytes") { n in
         let s = "a".repeat(n)
         let before = runtime.stats()

@@ -390,6 +390,9 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 		}
 		return Invalid
 	}
+	if name == "zip" {
+		return c.zipCall(e)
+	}
 	c.checkArgs(e)
 	var names []string
 	for n := range c.funcs {
@@ -1237,6 +1240,8 @@ func builtinMember(recv Type, name string) *memberSig {
 			return &memberSig{[]slot{{name: "keep", typ: &FuncType{Params: []Type{l.Elem}, Result: Bool}}}, &List{Elem: l.Elem}}
 		case "copy", "reversed", "freeze":
 			return &memberSig{nil, l}
+		case "enumerated":
+			return &memberSig{nil, &List{Elem: &Record{Positional: []Type{Int, l.Elem}}}}
 		case "sort":
 			return &memberSig{[]slot{{name: "by", typ: lessFunc(l.Elem), optional: true}}, Void}
 		case "sorted":
@@ -1391,7 +1396,7 @@ func builtinMemberNames(recv Type) []string {
 	if _, ok := recv.(*List); ok {
 		return []string{"len", "first", "last", "isEmpty", "isFrozen", "push", "pop", "insert", "remove", "removeWhere", "clear",
 			"contains", "indexOf", "find", "any", "all", "filter", "map", "flatMap", "reduce",
-			"sort", "sorted", "reversed", "min", "max", "sum", "join", "slice", "copy", "cast", "freeze"}
+			"sort", "sorted", "reversed", "min", "max", "sum", "join", "slice", "copy", "cast", "freeze", "enumerated", "indices"}
 	}
 	if _, ok := recv.(*Map); ok {
 		return []string{"len", "isEmpty", "isFrozen", "keys", "values", "entries", "contains", "remove", "clear", "copy",

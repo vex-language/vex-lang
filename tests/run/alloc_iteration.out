@@ -13,7 +13,11 @@ range inclusive: 0 0
 range step: 0 0
 range reversed: 0 0
 range value: 0 0
-string chars: 2 2
+string chars: 0 0
+list indices: 0 0
+list enumerated: 0 0
+zip: 0 0
+string characters: 0 0
 string toBytes: 2 2
 Bytes: 0 0
 user Iterable: 0 0
