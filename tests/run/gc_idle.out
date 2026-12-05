@@ -1,0 +1,9 @@
+idle collections: true
+counted: true
+triggered collections: 0
+last pause: true
+longest pause: true
+p99 pause: true
+kept: 40, last 39, chain 37
+late: 0, idle collections 0
+just collected: false
