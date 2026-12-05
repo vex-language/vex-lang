@@ -659,7 +659,7 @@ println(u.isAdult())          // true
 println(User.guest())         // User(name: "Guest", age: 18)
 ```
 
-Fields and methods are reachable inside methods without `self.`; `self` is available when needed.
+Fields and methods are reachable inside methods without `self.`; `self` is available when needed. They come before the [built-in functions](#built-in-names), as in Swift and Kotlin: in a struct with a method `print(s: string)`, a bare `print("hi")` calls the method.
 
 A struct value is shared, not copied: `let b = a` makes `b` another name for the same struct, so changing `b.age` changes `a.age` too.
 
@@ -1524,7 +1524,7 @@ An import makes the `pub` names of the module usable in the file without a prefi
 - `import "util" as u` gives the names only through the prefix, as in Dart: `u.twice(4)`, and `twice` alone is unknown, with the hint `write u.twice` (the language server offers it as a quick fix).
 - An import whose path ends in a part that can't be a name, such as `import ".."`, `import "../.."` or `import "my-lib"`, needs no `as` and gives its names only without a prefix: `lib/testing/check.vx` can write `import ".."` and use the package root's `Point` and `origin()`. Writing the last part as a prefix, as in `my-lib.parse()`, is an error, `'my-lib' can't be used as a name in code`; give it one with `as` to write the names that way.
 - `show` keeps only the names listed and `hide` leaves the listed ones out, as for [exports](#package-layout-and-exports): `import "package:ui" show Text, Column`, `import "vex:math" as m hide pi`. The list narrows both ways of writing the names, so after `hide pi` neither `pi` nor `math.pi` works; each name in it must be a `pub` name of the module.
-- A name means, in order: a local variable or parameter, a member of the enclosing type, a declaration of this module (in any of its files, or exported by it), then a name an import gives. So a declaration of your own hides an imported one of the same name without a word. The built-in names, such as `print`, `str`, `Set`, `Future`, `Channel`, `Stream`, `Bytes`, `run` and `all`, and those of the core module, such as `Iterable`, always mean the built-in: write `ui.Set` for a package's own `Set`.
+- A name means, in order: a local variable or parameter, a member of the enclosing type, a declaration of this module (in any of its files, or exported by it), then a name an import gives. So a declaration of your own hides an imported one of the same name without a word. The built-in names, such as `print`, `str`, `Set`, `Future`, `Channel`, `Stream`, `Bytes`, `run` and `all`, and those of the core module, such as `Iterable`, always mean the built-in over a module's declarations: write `ui.Set` for a package's own `Set`. A local or a member may still hide a built-in function; see [Built-in names](#built-in-names).
 - Two imports giving different declarations of one name is an error where the name is used alone, never at the imports, so unused clashes are fine. The same declaration reached through two imports, such as one exported by a package and imported from it as well, isn't a clash.
 
 ```text
@@ -2894,11 +2894,16 @@ Exported functions can't be generic or throw, and can't return strings yet. C ca
 void vex_start(void);    // once, on the thread that runs Vex code from then on
 int64_t vex_poll(void);  // from the host's run loop, as often as it asks
 void vex_stop(void);     // optionally, to end the program before unloading or restarting it
+
+int64_t vex_poll_until(int64_t deadline_ns);  // vex_poll within a frame's time
+int64_t vex_now_ns(void);                     // the clock that deadline is on
 ```
 
 - `vex_start` prepares the runtime on the calling thread, runs the program's `main` and returns. Tasks, timers and callbacks that `main` left pending run in the host's later calls of `vex_poll`, which returns the milliseconds until the next timer, or -1 when nothing is pending.
 - An `async fn main()` runs as the first task until it first waits, and `vex_poll` runs the rest. An error it throws stops the program, from `vex_start` or from the `vex_poll` that finds it.
 - The collector scans the whole stack of the thread that called `vex_start`, so `export fn`s and callbacks may be entered from any depth of the host's frames, deeper or shallower than the call of `vex_start`.
+- `vex_poll_until(deadline_ns)` is `vex_poll` for a host that runs Vex once a frame, so a burst of ready tasks can't overrun the frame (4.2 ms at 120 Hz). It runs ready tasks, due timers, ready sockets and descriptors, and results from isolates and C threads until nothing more is ready or `vex_now_ns()` reaches the deadline, then returns 0 while work is left, so the host polls again next frame, and otherwise what `vex_poll` returns. The deadline is checked between tasks: a task can't be interrupted, so a call overruns by at most the rest of the task running then, up to its next `await`. At least one task runs per call, even with a deadline already past. Tasks left over keep their order, timers that came due queue their tasks behind them, and sockets are checked at the start of each call, so a long backlog delays neither. The collector isn't incremental: a collection runs within the task whose allocation starts it and counts towards that task's time, as with `vex_poll`.
+- `vex_now_ns()` returns nanoseconds from a fixed point in the past on the clock deadlines use: `CLOCK_MONOTONIC` on macOS, iOS, Linux and Android, where it matches Java's `System.nanoTime()` and so Choreographer's frame times, and the performance counter on Windows. It may be called from any thread, before `vex_start` too. On iOS, a `CADisplayLink` callback passes `vex_now_ns() + (int64_t)((link.targetTimestamp - CACurrentMediaTime()) * 1e9)` less a margin for drawing, since Core Animation's clock stops while the device sleeps and this one doesn't. While work is left, `vex_wake_fd`'s descriptor stays readable, so a host that sleeps on it is called again too.
 - Calling an `export fn` or `vex_poll` before `vex_start`, or from another thread, stops the program with a message that names the function. Other threads reach Vex through `async fn` callbacks, as above.
 - A library leaves the host's signal handlers alone, so running out of stack is reported by the host's crash handling rather than by Vex.
 - Instead of calling `vex_poll` on a timer, a host can sleep on `int vex_wake_fd(void)`, a descriptor that becomes readable whenever `vex_poll` has work that didn't come from the host's thread: a timer coming due, an isolate's result, a channel message, a call of an `async fn` callback from a C thread, or a socket or other descriptor a task waits for. iOS and macOS apps watch it with a `dispatch_source` read source on the main queue (`DISPATCH_SOURCE_TYPE_READ`; a `CFFileDescriptor` never fires for a kqueue), Android with `ALooper_addFd`, other hosts with `poll`; `vex_poll` drains it. Once a host has asked for it, `vex_poll` returns -1 rather than a short wait while only the descriptor can bring work. It is a kqueue on Apple systems and an epoll descriptor on Linux and Android; on Windows it is -1.
@@ -3030,7 +3035,7 @@ pub fn geom_describe(s: GeomShape) -> (int, {string? out}) {
 | a function pointer followed by a `void *` context, called with the context first | a `fn(...)` callback, or `async fn(...)` with `--async`; a `const void *` or `const uint8_t *` followed by a `size_t` is `Bytes` |
 
 - Pointers in results and fields are optional, since C may give NULL; parameters aren't.
-- Functions, constants, fields and parameters keep their C names, and types are named in UpperCamelCase (`geom_point` is `GeomPoint`). A name that is a Vex keyword or built-in gets `_` added, and `as "c_name"` keeps the C name.
+- Functions, constants, fields and parameters keep their C names, and types are named in UpperCamelCase (`geom_point` is `GeomPoint`). A function or constant whose name is a Vex keyword or built-in gets `_` added, a field or parameter only for a keyword or built-in type name such as `string_`, and `as "c_name"` keeps the C name.
 - A field holding a pointer to an extern struct, to a pointer, or to an extern type with a release function is a `Pointer<uint8>?` with the C type in a comment beside it.
 - A wrapper keeps the C function's name and is a plain `pub fn`, so sized numbers in it are `int` and `float`; the `extern fn` it calls is private, named with `c_` in front. A `char **` out-parameter is copied into the string it returns and, when `--release char=...` names a function, freed with it; `const char **` ones point at memory C keeps, so they are only copied. A function whose name says it frees (`sqlite3_free_table`) takes its `char **` as a `Pointer<Pointer<uint8>>` instead. A variadic function can't be wrapped, so one with string out-parameters is left out.
 - Whatever can't be expressed, such as a pointer to an extern struct, a callback without a context or one passing a type with a release function, `long double` or a macro with parameters, is listed at the end of the file, one line per C name with the reason. Nothing is left out without a line.
@@ -3654,7 +3659,7 @@ let first = try await any([fetch("x.com"), fetch("y.com")])   // the first to fi
 - `run(future)` waits for a future from code that isn't async, running the other tasks meanwhile: `let page = try run(fetch("a.com"))`. Async functions use `await` instead.
 - Methods, static methods and interface methods can be async; `extern fn` and `export fn` can't be. A struct method that implements an async interface method must be async too.
 - Each task has its own stack, so an `await` deep inside nested calls costs no more than one at the top, and code that doesn't await pays nothing. A task's stack holds 4 MB (1 MB on Windows), less than the main thread's, so very deep recursion fits better in plain `main`.
-- Apps with their own run loop, such as iOS and Android, call the C function `int64_t vex_poll(void)` from it. It runs everything that is ready and returns the milliseconds until the next timer, or -1 when nothing is pending. Such apps build the program as a library (see Libraries for a host app). It must be called from the run loop, never from C that async code called: that stops the program with `vex_poll called from async code; call it from the platform's run loop`, since a task can't run the loop it is part of.
+- Apps with their own run loop, such as iOS and Android, call the C function `int64_t vex_poll(void)` from it. It runs everything that is ready and returns the milliseconds until the next timer, or -1 when nothing is pending; `vex_poll_until(deadline_ns)` stops between tasks once the deadline passes, to keep within a frame. Such apps build the program as a library (see Libraries for a host app). It must be called from the run loop, never from C that async code called: that stops the program with `vex_poll called from async code; call it from the platform's run loop`, since a task can't run the loop it is part of.
 - `all`, `any` and `run` are ordinary names: a function of the program with the same name replaces them.
 
 **Async closures and function values.** `async fn(T) -> R` is the type of an async function used as a value. Calling such a value works like calling an async function: `await` gives the result, and a call without `await` gives a future.
@@ -4060,6 +4065,26 @@ $ vex doc vex:json Json        # the standard library too
 | `.repeat(n)`, `.reversed()` | The string `n` times (`""` when `n` is 0 or less); the grapheme clusters in reverse order, so `"noe\u{308}l".reversed()` is `"lëon"` |
 | `.substring(from, to)`, `.chars()`, `.lines()` | The characters from `from` up to `to`, as `s[from..to]` gives them; each character; each line without its line ending. Indexes count characters, as `len` does, and an index out of range stops the program |
 | `.toBytes()` | The string's UTF-8 bytes as [`Bytes`](#bytes) |
+
+### Built-in names
+
+The built-in types `int`, `float`, `bool`, `string`, `void` and `Error`, and `self`, can't name anything. The built-in functions `print`, `println`, `eprint`, `eprintln`, `input`, `assert`, `str` and `expect` can't name a function, struct, enum, interface, typedef or constant of a module, but members and locals may use them, as in Swift and Kotlin:
+
+- Fields, methods, getters, enum cases, interface requirements, extension members and static constants: `struct TextField { input: string }`, `enum Stream { input, output }`. They are reached through a value or a type (`field.input`, `.input`), and a JSON key is the field's name, `{"input":"..."}`.
+- Parameters, and so argument labels: `fn show(input: string, str: int)` is called `show(input: "a", str: 1)`.
+- Local variables, loop variables, pattern names and local functions, which hide the built-in in their scope, as they hide any outer name.
+
+Inside a method, a member comes before the built-in: in a struct with a method `print(s: string)`, a bare `print("hi")` calls the method, and `self.print` says the same. Calling a built-in that a local or field hides is an error that names what hides it:
+
+```text
+error: 'str' is a string here: a variable hides the built-in function 'str'
+ --> app.vx:3:13
+  |
+3 |     println(str(5))
+  |             ^^^ rename the variable to call the built-in function
+```
+
+`panic` stays reserved everywhere, since a bare `panic(...)` ends a branch, as `return` does, and the compiler knows that from the name.
 
 ## Types
 

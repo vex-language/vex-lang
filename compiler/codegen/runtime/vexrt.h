@@ -8197,12 +8197,18 @@ VX_FN int64_t vx_clock_advance(int64_t ms) {
 #endif
 }
 
-// Runs every task that is ready, and completes the timers that are due,
-// until nothing more can run now. Returns the milliseconds until the next
-// timer, or -1 when nothing is pending. Platform code with its own run
-// loop calls it as vex_poll.
-VX_FN int64_t vx_poll(void) {
+// Runs ready tasks as vx_poll does, until nothing more can run now or
+// [vx_time_ns] reaches [deadline], checked after each task runs to its
+// next wait. At least one task runs, so a deadline already past still
+// makes progress. Tasks it leaves stay in order. Returns 0 while tasks
+// are left ready, otherwise what vx_poll returns.
+VX_FN int64_t vx_poll_until(int64_t deadline) {
     if (!vx_outside_tasks()) return 0;
+    bool bounded = deadline != INT64_MAX;
+    // A backlog of ready tasks may outlast the deadline, so a bounded poll
+    // takes the ready descriptors first, which keeps their waiters from
+    // waiting until the backlog is gone.
+    if (bounded && vx_fd_waiters_len > 0) vx_fd_poll(0);
     for (;;) {
         vx_stop_check();
         if (vx_sig_any) vx_sig_dispatch();
@@ -8215,6 +8221,7 @@ VX_FN int64_t vx_poll(void) {
         vx_ready_head = t->next;
         if (!vx_ready_head) vx_ready_tail = NULL;
         vx_resume(t);
+        if (bounded && vx_ready_head && vx_time_ns() >= deadline) return 0;
     }
     // While only other isolates, files or C threads can wake it, ask to be
     // polled again soon.
@@ -8222,6 +8229,12 @@ VX_FN int64_t vx_poll(void) {
     int64_t wait = vx_timers[0].at - vx_time_ns();
     return wait <= 0 ? 0 : wait / 1000000 + (wait % 1000000 != 0);
 }
+
+// Runs every task that is ready, and completes the timers that are due,
+// until nothing more can run now. Returns the milliseconds until the next
+// timer, or -1 when nothing is pending. Platform code with its own run
+// loop calls it as vex_poll.
+VX_FN int64_t vx_poll(void) { return vx_poll_until(INT64_MAX); }
 
 VX_FN void vx_idle(void);
 
@@ -10056,24 +10069,54 @@ VX_PUB int vex_wake_fd(void) {
 // main may throw.
 VX_DATA void (*vx_main_uncaught)(void *err);
 
-// Runs everything that is ready, as vx_poll does, for a host's run loop.
-VX_PUB int64_t vex_poll(void) {
-    vx_entry_check("vex_poll");
+// Runs what is ready, until [deadline] for vex_poll_until, for a host's
+// run loop. [name] is the entry point the host called.
+VX_FN int64_t vx_host_poll(const char *name, int64_t deadline) {
+    vx_entry_check(name);
     // A call from inside a task, through C that async code called, would
     // run nothing and spin its caller, so it stops the program instead.
     if (!vx_outside_tasks()) {
         vx_test_mark();
         fflush(stdout);
-        fputs("error: vex_poll called from async code; call it from the platform's run loop\n", stderr);
+        fprintf(stderr, "error: %s called from async code; call it from the platform's run loop\n", name);
         exit(1);
     }
     vx_wake_drain();
     vx_lib_depth++;
-    int64_t ms = vx_poll();
+    int64_t ms = vx_poll_until(deadline);
     if (vx_main_future && vx_main_future->state == 2) vx_main_uncaught(vx_main_future->err);
     vx_lib_depth--;
+    if (vx_ready_head) {
+#ifdef VX_WAKE
+        // Keeps the descriptor readable while tasks are left ready.
+        int64_t next = -1;
+        if (vx_timers_len > 0) {
+            int64_t wait = vx_timers[0].at - vx_time_ns();
+            next = wait <= 0 ? 0 : wait / 1000000 + (wait % 1000000 != 0);
+        }
+        vx_wake_arm(next);
+        vx_mutex_lock(&vx_self->mu);
+        vx_wake_note(vx_self);
+        vx_mutex_unlock(&vx_self->mu);
+#endif
+        return 0;
+    }
     return vx_wake_arm(ms);
 }
+
+// Runs everything that is ready, as vx_poll does, for a host's run loop.
+VX_PUB int64_t vex_poll(void) { return vx_host_poll("vex_poll", INT64_MAX); }
+
+// Runs ready tasks, due timers and delivered results until nothing more is
+// ready or [vex_now_ns] reaches [deadline_ns], checked between tasks, for
+// a host that polls once a frame. Returns 0 while work is left ready,
+// otherwise what vex_poll returns.
+VX_PUB int64_t vex_poll_until(int64_t deadline_ns) { return vx_host_poll("vex_poll_until", deadline_ns); }
+
+// Returns the clock vex_poll_until's deadline is measured on, in
+// nanoseconds from a fixed point in the past: CLOCK_MONOTONIC, or the
+// performance counter on Windows.
+VX_PUB int64_t vex_now_ns(void) { return vx_time_ns(); }
 
 // Ends the program a library runs, so the host may unload the library or
 // call vex_start again: stops every isolate at its next wait and joins its

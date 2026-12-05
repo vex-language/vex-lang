@@ -31,6 +31,12 @@ func IsBuiltinName(name string) bool {
 	return builtinTypes[name] != nil || builtinFuncs[name] || name == "void" || name == "Error" || name == "self"
 }
 
+// Reports whether [name] is a built-in type or another name that members,
+// local variables and parameters can't take.
+func IsBuiltinTypeName(name string) bool {
+	return builtinTypes[name] != nil || name == "void" || name == "Error" || name == "self"
+}
+
 // A block of local variables.
 type scope struct {
 	vars   map[string]*Var
@@ -401,7 +407,7 @@ func (c *checker) declare(id *ast.Ident, t Type, mutable bool, kind VarKind) *Va
 	if kind == LocalVar || kind == FuncVar {
 		c.locals = append(c.locals, local{v: v, file: c.file})
 	}
-	if c.reserved(id, "a variable") {
+	if c.memberReserved(id, "a variable") {
 		return v
 	}
 	if prev, ok := c.scope.vars[id.Name]; ok {
@@ -413,13 +419,27 @@ func (c *checker) declare(id *ast.Ident, t Type, mutable bool, kind VarKind) *Va
 	return v
 }
 
-// Reports and returns true if [id] uses a built-in or reserved name.
+// Reports and returns true if [id] uses a built-in or reserved name, for a
+// declaration of a module, which built-in functions would clash with.
 func (c *checker) reserved(id *ast.Ident, what string) bool {
+	if builtinTypes[id.Name] == nil && builtinFuncs[id.Name] {
+		c.errorAt(id, "choose another name", "'%s' is a built-in function and can't be used as %s name", id.Name, what)
+		return true
+	}
+	return c.memberReserved(id, what)
+}
+
+// Reports and returns true if [id] uses a reserved name, for a member,
+// local variable or parameter. These may take the names of built-in
+// functions, as members are reached through a value and locals shadow
+// outer names, except `panic`: a bare `panic(...)` ends a branch, which
+// the compiler sees from the name alone.
+func (c *checker) memberReserved(id *ast.Ident, what string) bool {
 	switch {
 	case builtinTypes[id.Name] != nil || id.Name == "void":
 		c.errorAt(id, "choose another name", "'%s' is a built-in type and can't be used as %s name", id.Name, what)
-	case builtinFuncs[id.Name]:
-		c.errorAt(id, "choose another name", "'%s' is a built-in function and can't be used as %s name", id.Name, what)
+	case id.Name == "panic":
+		c.errorAt(id, "choose another name", "'panic' is the built-in function that stops the program and can't be used as %s name", what)
 	case id.Name == "Error":
 		c.errorAt(id, "choose another name", "'Error' is the built-in error type and can't be used as %s name", what)
 	case id.Name == "self":
@@ -601,7 +621,7 @@ func (c *checker) declareFunc(fd *ast.FuncDecl) {
 func (c *checker) structMembers(s *Struct) {
 	defer c.enter(s.Decl)()
 	for _, fd := range s.Decl.Fields {
-		if c.reserved(fd.Name, "a field") {
+		if c.memberReserved(fd.Name, "a field") {
 			continue
 		}
 		if prev := s.Field(fd.Name.Name); prev != nil {
@@ -641,7 +661,7 @@ func (c *checker) structMembers(s *Struct) {
 			}
 			continue
 		}
-		if c.reserved(md.Name, "a method") || c.memberTaken(s, md) {
+		if c.memberReserved(md.Name, "a method") || c.memberTaken(s, md) {
 			continue
 		}
 		if md.Lazy && (s.Decl.Extern || s.Decl.Union) {
@@ -771,7 +791,7 @@ func (c *checker) signature(f *Func) {
 		if native {
 			f.CParams = append(f.CParams, ct)
 		}
-		if c.reserved(p.Name, "a parameter") {
+		if c.memberReserved(p.Name, "a parameter") {
 			continue
 		}
 		if seen[param.Name] {

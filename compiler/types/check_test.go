@@ -230,6 +230,47 @@ func TestImplicitSelf(t *testing.T) {
 	}
 }
 
+func TestBuiltinFunctionNamesAsMembers(t *testing.T) {
+	src := `struct Echo {
+    input: string
+    fn print(s: string) { println(s) }
+    fn run() { print(input) }
+}
+
+enum Mode { input, print }
+
+fn show(str: int, assert: bool) -> int { return str }
+
+fn main() {
+    let input = "x"
+    var println = 2
+    println += 1
+    Echo(input: input).run()
+    print(show(str: println, assert: true), Mode.print)
+}
+`
+	info, errs := check(t, src)
+	if errs != nil {
+		t.Fatal(errs)
+	}
+	var member, builtin int
+	for call, c := range info.Calls {
+		id, ok := call.Fn.(*ast.Ident)
+		if !ok || id.Name != "print" {
+			continue
+		}
+		switch c.Kind {
+		case MethodCall:
+			member++
+		case BuiltinCall:
+			builtin++
+		}
+	}
+	if member != 1 || builtin != 1 {
+		t.Errorf("bare print calls: %d of the method, %d of the built-in; want 1 each", member, builtin)
+	}
+}
+
 func TestMissingReturnAnalysis(t *testing.T) {
 	ok := []string{
 		"fn f(x: int) -> int {\n return x\n}",
@@ -590,7 +631,16 @@ func TestErrors(t *testing.T) {
 		{"unknown function", "fn greet() {}", "gret()", "3:1", "unknown function 'gret'", "did you mean 'greet'?"},
 		{"redeclared", "", "let a = 1\nlet a = 2", "3:5", "'a' is already declared on line 2", "choose another name, or assign to it without let/var"},
 		{"out of scope", "", "if true {\n let x = 1\n}\nprintln(x)", "5:9", "unknown name 'x'", ""},
-		{"builtin name", "", "let str = 1", "2:5", "'str' is a built-in function and can't be used as a variable name", "choose another name"},
+		{"builtin function as function name", "fn str() {}", "", "1:4", "'str' is a built-in function and can't be used as a function name", "choose another name"},
+		{"builtin function as struct name", "struct input {}", "", "1:8", "'input' is a built-in function and can't be used as a struct name", "choose another name"},
+		{"builtin function as constant name", "const print = 1", "", "1:7", "'print' is a built-in function and can't be used as a constant name", "choose another name"},
+		{"shadowed builtin called", "", "let str = \"x\"\nprintln(str(5))", "3:9", "'str' is a string here: a variable hides the built-in function 'str'", "rename the variable to call the built-in function"},
+		{"shadowed builtin parameter called", "fn f(input: int) -> string { return input() }", "", "1:37", "'input' is an int here: a parameter hides the built-in function 'input'", "rename the parameter to call the built-in function"},
+		{"field hides builtin", "struct S {\n    str: int\n    fn f() -> string { return str(1) }\n}", "", "3:31", "'str' is a field here: it hides the built-in function 'str'", "rename the field to call the built-in function"},
+		{"panic as variable name", "", "let panic = 1", "2:5", "'panic' is the built-in function that stops the program and can't be used as a variable name", "choose another name"},
+		{"panic as method name", "struct S { fn panic() {} }", "", "1:15", "'panic' is the built-in function that stops the program and can't be used as a method name", "choose another name"},
+		{"builtin type as field name", "struct S { int: int }", "", "1:12", "'int' is a built-in type and can't be used as a field name", "choose another name"},
+		{"builtin type as variable name", "", "let float = 1.0", "2:5", "'float' is a built-in type and can't be used as a variable name", "choose another name"},
 		{"type as value", "", "let t = int", "2:9", "'int' is a type, not a value", ""},
 		{"struct as value", "struct P {}", "let p = P", "3:9", "'P' is a type, not a value", "create one with P(...)"},
 		{"unknown type", "struct Point {}", "let p: Piont = Point()", "3:8", "unknown type 'Piont'", "did you mean 'Point'?"},

@@ -1,0 +1,419 @@
+/// Measures what moving data between isolates costs: the round trip of
+/// isolate.run, deep copies of lists, strings and Bytes, and a list diff
+/// and a JSON decode done on the main isolate against in a worker.
+import "vex:isolate"
+import "vex:json"
+import "vex:os"
+import "vex:runtime"
+import "vex:time"
+
+/// A row of a list view, small enough to be stored inline.
+@valueStruct
+struct Item: Equatable, Codable {
+    let id: int
+    let title: string
+    let done: bool
+    let pinned: bool
+}
+
+/// The same row as a heap object, as it is once a field can change.
+struct Row {
+    let id: int
+    title: string
+    done: bool
+    pinned: bool
+}
+
+/// A record of a feed, decoded from JSON.
+struct Post: Codable {
+    let id: int
+    let title: string
+    let author: string
+    let body: string
+    let likes: int
+    let done: bool
+}
+
+/// One change a diff finds: [kind] is 0 for an insert, 1 for a removal,
+/// 2 for a move and 3 for an update, at [index] of its list.
+@valueStruct
+struct Op {
+    let kind: int
+    let index: int
+}
+
+/// Returns the median of [xs] nanoseconds, in microseconds.
+fn median(xs: [int]) -> float {
+    let s = xs.sorted()
+    return float(s[s.len / 2]) / 1000.0
+}
+
+/// Prints one result line.
+fn report(name: string, ns: [int]) {
+    let us = median(ns)
+    if us >= 1000.0 {
+        println("{name}: {us / 1000.0} ms")
+    } else {
+        println("{name}: {us} us")
+    }
+}
+
+fn makeItems(n: int, seed: int) -> [Item] {
+    var items: [Item] = []
+    for i in 0..n {
+        items.push(Item(id: i, title: "Item number {i} {seed}", done: i % 3 == 0, pinned: i % 17 == 0))
+    }
+    return items
+}
+
+/// Returns [old] changed the way a refreshed feed is: one item in ten
+/// edited, one in fifty removed, some new ones, and a block moved.
+fn changed(old: [Item]) -> [Item] {
+    var out: [Item] = []
+    for it in old {
+        if it.id % 50 == 7 { continue }
+        if it.id % 10 == 3 {
+            out.push(Item(id: it.id, title: it.title + " (edited)", done: !it.done, pinned: it.pinned))
+        } else {
+            out.push(it)
+        }
+        if it.id % 40 == 0 {
+            out.push(Item(id: old.len + it.id, title: "new {it.id}", done: false, pinned: false))
+        }
+    }
+    // moves a block of 100 from near the start to the end
+    if out.len > 300 {
+        let block = out.slice(100, 200)
+        var rest = out.slice(0, 100)
+        for x in out.slice(200, out.len) { rest.push(x) }
+        for x in block { rest.push(x) }
+        out = rest
+    }
+    return out
+}
+
+/// Returns the edits that turn [old] into [new], matching items by id:
+/// removals, inserts, updates, and moves for the items outside the longest
+/// increasing run of old positions, as keyed list reconciliation does.
+fn diff(old: [Item], new: [Item]) -> [Op] {
+    var ops: [Op] = []
+    var at: [int: int] = [:]
+    for i in 0..old.len {
+        at[old[i].id] = i
+    }
+    var kept: [int: bool] = [:]
+    var pos: [int] = []
+    var newIdx: [int] = []
+    for j in 0..new.len {
+        let it = new[j]
+        if let i = at[it.id] {
+            kept[it.id] = true
+            pos.push(i)
+            newIdx.push(j)
+            if old[i] != it {
+                ops.push(Op(kind: 3, index: j))
+            }
+        } else {
+            ops.push(Op(kind: 0, index: j))
+        }
+    }
+    for i in 0..old.len {
+        if !kept.contains(old[i].id) {
+            ops.push(Op(kind: 1, index: i))
+        }
+    }
+    // longest increasing subsequence of pos, by patience sorting
+    var tails: [int] = []
+    var prev: [int] = []
+    for k in 0..pos.len {
+        var lo = 0
+        var hi = tails.len
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if pos[tails[mid]] < pos[k] { lo = mid + 1 } else { hi = mid }
+        }
+        prev.push(if lo > 0 { tails[lo - 1] } else { -1 })
+        if lo == tails.len { tails.push(k) } else { tails[lo] = k }
+    }
+    var inRun: [bool] = []
+    for _ in 0..pos.len { inRun.push(false) }
+    var k = if tails.isEmpty { -1 } else { tails[tails.len - 1] }
+    while k >= 0 {
+        inRun[k] = true
+        k = prev[k]
+    }
+    for k2 in 0..pos.len {
+        if !inRun[k2] {
+            ops.push(Op(kind: 2, index: newIdx[k2]))
+        }
+    }
+    return ops
+}
+
+fn makeFeed(n: int) -> string {
+    var posts: [Post] = []
+    for i in 0..n {
+        posts.push(Post(
+            id: i,
+            title: "Post title number {i}",
+            author: "author{i % 97}",
+            body: "Body of post {i}.",
+            likes: i * 7 % 1000,
+            done: i % 2 == 0,
+        ))
+    }
+    return json.encode(posts)
+}
+
+async fn main() throws {
+    let args = os.args()
+    let n = if args.len > 0 { int(args[0]) } else { 10000 }
+    let runs = if args.len > 1 { int(args[1]) } else { 21 }
+    var check = 0
+
+    // (a) round trip of isolate.run with nothing to copy
+    var ns: [int] = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        check += await isolate.run(fn() -> int { return 1 })
+        ns.push(time.nanos() - t)
+    }
+    report("a. isolate.run round trip, trivial closure", ns)
+    let trip = median(ns)
+    let trip_ns = int(trip * 1000.0)
+
+    // the same round trip to a worker that keeps running, over channels
+    let jobs = Channel<int>()
+    let done = Channel<int>()
+    isolate.spawn(fn() {
+        while let j = jobs.receiveSync() {
+            done.send(j)
+        }
+    })
+    ns = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        jobs.send(1)
+        check += await done.receive() ?? 0
+        ns.push(time.nanos() - t)
+    }
+    jobs.close()
+    report("a. round trip to a running worker (channels)", ns)
+
+    // (b) a list of small structs, copied there and back
+    let items = makeItems(n, 0)
+    ns = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        let back = await isolate.run(fn() -> [Item] { return items })
+        ns.push(time.nanos() - t)
+        check += back.len
+    }
+    report("b. {n} inline structs there and back (isolate.run)", ns)
+    println("   copy cost above the round trip: {median(ns) - trip} us")
+
+    var rows: [Row] = []
+    for it in items {
+        rows.push(Row(id: it.id, title: it.title, done: it.done, pinned: it.pinned))
+    }
+    ns = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        let back = await isolate.run(fn() -> [Row] { return rows })
+        ns.push(time.nanos() - t)
+        check += back.len
+    }
+    report("b. {n} heap structs there and back (isolate.run)", ns)
+    println("   copy cost above the round trip: {median(ns) - trip} us")
+
+    // the same copies through a channel on this isolate: encode and decode
+    // only, with no thread
+    let ch = Channel<[Item]>()
+    ns = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        ch.send(items)
+        let back = await ch.receive()
+        ns.push(time.nanos() - t)
+        check += back?.len ?? 0
+    }
+    report("b. {n} inline structs, one copy (channel, same isolate)", ns)
+    let rch = Channel<[Row]>()
+    ns = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        rch.send(rows)
+        let back = await rch.receive()
+        ns.push(time.nanos() - t)
+        check += back?.len ?? 0
+    }
+    report("b. {n} heap structs, one copy (channel, same isolate)", ns)
+    ns = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        let c = items.copy()
+        ns.push(time.nanos() - t)
+        check += c.len
+    }
+    report("b. {n} inline structs copied on main, for reference (copy)", ns)
+
+    // (c) keyed diff of two lists
+    let newer = changed(items)
+    ns = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        check += diff(items, newer).len
+        ns.push(time.nanos() - t)
+    }
+    report("c. keyed diff of {n} items on main", ns)
+    ns = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        let ops = await isolate.run(fn() -> [Op] { return diff(items, newer) })
+        ns.push(time.nanos() - t)
+        check += ops.len
+    }
+    report("c. keyed diff of {n} items via isolate.run", ns)
+    ns = []
+    var blocked: [int] = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        let fut = isolate.run(fn() -> [Op] { return diff(items, newer) })
+        blocked.push(time.nanos() - t)
+        let ops = await fut
+        check += ops.len
+        // decodes the result again on this isolate, to time it alone
+        let t2 = time.nanos()
+        let again = await isolate.run(fn() -> [Op] { return ops })
+        ns.push(time.nanos() - t2 - trip_ns)
+        check += again.len
+    }
+    report("c.   main busy encoding both lists at the call", blocked)
+    report("c.   the ops there and back, above the round trip", ns)
+    println("   ops: {diff(items, newer).len}")
+
+    // (d) decoding about 1 MB of JSON into structs
+    let text = makeFeed(n)
+    println("   JSON text: {text.len} bytes")
+    ns = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        let posts: [Post] = try json.decode(text)
+        ns.push(time.nanos() - t)
+        check += posts.len
+    }
+    report("d. JSON decode on main", ns)
+    ns = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        let posts = try await isolate.run(fn() throws -> [Post] {
+            let p: [Post] = try json.decode(text)
+            return p
+        })
+        ns.push(time.nanos() - t)
+        check += posts.len
+    }
+    report("d. JSON decode via isolate.run, result copied back", ns)
+    ns = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        let count = try await isolate.run(fn() throws -> int {
+            let p: [Post] = try json.decode(text)
+            return p.len
+        })
+        ns.push(time.nanos() - t)
+        check += count
+    }
+    report("d. JSON decode via isolate.run, only the count back", ns)
+    blocked = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        let fut = isolate.run(fn() throws -> [Post] {
+            let p: [Post] = try json.decode(text)
+            return p
+        })
+        blocked.push(time.nanos() - t)
+        check += (try await fut).len
+    }
+    report("d.   main busy encoding the text at the call", blocked)
+    let decoded: [Post] = try json.decode(text)
+    let pch = Channel<[Post]>()
+    ns = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        pch.send(decoded)
+        let back = await pch.receive()
+        ns.push(time.nanos() - t)
+        check += back?.len ?? 0
+    }
+    report("d. decoded posts, one copy (channel, same isolate)", ns)
+
+    // (e) a 1 MB string and 1 MB of Bytes
+    var big = "x"
+    while big.len < 1048576 { big = big + big }
+    ns = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        // isEmpty rather than len, which counts code points
+        check += await isolate.run(fn() -> int { return if big.isEmpty { 0 } else { 1 } })
+        ns.push(time.nanos() - t)
+    }
+    report("e. 1 MB string sent (isolate.run, int back)", ns)
+    ns = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        let s = await isolate.run(fn() -> string { return big })
+        ns.push(time.nanos() - t)
+        check += s.len
+    }
+    report("e. 1 MB string there and back (isolate.run)", ns)
+    let bytes = big.toBytes()
+    ns = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        let b = await isolate.run(fn() -> Bytes { return bytes })
+        ns.push(time.nanos() - t)
+        check += b.len
+    }
+    report("e. 1 MB Bytes there and back (isolate.run)", ns)
+    ns = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        let b = big.toBytes()
+        ns.push(time.nanos() - t)
+        check += b.len
+    }
+    report("e. 1 MB copied once on main, for reference (toBytes)", ns)
+    let sch = Channel<string>()
+    ns = []
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        sch.send(big)
+        let s = await sch.receive()
+        ns.push(time.nanos() - t)
+        check += s?.len ?? 0
+    }
+    report("e. 1 MB string, one copy (channel, same isolate)", ns)
+
+    println("isolates({n}) = {check / runs}")
+}
