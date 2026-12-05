@@ -91,7 +91,11 @@ On an Apple M3 (8 cores, 16 GB), macOS 26.4, Apple clang 21, Go 1.23.2, on 2026-
 ```sh
 bin/vex build bench/micro/isolates.vx -o /tmp/isolates && /tmp/isolates   # [items] [runs]
 bin/vex build bench/micro/json.vx -o /tmp/json && /tmp/json                 # [records] [runs]
+bin/vex build bench/micro/isolate_move.vx -o /tmp/move && /tmp/move         # [items] [runs]
+VEX_ISOLATE_COPY=1 /tmp/move                                                 # the same, copying
 ```
+
+`isolate_move.vx` times what the main isolate pays to take in `isolate.run` results that move, against copying them when run with `VEX_ISOLATE_COPY=1`: lists of 10,000 inline and heap structs, 10,000 posts decoded from JSON, and a 1 MB string and `Bytes`. For each it prints the round trip, the time main is busy with a result that is already waiting, and the objects main allocates for it; the results are in [docs/design/shared-values.md](../docs/design/shared-values.md).
 
 `isolates.vx` times `isolate.run` and channel round trips, copying lists of 10,000 structs, a keyed list diff and decoding about 1 MB of JSON on the main isolate against in a worker, and sending a 1 MB string and `Bytes`. Its results are in [docs/design/shared-values.md](../docs/design/shared-values.md).
 

@@ -76,8 +76,9 @@ var micro = map[string]struct {
 	args []string
 	want string
 }{
-	"isolates": {[]string{"100", "3"}, "isolates(100) = 4195367"},
-	"json":     {[]string{"200", "3"}, "json(200) = 58921"},
+	"isolates":     {[]string{"100", "3"}, "isolates(100) = 4195367"},
+	"isolate_move": {[]string{"100", "3"}, "isolate_move(100) = 33370"},
+	"json":         {[]string{"200", "3"}, "json(200) = 58921"},
 }
 
 // Builds each program of micro/, which time parts of the runtime from

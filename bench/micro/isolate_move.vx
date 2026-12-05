@@ -1,0 +1,146 @@
+/// Measures what the main isolate pays to receive isolate.run results
+/// that are moved, against copying them: run it once as it is and once
+/// with VEX_ISOLATE_COPY=1. For each result it prints the round trip, the
+/// time main is busy taking the result in, and what main allocates for it.
+import "vex:isolate"
+import "vex:json"
+import "vex:os"
+import "vex:runtime"
+import "vex:time"
+
+/// A row of a list view, stored inline.
+@valueStruct
+struct Item {
+    let id: int
+    let title: string
+    let done: bool
+}
+
+/// The same row as a heap object.
+struct Row {
+    let id: int
+    title: string
+    done: bool
+}
+
+/// A record of a feed, decoded from JSON.
+struct Post: Codable {
+    let id: int
+    let title: string
+    let author: string
+    let body: string
+    let likes: int
+    let done: bool
+}
+
+/// The medians of one kind of result, in nanoseconds.
+struct Timing {
+    let trip: int
+    let busy: int
+    let allocations: int
+}
+
+fn median(xs: [int]) -> int {
+    let s = xs.sorted()
+    return s[s.len / 2]
+}
+
+fn us(ns: int) -> string {
+    return "{float(ns) / 1000.0} us"
+}
+
+/// Waits [ns] nanoseconds without letting the loop run, so a result that
+/// arrives meanwhile waits in the inbox.
+fn spin(ns: int) {
+    let end = time.nanos() + ns
+    while time.nanos() < end {}
+}
+
+/// Times [start], which starts an isolate.run, [runs] times: the round
+/// trip, then main's time to take in a result already waiting, and the
+/// objects main allocates for it.
+async fn measure<T>(runs: int, size: fn(T) -> int, start: fn() -> Future<T>) -> (Timing, int) {
+    var trips: [int] = []
+    var busy: [int] = []
+    var allocs: [int] = []
+    var check = 0
+    for _ in 0..runs {
+        runtime.collect()
+        let t = time.nanos()
+        check += size(await start())
+        trips.push(time.nanos() - t)
+    }
+    let wait = median(trips) * 3 + 2000000
+    for _ in 0..runs {
+        runtime.collect()
+        let fut = start()
+        spin(wait)
+        let before = runtime.stats()
+        let t = time.nanos()
+        let r = await fut
+        busy.push(time.nanos() - t)
+        allocs.push(runtime.stats().since(before).allocations)
+        check += size(r)
+    }
+    return (Timing(trip: median(trips), busy: median(busy), allocations: median(allocs)), check)
+}
+
+fn report(name: string, t: Timing) {
+    println("{name}: round trip {us(t.trip)}, main busy {us(t.busy)}, {t.allocations} objects")
+}
+
+async fn main() throws {
+    let args = os.args()
+    let n = if args.len > 0 { int(args[0]) } else { 10000 }
+    let runs = if args.len > 1 { int(args[1]) } else { 21 }
+    let copying = (os.env("VEX_ISOLATE_COPY") ?? "0") != "0"
+    println(if copying { "copying results (VEX_ISOLATE_COPY=1)" } else { "moving results" })
+    var check = 0
+
+    let items = await measure(runs, fn(xs: [Item]) => xs.len, fn() => isolate.run(fn() -> [Item] {
+        var out: [Item] = []
+        for i in 0..n { out.push(Item(id: i, title: "Item number {i}", done: i % 3 == 0)) }
+        return out
+    }))
+    report("{n} inline structs", items.$1)
+    check += items.$2
+
+    let rows = await measure(runs, fn(xs: [Row]) => xs.len, fn() => isolate.run(fn() -> [Row] {
+        var out: [Row] = []
+        for i in 0..n { out.push(Row(id: i, title: "Row number {i}", done: i % 3 == 0)) }
+        return out
+    }))
+    report("{n} heap structs", rows.$1)
+    check += rows.$2
+
+    var posts: [Post] = []
+    for i in 0..n {
+        posts.push(Post(id: i, title: "Post title number {i}", author: "author{i % 97}", body: "Body of post {i}.", likes: i * 7 % 1000, done: i % 2 == 0))
+    }
+    let text = json.encode(posts)
+    let decoded = await measure(runs, fn(xs: [Post]) => xs.len, fn() => isolate.run(fn() -> [Post] {
+        let p: [Post]? = try? json.decode(text)
+        return p ?? []
+    }))
+    report("{n} posts decoded from {text.len / 1024} KB of JSON", decoded.$1)
+    check += decoded.$2
+
+    let size = n * 100
+    let str = await measure(runs, fn(s: string) => if s.isEmpty { 0 } else { 1 }, fn() => isolate.run(fn() -> string {
+        var s = "x"
+        while s.len < size { s = s + s }
+        return s
+    }))
+    report("a string of {size / 1024} KB or more", str.$1)
+    check += str.$2
+
+    let bytes = await measure(runs, fn(b: Bytes) => b.len, fn() => isolate.run(fn() -> Bytes {
+        var s = "x"
+        while s.len < size { s = s + s }
+        return s.toBytes()
+    }))
+    report("Bytes of {size / 1024} KB or more", bytes.$1)
+    check += bytes.$2
+
+    println("isolate_move({n}) = {check / runs}")
+}
