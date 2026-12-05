@@ -332,6 +332,7 @@ Goal: editor support and a debugger on par with Flutter's. Tools that inspect ru
 - [x] **V-855** `Type.declaredAt`: a `SourceLocation?` giving where a user's struct or enum is named in its declaration (an instance of a generic type gives the generic declaration), nil for built-in and standard library types and in release builds; each location is a static object made when compiling, written only in debug builds of programs that read `declaredAt`, so DevTools can jump from a view to its source (S)
 - [x] **V-901** Fuzz targets as a release gate: Go native fuzzers for the lexer, parser and `vex fmt` (never a panic, positioned errors, idempotent formatting that keeps the tree's shape), the type checker (no panic or hang), code generation (no panic) and JSON decoding (straight into a type and through a `Json` value must agree), seeded from `tests/run`, `tests/errors` and the examples, and run time-boxed by the CI fuzz job (S)
 - [x] **V-902** Non-finite floats in JSON: decoding a number too large for a `float` is a `mismatch` error on both the direct and the `Json` routes, and encoding infinity or NaN stops the program instead of writing `null`, which doesn't decode back (S)
+- [x] **V-903** Stack closures and iterators never escape: only the function arguments a built-in member calls and never keeps get a stack environment (not `reduce`'s starting value or `getOrPut`'s key), and an iterator struct with a `didSet` field stays on the heap, since `didSet` sees `self` (S)
 
 ---
 
