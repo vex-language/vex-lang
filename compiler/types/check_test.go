@@ -689,6 +689,7 @@ func TestErrors(t *testing.T) {
 		{"bare return", "fn f() -> int { return }", "", "1:17", "missing return value: f must return int", "return a value, e.g. return 0"},
 		{"wrong return type", "fn f() -> string => 1", "", "1:21", "result of f: expected string, found int", `convert it with str(...) or "{...}"`},
 		{"unused value", "", "let a = 1\na + 1", "3:1", "this value isn't used", "store it with let, or remove it"},
+		{"unused struct", "struct A {\n    x: int\n}", "A(x: 1)", "5:1", "the value of A(...) is unused", "remove it, or write `let _ = A(...)` to discard it on purpose"},
 		{"main params", "", "", "", "", ""},
 
 		// Arguments.

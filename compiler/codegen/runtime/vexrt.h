@@ -417,6 +417,10 @@ typedef struct {
 #define VX_SPAN_ALL 1
 #define VX_SPAN_LARGE 2
 
+// The buckets of the pause histogram: four to an octave of nanoseconds,
+// up to 2^40 (about 18 minutes).
+#define VX_PAUSE_BUCKETS 160
+
 // The heap of one thread. It is a single thread-local struct, rather than
 // one variable per field, so that an allocation looks up thread-local
 // storage once.
@@ -456,6 +460,12 @@ typedef struct {
     size_t released_total;     // bytes of pages given back to the system
     size_t stats_allocs, stats_bytes; // allocations of vex:runtime's own snapshots
     size_t stats_mark_allocs, stats_mark_bytes; // the counters when the last snapshot was read
+    size_t gc_idle;            // collections vex_collect_idle ran
+    size_t gc_triggered;       // collections an allocation started at gc_next
+    bool last_major;           // whether the last collection was major
+    int64_t pause_last, pause_max; // nanoseconds the collector held the thread
+    uint32_t pause_hist[VX_PAUSE_BUCKETS]; // pauses by [vx_pause_bucket]
+    double pause_rate[2];      // average nanoseconds per heap byte of minor and major collections, 0 until measured
 } vx_heap;
 
 
@@ -487,9 +497,6 @@ VX_DATA VX_TLS char *vx_stack_base;
 // collector marks them, since only the stack is scanned otherwise.
 VX_DATA VX_TLS char **vx_fs_entries;
 VX_DATA VX_TLS int64_t vx_fs_entry_count;
-
-// The text read by the last vx_json_scan, which its events point into.
-VX_DATA VX_TLS const char *vx_json_src;
 
 // The contexts of closures handed to C as callbacks. They stay alive,
 // since C may keep them, until C passes the context to vex_release.
@@ -1613,7 +1620,6 @@ VX_FN void vx_mark_remembered(bool major) {
 VX_FN void vx_mark_roots(void) {
     vx_mark_stack();
     vx_mark_range((const char *)&vx_fs_entries, (const char *)(&vx_fs_entries + 1));
-    vx_mark_range((const char *)&vx_json_src, (const char *)(&vx_json_src + 1));
     vx_mark_range((const char *)&vx_thrown, (const char *)(&vx_thrown + 1));
     if (vx_kept) vx_mark_range((const char *)vx_kept, (const char *)(vx_kept + vx_kept_len));
     vx_mark_range((const char *)&vx_main_future, (const char *)(&vx_main_future + 1));
@@ -1813,11 +1819,62 @@ VX_FN void vx_overflow_report(bool in_task);
 // Set while a microcontroller build collects.
 VX_DATA bool vx_collecting;
 
+VX_FN int64_t vx_time_ns(void);
+
+// Returns the bucket of the pause histogram that [ns] falls in.
+VX_FN size_t vx_pause_bucket(int64_t ns) {
+    uint64_t n = ns > 0 ? (uint64_t)ns : 0;
+    if (n < 4) return (size_t)n;
+    size_t octave = 63 - (size_t)__builtin_clzll(n);
+    size_t b = octave * 4 + ((n >> (octave - 2)) & 3);
+    return b < VX_PAUSE_BUCKETS ? b : VX_PAUSE_BUCKETS - 1;
+}
+
+// Returns the largest pause in bucket [b] of the histogram.
+VX_FN int64_t vx_pause_bucket_max(size_t b) {
+    if (b < 4) return (int64_t)b;
+    return (int64_t)(((uint64_t)(4 + b % 4 + 1) << (b / 4 - 2)) - 1);
+}
+
+// Records a pause of [ns] nanoseconds by a collection that started with
+// [bytes] in the heap, for runtime statistics and for predicting the
+// pauses of idle collections.
+VX_FN void vx_pause_note(int64_t ns, size_t bytes, bool major) {
+    if (ns < 0) ns = 0;
+    vx_h.pause_last = ns;
+    if (ns > vx_h.pause_max) vx_h.pause_max = ns;
+    vx_h.pause_hist[vx_pause_bucket(ns)]++;
+    if (ns == 0) return;
+    double rate = (double)ns / (double)(bytes ? bytes : 1), *avg = &vx_h.pause_rate[major];
+    // A pause much longer than usual, as when the system preempted the
+    // thread, raises the average at once; shorter ones lower it slowly.
+    *avg = *avg == 0 || rate > *avg ? rate : *avg * 0.75 + rate * 0.25;
+}
+
+// Returns the pause no more than 1 in 100 collections exceeded, from the
+// histogram: the top of the bucket it falls in, at most the longest pause.
+VX_FN int64_t vx_pause_p99(void) {
+    uint64_t total = 0;
+    for (size_t b = 0; b < VX_PAUSE_BUCKETS; b++) total += vx_h.pause_hist[b];
+    if (total == 0) return 0;
+    uint64_t rank = (total * 99 + 99) / 100, seen = 0;
+    for (size_t b = 0; b < VX_PAUSE_BUCKETS; b++) {
+        seen += vx_h.pause_hist[b];
+        if (seen >= rank) {
+            int64_t top = vx_pause_bucket_max(b);
+            return top < vx_h.pause_max ? top : vx_h.pause_max;
+        }
+    }
+    return vx_h.pause_max;
+}
+
 // Collects garbage, on a stack cleared of stale pointers below this frame,
 // then releases the C pointers of the values found unreachable.
 __attribute__((noinline))
 VX_FN void vx_collect(void) {
     if (vx_gc_held) return;
+    int64_t start = vx_time_ns();
+    size_t bytes = vx_heap_bytes, count = vx_gc_count;
 #ifdef VX_FREESTANDING
     if (vx_cur == &vx_main_task && !vx_mcu_stack_ok()) {
         vx_overflow_report(false);
@@ -1836,6 +1893,13 @@ VX_FN void vx_collect(void) {
     vx_collect_now();
 #endif
     vx_res_run();
+    if (vx_gc_count != count) vx_pause_note(vx_time_ns() - start, bytes, vx_h.last_major);
+}
+
+// Returns whether collection number [count] is major.
+VX_FN bool vx_major_due(size_t count) {
+    bool stalled = vx_h.minors >= 16 && vx_h.gc_base < vx_h.major_next / 2 + vx_h.major_next / 8;
+    return vx_gc_stress ? count % 4 == 0 || vx_h.major_next == 0 : vx_h.gc_base >= vx_h.major_next || stalled;
 }
 
 // Collects garbage. Objects that survive stay marked, which makes them old:
@@ -1852,8 +1916,7 @@ VX_FN void vx_collect_now(void) {
     vx_gc_total += vx_heap_bytes - vx_h.gc_base;
     if (vx_heap_bytes > vx_gc_peak) vx_gc_peak = vx_heap_bytes;
     if (vx_larges_len > 1) qsort(vx_larges, vx_larges_len, sizeof(vx_large *), vx_large_cmp);
-    bool stalled = vx_h.minors >= 16 && vx_h.gc_base < vx_h.major_next / 2 + vx_h.major_next / 8;
-    bool major = vx_gc_stress ? vx_gc_count % 4 == 0 || vx_h.major_next == 0 : vx_h.gc_base >= vx_h.major_next || stalled;
+    bool major = vx_h.last_major = vx_major_due(vx_gc_count);
     vx_h.minors = major ? 0 : vx_h.minors + 1;
     vx_h.gc_majors += major;
     if (vx_gc_verify && !major) vx_verify_writes();
@@ -2009,7 +2072,9 @@ VX_FN void *vx_alloc_block(size_t n, uint64_t mask, size_t esz) {
         h->gc_countdown = vx_gc_stress;
         vx_collect();
     } else if (h->heap_bytes + n > h->gc_next) {
+        size_t count = h->gc_count;
         vx_collect();
+        h->gc_triggered += h->gc_count != count;
     }
     void *p;
     if (n > VX_SMALL_MAX) {
@@ -2316,13 +2381,50 @@ VX_FN void vx_rt_collect(void) {
     vx_collect_full();
 }
 
+// An idle collection runs once the bytes allocated since the last
+// collection reach this share of the bytes that start the next one.
+#define VX_IDLE_SHARE 0.5
+// The pause an idle collection predicts is its average rate times the
+// heap, times this margin, plus [VX_IDLE_SLACK] nanoseconds.
+#define VX_IDLE_MARGIN 1.5
+#define VX_IDLE_SLACK 100000
+// The nanoseconds per heap byte assumed before a collection of the kind
+// has been measured.
+#define VX_IDLE_RATE 1.0
+
+// Collects garbage when the heap is at least [VX_IDLE_SHARE] of the way
+// to its next collection and the collection is predicted to end before
+// [deadline] on [vx_time_ns]'s clock. Returns whether it collected. A
+// collection sets the next one's trigger from the heap it leaves, and an
+// idle one restarts the stress countdown too, so collecting while idle
+// puts off the collection an allocation would start.
+__attribute__((noinline))
+VX_FN bool vx_collect_idle(int64_t deadline) {
+    if (vx_gc_held || !vx_stack_base) return false;
+    size_t young = vx_heap_bytes - vx_h.gc_base, budget = vx_gc_next - vx_h.gc_base;
+    if ((double)young < (double)budget * VX_IDLE_SHARE) return false;
+    int64_t left = deadline - vx_time_ns();
+    if (left <= 0) return false;
+    double rate = vx_h.pause_rate[vx_major_due(vx_gc_count + 1)];
+    double predicted = (rate > 0 ? rate : VX_IDLE_RATE) * (double)vx_heap_bytes * VX_IDLE_MARGIN + VX_IDLE_SLACK;
+    if (predicted > (double)left) return false;
+    size_t count = vx_gc_count;
+    vx_collect();
+    if (vx_gc_count == count) return false;
+    vx_h.gc_idle++;
+    // Under VEX_GC_STRESS the countdown is the trigger.
+    vx_gc_countdown = vx_gc_stress;
+    return true;
+}
+
 // Returns the bytes allocated by the running thread since it started.
 VX_FN size_t vx_allocated_bytes(void) { return vx_h.gc_total + vx_heap_bytes - vx_h.gc_base; }
 
 // Returns counter [which] of the running thread's heap for vex:runtime:
 // objects and bytes allocated, collections, major collections, live bytes
-// after the last collection, and bytes held from the system. Reading the
-// first one marks the start of a snapshot.
+// after the last collection, bytes held from the system, idle and
+// triggered collections, and the last, longest and 99th percentile
+// pauses. Reading the first one marks the start of a snapshot.
 VX_FN int64_t vx_rt_stat(int64_t which) {
     switch (which) {
     case 0:
@@ -2333,7 +2435,12 @@ VX_FN int64_t vx_rt_stat(int64_t which) {
     case 2: return (int64_t)vx_gc_count;
     case 3: return (int64_t)vx_h.gc_majors;
     case 4: return (int64_t)vx_h.gc_base;
-    default: return (int64_t)vx_h.committed;
+    case 5: return (int64_t)vx_h.committed;
+    case 6: return (int64_t)vx_h.gc_idle;
+    case 7: return (int64_t)vx_h.gc_triggered;
+    case 8: return vx_h.pause_last;
+    case 9: return vx_h.pause_max;
+    default: return vx_pause_p99();
     }
 }
 
@@ -5390,26 +5497,13 @@ VX_FN const char *vx_fs_list_name(int64_t i) {
     return i >= 0 && i < vx_fs_entry_count ? vx_fs_entries[i] : NULL;
 }
 
-// JSON is read in two steps: vx_json_scan checks the text and records it
-// as a flat list of events, which Vex code walks to build its values. An
-// event points into the text; strings and numbers are decoded when read.
-enum { VX_J_NULL, VX_J_TRUE, VX_J_FALSE, VX_J_INT, VX_J_FLOAT, VX_J_STR, VX_J_LIST, VX_J_OBJ, VX_J_END };
-
-typedef struct { int8_t kind; int64_t start, end; } vx_json_event;
-
-VX_DATA VX_TLS vx_json_event *vx_json_events;
-VX_DATA VX_TLS int64_t vx_json_len, vx_json_cap;
+// JSON text is read straight into values of a known type by code the
+// compiler generates, with the [vx_jd] cursor below. That code only tells
+// whether the text fits; when it doesn't, vx_json_scan finds the first
+// syntax error, and when there is none the text is read as a `Json` value
+// and matched against the type, for an error that names the path.
 VX_DATA VX_TLS char vx_json_err[160];
 VX_DATA VX_TLS int64_t vx_json_err_line, vx_json_err_col;
-
-VX_FN void vx_json_add(int8_t kind, int64_t start, int64_t end) {
-    if (vx_json_len == vx_json_cap) {
-        vx_json_cap = vx_json_cap ? vx_json_cap * 2 : 256;
-        vx_json_events = realloc(vx_json_events, (size_t)vx_json_cap * sizeof(vx_json_event));
-        if (!vx_json_events) { fputs("error: out of memory\n", stderr); exit(1); }
-    }
-    vx_json_events[vx_json_len++] = (vx_json_event){kind, start, end};
-}
 
 // Reports a scan error at byte [at] of [s], with its line and column.
 VX_FN bool vx_json_fail(const char *s, int64_t at, const char *what) {
@@ -5449,44 +5543,27 @@ VX_FN bool vx_json_string(const char *s, int64_t n, int64_t *i) {
         (*i)++;
     }
     if (*i >= n) return vx_json_fail(s, start - 1, "unclosed string");
-    vx_json_add(VX_J_STR, start, *i);
     (*i)++;
     return true;
 }
 
 VX_FN bool vx_json_number(const char *s, int64_t n, int64_t *i) {
     int64_t start = *i;
-    bool frac = false;
     if (s[*i] == '-') (*i)++;
     if (*i >= n || !isdigit((unsigned char)s[*i])) return vx_json_fail(s, start, "bad number");
     if (s[*i] == '0') (*i)++;
     else while (*i < n && isdigit((unsigned char)s[*i])) (*i)++;
     if (*i < n && s[*i] == '.') {
-        frac = true;
         (*i)++;
         if (*i >= n || !isdigit((unsigned char)s[*i])) return vx_json_fail(s, start, "bad number");
         while (*i < n && isdigit((unsigned char)s[*i])) (*i)++;
     }
     if (*i < n && (s[*i] == 'e' || s[*i] == 'E')) {
-        frac = true;
         (*i)++;
         if (*i < n && (s[*i] == '+' || s[*i] == '-')) (*i)++;
         if (*i >= n || !isdigit((unsigned char)s[*i])) return vx_json_fail(s, start, "bad number");
         while (*i < n && isdigit((unsigned char)s[*i])) (*i)++;
     }
-    if (!frac) {
-        errno = 0;
-        char buf[32];
-        int64_t len = *i - start;
-        if (len < (int64_t)sizeof buf) {
-            memcpy(buf, s + start, (size_t)len);
-            buf[len] = 0;
-            (void)strtoll(buf, NULL, 10);
-        }
-        // Whole numbers too big for an int are kept as floats.
-        frac = len >= (int64_t)sizeof buf || errno == ERANGE;
-    }
-    vx_json_add(frac ? VX_J_FLOAT : VX_J_INT, start, *i);
     return true;
 }
 
@@ -5498,11 +5575,9 @@ VX_FN bool vx_json_value(const char *s, int64_t n, int64_t *i, int depth) {
     if (c == '{' || c == '[') {
         bool obj = c == '{';
         char close = obj ? '}' : ']';
-        vx_json_add(obj ? VX_J_OBJ : VX_J_LIST, *i, *i + 1);
         (*i)++;
         vx_json_space(s, n, i);
         if (*i < n && s[*i] == close) {
-            vx_json_add(VX_J_END, *i, *i + 1);
             (*i)++;
             return true;
         }
@@ -5521,17 +5596,15 @@ VX_FN bool vx_json_value(const char *s, int64_t n, int64_t *i, int depth) {
             if (*i < n && s[*i] == close) break;
             return vx_json_fail(s, *i, obj ? "expected ',' or '}'" : "expected ',' or ']'");
         }
-        vx_json_add(VX_J_END, *i, *i + 1);
         (*i)++;
         return true;
     }
     if (c == '"') return vx_json_string(s, n, i);
     if (c == '-' || isdigit((unsigned char)c)) return vx_json_number(s, n, i);
-    static const struct { const char *word; int8_t kind; } words[] = {{"null", VX_J_NULL}, {"true", VX_J_TRUE}, {"false", VX_J_FALSE}};
+    static const char *const words[] = {"null", "true", "false"};
     for (int k = 0; k < 3; k++) {
-        size_t len = strlen(words[k].word);
-        if ((size_t)(n - *i) >= len && memcmp(s + *i, words[k].word, len) == 0) {
-            vx_json_add(words[k].kind, *i, *i + (int64_t)len);
+        size_t len = strlen(words[k]);
+        if ((size_t)(n - *i) >= len && memcmp(s + *i, words[k], len) == 0) {
             *i += (int64_t)len;
             return true;
         }
@@ -5539,11 +5612,9 @@ VX_FN bool vx_json_value(const char *s, int64_t n, int64_t *i, int depth) {
     return vx_json_fail(s, *i, "unexpected character");
 }
 
-// Checks [text] as JSON and records its events. Returns how many there
-// are, or -1 with the reason in vx_json_error.
+// Checks [text] as JSON. Returns 0, or -1 with the reason in
+// vx_json_error.
 VX_FN int64_t vx_json_scan(vx_str text) {
-    vx_json_src = text.ptr;
-    vx_json_len = 0;
     int64_t i = 0;
     if (!vx_json_value(text.ptr, text.len, &i, 0)) return -1;
     vx_json_space(text.ptr, text.len, &i);
@@ -5551,7 +5622,7 @@ VX_FN int64_t vx_json_scan(vx_str text) {
         vx_json_fail(text.ptr, i, "unexpected text after the value");
         return -1;
     }
-    return vx_json_len;
+    return 0;
 }
 
 VX_FN vx_str vx_json_error(void) { return vx_str_from_c(vx_json_err); }
@@ -5619,16 +5690,6 @@ VX_FN vx_str vx_json_unknown_case(vx_str name, const char *type) {
     return (vx_str){buf, len};
 }
 
-VX_FN int64_t vx_json_kind(int64_t i) { return vx_json_events[i].kind; }
-
-VX_FN int64_t vx_json_int(int64_t i) {
-    return strtoll(vx_json_src + vx_json_events[i].start, NULL, 10);
-}
-
-VX_FN double vx_json_float(int64_t i) {
-    return strtod(vx_json_src + vx_json_events[i].start, NULL);
-}
-
 // Writes code point [cp] to [out] as UTF-8, returning the bytes written.
 VX_FN int vx_json_utf8(char *out, uint32_t cp) {
     if (cp < 0x80) { out[0] = (char)cp; return 1; }
@@ -5642,11 +5703,19 @@ VX_FN int vx_json_utf8(char *out, uint32_t cp) {
     return 4;
 }
 
-// Returns the string of event [i], with its escapes decoded.
-VX_FN vx_str vx_json_text(int64_t i) {
-    const char *s = vx_json_src + vx_json_events[i].start;
-    int64_t n = vx_json_events[i].end - vx_json_events[i].start;
-    if (!memchr(s, '\\', (size_t)n)) return vx_str_new(s, n);
+// Returns the value of the 4 hex digits at [s].
+VX_FN uint32_t vx_json_hex4(const char *s) {
+    uint32_t v = 0;
+    for (int k = 0; k < 4; k++) {
+        char c = s[k];
+        v = v << 4 | (uint32_t)(c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10);
+    }
+    return v;
+}
+
+// Returns the [n] bytes of checked string text at [s] with their escapes
+// decoded.
+VX_FN vx_str vx_json_unescape(const char *s, int64_t n) {
     char *buf = vx_alloc_text((int64_t)n + 1);
     int64_t len = 0;
     for (int64_t k = 0; k < n; k++) {
@@ -5659,10 +5728,10 @@ VX_FN vx_str vx_json_text(int64_t i) {
         case 'r': buf[len++] = '\r'; break;
         case 't': buf[len++] = '\t'; break;
         case 'u': {
-            uint32_t cp = (uint32_t)strtoul((char[5]){s[k + 1], s[k + 2], s[k + 3], s[k + 4], 0}, NULL, 16);
+            uint32_t cp = vx_json_hex4(s + k + 1);
             k += 4;
             if (cp >= 0xD800 && cp < 0xDC00 && k + 6 < n && s[k + 1] == '\\' && s[k + 2] == 'u') {
-                uint32_t lo = (uint32_t)strtoul((char[5]){s[k + 3], s[k + 4], s[k + 5], s[k + 6], 0}, NULL, 16);
+                uint32_t lo = vx_json_hex4(s + k + 3);
                 if (lo >= 0xDC00 && lo < 0xE000) {
                     cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
                     k += 6;
@@ -5679,46 +5748,490 @@ VX_FN vx_str vx_json_text(int64_t i) {
     return (vx_str){buf, len};
 }
 
-// Returns [s] as a JSON string literal, quotes included.
-VX_FN vx_str vx_json_quote(vx_str s) {
-    int64_t extra = 2;
-    for (int64_t i = 0; i < s.len; i++) {
-        unsigned char c = (unsigned char)s.ptr[i];
-        if (c == '"' || c == '\\' || c == '\n' || c == '\r' || c == '\t') extra++;
-        else if (c < 0x20) extra += 5;
-    }
-    char *buf = vx_alloc_text((int64_t)(s.len + extra) + 1);
-    int64_t len = 0;
-    buf[len++] = '"';
-    for (int64_t i = 0; i < s.len; i++) {
-        unsigned char c = (unsigned char)s.ptr[i];
-        switch (c) {
-        case '"': buf[len++] = '\\'; buf[len++] = '"'; break;
-        case '\\': buf[len++] = '\\'; buf[len++] = '\\'; break;
-        case '\n': buf[len++] = '\\'; buf[len++] = 'n'; break;
-        case '\r': buf[len++] = '\\'; buf[len++] = 'r'; break;
-        case '\t': buf[len++] = '\\'; buf[len++] = 't'; break;
-        default:
-            if (c < 0x20) len += snprintf(buf + len, 7, "\\u%04x", c);
-            else buf[len++] = (char)c;
-        }
-    }
-    buf[len++] = '"';
-    buf[len] = 0;
-    return (vx_str){buf, len};
+// A cursor reading JSON text: [p] is the next byte and [depth] how deep
+// the next value is nested. Its functions accept exactly what
+// vx_json_scan accepts and return false where the text isn't valid or
+// isn't what they read.
+typedef struct { const char *p, *end; int64_t depth; } vx_jd;
+
+VX_FN inline void vx_jd_space(vx_jd *d) {
+    while (d->p < d->end && (*d->p == ' ' || *d->p == '\n' || *d->p == '\t' || *d->p == '\r')) d->p++;
 }
 
-// Returns [v] written as a JSON number, or "null" when it isn't finite.
-VX_FN vx_str vx_json_number_str(double v) {
-    if (!isfinite(v)) return VX_LIT("null");
-    char buf[32];
+// Skips space and takes the byte [c] when it comes next.
+VX_FN inline bool vx_jd_take(vx_jd *d, char c) {
+    vx_jd_space(d);
+    if (d->p < d->end && *d->p == c) {
+        d->p++;
+        return true;
+    }
+    return false;
+}
+
+// Reports whether only space is left.
+VX_FN inline bool vx_jd_done(vx_jd *d) {
+    vx_jd_space(d);
+    return d->p == d->end;
+}
+
+// Takes a `null` when it comes next.
+VX_FN inline bool vx_jd_null(vx_jd *d) {
+    vx_jd_space(d);
+    if (d->end - d->p >= 4 && memcmp(d->p, "null", 4) == 0) {
+        d->p += 4;
+        return true;
+    }
+    return false;
+}
+
+VX_FN inline bool vx_jd_bool(vx_jd *d, bool *out) {
+    vx_jd_space(d);
+    if (d->end - d->p >= 4 && memcmp(d->p, "true", 4) == 0) {
+        d->p += 4;
+        *out = true;
+        return true;
+    }
+    if (d->end - d->p >= 5 && memcmp(d->p, "false", 5) == 0) {
+        d->p += 5;
+        *out = false;
+        return true;
+    }
+    return false;
+}
+
+// Opens the list or object that starts with [open] and ends with
+// [close], telling in [more] whether it has an item.
+VX_FN inline bool vx_jd_open(vx_jd *d, char open, char close, bool *more) {
+    if (d->depth > 512 || !vx_jd_take(d, open)) return false;
+    *more = !vx_jd_take(d, close);
+    // An item nested deeper than 512 is an error, as in vx_json_value.
+    if (*more && ++d->depth > 512) return false;
+    return true;
+}
+
+// After an item, takes the ',' before the next one or the [close] that
+// ends the list or object. Returns 1 when another item follows, 0 at the
+// end and -1 when neither comes next.
+VX_FN inline int vx_jd_next(vx_jd *d, char close) {
+    vx_jd_space(d);
+    if (d->p < d->end) {
+        if (*d->p == ',') {
+            d->p++;
+            return 1;
+        }
+        if (*d->p == close) {
+            d->p++;
+            d->depth--;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+// Returns the high bit of each of the 8 bytes of [w] that is a quote, a
+// backslash or a control character. Bits above the first may be wrong,
+// as a byte test borrows from the bytes after a match, but the first is
+// exact, and there is one whenever a byte matches.
+VX_FN inline uint64_t vx_jd_special8(uint64_t w) {
+    const uint64_t ones = 0x0101010101010101ull, highs = 0x8080808080808080ull;
+    uint64_t q = w ^ (ones * '"'), b = w ^ (ones * '\\');
+    return (((q - ones) & ~q) | ((b - ones) & ~b) | ((w - ones * 0x20) & ~w)) & highs;
+}
+
+// Returns how many bytes of 8 read from memory surely come before the
+// first that [vx_jd_special8] found in [mask]. On a big-endian system the
+// first byte read is the one a wrong bit can hide, so it gives 0 there.
+VX_FN inline int vx_jd_first8(uint64_t mask) {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    return __builtin_ctzll(mask) >> 3;
+#else
+    (void)mask;
+    return 0;
+#endif
+}
+
+// Moves [d] from the first byte of a string's text to its closing quote,
+// checking it as vx_json_string does. Sets [esc] when it has escapes.
+VX_FN inline bool vx_jd_strend(vx_jd *d, bool *esc) {
+    const char *p = d->p, *end = d->end;
+    for (;;) {
+        while (end - p >= 8) {
+            uint64_t w;
+            memcpy(&w, p, 8);
+            uint64_t m = vx_jd_special8(w);
+            if (m) {
+                p += vx_jd_first8(m);
+                break;
+            }
+            p += 8;
+        }
+        if (p >= end) return false;
+        unsigned char c = (unsigned char)*p;
+        if (c == '"') break;
+        if (c < 0x20) return false;
+        if (c == '\\') {
+            *esc = true;
+            if (++p >= end) return false;
+            switch (*p) {
+            case '"': case '\\': case '/': case 'b': case 'f': case 'n': case 'r': case 't': break;
+            case 'u':
+                if (end - p <= 4) return false;
+                for (int k = 1; k <= 4; k++) {
+                    if (!isxdigit((unsigned char)p[k])) return false;
+                }
+                p += 4;
+                break;
+            default: return false;
+            }
+        }
+        p++;
+    }
+    d->p = p;
+    return true;
+}
+
+// Reads a string, giving its text in place when it has no escapes, so
+// [out] is only good while the JSON text is.
+VX_FN inline bool vx_jd_view(vx_jd *d, vx_str *out) {
+    vx_jd_space(d);
+    if (d->p >= d->end || *d->p != '"') return false;
+    const char *s = ++d->p;
+    bool esc = false;
+    if (!vx_jd_strend(d, &esc)) return false;
+    int64_t n = d->p - s;
+    d->p++;
+    *out = esc ? vx_json_unescape(s, n) : (vx_str){s, n};
+    return true;
+}
+
+// Reads an object's key and the ':' after it, in place as [vx_jd_view].
+VX_FN inline bool vx_jd_key(vx_jd *d, vx_str *out) {
+    return vx_jd_view(d, out) && vx_jd_take(d, ':');
+}
+
+VX_FN inline bool vx_jd_str(vx_jd *d, vx_str *out) {
+    vx_jd_space(d);
+    if (d->p >= d->end || *d->p != '"') return false;
+    const char *s = ++d->p;
+    bool esc = false;
+    if (!vx_jd_strend(d, &esc)) return false;
+    int64_t n = d->p - s;
+    d->p++;
+    if (esc) *out = vx_json_unescape(s, n);
+    else *out = n == 0 ? VX_LIT("") : vx_str_new(s, n);
+    return true;
+}
+
+// Powers of ten that a double holds exactly.
+static const double vx_json_p10[] = {1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
+    1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
+
+// Returns the double nearest the number text of [n] bytes at [s].
+__attribute__((noinline))
+VX_FN double vx_json_strtod(const char *s, int64_t n) {
+    char small[64];
+    char *buf = n < (int64_t)sizeof small ? small : malloc((size_t)n + 1);
+    if (!buf) vx_out_of_memory();
+    memcpy(buf, s, (size_t)n);
+    buf[n] = 0;
+    double v = strtod(buf, NULL);
+    if (buf != small) free(buf);
+    return v;
+}
+
+// Reads a number. Returns 1 with it in [i] when it is a whole number an
+// int holds, 2 with it in [f] for any other number, or 0.
+VX_FN inline int vx_jd_num(vx_jd *d, int64_t *i, double *f) {
+    vx_jd_space(d);
+    const char *p = d->p, *end = d->end, *start = p;
+    bool neg = p < end && *p == '-';
+    if (neg) p++;
+    if (p >= end || (unsigned)(*p - '0') > 9) return 0;
+    // The first 19 significant digits, the power of ten they are scaled
+    // by, and whether digits after them were left out.
+    uint64_t m = 0;
+    int digits = 0;
+    int64_t scale = 0;
+    bool lost = false, whole = true;
+    if (*p == '0') {
+        p++;
+    } else {
+        for (; p < end && (unsigned)(*p - '0') <= 9; p++) {
+            if (digits < 19) {
+                m = m * 10 + (uint64_t)(*p - '0');
+                digits++;
+            } else {
+                scale++;
+                lost = true;
+            }
+        }
+    }
+    if (p < end && *p == '.') {
+        whole = false;
+        p++;
+        if (p >= end || (unsigned)(*p - '0') > 9) return 0;
+        for (; p < end && (unsigned)(*p - '0') <= 9; p++) {
+            if (digits < 19) {
+                m = m * 10 + (uint64_t)(*p - '0');
+                if (m) digits++;
+                scale--;
+            } else if (*p != '0') {
+                lost = true;
+            }
+        }
+    }
+    if (p < end && (*p == 'e' || *p == 'E')) {
+        whole = false;
+        p++;
+        bool eneg = false;
+        if (p < end && (*p == '+' || *p == '-')) eneg = *p++ == '-';
+        if (p >= end || (unsigned)(*p - '0') > 9) return 0;
+        int64_t e = 0;
+        for (; p < end && (unsigned)(*p - '0') <= 9; p++) {
+            if (e < 100000) e = e * 10 + (*p - '0');
+        }
+        scale += eneg ? -e : e;
+    }
+    d->p = p;
+    if (whole && !lost && m <= (uint64_t)INT64_MAX + neg) {
+        *i = neg ? (int64_t)(0 - m) : (int64_t)m;
+        return 1;
+    }
+    if (!lost && m < (1ull << 53) && scale >= -22 && scale <= 22) {
+        // Exact: both are doubles and one rounding gives the nearest.
+        double v = scale < 0 ? (double)m / vx_json_p10[-scale] : (double)m * vx_json_p10[scale];
+        *f = neg ? -v : v;
+    } else {
+        *f = vx_json_strtod(start, p - start);
+    }
+    return 2;
+}
+
+VX_FN inline bool vx_jd_int(vx_jd *d, int64_t *out) {
+    double f;
+    return vx_jd_num(d, out, &f) == 1;
+}
+
+VX_FN inline bool vx_jd_float(vx_jd *d, double *out) {
+    int64_t i;
+    switch (vx_jd_num(d, &i, out)) {
+    case 1: *out = (double)i; return true;
+    case 2: return true;
+    }
+    return false;
+}
+
+// Reads past one value of any kind, checking it.
+VX_FN bool vx_jd_skip(vx_jd *d) {
+    vx_jd_space(d);
+    if (d->p >= d->end) return false;
+    char c = *d->p;
+    if (c == '[' || c == '{') {
+        char close = c == '[' ? ']' : '}';
+        bool more;
+        if (!vx_jd_open(d, c, close, &more)) return false;
+        while (more) {
+            if (c == '{') {
+                bool esc = false;
+                if (!vx_jd_take(d, '"') || !vx_jd_strend(d, &esc)) return false;
+                d->p++;
+                if (!vx_jd_take(d, ':')) return false;
+            }
+            if (!vx_jd_skip(d)) return false;
+            int r = vx_jd_next(d, close);
+            if (r < 0) return false;
+            more = r;
+        }
+        return true;
+    }
+    if (c == '"') {
+        d->p++;
+        bool esc = false;
+        if (!vx_jd_strend(d, &esc)) return false;
+        d->p++;
+        return true;
+    }
+    if (c == 'n') return vx_jd_null(d);
+    if (c == 't' || c == 'f') {
+        bool b;
+        return vx_jd_bool(d, &b);
+    }
+    int64_t i;
+    double f;
+    return vx_jd_num(d, &i, &f) != 0;
+}
+
+// A buffer that JSON text is written into, outside the heap, indenting
+// by [indent] spaces per level when it is above 0.
+typedef struct { char *buf; int64_t len, cap, indent; } vx_jw;
+
+__attribute__((noinline))
+VX_FN void vx_jw_grow(vx_jw *w, int64_t more) {
+    int64_t cap = w->cap < 256 ? 256 : w->cap * 2;
+    while (cap - w->len < more) cap *= 2;
+    char *buf = realloc(w->buf, (size_t)cap);
+    if (!buf) vx_out_of_memory();
+    w->buf = buf;
+    w->cap = cap;
+}
+
+// Returns room for [n] more bytes.
+VX_FN inline char *vx_jw_room(vx_jw *w, int64_t n) {
+    if (w->cap - w->len < n) vx_jw_grow(w, n);
+    return w->buf + w->len;
+}
+
+VX_FN inline void vx_jw_put(vx_jw *w, const char *s, int64_t n) {
+    memcpy(vx_jw_room(w, n), s, (size_t)n);
+    w->len += n;
+}
+
+VX_FN inline void vx_jw_byte(vx_jw *w, char c) {
+    *vx_jw_room(w, 1) = c;
+    w->len++;
+}
+
+// Starts a new line at [depth] levels when indenting.
+VX_FN inline void vx_jw_line(vx_jw *w, int64_t depth) {
+    if (w->indent <= 0) return;
+    int64_t n = w->indent * depth;
+    char *p = vx_jw_room(w, n + 1);
+    p[0] = '\n';
+    memset(p + 1, ' ', (size_t)n);
+    w->len += n + 1;
+}
+
+// Writes the ':' after an object's key.
+VX_FN inline void vx_jw_colon(vx_jw *w) {
+    if (w->indent > 0) vx_jw_put(w, ": ", 2);
+    else vx_jw_byte(w, ':');
+}
+
+VX_FN inline void vx_jw_int(vx_jw *w, int64_t v) {
+    char tmp[20];
     int n = 0;
+    uint64_t u = v < 0 ? 0 - (uint64_t)v : (uint64_t)v;
+    do {
+        tmp[sizeof tmp - ++n] = (char)('0' + u % 10);
+        u /= 10;
+    } while (u);
+    char *p = vx_jw_room(w, n + 1);
+    if (v < 0) {
+        *p++ = '-';
+        w->len++;
+    }
+    memcpy(p, tmp + sizeof tmp - n, (size_t)n);
+    w->len += n;
+}
+
+// Writes finite [v] into [buf] as `%.15g`, or with more digits when that
+// doesn't read back as [v], always with a '.', 'e' or "nan" in it, and
+// returns the length.
+VX_FN int vx_json_fmt(char *buf, double v) {
+    double a = fabs(v);
+    int n = 0;
+    if (a >= 1e-4 && a < 1e15) {
+        // The fewest decimals that read back as [v], when there are at
+        // most 15 digits: then `%.15g` writes exactly them.
+        for (int k = 0; k <= 18; k++) {
+            double scaled = a * vx_json_p10[k];
+            if (scaled >= 1e15) break;
+            uint64_t m = (uint64_t)(scaled + 0.5);
+            if ((double)m / vx_json_p10[k] != a) continue;
+            if (v < 0) buf[n++] = '-';
+            uint64_t whole = m / (uint64_t)vx_json_p10[k], frac = m % (uint64_t)vx_json_p10[k];
+            char tmp[20];
+            int t = 0;
+            do {
+                tmp[t++] = (char)('0' + whole % 10);
+                whole /= 10;
+            } while (whole);
+            while (t > 0) buf[n++] = tmp[--t];
+            buf[n++] = '.';
+            if (k == 0) {
+                buf[n++] = '0';
+            } else {
+                for (int j = k - 1; j >= 0; j--) {
+                    buf[n + j] = (char)('0' + frac % 10);
+                    frac /= 10;
+                }
+                n += k;
+            }
+            buf[n] = 0;
+            return n;
+        }
+    }
     for (int p = 15; p <= 17; p++) {
-        n = snprintf(buf, sizeof buf, "%.*g", p, v);
+        n = snprintf(buf, 32, "%.*g", p, v);
         if (strtod(buf, NULL) == v) break;
     }
     if (!strpbrk(buf, ".eEn")) { buf[n++] = '.'; buf[n++] = '0'; buf[n] = 0; }
-    return vx_str_new(buf, n);
+    return n;
+}
+
+// Writes [v] as a JSON number, or null when it isn't finite.
+VX_FN inline void vx_jw_float(vx_jw *w, double v) {
+    if (!isfinite(v)) {
+        vx_jw_put(w, "null", 4);
+        return;
+    }
+    w->len += vx_json_fmt(vx_jw_room(w, 32), v);
+}
+
+// Writes [s] as a JSON string, escaping quotes, backslashes and control
+// characters.
+VX_FN void vx_jw_str(vx_jw *w, vx_str s) {
+    const char *p = s.ptr, *end = s.ptr + s.len;
+    char *o = vx_jw_room(w, s.len + 2);
+    *o++ = '"';
+    for (;;) {
+        const char *run = p;
+        while (end - p >= 8) {
+            uint64_t x;
+            memcpy(&x, p, 8);
+            uint64_t m = vx_jd_special8(x);
+            if (m) {
+                p += vx_jd_first8(m);
+                break;
+            }
+            p += 8;
+        }
+        while (p < end) {
+            unsigned char c = (unsigned char)*p;
+            if (c == '"' || c == '\\' || c < 0x20) break;
+            p++;
+        }
+        memcpy(o, run, (size_t)(p - run));
+        o += p - run;
+        if (p == end) break;
+        // An escape takes up to 6 bytes in place of 1.
+        w->len = o - w->buf;
+        o = vx_jw_room(w, (end - p) + 6 + 1);
+        unsigned char c = (unsigned char)*p++;
+        *o++ = '\\';
+        switch (c) {
+        case '"': *o++ = '"'; break;
+        case '\\': *o++ = '\\'; break;
+        case '\n': *o++ = 'n'; break;
+        case '\r': *o++ = 'r'; break;
+        case '\t': *o++ = 't'; break;
+        default:
+            *o++ = 'u';
+            *o++ = '0';
+            *o++ = '0';
+            *o++ = "0123456789abcdef"[c >> 4];
+            *o++ = "0123456789abcdef"[c & 15];
+        }
+    }
+    *o++ = '"';
+    w->len = o - w->buf;
+}
+
+// Returns the text written to [w] and frees its buffer.
+VX_FN vx_str vx_jw_finish(vx_jw *w) {
+    vx_str s = vx_str_new(w->buf ? w->buf : "", w->len);
+    free(w->buf);
+    return s;
 }
 
 VX_FN int64_t vx_os_argc(void) { return vx_argc; }
@@ -9265,9 +9778,6 @@ VX_FN void vx_heap_free(void) {
     vx_re_stack = NULL;
     vx_re_caps = NULL;
     vx_re_bits_cap = vx_re_gens_cap = vx_re_row_bytes = vx_re_stack_cap = vx_re_caps_cap = 0;
-    free(vx_json_events);
-    vx_json_events = NULL;
-    vx_json_len = vx_json_cap = 0;
     free(vx_fatal_hooks);
     vx_fatal_hooks = NULL;
     vx_fatal_hooks_len = vx_fatal_hooks_cap = 0;
@@ -10199,7 +10709,6 @@ VX_PUB void vex_stop(void) {
     vx_thrown = NULL;
     vx_fs_entries = NULL;
     vx_fs_entry_count = 0;
-    vx_json_src = NULL;
     vx_roots_lo = NULL;
     vx_roots_parts = NULL;
     vx_roots_len = 0;
@@ -10212,6 +10721,16 @@ VX_PUB void vex_stop(void) {
 #endif
     __atomic_store_n(&vx_stopping, false, __ATOMIC_RELEASE);
     vx_started = false;
+}
+
+// Collects garbage now if the heap is far enough along to its next
+// collection and the pause is predicted to end before [deadline_ns] on
+// vex_now_ns's clock, for a host with idle time before its next frame.
+// Returns 1 if it collected, else 0. The host calls it on the thread that
+// called vex_start, as it does vex_poll.
+VX_PUB int vex_collect_idle(int64_t deadline_ns) {
+    VX_LIB_CALL("vex_collect_idle");
+    return vx_collect_idle(deadline_ns);
 }
 
 VX_FN int64_t vx_cores(void) {

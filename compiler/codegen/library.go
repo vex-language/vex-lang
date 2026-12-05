@@ -163,6 +163,13 @@ int vex_wake_fd(void);
 // called vex_start, outside any call into Vex, after stopping the host's
 // own calls of callbacks.
 void vex_stop(void);
+
+// Collects garbage if enough was allocated since the last collection and
+// the pause is predicted to end before deadline_ns on vex_now_ns()'s
+// clock, so a host with time left before its next frame takes the pause
+// there rather than inside a frame. Returns 1 if it collected, else 0.
+// Call it on the thread that called vex_start.
+int vex_collect_idle(int64_t deadline_ns);
 `
 
 // Returns the extern structs that [fns] take or return, each after those

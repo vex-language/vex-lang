@@ -1,0 +1,26 @@
+// Assignments through ?. and ?[ ].
+
+struct P {
+    n: int
+    let id: int
+}
+
+fn main() {
+    let p: P? = nil
+    p?.id = 3
+    p?.n = "x"
+    p?.n += "a"
+    let q = P(n: 1, id: 2)
+    q?.n = 1
+    let xs = [1]
+    xs?[0] = 1
+    let ys: [int]? = nil
+    ys?[0] = "s"
+}
+
+// error: 10:8: can't change 'id': it's a let field of P
+// error: 11:12: expected int, found string
+// error: 12:13: expected int, found string
+// error: 14:5: ?. is only for optional values, but this is P
+// error: 16:5: ?[ ] is only for optional values, but this is [int]
+// error: 18:14: expected int, found string

@@ -1,0 +1,137 @@
+/// Measures `vex:json`: decoding about 1 MB of JSON into Codable structs
+/// and into `Json` values, and encoding the structs back, with the time
+/// and the allocations per MB of JSON.
+import "vex:json"
+import "vex:os"
+import "vex:runtime"
+import "vex:time"
+
+/// A point on a map, nested in a [Record].
+struct Point: Codable {
+    x: float
+    y: float
+}
+
+/// A small record of the kind an app list shows.
+struct Record: Codable {
+    id: int
+    name: string
+    score: float
+    active: bool
+    note: string?
+    parent: int?
+    tags: [string]
+    where: Point?
+}
+
+/// Returns [n] records with a mix of field values.
+fn makeRecords(n: int) -> [Record] {
+    var records: [Record] = []
+    for i in 0..n {
+        records.push(Record(
+            id: i,
+            name: "user {i}",
+            score: float(i % 1000) / 8.0 + 0.5,
+            active: i % 3 == 0,
+            note: if i % 5 == 0 { "note \"{i}\"" } else { nil },
+            parent: if i % 4 == 0 { nil } else { i / 4 },
+            tags: ["t{i % 7}", "group {i % 13}"],
+            where: if i % 2 == 0 { Point(x: float(i) * 0.25, y: -1.5) } else { nil },
+        ))
+    }
+    return records
+}
+
+/// Returns the median of [xs].
+fn median(xs: [int]) -> int {
+    let s = xs.sorted()
+    return s[s.len / 2]
+}
+
+/// Returns the smallest of [xs].
+fn fastest(xs: [int]) -> int => xs.sorted()[0]
+
+/// Prints one result line: the median and fastest times, the speed of
+/// the fastest over [bytes] of JSON, and the allocations of one run, in
+/// all and per MB of JSON.
+fn report(name: string, ns: [int], bytes: int, gc: runtime.GcStats) {
+    let mb = float(bytes) / 1048576.0
+    let ms = float(median(ns)) / 1000000.0
+    let best = float(fastest(ns)) / 1000000.0
+    let speed = int(mb / (best / 1000.0))
+    let objects = int(float(gc.allocations) / mb)
+    let kb = int(float(gc.allocatedBytes) / mb / 1024.0)
+    println("{name}: {ms} ms median, {best} ms fastest, {speed} MB/s; {gc.allocations} allocations, {objects} and {kb} KB per MB")
+}
+
+/// Runs [body] [runs] times and reports it, with the allocations of one
+/// run.
+fn measure(name: string, runs: int, bytes: int, body: fn() throws -> int) throws -> int {
+    var check = 0
+    var ns: [int] = []
+    var gc = runtime.stats().since(runtime.stats())
+    for r in 0..runs {
+        runtime.collect()
+        let before = runtime.stats()
+        let t = time.nanos()
+        check = try body()
+        ns.push(time.nanos() - t)
+        if r == 0 {
+            gc = runtime.stats().since(before)
+        }
+    }
+    report(name, ns, bytes, gc)
+    return check
+}
+
+/// Returns a number that depends on every field of [records].
+fn sum(records: [Record]) -> int {
+    var s = 0
+    for r in records {
+        s += r.id + r.name.len + int(r.score * 2.0) + r.tags.len + (r.parent ?? 0) + (r.note?.len ?? 0)
+        if r.active {
+            s += 1
+        }
+        if let p = r.where {
+            s += int(p.x)
+        }
+    }
+    return s
+}
+
+fn main() throws {
+    let args = os.args()
+    let n = if args.len > 0 { int(args[0]) } else { 10000 }
+    let runs = if args.len > 1 { int(args[1]) } else { 21 }
+    let records = makeRecords(n)
+    let text = json.encode(records)
+    let pretty = json.encode(records, indent: 2)
+    println("{n} records, {text.len} bytes of JSON")
+
+    let a = try measure("decode [Record]", runs, text.len, fn() throws -> int {
+        let back: [Record] = try json.decode(text)
+        return sum(back)
+    })
+    let b = try measure("decode [Record], indented", runs, pretty.len, fn() throws -> int {
+        let back: [Record] = try json.decode(pretty)
+        return sum(back)
+    })
+    let c = try measure("parse Json", runs, text.len, fn() throws -> int {
+        let j = try json.parse(text)
+        return j.asList?.len ?? 0
+    })
+    let d = try measure("encode [Record]", runs, text.len, fn() throws -> int {
+        return json.encode(records).len
+    })
+    let e = try measure("encode [Record], indented", runs, pretty.len, fn() throws -> int {
+        return json.encode(records, indent: 2).len
+    })
+    let j = try json.parse(text)
+    let f = try measure("write Json", runs, text.len, fn() throws -> int {
+        return json.write(j).len
+    })
+    if a != sum(records) || b != a || c != n || d != text.len || e != pretty.len || f != text.len {
+        panic("results differ")
+    }
+    println("json({n}) = {a + d}")
+}

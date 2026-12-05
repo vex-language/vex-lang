@@ -1897,6 +1897,10 @@ var compoundOps = map[lexer.Kind]lexer.Kind{
 // evaluated first, then the value, and only then is the element located, so
 // a value that grows the list can't leave a stale pointer.
 func (g *gen) assign(s *ast.AssignStmt) {
+	if ifs := g.info.OptAssigns[s]; ifs != nil {
+		g.ifStmt(ifs)
+		return
+	}
 	t := g.info.Types[s.Target]
 	var setup []string
 	var target, recv string
@@ -3032,6 +3036,10 @@ func (g *gen) builtin(c *types.Call, result types.Type, line int) string {
 			return g.toJSON(g.info.Types[c.Args[0]], cs[0])
 		case "jsonAs":
 			return fmt.Sprintf("%s(%s, NULL, &%s)", g.fromJSONFunc(result), cs[0], g.tries[len(g.tries)-1].err)
+		case "jsonRead":
+			return fmt.Sprintf("%s(%s, &%s)", g.jsonDecodeFunc(result), cs[0], g.tries[len(g.tries)-1].err)
+		case "jsonText":
+			return fmt.Sprintf("%s(%s, %s)", g.jsonEncodeFunc(g.info.Types[c.Args[0]]), cs[0], cs[1])
 		case "AnyHashable":
 			return cs[0]
 		case "Bytes", "Bytes.count", "Bytes.list", "Bytes.fromHex":

@@ -467,3 +467,630 @@ func fieldLocals(fields []*types.Field) string {
 	}
 	return strings.Join(parts, " ")
 }
+
+// Runs [body], which writes a generated function with [gen.line], and
+// returns what it wrote, keeping the state of the function being
+// generated.
+func (g *gen) codecBody(body func()) string {
+	savedB, savedInd, savedTries, savedFrames, savedFrame := g.b, g.ind, g.tries, g.frames, g.frameName
+	var b strings.Builder
+	g.b, g.ind, g.tries, g.frames, g.frameName = &b, 0, nil, nil, ""
+	defer func() {
+		g.b, g.ind, g.tries, g.frames, g.frameName = savedB, savedInd, savedTries, savedFrames, savedFrame
+	}()
+	body()
+	return b.String()
+}
+
+// Returns the name of the generated function decoding the JSON [text]
+// into a value of [t], for `jsonRead`. It reads the text directly and
+// only when that fails goes through a `Json` value, for the error.
+func (g *gen) jsonDecodeFunc(t types.Type) string {
+	name := "jsondec_" + mangle(t)
+	if g.codecs[name] {
+		return name
+	}
+	g.codecs[name] = true
+	read, from := g.readJSONFunc(t), g.fromJSONFunc(t)
+	j, je := g.jsonTypes()
+	jt := g.jsonType()
+	sig := fmt.Sprintf("VX_FN %s(vx_str text, void **vx_err)", decl(t, name))
+	fmt.Fprintf(&g.codecDecls, "%s;\n", sig)
+	g.jsonDefs.WriteString(g.codecBody(func() {
+		g.line("%s {", sig)
+		g.ind++
+		g.line("vx_jd d = {text.ptr, text.ptr + text.len, 0};")
+		g.line("%s;", decl(t, "r"))
+		g.line("if (%s(&d, &r) && vx_jd_done(&d)) return r;", read)
+		g.line("vx_jd e = {text.ptr, text.ptr + text.len, 0};")
+		g.line("%sj;", jt)
+		g.line("if (vx_json_scan(text) == 0) {")
+		g.line("    if (%s(&e, &j)) return %s(j, NULL, vx_err);", g.readJSONFunc(j), from)
+		g.line("    vx_json_fail(text.ptr, e.p - text.ptr, \"unexpected character\");")
+		g.line("}")
+		g.line("*vx_err = %s(vx_json_error(), vx_json_error_line(), vx_json_error_column());", caseFunc(je.Case("syntax")))
+		g.line("return (%s){0};", ctype(t))
+		g.ind--
+		g.line("}")
+	}))
+	return name
+}
+
+// Returns the name of the generated function writing a value of [t] as
+// JSON text, for `jsonText`.
+func (g *gen) jsonEncodeFunc(t types.Type) string {
+	name := "jsonenc_" + mangle(t)
+	if g.codecs[name] {
+		return name
+	}
+	g.codecs[name] = true
+	write := g.writeJSONFunc(t)
+	sig := fmt.Sprintf("VX_FN vx_str %s(%s, int64_t indent)", name, decl(t, "v"))
+	fmt.Fprintf(&g.codecDecls, "%s;\n", sig)
+	fmt.Fprintf(&g.jsonDefs, "%s { vx_jw w = {NULL, 0, 0, indent}; %s(&w, v, 0); return vx_jw_finish(&w); }\n", sig, write)
+	return name
+}
+
+// Returns the name of the generated function reading a value of [t] from
+// a [vx_jd] cursor into its last argument. It returns false when the text
+// isn't valid JSON or doesn't fit [t], without saying why.
+func (g *gen) readJSONFunc(t types.Type) string {
+	if u := wrapped(t); u != nil && ownDecode(t) == nil {
+		return g.readJSONFunc(u)
+	}
+	name := "jsonrd_" + mangle(t)
+	if g.codecs[name] {
+		return name
+	}
+	g.codecs[name] = true
+	sig := fmt.Sprintf("VX_FN bool %s(vx_jd *d, %s)", name, decl(t, "*out"))
+	fmt.Fprintf(&g.codecDecls, "%s;\n", sig)
+	body := g.codecBody(func() {
+		g.line("%s {", sig)
+		g.ind++
+		g.readJSONBody(t)
+		g.ind--
+		g.line("}")
+	})
+	g.jsonDefs.WriteString(body)
+	return name
+}
+
+// Writes the body of the function [readJSONFunc] names for [t].
+func (g *gen) readJSONBody(t types.Type) {
+	if m := ownDecode(t); m != nil {
+		j, _ := g.jsonTypes()
+		g.line("%sj;", g.jsonType())
+		g.line("if (!%s(d, &j)) return false;", g.readJSONFunc(j))
+		g.line("void *err = NULL;")
+		g.line("%s = %s(j, &err);", decl(t, "r"), funcName(m))
+		g.line("if (err) return false;")
+		g.line("*out = r;")
+		g.line("return true;")
+		return
+	}
+	if j, _ := g.jsonTypes(); t == types.Type(j) {
+		g.readJSONValue()
+		return
+	}
+	// Reads the items of a list or object up to [close], running [item]
+	// for each.
+	items := func(open, close string, item func()) {
+		g.line("bool more;")
+		g.line("if (!vx_jd_open(d, '%s', '%s', &more)) return false;", open, close)
+		g.line("while (more) {")
+		g.ind++
+		item()
+		g.line("int r = vx_jd_next(d, '%s');", close)
+		g.line("if (r < 0) return false;")
+		g.line("more = r;")
+		g.ind--
+		g.line("}")
+	}
+	switch t := t.(type) {
+	case *types.Optional:
+		g.line("if (vx_jd_null(d)) {")
+		g.line("    *out = (%s){0};", ctype(t))
+		g.line("    return true;")
+		g.line("}")
+		g.line("%s;", decl(t.Elem, "x"))
+		g.line("if (!%s(d, &x)) return false;", g.readJSONFunc(t.Elem))
+		g.line("*out = %s;", wrapOpt(t, "x"))
+		g.line("return true;")
+	case *types.List:
+		g.line("vx_list *l = vx_list_new(sizeof(%s), %s, 0, NULL);", ctype(t.Elem), layoutOf(t.Elem))
+		items("[", "]", func() {
+			g.line("%s;", decl(t.Elem, "x"))
+			g.line("if (!%s(d, &x)) return false;", g.readJSONFunc(t.Elem))
+			g.line("vx_list_push(l, &x);")
+		})
+		g.line("*out = l;")
+		g.line("return true;")
+	case *types.Set:
+		g.line("vx_map *s = %s;", g.newSet(t))
+		items("[", "]", func() {
+			g.line("%s;", decl(t.Elem, "x"))
+			g.line("if (!%s(d, &x)) return false;", g.readJSONFunc(t.Elem))
+			g.line("vx_map_set(s, &x);")
+		})
+		g.line("*out = s;")
+		g.line("return true;")
+	case *types.Map:
+		g.line("vx_map *m = vx_map_new(VX_KEY_STR, sizeof(vx_str), VX_PM_STR, sizeof(%s), %s);", ctype(t.Value), layoutOf(t.Value))
+		items("{", "}", func() {
+			g.line("vx_str k;")
+			g.line("if (!vx_jd_str(d, &k) || !vx_jd_take(d, ':')) return false;")
+			g.line("%s;", decl(t.Value, "x"))
+			g.line("if (!%s(d, &x)) return false;", g.readJSONFunc(t.Value))
+			g.line("*(%s*)vx_map_set(m, &k) = x;", ctype(t.Value))
+		})
+		g.line("*out = m;")
+		g.line("return true;")
+	case *types.Struct:
+		var fields []*types.Field
+		var args []string
+		for _, f := range t.Fields {
+			if !f.ByInit {
+				fields = append(fields, f)
+				args = append(args, "c.f_"+f.Name)
+			}
+		}
+		g.readJSONFields(fields)
+		g.line("*out = new_%s(%s);", structName(t), strings.Join(args, ", "))
+		g.line("return true;")
+	case *types.Enum:
+		g.readJSONEnum(t)
+	default:
+		switch t {
+		case types.Int:
+			g.line("return vx_jd_int(d, out);")
+		case types.Float:
+			g.line("return vx_jd_float(d, out);")
+		case types.Bool:
+			g.line("return vx_jd_bool(d, out);")
+		case types.String:
+			g.line("return vx_jd_str(d, out);")
+		case types.Bytes:
+			g.line("vx_str s;")
+			g.line("if (!vx_jd_view(d, &s)) return false;")
+			g.line("*out = vx_bytes_from_base64(s);")
+			g.line("return *out != NULL;")
+		default:
+			panic("codegen: no JSON form for " + t.String())
+		}
+	}
+}
+
+// Writes the reading of an object holding [fields] into the struct `c`
+// of their values. Each field may come once; a missing one takes its
+// default, or nil when optional.
+func (g *gen) readJSONFields(fields []*types.Field) {
+	if len(fields) == 0 {
+		g.line("bool more;")
+		g.line("if (!vx_jd_open(d, '{', '}', &more)) return false;")
+		g.line("while (more) {")
+		g.line("    vx_str k;")
+		g.line("    if (!vx_jd_key(d, &k) || !vx_jd_skip(d)) return false;")
+		g.line("    int r = vx_jd_next(d, '}');")
+		g.line("    if (r < 0) return false;")
+		g.line("    more = r;")
+		g.line("}")
+		return
+	}
+	g.line("struct { %s } c;", fieldLocals(fields))
+	g.line("bool seen[%d] = {0};", len(fields))
+	g.line("int expect = 0;")
+	g.line("bool more;")
+	g.line("if (!vx_jd_open(d, '{', '}', &more)) return false;")
+	g.line("while (more) {")
+	g.ind++
+	// Fields usually come in the order they are declared, so the key
+	// after field i is first compared with field i + 1's name in quotes.
+	g.line("int f = -1;")
+	g.line("vx_jd_space(d);")
+	g.line("switch (expect) {")
+	for i, fl := range fields {
+		n := len(fl.Name) + 2
+		g.line("case %d:", i)
+		g.line("    if (d->end - d->p >= %d && memcmp(d->p, %s, %d) == 0) {", n, cQuote(`"`+fl.Name+`"`), n)
+		g.line("        d->p += %d;", n)
+		g.line("        f = %d;", i)
+		g.line("    }")
+		g.line("    break;")
+	}
+	g.line("}")
+	g.line("if (f < 0) {")
+	g.ind++
+	g.line("vx_str k;")
+	g.line("if (!vx_jd_view(d, &k)) return false;")
+	// Finds the field by the key's length, then its bytes.
+	byLen := map[int][]int{}
+	var lens []int
+	for i, f := range fields {
+		n := len(f.Name)
+		if byLen[n] == nil {
+			lens = append(lens, n)
+		}
+		byLen[n] = append(byLen[n], i)
+	}
+	g.line("switch (k.len) {")
+	for _, n := range lens {
+		g.line("case %d:", n)
+		g.ind++
+		for j, i := range byLen[n] {
+			cond := "if"
+			if j > 0 {
+				cond = "else if"
+			}
+			g.line("%s (memcmp(k.ptr, %s, %d) == 0) f = %d;", cond, cQuote(fields[i].Name), n, i)
+		}
+		g.line("break;")
+		g.ind--
+	}
+	g.line("}")
+	g.ind--
+	g.line("}")
+	g.line("if (!vx_jd_take(d, ':')) return false;")
+	g.line("switch (f) {")
+	for i, f := range fields {
+		g.line("case %d:", i)
+		g.line("    if (seen[%d] || !%s(d, &c.f_%s)) return false;", i, g.readJSONFunc(f.Type), f.Name)
+		g.line("    seen[%d] = true;", i)
+		g.line("    expect = %d;", i+1)
+		g.line("    break;")
+	}
+	g.line("default:")
+	g.line("    if (!vx_jd_skip(d)) return false;")
+	g.line("}")
+	g.line("int r = vx_jd_next(d, '}');")
+	g.line("if (r < 0) return false;")
+	g.line("more = r;")
+	g.ind--
+	g.line("}")
+	for i, f := range fields {
+		_, opt := f.Type.(*types.Optional)
+		switch {
+		case f.Default != nil:
+			g.line("if (!seen[%d]) c.f_%s = %s;", i, f.Name, g.expr(f.Default))
+		case opt:
+			g.line("if (!seen[%d]) c.f_%s = (%s){0};", i, f.Name, ctype(f.Type))
+		default:
+			g.line("if (!seen[%d]) return false;", i)
+		}
+	}
+}
+
+// Writes the body reading the enum [t] as [jsonEnum] does: a case without
+// values is its name, and a case with values an object with one key, the
+// case's name, holding an object of its values.
+func (g *gen) readJSONEnum(t *types.Enum) {
+	if t.Raw != nil {
+		from := g.fromRawFunc(t)
+		if t.Raw == types.Int {
+			g.line("int64_t v;")
+			g.line("if (!vx_jd_int(d, &v)) return false;")
+		} else {
+			g.line("vx_str v;")
+			g.line("if (!vx_jd_view(d, &v)) return false;")
+		}
+		g.line("*out = %s(v);", from)
+		g.line("return *out != NULL;")
+		return
+	}
+	g.line("vx_str s;")
+	g.line("vx_jd_space(d);")
+	g.line("if (d->p < d->end && *d->p == '\"') {")
+	g.ind++
+	g.line("if (!vx_jd_view(d, &s)) return false;")
+	for _, cs := range t.Cases {
+		if len(cs.Fields) == 0 {
+			g.line("if (vx_str_eq(s, VX_LIT(%s))) {", cQuote(cs.Name))
+			g.line("    *out = %s();", caseFunc(cs))
+			g.line("    return true;")
+			g.line("}")
+		}
+	}
+	g.line("return false;")
+	g.ind--
+	g.line("}")
+	g.line("bool more;")
+	g.line("if (!vx_jd_open(d, '{', '}', &more) || !more || !vx_jd_key(d, &s)) return false;")
+	g.line("%s *v = NULL;", enumName(t))
+	for i, cs := range t.Cases {
+		cond := "if"
+		if i > 0 {
+			cond = "} else if"
+		}
+		g.line("%s (vx_str_eq(s, VX_LIT(%s))) {", cond, cQuote(cs.Name))
+		g.ind++
+		if len(cs.Fields) == 0 {
+			g.line("if (!vx_jd_skip(d)) return false;")
+			g.line("v = %s();", caseFunc(cs))
+		} else {
+			g.readJSONFields(cs.Fields)
+			var args []string
+			for _, f := range cs.Fields {
+				args = append(args, "c.f_"+f.Name)
+			}
+			g.line("v = %s(%s);", caseFunc(cs), strings.Join(args, ", "))
+		}
+		g.ind--
+	}
+	g.line("} else {")
+	g.line("    return false;")
+	g.line("}")
+	g.line("if (vx_jd_next(d, '}') != 0) return false;")
+	g.line("*out = v;")
+	g.line("return true;")
+}
+
+// Writes the body reading any JSON value as a `Json`.
+func (g *gen) readJSONValue() {
+	j, _ := g.jsonTypes()
+	jt := g.jsonType()
+	self := g.readJSONFunc(j)
+	g.line("vx_jd_space(d);")
+	g.line("if (d->p >= d->end) return false;")
+	g.line("switch (*d->p) {")
+	g.line("case '[': {")
+	g.ind++
+	g.line("bool more;")
+	g.line("if (!vx_jd_open(d, '[', ']', &more)) return false;")
+	g.line("vx_list *l = vx_list_new(sizeof(%s), 1, 0, NULL);", jt)
+	g.line("while (more) {")
+	g.line("    %sx;", jt)
+	g.line("    if (!%s(d, &x)) return false;", self)
+	g.line("    vx_list_push(l, &x);")
+	g.line("    int r = vx_jd_next(d, ']');")
+	g.line("    if (r < 0) return false;")
+	g.line("    more = r;")
+	g.line("}")
+	g.line("*out = %s;", g.jsonCase("list", "l"))
+	g.line("return true;")
+	g.ind--
+	g.line("}")
+	g.line("case '{': {")
+	g.ind++
+	g.line("bool more;")
+	g.line("if (!vx_jd_open(d, '{', '}', &more)) return false;")
+	g.line("vx_map *m = %s;", newObject(jt))
+	g.line("while (more) {")
+	g.line("    vx_str k;")
+	g.line("    if (!vx_jd_str(d, &k) || !vx_jd_take(d, ':')) return false;")
+	g.line("    %sx;", jt)
+	g.line("    if (!%s(d, &x)) return false;", self)
+	g.line("    *(%s*)vx_map_set(m, &k) = x;", jt)
+	g.line("    int r = vx_jd_next(d, '}');")
+	g.line("    if (r < 0) return false;")
+	g.line("    more = r;")
+	g.line("}")
+	g.line("*out = %s;", g.jsonCase("object", "m"))
+	g.line("return true;")
+	g.ind--
+	g.line("}")
+	g.line("case '\"': {")
+	g.line("    vx_str s;")
+	g.line("    if (!vx_jd_str(d, &s)) return false;")
+	g.line("    *out = %s;", g.jsonCase("text", "s"))
+	g.line("    return true;")
+	g.line("}")
+	g.line("case 't': case 'f': {")
+	g.line("    bool b;")
+	g.line("    if (!vx_jd_bool(d, &b)) return false;")
+	g.line("    *out = %s;", g.jsonCase("boolean", "b"))
+	g.line("    return true;")
+	g.line("}")
+	g.line("case 'n':")
+	g.line("    if (!vx_jd_null(d)) return false;")
+	g.line("    *out = %s;", g.jsonCase("null"))
+	g.line("    return true;")
+	g.line("}")
+	g.line("int64_t i;")
+	g.line("double f;")
+	g.line("switch (vx_jd_num(d, &i, &f)) {")
+	g.line("case 1: *out = %s; return true;", g.jsonCase("integer", "i"))
+	g.line("case 2: *out = %s; return true;", g.jsonCase("number", "f"))
+	g.line("}")
+	g.line("return false;")
+}
+
+// Returns the name of the generated function writing a value of [t] to a
+// [vx_jw] buffer at a nesting depth, as `write(jsonOf(v))` would.
+func (g *gen) writeJSONFunc(t types.Type) string {
+	if u := wrapped(t); u != nil && ownEncode(t) == nil {
+		return g.writeJSONFunc(u)
+	}
+	name := "jsonwr_" + mangle(t)
+	if g.codecs[name] {
+		return name
+	}
+	g.codecs[name] = true
+	sig := fmt.Sprintf("VX_FN void %s(vx_jw *w, %s, int64_t depth)", name, decl(t, "v"))
+	fmt.Fprintf(&g.codecDecls, "%s;\n", sig)
+	body := g.codecBody(func() {
+		g.line("%s {", sig)
+		g.ind++
+		g.line("(void)depth;")
+		g.writeJSONBody(t)
+		g.ind--
+		g.line("}")
+	})
+	g.jsonDefs.WriteString(body)
+	return name
+}
+
+// Writes the body of the function [writeJSONFunc] names for [t].
+func (g *gen) writeJSONBody(t types.Type) {
+	j, _ := g.jsonTypes()
+	if m := ownEncode(t); m != nil {
+		g.line("%s(w, %s, depth);", g.writeJSONFunc(j), g.memberCall(m, t, "v"))
+		return
+	}
+	// Writes a list or object of [n] items, running [item] for item i.
+	items := func(n, open, close, loop string, item func()) {
+		g.line("if (%s == 0) {", n)
+		g.line("    vx_jw_put(w, %s, 2);", cQuote(open+close))
+		g.line("    return;")
+		g.line("}")
+		g.line("vx_jw_byte(w, '%s');", open)
+		g.line("int64_t i = 0;")
+		g.line("%s {", loop)
+		g.ind++
+		g.line("if (i++ > 0) vx_jw_byte(w, ',');")
+		g.line("vx_jw_line(w, depth + 1);")
+		item()
+		g.ind--
+		g.line("}")
+		g.line("vx_jw_line(w, depth);")
+		g.line("vx_jw_byte(w, '%s');", close)
+	}
+	mapLoop := "vx_map_iter it = vx_map_iter_new(v); for (char *e; (e = vx_map_next(v, &it));)"
+	// Writes the object of [fields], read with [ref].
+	object := func(fields []*types.Field, ref func(f *types.Field) string, depth string) {
+		g.line("vx_jw_byte(w, '{');")
+		for i, f := range fields {
+			if i > 0 {
+				g.line("vx_jw_byte(w, ',');")
+			}
+			g.line("vx_jw_line(w, %s + 1);", depth)
+			key := cQuote(`"` + f.Name + `"`)
+			g.line("vx_jw_put(w, %s, %d);", key, len(f.Name)+2)
+			g.line("vx_jw_colon(w);")
+			g.line("%s(w, %s, %s + 1);", g.writeJSONFunc(f.Type), ref(f), depth)
+		}
+		g.line("vx_jw_line(w, %s);", depth)
+		g.line("vx_jw_byte(w, '}');")
+	}
+	if t == types.Type(j) {
+		g.writeJSONValue()
+		return
+	}
+	switch t := t.(type) {
+	case *types.Optional:
+		g.line("if (!%s) {", present(t, "v"))
+		g.line("    vx_jw_put(w, \"null\", 4);")
+		g.line("    return;")
+		g.line("}")
+		g.line("%s(w, %s, depth);", g.writeJSONFunc(t.Elem), unwrap(t, "v"))
+	case *types.List:
+		items("v->len", "[", "]", "for (int64_t k = 0; k < v->len; k++)", func() {
+			g.line("%s(w, ((%s*)v->data)[k], depth + 1);", g.writeJSONFunc(t.Elem), ctype(t.Elem))
+		})
+	case *types.Set:
+		items("v->len", "[", "]", mapLoop, func() {
+			g.line("%s(w, *(%s*)(e + VX_MAP_KEY), depth + 1);", g.writeJSONFunc(t.Elem), ctype(t.Elem))
+		})
+	case *types.Map:
+		items("v->len", "{", "}", mapLoop, func() {
+			g.line("vx_jw_str(w, *(vx_str *)(e + VX_MAP_KEY));")
+			g.line("vx_jw_colon(w);")
+			g.line("%s(w, *(%s*)(e + v->voff), depth + 1);", g.writeJSONFunc(t.Value), ctype(t.Value))
+		})
+	case *types.Struct:
+		if len(t.Fields) == 0 {
+			g.line("(void)v;")
+			g.line("vx_jw_put(w, \"{}\", 2);")
+			return
+		}
+		object(t.Fields, func(f *types.Field) string { return fieldRef(t, "v", f.Name) }, "depth")
+	case *types.Enum:
+		if t.Raw != nil {
+			g.line("%s(w, %s(v), depth);", g.writeJSONFunc(t.Raw), g.rawValueFunc(t))
+			return
+		}
+		g.line("switch (v->tag) {")
+		for _, cs := range t.Cases {
+			g.line("case %d:", cs.Index)
+			g.ind++
+			if len(cs.Fields) == 0 {
+				name := cQuote(`"` + cs.Name + `"`)
+				g.line("vx_jw_put(w, %s, %d);", name, len(cs.Name)+2)
+				g.line("return;")
+				g.ind--
+				continue
+			}
+			g.line("vx_jw_byte(w, '{');")
+			g.line("vx_jw_line(w, depth + 1);")
+			g.line("vx_jw_put(w, %s, %d);", cQuote(`"`+cs.Name+`"`), len(cs.Name)+2)
+			g.line("vx_jw_colon(w);")
+			object(cs.Fields, func(f *types.Field) string { return fmt.Sprintf("v->u.c_%s.f_%s", cs.Name, f.Name) }, "depth + 1")
+			g.line("vx_jw_line(w, depth);")
+			g.line("vx_jw_byte(w, '}');")
+			g.line("return;")
+			g.ind--
+		}
+		g.line("}")
+		g.line("vx_jw_put(w, \"null\", 4);")
+	default:
+		switch t {
+		case types.Int:
+			g.line("vx_jw_int(w, v);")
+		case types.Float:
+			g.line("vx_jw_float(w, v);")
+		case types.Bool:
+			g.line("if (v) vx_jw_put(w, \"true\", 4);")
+			g.line("else vx_jw_put(w, \"false\", 5);")
+		case types.String:
+			g.line("vx_jw_str(w, v);")
+		case types.Bytes:
+			g.line("vx_jw_str(w, vx_bytes_base64(v));")
+		default:
+			panic("codegen: no JSON form for " + t.String())
+		}
+	}
+}
+
+// Writes the body writing a `Json` value.
+func (g *gen) writeJSONValue() {
+	j, _ := g.jsonTypes()
+	jt := g.jsonType()
+	self := g.writeJSONFunc(j)
+	is := func(c string) int { return g.jsonTag(c) }
+	g.line("switch (v->tag) {")
+	g.line("case %d: vx_jw_put(w, v->u.c_boolean.f_value ? \"true\" : \"false\", v->u.c_boolean.f_value ? 4 : 5); return;", is("boolean"))
+	g.line("case %d: vx_jw_int(w, v->u.c_integer.f_value); return;", is("integer"))
+	g.line("case %d: vx_jw_float(w, v->u.c_number.f_value); return;", is("number"))
+	g.line("case %d: vx_jw_str(w, v->u.c_text.f_value); return;", is("text"))
+	g.line("case %d: {", is("list"))
+	g.ind++
+	g.line("vx_list *l = v->u.c_list.f_items;")
+	g.line("if (l->len == 0) {")
+	g.line("    vx_jw_put(w, \"[]\", 2);")
+	g.line("    return;")
+	g.line("}")
+	g.line("vx_jw_byte(w, '[');")
+	g.line("for (int64_t k = 0; k < l->len; k++) {")
+	g.line("    if (k > 0) vx_jw_byte(w, ',');")
+	g.line("    vx_jw_line(w, depth + 1);")
+	g.line("    %s(w, ((%s*)l->data)[k], depth + 1);", self, jt)
+	g.line("}")
+	g.line("vx_jw_line(w, depth);")
+	g.line("vx_jw_byte(w, ']');")
+	g.line("return;")
+	g.ind--
+	g.line("}")
+	g.line("case %d: {", is("object"))
+	g.ind++
+	g.line("vx_map *m = v->u.c_object.f_fields;")
+	g.line("if (m->len == 0) {")
+	g.line("    vx_jw_put(w, \"{}\", 2);")
+	g.line("    return;")
+	g.line("}")
+	g.line("vx_jw_byte(w, '{');")
+	g.line("int64_t i = 0;")
+	g.line("vx_map_iter it = vx_map_iter_new(m);")
+	g.line("for (char *e; (e = vx_map_next(m, &it));) {")
+	g.line("    if (i++ > 0) vx_jw_byte(w, ',');")
+	g.line("    vx_jw_line(w, depth + 1);")
+	g.line("    vx_jw_str(w, *(vx_str *)(e + VX_MAP_KEY));")
+	g.line("    vx_jw_colon(w);")
+	g.line("    %s(w, *(%s*)(e + m->voff), depth + 1);", self, jt)
+	g.line("}")
+	g.line("vx_jw_line(w, depth);")
+	g.line("vx_jw_byte(w, '}');")
+	g.line("return;")
+	g.ind--
+	g.line("}")
+	g.line("}")
+	g.line("vx_jw_put(w, \"null\", 4);")
+}

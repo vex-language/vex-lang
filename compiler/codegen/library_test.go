@@ -51,6 +51,7 @@ fn main() {}
 		"int64_t vex_poll(void);\n",
 		"int64_t vex_poll_until(int64_t deadline_ns);\n",
 		"int64_t vex_now_ns(void);\n",
+		"int vex_collect_idle(int64_t deadline_ns);\n",
 		"void vex_release(void *ctx);\n",
 		"typedef struct {\n    int32_t x;\n    int32_t y;\n} C_Point;\n\ntypedef struct {\n    C_Point origin;\n    C_Point corners[2];\n} C_Rect;\n",
 		"int64_t area(C_Rect r, double scale);\n",
@@ -68,7 +69,7 @@ fn main() {}
 func TestLibraryExports(t *testing.T) {
 	info := check(t, "export fn add(a: int, b: int) -> int => a + b\n\nfn helper() {}\n\nfn main() {}\n")
 	got := strings.Join(LibraryExports(info), " ")
-	for _, want := range []string{"vex_start", "vex_poll", "vex_poll_until", "vex_now_ns", "vex_release", "vex_wake_fd", "add"} {
+	for _, want := range []string{"vex_start", "vex_poll", "vex_poll_until", "vex_now_ns", "vex_collect_idle", "vex_release", "vex_wake_fd", "add"} {
 		if !slices.Contains(strings.Fields(got), want) {
 			t.Errorf("exports %q lack %s", got, want)
 		}

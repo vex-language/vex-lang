@@ -51,6 +51,9 @@ type checker struct {
 	info *Info
 	errs diag.List
 
+	// The base of each assignment through `?.` or `?[ ]`, and which of the two.
+	chainOps map[ast.Node]string
+
 	// The structs that `===` or `!==` compares, which keep their identity.
 	identical map[*Struct]bool
 
@@ -214,6 +217,7 @@ func Check(f *diag.File, file *ast.File) (info *Info, err error) {
 
 func newChecker() *checker {
 	return &checker{
+		chainOps:    map[ast.Node]string{},
 		view:        &viewer{},
 		units:       map[ast.Node]*unit{},
 		sourcePaths: map[*diag.File]string{},
@@ -239,6 +243,7 @@ func newChecker() *checker {
 			TypeTests:       map[*ast.TypeTest]Type{},
 			PatternTests:    map[ast.Pattern]Type{},
 			Observers:       map[*ast.AssignStmt]*Func{},
+			OptAssigns:      map[*ast.AssignStmt]*ast.IfStmt{},
 			Chains:          map[ast.Expr]bool{},
 			TearOffs:        map[*ast.MemberExpr]ast.Expr{},
 			Operators:       map[ast.Node]*Func{},
@@ -1428,6 +1433,11 @@ func (c *checker) stmt(s ast.Stmt) {
 		t := c.expr(s.X, nil)
 		switch s.X.(type) {
 		case *ast.CallExpr:
+			if call := s.X.(*ast.CallExpr); c.pureCall(call) {
+				fn := c.file.Src[call.Fn.Pos().Offset:call.Fn.EndOffset()]
+				c.errorAt(s.X, "remove it, or write `let _ = "+fn+"(...)` to discard it on purpose", "the value of %s(...) is unused", fn)
+				break
+			}
 			if f, ok := t.(*Future); ok && f.Throws != nil {
 				c.warnAt(s.X, "write try await to handle its error, or keep the future with let", "this future can fail, but nothing waits for it")
 			}
@@ -1507,6 +1517,24 @@ func (c *checker) knownCond(e ast.Expr) (bool, bool) {
 	return v, ok
 }
 
+// Reports whether the call [e] only creates a value and can have no other
+// effect: a struct made without an `init` block, an enum case, a changed
+// copy or an enum looked up by raw value. Other calls may be there for
+// their effects, so their results are never reported as unused.
+func (c *checker) pureCall(e *ast.CallExpr) bool {
+	call := c.info.Calls[e]
+	if call == nil {
+		return false
+	}
+	switch call.Kind {
+	case ConstructorCall:
+		return call.Struct != nil && call.Struct.Init == nil
+	case CaseCall, CopyCall, RawCall:
+		return true
+	}
+	return false
+}
+
 // Checks that the condition of [keyword] is a bool.
 func (c *checker) cond(e ast.Expr, keyword string) {
 	t := c.expr(e, Bool)
@@ -1532,6 +1560,11 @@ func (c *checker) cond(e ast.Expr, keyword string) {
 }
 
 func (c *checker) assign(s *ast.AssignStmt) {
+	if ifs := c.optAssign(s); ifs != nil {
+		c.info.OptAssigns[s] = ifs
+		c.stmt(ifs)
+		return
+	}
 	var target Type
 	switch x := s.Target.(type) {
 	case *ast.Ident:
@@ -1562,12 +1595,6 @@ func (c *checker) assign(s *ast.AssignStmt) {
 			}
 		}
 	case *ast.MemberExpr:
-		if x.Optional {
-			c.errorAt(x, "unwrap it first with if let", "can't assign through ?.")
-			c.expr(x, nil)
-			c.expr(s.Value, nil)
-			return
-		}
 		c.writing = true
 		target = c.expr(x, nil)
 		c.writing = false
@@ -1583,13 +1610,6 @@ func (c *checker) assign(s *ast.AssignStmt) {
 			c.assignMember(s, x.Name, m.Field, c.isSelf(x.X))
 		}
 	case *ast.IndexExpr:
-		if x.Optional {
-			c.expr(x.X, nil)
-			c.expr(x.Index, nil)
-			c.expr(s.Value, nil)
-			c.errorAt(x, "unwrap it first with if let", "can't assign through ?[ ]")
-			return
-		}
 		xt := c.expr(x.X, nil)
 		switch xt.(type) {
 		case *Map:
