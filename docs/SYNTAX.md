@@ -3304,6 +3304,8 @@ while let job = queue.next() {            // loops until the value is nil
 let name = findUser(2)?.name ?? "guest"   // ?. gives nil if the left side is nil; ?? gives a default
 let boss = user?.manager?.name            // string?: each step after an optional needs ?.
 user?.greet()                             // runs only when user isn't nil
+user?.age = 31                            // assigns only when user isn't nil
+user?.manager?.age += 1                   // each ?. may stop the statement
 let top = scores?[0]                      // ?[ ] indexes an optional list, map or string
 
 if user == nil { ... }
@@ -3353,7 +3355,8 @@ for line in lines {
 - A `case` condition doesn't have to cover every value, and leaves a later `match` on the same value checking every case as before.
 - The names a `guard` binds can't be used in its `else` block, which must leave.
 - `user.name` on a `User?` is an error. Use `user?.name`, `if let` or `guard let`.
-- `xs?[i]` is nil when `xs` is nil, and otherwise `xs[i]`: an index out of range still stops the program. On a map, `m?[k]` is nil when the map is nil or the key is missing. Assigning through `?[ ]` is an error, as through `?.`.
+- `xs?[i]` is nil when `xs` is nil, and otherwise `xs[i]`: an index out of range still stops the program. On a map, `m?[k]` is nil when the map is nil or the key is missing.
+- `a?.b = c`, `a?.b.c = c`, `a?[i] = c` and compound forms such as `a?.n += 1` assign only when `a` isn't nil. `a` is read once, and when it is nil nothing happens and the right side isn't worked out, as in Swift. It means `if let t = a { t.b = c }`, so the usual rules apply to the assignment itself: the value must fit the field, a `let` field can't be changed, and `a` must be optional (`?.` on a plain value is an error: write `.`). With several links, as in `a?.b?.c = 1`, a nil at any of them stops the statement. `self` is never optional, so there is no `self?.x = ...`; a closure that holds an optional value writes `box?.x = ...` the same way.
 - There's no force unwrap: every optional is checked.
 - `?` comes last in a type: `[int?]` is a list of optional ints, and `[int]?` is an optional list. Write `(fn() -> int)?` for an optional function that returns a value; `fn()?` needs no parentheses.
 - Optionals print as their value or `nil`.

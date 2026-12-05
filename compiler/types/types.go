@@ -1053,6 +1053,9 @@ type Info struct {
 	// after each.
 	Observers map[*ast.AssignStmt]*Func
 
+	// The `if let` an assignment through `?.` or `?[ ]` stands for.
+	OptAssigns map[*ast.AssignStmt]*ast.IfStmt
+
 	// Optional chains (`x?.name`, `x?.f()`). The value is true when the
 	// member's own value must be wrapped in an optional, false when it
 	// already is one or has no value.

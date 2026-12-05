@@ -1,0 +1,45 @@
+struct Inner { n: int }
+struct P { n: int; tag: string; inner: Inner?; xs: [int]; let id: int }
+
+fn rhs(log: [string]) -> int {
+    log.push("rhs")
+    return 7
+}
+
+fn main() {
+    var p: P? = P(n: 1, tag: "a", inner: Inner(n: 5), xs: [1, 2], id: 1)
+    p?.n = 10
+    p?.n += 1
+    p?.tag += "z"
+    p?.inner?.n = 6
+    p?.inner?.n *= 2
+    p?.xs[1] = 9
+    println(p)
+    var q: P? = nil
+    var log: [string] = []
+    q?.n = rhs(log)
+    println(log.len, q)
+    var xs: [int]? = [1, 2, 3]
+    xs?[0] = 42
+    xs?[1] += 1
+    println(xs)
+    var ns: [int]? = nil
+    ns?[0] = 1
+    println(ns)
+    var m: [string: int]? = [:]
+    m?["a"] = 1
+    println(m)
+    var calls = 0
+    fn next() -> Inner? {
+        calls += 1
+        return Inner(n: 0)
+    }
+    next()?.n = 3
+    next()?.n += 1
+    println(calls)
+    let run = fn(box: P?) {
+        box?.n = 99
+    }
+    run(p)
+    println(p?.n)
+}
