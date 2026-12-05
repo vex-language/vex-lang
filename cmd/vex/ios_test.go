@@ -119,9 +119,9 @@ fn main() {
 }
 
 // The one simulator the tests may use: a device of their own, so they never
-// touch simulators someone else set up. It is created when missing and
-// kept for later runs.
-const testSimulator = "vex-temp"
+// touch simulators someone else set up or move another project's app to the
+// background. It is created when missing and kept for later runs.
+const testSimulator = "vex-temp-lang"
 
 // Returns the identifier of the booted [testSimulator], creating and
 // booting it when needed. Skips the test when no iOS runtime is
