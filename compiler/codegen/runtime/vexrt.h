@@ -4608,22 +4608,27 @@ VX_FN vx_str vx_int_str(int64_t v) {
     return vx_str_new(buf, n);
 }
 
+// The bytes a buffer needs to hold a finite float as [vx_float_fmt]
+// writes it. The longest, such as -2.2250738585072014e-308 and
+// -0.000012345678901234568, take 24 and a terminating zero.
+#define VX_FLOAT_LEN 32
+
 // Writes finite [v] as [vx_float_str] shows it into [buf], which holds
-// 400 bytes, and returns its length.
+// [VX_FLOAT_LEN] bytes, and returns its length.
 VX_FN int vx_float_fmt(char *buf, double v) {
     int prec = 1;
     for (; prec < 17; prec++) {
-        snprintf(buf, 400, "%.*e", prec - 1, v);
+        snprintf(buf, VX_FLOAT_LEN, "%.*e", prec - 1, v);
         if (strtod(buf, NULL) == v) break;
     }
-    snprintf(buf, 400, "%.*e", prec - 1, v);
+    snprintf(buf, VX_FLOAT_LEN, "%.*e", prec - 1, v);
     int exp10 = atoi(strchr(buf, 'e') + 1);
     int n;
     if (exp10 >= -5 && exp10 < 17) {
         int decimals = prec - 1 - exp10;
-        n = snprintf(buf, 400, "%.*f", decimals > 0 ? decimals : 0, v);
+        n = snprintf(buf, VX_FLOAT_LEN, "%.*f", decimals > 0 ? decimals : 0, v);
     } else {
-        n = snprintf(buf, 400, "%.*g", prec, v);
+        n = snprintf(buf, VX_FLOAT_LEN, "%.*g", prec, v);
     }
     if (!strpbrk(buf, ".e")) {
         buf[n++] = '.';
@@ -4639,7 +4644,7 @@ VX_FN int vx_float_fmt(char *buf, double v) {
 VX_FN vx_str vx_float_str(double v) {
     if (isnan(v)) return VX_LIT("nan");
     if (isinf(v)) return v > 0 ? VX_LIT("inf") : VX_LIT("-inf");
-    char buf[400];
+    char buf[VX_FLOAT_LEN];
     return vx_str_new(buf, vx_float_fmt(buf, v));
 }
 
@@ -4649,8 +4654,8 @@ VX_FN vx_str vx_int_in(char *buf, int64_t v) {
     return (vx_str){buf, snprintf(buf, 24, "%" PRId64, v)};
 }
 
-// Like [vx_float_str], but writes the digits into [buf], which holds 400
-// bytes, instead of allocating.
+// Like [vx_float_str], but writes the digits into [buf], which holds
+// [VX_FLOAT_LEN] bytes, instead of allocating.
 VX_FN vx_str vx_float_in(char *buf, double v) {
     if (isnan(v) || isinf(v)) return vx_float_str(v);
     return (vx_str){buf, vx_float_fmt(buf, v)};
@@ -4736,7 +4741,7 @@ VX_FN void vx_buf_float(vx_buf *b, double v) {
         vx_buf_add(b, vx_float_str(v));
         return;
     }
-    char buf[400];
+    char buf[VX_FLOAT_LEN];
     vx_buf_add(b, (vx_str){buf, vx_float_fmt(buf, v)});
 }
 
