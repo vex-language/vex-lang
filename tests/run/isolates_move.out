@@ -1,0 +1,25 @@
+nodes: 2001 ["tag 1999", "row"] few allocations: true
+shared: true cycle: true
+["tag 5", "row", "changed"] 0
+frozen: false false false
+[1, 2, 3, 4] ["a": 1, "b": 2] 2
+constant: [2, 3, 5, 7, 11] [2, 3, 5, 7] copied: true
+strings: row number 7 number 131072 131084 copies for C: 0
+slice and literal for C: 6 7
+large: 1249975000 50001 2097152 102
+channels: 7 8 42
+43
+channel result: 5
+  computing the label of lazy
+  in the worker: lazy!
+  computing the label of lazy
+lazy: lazy!
+closures: ["odd": [3, 9], "all": [3, 6, 9]]
+tree leaves: 128
+async: 3 ["tag 2", "row"]
+thrown: 1000 999
+error: true
+pending task: [1, 2, 3] copied: true
+nested: 500 ["tag 9", "row"] 1
+cancelled: done
+under load: 4780 120

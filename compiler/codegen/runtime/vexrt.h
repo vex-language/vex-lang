@@ -463,6 +463,7 @@ typedef struct {
     size_t gc_idle;            // collections vex_collect_idle ran
     size_t gc_triggered;       // collections an allocation started at gc_next
     bool last_major;           // whether the last collection was major
+    bool adopted;              // whether it took in the heap of an isolate.run worker
     int64_t pause_last, pause_max; // nanoseconds the collector held the thread
     uint32_t pause_hist[VX_PAUSE_BUCKETS]; // pauses by [vx_pause_bucket]
     double pause_rate[2];      // average nanoseconds per heap byte of minor and major collections, 0 until measured
@@ -1209,6 +1210,22 @@ VX_FN void vx_collect_full(void) {
     vx_collect();
 }
 
+// Adds [pg] to the pages of the heap and to its page table.
+VX_FN void vx_page_add(vx_page *pg) {
+    if (vx_pages_len == vx_pages_cap) vx_pages = vx_grow(vx_pages, &vx_pages_cap, sizeof(vx_page *));
+    vx_pages[vx_pages_len++] = pg;
+    if (vx_pages_len * 2 > vx_page_table_cap) {
+        free(vx_page_table);
+        vx_page_table_cap = vx_page_table_cap ? vx_page_table_cap * 2 : VX_TABLE_MIN * 4;
+        vx_page_table = calloc(vx_page_table_cap, sizeof(vx_page *));
+        if (!vx_page_table) vx_out_of_memory();
+        for (size_t i = 0; i < vx_pages_len; i++) vx_page_table_put(vx_pages[i]);
+    } else {
+        vx_page_table_put(pg);
+    }
+    vx_bounds((uintptr_t)pg->start, (uintptr_t)pg->start + VX_PAGE_SIZE);
+}
+
 VX_FN void vx_page_new(vx_kind *k, size_t cls, uint64_t mask, uint32_t period) {
     if (vx_page_reuse(k, cls, mask, period)) return;
     vx_page *pg = calloc(1, sizeof(vx_page));
@@ -1230,18 +1247,7 @@ VX_FN void vx_page_new(vx_kind *k, size_t cls, uint64_t mask, uint32_t period) {
     pg->start = vx_h.chunk;
     vx_h.chunk += VX_PAGE_SIZE;
     vx_committed(VX_PAGE_SIZE, 0);
-    if (vx_pages_len == vx_pages_cap) vx_pages = vx_grow(vx_pages, &vx_pages_cap, sizeof(vx_page *));
-    vx_pages[vx_pages_len++] = pg;
-    if (vx_pages_len * 2 > vx_page_table_cap) {
-        free(vx_page_table);
-        vx_page_table_cap = vx_page_table_cap ? vx_page_table_cap * 2 : VX_TABLE_MIN * 4;
-        vx_page_table = calloc(vx_page_table_cap, sizeof(vx_page *));
-        if (!vx_page_table) vx_out_of_memory();
-        for (size_t i = 0; i < vx_pages_len; i++) vx_page_table_put(vx_pages[i]);
-    } else {
-        vx_page_table_put(pg);
-    }
-    vx_bounds((uintptr_t)pg->start, (uintptr_t)pg->start + VX_PAGE_SIZE);
+    vx_page_add(pg);
     vx_page_format(pg, k, cls, mask, period);
 }
 
@@ -1507,6 +1513,7 @@ VX_FN void vx_mark_gray(void) {
 }
 
 VX_DATA bool vx_gc_verify;           // VEX_GC_VERIFY=1: check every minor collection
+VX_DATA bool vx_move_off;            // VEX_ISOLATE_COPY=1: copy isolate.run results rather than move them
 
 __attribute__((noinline, no_sanitize_address))
 VX_FN void vx_mark_stack(void) {
@@ -1618,8 +1625,19 @@ VX_FN void vx_mark_remembered(bool major) {
     vx_h.rem_len = vx_h.rem_done = 0;
 }
 
+// While set, the bytes from [vx_only_lo] to [vx_only_hi] are a
+// collection's only root: an isolate.run worker keeps nothing but its
+// result before handing its heap over.
+VX_DATA VX_TLS const char *vx_only_lo, *vx_only_hi;
+
 // Marks everything the program can reach directly, and what that reaches.
 VX_FN void vx_mark_roots(void) {
+    if (vx_only_lo) {
+        vx_mark_range(vx_only_lo, vx_only_hi);
+        vx_mark_gray();
+        vx_gens_mark();
+        return;
+    }
     vx_mark_stack();
     vx_mark_range((const char *)&vx_fs_entries, (const char *)(&vx_fs_entries + 1));
     vx_mark_range((const char *)&vx_thrown, (const char *)(&vx_thrown + 1));
@@ -1773,6 +1791,48 @@ VX_FN void vx_pages_trim(void) {
 }
 #endif
 
+#ifndef VX_FREESTANDING
+// Gives back to the system each chunk whose pages are all released, other
+// than the one pages are being cut from, and forgets its pages. It runs in
+// heaps that adopted isolate.run results, whose chunks would otherwise
+// pile up.
+VX_FN void vx_chunks_trim(void) {
+    char *cur = vx_h.chunk_end ? vx_h.chunk_end - VX_CHUNK : NULL;
+    size_t per = VX_CHUNK / VX_PAGE_SIZE, kept = 0;
+    bool any = false;
+    for (size_t c = 0; c < vx_h.chunks_len; c++) {
+        char *ch = vx_h.chunks[c];
+        bool unused = ch != cur;
+        for (size_t k = 0; unused && k < per; k++) {
+            vx_page *pg = vx_page_of((uintptr_t)ch + k * VX_PAGE_SIZE);
+            if (pg && (pg->size != 0 || !pg->released)) unused = false;
+        }
+        if (!unused) {
+            vx_h.chunks[kept++] = ch;
+            continue;
+        }
+        // A page without a start is dropped below.
+        for (size_t k = 0; k < per; k++) {
+            vx_page *pg = vx_page_of((uintptr_t)ch + k * VX_PAGE_SIZE);
+            if (pg) pg->start = NULL;
+        }
+        vx_os_free(ch, VX_CHUNK);
+        any = true;
+    }
+    vx_h.chunks_len = kept;
+    if (!any) return;
+    size_t n = 0;
+    for (size_t i = 0; i < vx_pages_len; i++) {
+        if (vx_pages[i]->start) vx_pages[n++] = vx_pages[i];
+        else free(vx_pages[i]);
+    }
+    vx_pages_len = n;
+    vx_h.page_scan = 0;
+    memset(vx_page_table, 0, vx_page_table_cap * sizeof(vx_page *));
+    for (size_t i = 0; i < n; i++) vx_page_table_put(vx_pages[i]);
+}
+#endif
+
 VX_FN void vx_release_pages(bool major) {
 #ifdef VX_FREESTANDING
     (void)major;
@@ -1783,20 +1843,26 @@ VX_FN void vx_release_pages(bool major) {
     size_t demand = used + (vx_gc_next - vx_heap_bytes) / VX_PAGE_SIZE + 1;
     if (demand > vx_h.demand) vx_h.demand = demand;
     if (!major) return;
-    size_t keep = vx_h.demand - used;
+    size_t keep = vx_h.demand - used, released = 0;
     vx_h.demand = demand;
     for (size_t p = 0; p < vx_pages_len; p++) {
         vx_page *pg = vx_pages[p];
-        if (pg->size != 0 || pg->released) continue;
+        if (pg->size != 0) continue;
+        if (pg->released) {
+            released++;
+            continue;
+        }
         if (keep > 0) {
             keep--;
             continue;
         }
         vx_os_release(pg->start, VX_PAGE_SIZE);
         pg->released = true;
+        released++;
         vx_committed(0, VX_PAGE_SIZE);
         vx_h.released_total += VX_PAGE_SIZE;
     }
+    if (vx_h.adopted && released >= VX_CHUNK / VX_PAGE_SIZE) vx_chunks_trim();
 #endif
 }
 
@@ -2500,6 +2566,8 @@ VX_FN void vx_gc_init(void *base) {
 #endif
     const char *verify = getenv("VEX_GC_VERIFY");
     vx_gc_verify = verify && *verify && strcmp(verify, "0") != 0;
+    const char *copy = getenv("VEX_ISOLATE_COPY");
+    vx_move_off = copy && *copy && strcmp(copy, "0") != 0;
     const char *stats = getenv("VEX_GC_STATS");
     // Once, though a library's vex_start may run again after vex_stop.
     if (!vx_gc_reporting && stats && *stats && strcmp(stats, "0") != 0) {
@@ -9188,10 +9256,25 @@ VX_FN char *vx_enc_done(vx_enc *e) {
     return e->buf + VX_MSG_HEAD;
 }
 
+// The channel count in the head of a message that moves a heap rather
+// than holding encoded bytes; see [vx_move_result].
+#define VX_MSG_MOVED -1
+
+// Reports whether the message [m] moves a heap.
+VX_FN bool vx_msg_moved(const char *m) {
+    int64_t chans;
+    memcpy(&chans, m - VX_MSG_HEAD, sizeof chans);
+    return chans == VX_MSG_MOVED;
+}
+
+VX_FN void vx_moved_free(char *m, bool drop);
+
 // Frees the message [m], or does nothing for NULL, once it has been read,
 // so the channels it held belong to the values read.
 VX_FN void vx_msg_free(char *m) {
-    if (m) free(m - VX_MSG_HEAD);
+    if (!m) return;
+    if (vx_msg_moved(m)) vx_moved_free(m, false);
+    else free(m - VX_MSG_HEAD);
 }
 
 VX_FN void vx_chan_unref(void *c);
@@ -9200,6 +9283,10 @@ VX_FN void vx_chan_unref(void *c);
 // NULL, dropping the references of the channels it holds.
 VX_FN void vx_msg_drop(char *m) {
     if (!m) return;
+    if (vx_msg_moved(m)) {
+        vx_moved_free(m, true);
+        return;
+    }
     char *base = m - VX_MSG_HEAD;
     int64_t head[2];
     memcpy(head, base, sizeof head);
@@ -10250,6 +10337,425 @@ VX_FN vx_chan *vx_dec_chan(vx_dec *d) {
     vx_chan_core *c;
     vx_dec_get(d, &c, sizeof c);
     return c ? vx_chan_adopt(c) : NULL;
+}
+
+// --- Moving results ---
+//
+// An isolate started by isolate.run ends once it returns, so its result
+// needn't be copied, as Dart's Isolate.exit does. The worker runs a major
+// collection with the result as its only root and hands its pages, chunks
+// and large objects to the waiting isolate, which adopts them as old,
+// marked objects. They point only at each other and at static data, so
+// they need no entries in the remembered set, and adopting them costs time
+// per page rather than per object. Strings move with the bytes after
+// them, so text keeps the NUL that lets C borrow it.
+//
+// A worker with work still pending, such as tasks or callbacks, keeps its
+// heap and copies the result, as does a result that reaches an object
+// outside the worker's heap (a constant the main isolate built) or a map
+// keyed by channels. VEX_ISOLATE_COPY=1 copies every result, for
+// comparing the two.
+
+// A bit of the mark byte set on objects a walk has visited.
+#define VX_VISITED 4
+
+// A channel value in a result that moves: where it is, and the channel,
+// whose reference the message holds until the receiver adopts it.
+typedef struct {
+    void **slot;
+    vx_chan_core *core;
+} vx_moved_chan;
+
+// A walk over a result about to move, done by the generated mov_
+// functions. [fail] is set when the result has to be copied instead.
+typedef struct {
+    bool fail;
+    vx_moved_chan *chans;
+    size_t chans_len, chans_cap;
+} vx_mover;
+
+// A heap on its way to another isolate, and the result it holds.
+typedef struct {
+    vx_page **pages;
+    size_t pages_len;
+    char **chunks;
+    size_t chunks_len;
+    vx_large **larges;
+    size_t larges_len;
+    size_t bytes;             // in live objects
+    size_t committed;         // of pages and large objects held from the system
+    vx_moved_chan *chans;
+    size_t chans_len;
+    bool adopted;
+    size_t size;
+    _Alignas(16) char value[];
+} vx_moved;
+
+// Reports whether the object starting at [p] is still to be walked, and
+// marks it visited. An object that isn't one the collection kept in this
+// heap, such as a constant of the main isolate, can't move.
+VX_FN bool vx_mov_obj(vx_mover *w, const void *p) {
+    if (w->fail) return false;
+    uintptr_t a = (uintptr_t)p;
+    if (a >= vx_lo && a < vx_hi) {
+        vx_page *pg = vx_page_of(a);
+        if (pg && pg->size) {
+            size_t i = (size_t)(((uint64_t)(a - (uintptr_t)pg->start) * pg->recip) >> 32);
+            if (i < pg->count && pg->start + i * pg->size == (const char *)p && (pg->marks[i] & 1)) {
+                if (pg->marks[i] & VX_VISITED) return false;
+                pg->marks[i] |= VX_VISITED;
+                return true;
+            }
+        } else if (!pg) {
+            vx_large *l = vx_large_of(a);
+            if (l && (const char *)(l + 1) == (const char *)p && (l->mark & 1)) {
+                if (l->mark & VX_VISITED) return false;
+                l->mark |= VX_VISITED;
+                return true;
+            }
+        }
+    }
+    w->fail = true;
+    return false;
+}
+
+// Walks the list [l], returning whether its elements are to be walked. A
+// frozen list is thawed with the capacity of its storage, since a copy
+// can be changed.
+VX_FN bool vx_mov_list(vx_mover *w, vx_list *l) {
+    if (!vx_mov_obj(w, l)) return false;
+    char *start;
+    size_t size;
+    bool marked, atomic;
+    if (!vx_object_at((uintptr_t)l->data, &start, &size, &marked, &atomic) || !marked) {
+        w->fail = true;
+        return false;
+    }
+    if (l->cap == VX_CAP_FROZEN) {
+        size_t room = (size_t)(start + size - l->data);
+        if (l->esz <= 0 || (int64_t)(room / (size_t)l->esz) < l->len) {
+            w->fail = true;
+            return false;
+        }
+        l->cap = (int64_t)(room / (size_t)l->esz);
+    }
+    return true;
+}
+
+// Walks the map or set [m], returning whether its entries are to be
+// walked. A frozen one is thawed, since a copy can be changed.
+VX_FN bool vx_mov_map(vx_mover *w, vx_map *m) {
+    if (!vx_mov_obj(w, m)) return false;
+    m->frozen = 0;
+    return true;
+}
+
+// Notes the channel value at [slot], taking a reference to its channel
+// for the receiver, which puts its own value of the channel there.
+VX_FN void vx_mov_chan(vx_mover *w, void *slot) {
+    vx_chan *v = *(vx_chan **)slot;
+    if (!v || w->fail) return;
+    vx_chan_core *c = v->ptr;
+    if (!c) {
+        w->fail = true;
+        return;
+    }
+    vx_chan_ref(c);
+    if (w->chans_len == w->chans_cap) w->chans = vx_grow(w->chans, &w->chans_cap, sizeof(vx_moved_chan));
+    w->chans[w->chans_len++] = (vx_moved_chan){slot, c};
+}
+
+// Clears the marks a walk set.
+VX_FN void vx_mov_unvisit(void) {
+    for (size_t p = 0; p < vx_pages_len; p++) {
+        vx_page *pg = vx_pages[p];
+        if (!pg->size) continue;
+        for (uint32_t i = 0; i < pg->count; i++) pg->marks[i] &= (uint8_t)~VX_VISITED;
+    }
+    for (size_t i = 0; i < vx_larges_len; i++) vx_larges[i]->mark &= ~(uint32_t)VX_VISITED;
+}
+
+// Returns the index of the chunk holding [p] among the [n] sorted
+// [chunks].
+VX_FN size_t vx_chunk_index(char **chunks, size_t n, const char *p) {
+    size_t lo = 0, hi = n;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if ((uintptr_t)chunks[mid] <= (uintptr_t)p) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo - 1;
+}
+
+// Gives back to the system the memory of the large object [l], which no
+// heap counts.
+VX_FN void vx_large_unmap(vx_large *l) {
+    size_t total = sizeof(vx_large) + l->size;
+    if (total >= VX_LARGE_OS) vx_os_free((char *)l, total);
+    else free(l);
+}
+
+// Moves the pages, chunks and large objects of this heap, just collected,
+// into [mv], and leaves the heap empty. Chunks holding no objects go back
+// to the system, and the empty pages of the others are released.
+VX_FN void vx_moved_take(vx_moved *mv) {
+    size_t nc = vx_h.chunks_len;
+    char **chunks = vx_h.chunks;
+    if (nc > 1) qsort(chunks, nc, sizeof(char *), vx_uintptr_cmp);
+    bool *used = calloc(nc + 1, 1);
+    mv->pages = malloc((vx_pages_len + 1) * sizeof(vx_page *));
+    mv->chunks = malloc((nc + 1) * sizeof(char *));
+    if (!used || !mv->pages || !mv->chunks) vx_out_of_memory();
+    for (size_t p = 0; p < vx_pages_len; p++) {
+        if (vx_pages[p]->size) used[vx_chunk_index(chunks, nc, vx_pages[p]->start)] = true;
+    }
+    for (size_t p = 0; p < vx_pages_len; p++) {
+        vx_page *pg = vx_pages[p];
+        if (!used[vx_chunk_index(chunks, nc, pg->start)]) {
+            if (!pg->released) vx_committed(0, VX_PAGE_SIZE);
+            free(pg);
+            continue;
+        }
+        if (pg->size) {
+            mv->bytes += (size_t)pg->live * pg->size;
+            mv->committed += VX_PAGE_SIZE;
+            vx_committed(0, VX_PAGE_SIZE);
+        } else if (!pg->released) {
+            vx_os_release(pg->start, VX_PAGE_SIZE);
+            pg->released = true;
+            vx_committed(0, VX_PAGE_SIZE);
+        }
+        pg->kind = NULL;
+        mv->pages[mv->pages_len++] = pg;
+    }
+    for (size_t c = 0; c < nc; c++) {
+        if (used[c]) mv->chunks[mv->chunks_len++] = chunks[c];
+        else vx_os_free(chunks[c], VX_CHUNK);
+    }
+    free(used);
+    free(chunks);
+    mv->larges = vx_larges;
+    mv->larges_len = vx_larges_len;
+    for (size_t i = 0; i < vx_larges_len; i++) {
+        size_t total = sizeof(vx_large) + vx_larges[i]->size;
+        mv->bytes += vx_larges[i]->size;
+        mv->committed += total;
+        vx_committed(0, total);
+    }
+    free(vx_pages);
+    free(vx_page_table);
+    vx_pages = NULL;
+    vx_page_table = NULL;
+    vx_larges = NULL;
+    vx_h.chunks = NULL;
+    vx_h.chunk = vx_h.chunk_end = NULL;
+    vx_pages_len = vx_pages_cap = vx_page_table_cap = vx_larges_len = vx_larges_cap = 0;
+    vx_h.chunks_len = vx_h.chunks_cap = 0;
+    for (size_t c = 0; c < VX_CLASSES; c++) {
+        for (int a = 0; a < 2; a++) vx_h.kinds[a][c] = (vx_kind){NULL, NULL, NULL};
+    }
+    if (vx_h.mixed_len > 0) {
+        for (size_t i = 0; i < VX_MIXED; i++) vx_h.mixed[i].kind = (vx_kind){NULL, NULL, NULL};
+    }
+    vx_heap_bytes = vx_h.gc_base = vx_h.page_scan = 0;
+    vx_h.rem_len = vx_h.rem_done = 0;
+    vx_lo = UINTPTR_MAX;
+    vx_hi = 0;
+    for (size_t p = 0; p < vx_verify_pages_len; p++) free(vx_verify_pages[p]);
+    for (size_t i = 0; i < vx_verify_larges_len; i++) free(vx_verify_large_copies[i]);
+    free(vx_verify_pages);
+    free(vx_verify_larges);
+    free(vx_verify_large_copies);
+    vx_verify_pages = NULL;
+    vx_verify_larges = NULL;
+    vx_verify_large_copies = NULL;
+    vx_verify_pages_len = vx_verify_larges_len = 0;
+}
+
+VX_FN void vx_moved_fill(const char *buf, void *out);
+
+// Sends [value], the [size] bytes isolate.run's worker gives back, or its
+// error when [failed], to future [f] of the isolate whose inbox is [to] by
+// handing over this isolate's heap, which it must not use again. [walk],
+// when the value holds lists, maps, objects or channels, walks it. Returns
+// false when the value has to be copied; by then the walk may have thawed
+// its frozen collections and cleared its lazy fields, which the copy would
+// do anyway.
+VX_ANY_FN
+VX_FN bool vx_move_result(vx_inbox *to, vx_future *f, const void *value, size_t size, bool failed, void (*walk)(vx_mover *, void *)) {
+#ifdef VX_FREESTANDING
+    (void)to;
+    (void)f;
+    (void)value;
+    (void)size;
+    (void)failed;
+    (void)walk;
+    return false;
+#else
+    if (vx_move_off || vx_gc_held || !vx_stack_base || vx_tasks_len > 0 || vx_remote_len > 0 || vx_orphans_len > 0 ||
+        vx_listeners > 0 || vx_sig_waiting()) return false;
+    // C may still call a callback it was given, even from a release
+    // function, and the collection below keeps nothing but the result.
+    for (size_t i = 0; i < vx_kept_len; i++) {
+        if (vx_kept[i]) return false;
+    }
+    char *base = malloc(VX_MSG_HEAD + sizeof(vx_moved) + size);
+    if (!base) vx_out_of_memory();
+    int64_t head[2] = {VX_MSG_MOVED, 0};
+    memcpy(base, head, sizeof head);
+    vx_moved *mv = (vx_moved *)(base + VX_MSG_HEAD);
+    memset(mv, 0, sizeof *mv);
+    mv->size = size;
+    memcpy(mv->value, value, size);
+    vx_only_lo = mv->value;
+    vx_only_hi = mv->value + size;
+    vx_collect_full();
+    vx_only_lo = vx_only_hi = NULL;
+    // A generator the result still reaches keeps a stack of this isolate.
+    vx_mover w = {0};
+    w.fail = vx_gens_len > 0;
+    if (walk && !w.fail) walk(&w, mv->value);
+    vx_mov_unvisit();
+    if (w.fail) {
+        for (size_t i = 0; i < w.chans_len; i++) vx_chan_unref(w.chans[i].core);
+        free(w.chans);
+        free(base);
+        return false;
+    }
+    // The C pointers values own are released as at the isolate's end; a
+    // channel the result holds keeps the reference the walk took.
+    for (size_t i = 0; i < vx_res_cap; i++) {
+        vx_res *r = vx_res_tab[i];
+        if (r && r->ptr) {
+            void *p = r->ptr;
+            r->ptr = NULL;
+            r->release(p);
+        }
+    }
+    free(vx_res_tab);
+    vx_res_tab = NULL;
+    vx_res_cap = vx_res_len = 0;
+    // No task is left to wait for them.
+    vx_timers_len = vx_fd_waiters_len = 0;
+    vx_moved_take(mv);
+    mv->chans = w.chans;
+    mv->chans_len = w.chans_len;
+    vx_post(to, f, (char *)mv, vx_moved_fill, failed);
+    return true;
+#endif
+}
+
+// Copies the old objects of the pages from [first] on and of the large
+// objects from [first_large] on, adopted from an isolate that ended, so
+// that VEX_GC_VERIFY checks the writes to them too.
+VX_FN void vx_verify_adopt(size_t first, size_t first_large) {
+    char **pages = realloc(vx_verify_pages, (vx_pages_len + 1) * sizeof(char *));
+    if (!pages) vx_out_of_memory();
+    for (size_t p = vx_verify_pages_len; p < vx_pages_len; p++) pages[p] = NULL;
+    vx_verify_pages = pages;
+    vx_verify_pages_len = vx_pages_len;
+    for (size_t p = first; p < vx_pages_len; p++) {
+        vx_page *pg = vx_pages[p];
+        if (!pg->size || pg->atomic || !pg->live) continue;
+        pages[p] = malloc(VX_PAGE_SIZE);
+        if (!pages[p]) vx_out_of_memory();
+        memcpy(pages[p], pg->start, (size_t)pg->count * pg->size);
+    }
+    size_t n = vx_verify_larges_len + (vx_larges_len - first_large) + 1;
+    vx_large **larges = realloc(vx_verify_larges, n * sizeof(vx_large *));
+    char **copies = realloc(vx_verify_large_copies, n * sizeof(char *));
+    if (!larges || !copies) vx_out_of_memory();
+    vx_verify_larges = larges;
+    vx_verify_large_copies = copies;
+    for (size_t i = first_large; i < vx_larges_len; i++) {
+        vx_large *l = vx_larges[i];
+        if (!l->mark || l->atomic) continue;
+        char *copy = malloc(l->size + 1);
+        if (!copy) vx_out_of_memory();
+        memcpy(copy, l + 1, l->size);
+        larges[vx_verify_larges_len] = l;
+        copies[vx_verify_larges_len++] = copy;
+    }
+}
+
+// Adopts the heap that [buf], a moved message, carries, writes its result
+// to [out], and puts this isolate's values of the channels it holds in
+// place. Nothing is allocated until the result is in [out], where the
+// collector finds it.
+VX_FN void vx_moved_fill(const char *buf, void *out) {
+    vx_moved *mv = (vx_moved *)buf;
+    size_t first = vx_pages_len, first_large = vx_larges_len;
+    for (size_t i = 0; i < mv->pages_len; i++) {
+        vx_page *pg = mv->pages[i];
+        if (pg->size) {
+            // The page joins this heap's kind of its class and layout,
+            // which treats every word as a pointer when its mixed layouts
+            // are full.
+            uint64_t mask = pg->mask;
+            uint32_t period = pg->period;
+            pg->kind = vx_kind_get(&vx_h, vx_class_of[pg->size / 16], &mask, &period);
+            pg->mask = mask;
+            pg->period = period;
+        }
+        vx_page_add(pg);
+    }
+    for (size_t i = 0; i < mv->chunks_len; i++) {
+        if (vx_h.chunks_len == vx_h.chunks_cap) vx_h.chunks = vx_grow(vx_h.chunks, &vx_h.chunks_cap, sizeof(char *));
+        vx_h.chunks[vx_h.chunks_len++] = mv->chunks[i];
+    }
+    for (size_t i = 0; i < mv->larges_len; i++) {
+        vx_large *l = mv->larges[i];
+        if (vx_larges_len == vx_larges_cap) vx_larges = vx_grow(vx_larges, &vx_larges_cap, sizeof(vx_large *));
+        vx_larges[vx_larges_len++] = l;
+        vx_bounds((uintptr_t)(l + 1), (uintptr_t)(l + 1) + l->size);
+    }
+    // The adopted objects are old: they count as if the last collection
+    // had kept them.
+    vx_heap_bytes += mv->bytes;
+    vx_h.gc_base += mv->bytes;
+    vx_gc_next += mv->bytes;
+    vx_h.adopted = true;
+    vx_committed(mv->committed, 0);
+    if (vx_h.page_scan > first) vx_h.page_scan = first;
+    if (vx_gc_verify) vx_verify_adopt(first, first_large);
+    free(mv->pages);
+    free(mv->chunks);
+    free(mv->larges);
+    mv->pages = NULL;
+    mv->chunks = NULL;
+    mv->larges = NULL;
+    mv->pages_len = mv->chunks_len = mv->larges_len = 0;
+    mv->adopted = true;
+    memcpy(out, mv->value, mv->size);
+    vx_remember(out);
+    for (size_t i = 0; i < mv->chans_len; i++) {
+        char *slot = (char *)mv->chans[i].slot;
+        if (slot >= mv->value && slot < mv->value + mv->size) slot = (char *)out + (slot - mv->value);
+        vx_chan *v = vx_chan_adopt(mv->chans[i].core);
+        *(vx_chan **)slot = v;
+        vx_remember(slot);
+    }
+    mv->chans_len = 0;
+    // Under VEX_GC_STRESS a collection follows at once, while the result
+    // is reachable only through [out].
+    if (vx_gc_stress) vx_collect();
+}
+
+// Frees the moved message [m]. A heap that wasn't adopted goes back to the
+// system, and with [drop] so do the references to the channels it holds.
+VX_FN void vx_moved_free(char *m, bool drop) {
+    vx_moved *mv = (vx_moved *)m;
+    for (size_t i = 0; i < mv->pages_len; i++) free(mv->pages[i]);
+    for (size_t i = 0; i < mv->chunks_len; i++) vx_os_free(mv->chunks[i], VX_CHUNK);
+    for (size_t i = 0; i < mv->larges_len; i++) vx_large_unmap(mv->larges[i]);
+    if (drop) {
+        for (size_t i = 0; i < mv->chans_len; i++) vx_chan_unref(mv->chans[i].core);
+    }
+    free(mv->pages);
+    free(mv->chunks);
+    free(mv->larges);
+    free(mv->chans);
+    free(m - VX_MSG_HEAD);
 }
 
 VX_FN void vx_chan_send(vx_chan *h, vx_enc *e, int line) {

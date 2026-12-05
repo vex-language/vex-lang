@@ -2,7 +2,9 @@
 // callbacks that C calls from threads of its own, queued onto the event
 // loop of the isolate that passed them.
 
+import "vex:isolate"
 import "vex:os"
+import "vex:runtime"
 
 extern struct Point {
     x: int32
@@ -32,6 +34,17 @@ fn main() {
     if os.args().contains("--wrong-thread") {
         call_from_thread(fn(i: int) { println("unreachable", i) })
     }
+
+    // A worker that gave C a callback C never released copies its result
+    // rather than moving its heap, which C may still call into.
+    let before = runtime.stats()
+    let swapped = run(isolate.run(fn() -> [string] {
+        let p = transform(Point(x: 5, y: 6), fn(p: Point) => Point(x: p.y, y: p.x))
+        var out: [string] = []
+        for i in 0..100 { out.push("{p.x} {p.y} {i}") }
+        return out
+    }))
+    println("from a worker with a callback:", swapped[99], "copied:", runtime.stats().since(before).allocations > 100)
 
     // Calls from another thread wait for this isolate's event loop. C
     // waits for its thread here, so every call is queued before main ends.

@@ -2,6 +2,7 @@ Point(x: 1, y: 2) 3 9
 Point(x: 2, y: 1) no bytes
 2
 Point(x: 4, y: 30)
+from a worker with a callback: 6 5 99 copied: true
 queued until main ends: 0
 run_worker 6 tick 3
 ["0 tick 0 0", "1 tick 1 1", "2 tick 2 4", "3 tick 3 9", "4 tick 4 16"]

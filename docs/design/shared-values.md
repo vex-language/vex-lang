@@ -1,6 +1,6 @@
 # Shared values across isolates
 
-Status: proposal, 2026-12-04. Backlog V-891 to V-894.
+Status: proposal, 2026-12-04; Phase 1 (V-891) built 2026-12-05. Backlog V-891 to V-894.
 
 A UI framework on Vex wants big list diffs and JSON decoding off the main thread, so that scrolling, animation and typing stay smooth. [Isolates](../SYNTAX.md#isolates) give it other cores, but every value that crosses between them is deep-copied: the sender encodes it into a byte buffer and the receiver decodes it into its own heap (`vx_enc_*` and `vx_dec_*` in `vexrt.h`). This note measures what that costs today, then proposes how to move results and share immutable data without copying, in phases ordered by what each buys.
 
@@ -65,6 +65,20 @@ An isolate started by `isolate.run` ends as soon as it returns, so its result ne
 - The receiver's cost is proportional to the number of pages: 10,000 posts fill about 50 pages of 64 KB, a few microseconds. The worker's collection runs on the worker's thread.
 - Thrown errors are moved the same way. `isolate.spawn` and channels keep copying, since their isolates go on running.
 - This is invisible to programs: the result is an ordinary value in the receiver's heap.
+
+As built, a walk generated for the result's type runs on the worker after its collection. It thaws frozen lists, maps and sets and clears lazy fields, so the receiver sees what a copy gives, and notes each channel value, which the receiver replaces with its own value of that channel. The result is copied as before when the worker still has tasks, callbacks or receives pending, when the walk reaches a list, map or object outside the worker's heap, such as a constant the main isolate built, or a map keyed by values holding channels. Chunks with nothing live are unmapped by the worker rather than handed over, and the receiver unmaps a chunk once all its pages have been released, so adopted chunks don't pile up.
+
+`bench/micro/isolate_move.vx` times what main pays to take in a result that is already waiting, against `VEX_ISOLATE_COPY=1`, on the machine above with a load average near 20 (medians of 21 runs):
+
+| Result | Copied: main busy | Moved: main busy | Objects main allocates, copied |
+|---|---:|---:|---:|
+| 10,000 inline structs | 226 µs | 8 µs | 10,003 |
+| 10,000 heap structs | 309 µs | 9 µs | 20,013 |
+| 10,000 posts decoded from 1.1 MB of JSON | 582 µs | 13 µs | 40,013 |
+| A 1 MB string | 199 µs | 7 µs | 1 |
+| 1 MB of `Bytes` | 247 µs | 9 µs | 3 |
+
+Moved, main allocates nothing for the result. The round trip doesn't shrink as much, and for small heaps can grow, since the worker's last collection takes the place of encoding.
 
 ### Phase 2: large strings and `Bytes` in counted buffers
 

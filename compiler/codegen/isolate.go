@@ -164,6 +164,207 @@ func (g *gen) filler(t types.Type, opt bool) string {
 	return name
 }
 
+// Reports whether a value of [t] in a result that moves to another
+// isolate has to be walked: whether it may hold lists, maps, sets, heap
+// objects or channels.
+func needsWalk(t types.Type) bool {
+	if u := wrapped(t); u != nil {
+		return needsWalk(u)
+	}
+	switch t := t.(type) {
+	case *types.Optional:
+		return needsWalk(t.Elem)
+	case *types.List, *types.Map, *types.Set, *types.Channel:
+		return true
+	case *types.Record:
+		for _, f := range t.FieldTypes() {
+			if needsWalk(f) {
+				return true
+			}
+		}
+		return false
+	case *types.Struct:
+		if !t.ByValue() {
+			return true
+		}
+		for _, f := range t.Fields {
+			if needsWalk(f.Type) {
+				return true
+			}
+		}
+		return false
+	case *types.Enum:
+		for _, cs := range t.Cases {
+			if len(cs.Fields) > 0 {
+				return true
+			}
+		}
+		return false
+	}
+	return t == types.Bytes
+}
+
+// Reports whether a value of [t] may hold a channel.
+func holdsChannel(t types.Type, seen map[types.Type]bool) bool {
+	if u := wrapped(t); u != nil {
+		t = u
+	}
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+	switch t := t.(type) {
+	case *types.Channel:
+		return true
+	case *types.Optional:
+		return holdsChannel(t.Elem, seen)
+	case *types.List:
+		return holdsChannel(t.Elem, seen)
+	case *types.Set:
+		return holdsChannel(t.Elem, seen)
+	case *types.Map:
+		return holdsChannel(t.Key, seen) || holdsChannel(t.Value, seen)
+	case *types.Record:
+		for _, f := range t.FieldTypes() {
+			if holdsChannel(f, seen) {
+				return true
+			}
+		}
+	case *types.Struct:
+		for _, f := range t.Fields {
+			if holdsChannel(f.Type, seen) {
+				return true
+			}
+		}
+	case *types.Enum:
+		for _, cs := range t.Cases {
+			for _, f := range cs.Fields {
+				if holdsChannel(f.Type, seen) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// Returns the name of the function that walks a value of [t], given its
+// address, in a result about to move to another isolate, generating it on
+// first use; "NULL" when nothing in it needs walking. The walk thaws
+// frozen lists, maps and sets and clears lazy fields, as a copy would,
+// notes the channels for the receiver, and gives up, so the result is
+// copied, on an object outside the worker's heap or a key that holds a
+// channel, whose hash would change.
+func (g *gen) mover(t types.Type) string {
+	if u := wrapped(t); u != nil {
+		return g.mover(u)
+	}
+	if !needsWalk(t) {
+		return "NULL"
+	}
+	name := "mov_" + mangle(t)
+	if g.codecs[name] {
+		return name
+	}
+	g.codecs[name] = true
+	fmt.Fprintf(&g.codecDecls, "VX_FN void %s(vx_mover *w, void *p);\n", name)
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s *v = p;", ctype(t))
+	walk := func(ft types.Type, addr string) {
+		if m := g.mover(ft); m != "NULL" {
+			fmt.Fprintf(&b, " %s(w, %s);", m, addr)
+		}
+	}
+	entries := func(key, value types.Type) {
+		if holdsChannel(key, map[types.Type]bool{}) {
+			b.WriteString(" w->fail = true; return;")
+			return
+		}
+		b.WriteString(" vx_map *m = *v; if (!vx_mov_map(w, m)) return;")
+		var inner strings.Builder
+		if k := g.mover(key); k != "NULL" {
+			fmt.Fprintf(&inner, " %s(w, e + VX_MAP_KEY);", k)
+		}
+		if value != nil {
+			if x := g.mover(value); x != "NULL" {
+				fmt.Fprintf(&inner, " %s(w, e + m->voff);", x)
+			}
+		}
+		if inner.Len() > 0 {
+			fmt.Fprintf(&b, " for (int64_t i = 0; i < m->used && !w->fail; i++) { char *e = VX_MAP_ENTRY(m, i); if (VX_MAP_SEQ(e) == 0) continue;%s }", inner.String())
+		}
+	}
+	switch t := t.(type) {
+	case *types.Optional:
+		if nullable(t) {
+			b.WriteString(" if (*v)")
+			walk(t.Elem, "v")
+		} else {
+			b.WriteString(" if (v->has)")
+			walk(t.Elem, "&v->v")
+		}
+	case *types.List:
+		b.WriteString(" vx_list *l = *v; if (!vx_mov_list(w, l)) return;")
+		if m := g.mover(t.Elem); m != "NULL" {
+			fmt.Fprintf(&b, " for (int64_t i = 0; i < l->len && !w->fail; i++) %s(w, (%s *)l->data + i);", m, ctype(t.Elem))
+		}
+	case *types.Set:
+		entries(t.Elem, nil)
+	case *types.Map:
+		entries(t.Key, t.Value)
+	case *types.Channel:
+		b.WriteString(" vx_mov_chan(w, v);")
+	case *types.Record:
+		for i, ft := range t.FieldTypes() {
+			walk(ft, "&v->"+recordFields(t)[i])
+		}
+	case *types.Struct:
+		obj := "v->"
+		if !t.ByValue() {
+			fmt.Fprintf(&b, " %s *o = *v; if (!vx_mov_obj(w, o)) return;", structName(t))
+			obj = "o->"
+			for _, m := range t.Methods {
+				if m.Decl != nil && m.Decl.Lazy {
+					fmt.Fprintf(&b, " o->lz_%s = 0; memset(&o->lzv_%s, 0, sizeof o->lzv_%s);", m.Name, m.Name, m.Name)
+				}
+			}
+		}
+		for _, f := range t.Fields {
+			walk(f.Type, "&"+obj+"f_"+f.Name)
+		}
+	case *types.Enum:
+		// A case without values is a static object that never moves.
+		fmt.Fprintf(&b, " %s *o = *v; switch (o->tag) {", enumName(t))
+		for _, cs := range t.Cases {
+			if len(cs.Fields) == 0 {
+				continue
+			}
+			fmt.Fprintf(&b, " case %d: if (!vx_mov_obj(w, o)) return;", cs.Index)
+			for _, f := range cs.Fields {
+				walk(f.Type, fmt.Sprintf("&o->u.c_%s.f_%s", cs.Name, f.Name))
+			}
+			b.WriteString(" break;")
+		}
+		b.WriteString(" default: break; }")
+	default:
+		// Bytes
+		b.WriteString(" vx_mov_list(w, *v);")
+	}
+	fmt.Fprintf(&g.codecDefs, "VX_FN void %s(vx_mover *w, void *p) {%s }\n", name, b.String())
+	return name
+}
+
+// Returns C code that moves [v], a value of [t] that isolate.run's worker
+// gives back, or throws when [failed], to the waiting isolate and returns
+// from the entry; it falls through when the value has to be copied. A
+// value without pointers is always copied, which costs no more.
+func (g *gen) moveResult(t types.Type, v string, failed bool) string {
+	if layoutOf(t) == "0" {
+		return ""
+	}
+	return fmt.Sprintf(" if (vx_move_result(parent, f, &%s, sizeof %s, %t, %s)) return;", v, v, failed, g.mover(t))
+}
+
 // Generates `isolate.run(f)` or `isolate.spawn(f)`. The values the
 // closure captured are encoded here; a generated entry function decodes
 // them on the new isolate into a fresh environment and calls the closure.
@@ -239,11 +440,12 @@ func (g *gen) isolateCall(e *ast.CallExpr, c *types.Call) string {
 		body.WriteString(" vx_enc e = {0};")
 		if ft.Throws != nil {
 			m := g.codec(ft.Throws)
-			fmt.Fprintf(&body, " if (err) { snd_%s(&e, (%s)err); vx_post(parent, f, vx_enc_done(&e), %s, true); return; }",
-				m, ctype(ft.Throws), g.filler(ft.Throws, false))
+			fmt.Fprintf(&body, " if (err) {%s snd_%s(&e, (%s)err); vx_post(parent, f, vx_enc_done(&e), %s, true); return; }",
+				g.moveResult(ft.Throws, "err", true), m, ctype(ft.Throws), g.filler(ft.Throws, false))
 		}
 		fill := "NULL"
 		if ft.Result != types.Void {
+			body.WriteString(g.moveResult(ft.Result, "r", false))
 			fmt.Fprintf(&body, " snd_%s(&e, r);", g.codec(ft.Result))
 			fill = g.filler(ft.Result, false)
 		}
