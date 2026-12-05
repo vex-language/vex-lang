@@ -8,7 +8,7 @@ Item(id: 8, name: "f", kind: Kind.small, at: Point(x: 1.5, y: 2.0), tags: [], sh
 Item(id: 9, name: "g", kind: Kind.small, at: nil, tags: [], shape: Shape.dot, extra: [true,{"k":-500.0}]) {"id":9,"name":"g","kind":"s","at":null,"tags":[],"shape":"dot","extra":[true,{"k":-500.0}]}
 Item(id: 9223372036854775807, name: "max", kind: Kind.small, at: nil, tags: [], shape: Shape.dot, extra: nil) {"id":9223372036854775807,"name":"max","kind":"s","at":null,"tags":[],"shape":"dot","extra":null}
 Item(id: -9223372036854775808, name: "min", kind: Kind.small, at: nil, tags: [], shape: Shape.dot, extra: nil) {"id":-9223372036854775808,"name":"min","kind":"s","at":null,"tags":[],"shape":"dot","extra":null}
-error: id: expected an int, found a float
+error: id: number is out of range for int
 error: id: expected an int, found a float
 error: invalid JSON at line 1, column 24: unexpected text after the value
 error: id: missing

@@ -5905,7 +5905,7 @@ VX_FN inline bool vx_jd_float(vx_jd *d, double *out) {
     int64_t i;
     switch (vx_jd_num(d, &i, out)) {
     case 1: *out = (double)i; return true;
-    case 2: return true;
+    case 2: return isfinite(*out);
     }
     return false;
 }
@@ -6058,11 +6058,13 @@ VX_FN int vx_json_fmt(char *buf, double v) {
     return n;
 }
 
-// Writes [v] as a JSON number, or null when it isn't finite.
+// Writes [v] as a JSON number. JSON has no spelling for infinity or NaN,
+// so they stop the program rather than write something that doesn't read
+// back.
 VX_FN inline void vx_jw_float(vx_jw *w, double v) {
     if (!isfinite(v)) {
-        vx_jw_put(w, "null", 4);
-        return;
+        free(w->buf);
+        vx_fail(0, "can't write %s as JSON: it isn't a finite number", isnan(v) ? "nan" : v < 0 ? "-inf" : "inf");
     }
     w->len += vx_json_fmt(vx_jw_room(w, 32), v);
 }

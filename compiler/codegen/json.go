@@ -300,9 +300,17 @@ func (g *gen) fromJSONFunc(t types.Type) string {
 		switch t {
 		case types.Int:
 			g.line("if (%s) return j->u.c_integer.f_value;", is("integer"))
+			g.line("if (%s && fabs(j->u.c_number.f_value) >= 9223372036854775808.0 && j->u.c_number.f_value == floor(j->u.c_number.f_value)) {", is("number"))
+			g.line("    *vx_err = vx_jfail(p, VX_LIT(\"number is out of range for int\"));")
+			g.line("    return 0;")
+			g.line("}")
 			want("an int")
 		case types.Float:
-			g.line("if (%s) return j->u.c_number.f_value;", is("number"))
+			g.line("if (%s) {", is("number"))
+			g.line("    if (isfinite(j->u.c_number.f_value)) return j->u.c_number.f_value;")
+			g.line("    *vx_err = vx_jfail(p, VX_LIT(\"number is out of range for float\"));")
+			g.line("    return 0;")
+			g.line("}")
 			g.line("if (%s) return (double)j->u.c_integer.f_value;", is("integer"))
 			want("a number")
 		case types.Bool:

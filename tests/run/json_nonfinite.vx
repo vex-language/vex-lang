@@ -1,0 +1,53 @@
+// A number outside the range of a float or an int is a decode error, by
+// the direct route and through a `Json` value alike.
+import "vex:json"
+
+struct Sample: Codable {
+    label: string
+    values: [float]
+}
+
+fn tryDecode<T: Codable>(text: string) {
+    let direct = try json.decode<T>(text) catch e {
+        println("direct: {e}")
+        return
+    }
+    println("direct: {json.encode(direct)}")
+}
+
+fn tryTree<T: Codable>(text: string) {
+    let tree = try json.parse(text) catch e {
+        println("tree: {e}")
+        return
+    }
+    let value = try json.fromJson<T>(tree) catch e {
+        println("tree: {e}")
+        return
+    }
+    println("tree: {json.encode(value)}")
+}
+
+fn both<T: Codable>(text: string) {
+    tryDecode<T>(text)
+    tryTree<T>(text)
+}
+
+fn main() {
+    both<float>("1e400")
+    both<float>("-1e400")
+    both<float>("1e-400")
+    both<float>("1.7976931348623157e308")
+    both<float>("1.7976931348623159e308")
+    both<int>("9223372036854775808")
+    both<int>("-9223372036854775809")
+    both<Sample>("\{\"label\": \"a\", \"values\": [1, 2e999]\}")
+    both<[string: float]>("\{\"x\": 1, \"y\": -3e400\}")
+    both<[float?]>("[null, 1e500]")
+    // Skipped values aren't read, so they can't be out of range.
+    both<Sample>("\{\"label\": \"a\", \"values\": [], \"skip\": 1e999\}")
+    let j = try json.parse("[1e400, 2]") catch e {
+        println(e)
+        return
+    }
+    println(j.at(0)?.asFloat?.isFinite)
+}
