@@ -22,7 +22,9 @@ func TestChooseNatives(t *testing.T) {
 		t.Fatal(err)
 	}
 	obj := filepath.Join(dir, "main.o")
-	args := append(c.Command[1:len(c.Command):len(c.Command)], "-O0", "-c", "-o", obj, src)
+	// GCC keeps unused static functions at -O0, and with them the calls
+	// they make.
+	args := append(c.Command[1:len(c.Command):len(c.Command)], "-O1", "-c", "-o", obj, src)
 	if out, err := exec.Command(c.Command[0], args...).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}

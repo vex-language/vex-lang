@@ -344,6 +344,11 @@ async fn main() throws {
     if let log = broker.session("pinger")?.log {
         println("pinger log: {log[0..2]}")
     }
+    // Done with it before the slower steps below, so a ping answered late
+    // on a loaded machine can't add another reconnect.
+    await pinger.disconnect()
+    await pingReading
+    await pingWatch
 
     // A QoS 1 publish whose connection drops is sent again, marked as a
     // duplicate, once the client has reconnected.
@@ -361,9 +366,6 @@ async fn main() throws {
         println("  {line}")
     }
 
-    await pinger.disconnect()
-    await pingReading
-    await pingWatch
     await bad.disconnect()
     await publisher.disconnect()
     await sub.disconnect()
