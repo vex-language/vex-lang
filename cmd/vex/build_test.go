@@ -87,7 +87,9 @@ func TestBuildCreatesOutputFolders(t *testing.T) {
 	}{
 		{"", cc.Executable("app")},
 		{"--shared", "libapp.so"},
-		{"--archive", "libapp.a"},
+	}
+	if runtime.GOOS != "windows" {
+		kinds = append(kinds, struct{ flag, file string }{"--archive", "libapp.a"})
 	}
 	if runtime.GOOS == "darwin" {
 		kinds = append(kinds, struct{ flag, file string }{"--reloadable", "libapp.dylib"})
@@ -113,6 +115,18 @@ func TestBuildCreatesOutputFolders(t *testing.T) {
 	name := strings.TrimSuffix(filepath.Base(path), ".vx")
 	if _, err := os.Stat(filepath.Join(folder, cc.Executable(name))); err != nil {
 		t.Errorf("folder: %v", err)
+	}
+}
+
+// A static library for Windows is refused with the reason, since the
+// MinGW linker can't link it into one object.
+func TestBuildWindowsArchive(t *testing.T) {
+	needCC(t)
+	path := writeFile(t, "fn main() { println(\"hi\") }\n")
+	out := filepath.Join(t.TempDir(), "libapp.a")
+	code, _, errOut := runCLI("build", path, "-o", out, "--target", "windows-x64", "--archive")
+	if code != exitError || !strings.Contains(errOut, "a static library for windows-x64 can't be built yet") || strings.Contains(errOut, "bug in vex") {
+		t.Errorf("code %d, stderr %q", code, errOut)
 	}
 }
 
