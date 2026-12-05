@@ -1,0 +1,25 @@
+Item(id: 1, name: "a", kind: Kind.small, at: nil, tags: [], shape: Shape.dot, extra: nil) {"id":1,"name":"a","kind":"s","at":null,"tags":[],"shape":"dot","extra":null}
+Item(id: 2, name: "b", kind: Kind.large, at: nil, tags: ["x"], shape: Shape.dot, extra: nil) {"id":2,"name":"b","kind":"l","at":null,"tags":["x"],"shape":"dot","extra":null}
+Item(id: 3, name: "c", kind: Kind.small, at: nil, tags: [], shape: Shape.dot, extra: nil) {"id":3,"name":"c","kind":"s","at":null,"tags":[],"shape":"dot","extra":null}
+Item(id: 4, name: "é\n", kind: Kind.small, at: nil, tags: [], shape: Shape.dot, extra: nil) {"id":4,"name":"é\n","kind":"s","at":null,"tags":[],"shape":"dot","extra":null}
+Item(id: 6, name: "d", kind: Kind.small, at: nil, tags: [], shape: Shape.dot, extra: nil) {"id":6,"name":"d","kind":"s","at":null,"tags":[],"shape":"dot","extra":null}
+Item(id: 7, name: "e", kind: Kind.small, at: nil, tags: [], shape: Shape.dot, extra: nil) {"id":7,"name":"e","kind":"s","at":null,"tags":[],"shape":"dot","extra":null}
+Item(id: 8, name: "f", kind: Kind.small, at: Point(x: 1.5, y: 2.0), tags: [], shape: Shape.rect(w: 4, h: 3), extra: nil) {"id":8,"name":"f","kind":"s","at":{"x":1.5,"y":2.0},"tags":[],"shape":{"rect":{"w":4,"h":3}},"extra":null}
+Item(id: 9, name: "g", kind: Kind.small, at: nil, tags: [], shape: Shape.dot, extra: [true,{"k":-500.0}]) {"id":9,"name":"g","kind":"s","at":null,"tags":[],"shape":"dot","extra":[true,{"k":-500.0}]}
+Item(id: 9223372036854775807, name: "max", kind: Kind.small, at: nil, tags: [], shape: Shape.dot, extra: nil) {"id":9223372036854775807,"name":"max","kind":"s","at":null,"tags":[],"shape":"dot","extra":null}
+Item(id: -9223372036854775808, name: "min", kind: Kind.small, at: nil, tags: [], shape: Shape.dot, extra: nil) {"id":-9223372036854775808,"name":"min","kind":"s","at":null,"tags":[],"shape":"dot","extra":null}
+error: id: expected an int, found a float
+error: id: expected an int, found a float
+error: invalid JSON at line 1, column 24: unexpected text after the value
+error: id: missing
+error: id: missing
+error: shape: expected a case of Shape, found an object
+error: shape: unknown case 'square' of Shape
+error: tags[1]: expected a string, found an int
+error: at.y: missing
+error: invalid JSON at line 1, column 22: expected ',' or '}'
+error: invalid JSON at line 1, column 22: bad escape in a string
+[0.0, 0.0, 0.1, 1e+22, 1e+23, 1.2345678901234568e+17, 2.2250738585072014e-308, 5e-324, 1.7976931348623157e+308] [0.0,0.0,0.1,1e+22,1e+23,1.2345678901234568e+17,2.2250738585072014e-308,4.94065645841247e-324,1.7976931348623157e+308]
+[1e+15,0.0001,9.5e-05,999999999999999.9,0.30000000000000004,-1.5,100.0]
+invalid JSON at line 1, column 514: nested too deeply
+true
