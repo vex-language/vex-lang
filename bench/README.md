@@ -96,6 +96,19 @@ bin/vex build bench/micro/json.vx -o /tmp/json && /tmp/json                 # [r
 
 `json.vx` times `vex:json` on about 1 MB of JSON, 10,000 small records with ints, floats, bools, strings, optionals and a nested list and struct: decoding into Codable structs, compact and indented, reading into a `Json` value, encoding the structs, compact and indented, and writing the `Json` value back. For each it prints the median and fastest times, the speed of the fastest, and the objects and bytes one run allocates, in all and per MB of JSON. Its arguments are the number of records and of runs.
 
+Decoding reads the text straight into the target type, and encoding writes into one growing buffer, so neither builds a `Json` value on the way. On the Apple M3 above, with other work running, the fastest of 21 runs over 1.27 MB before and after that change:
+
+| | Before MB/s | After MB/s | Before allocations per MB | After allocations per MB |
+|---|---:|---:|---:|---:|
+| decode [Record] | 60 | 475 | 257,096 (12.2 MB) | 52,764 (2.1 MB) |
+| decode [Record], indented | 95 | 609 | 158,019 (7.5 MB) | 32,430 (1.3 MB) |
+| parse Json | 99 | 184 | 229,528 (10.5 MB) | 229,527 (10.5 MB) |
+| encode [Record] | 45 | 525 | 259,069 (35.2 MB) | 1 object (1.0 MB) |
+| encode [Record], indented | 35 | 529 | 159,233 (57.1 MB) | 1 object (1.0 MB) |
+| write Json | 61 | 297 | 125,600 (26.2 MB) | 1 object (1.0 MB) |
+
+The objects decoding allocates are now the result itself: each record, its strings, its list of tags and its point.
+
 `go test ./bench` builds each one and checks the last line it prints at a tiny size, from the `micro` table in `bench_test.go`.
 
 ## Adding a benchmark

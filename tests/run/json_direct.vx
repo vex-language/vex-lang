@@ -1,0 +1,78 @@
+/// Decodes JSON text straight into Codable types: keys in any order,
+/// repeated, escaped or unknown, numbers at the edges of int and float,
+/// and errors that name the first problem in field order.
+import "vex:json"
+
+enum Kind: string, Codable {
+    small = "s"
+    large = "l"
+}
+
+enum Shape: Codable {
+    circle(radius: float)
+    rect(w: int, h: int)
+    dot
+}
+
+struct Point: Codable {
+    x: float
+    y: float
+}
+
+struct Item: Codable {
+    id: int
+    name: string
+    kind = Kind.small
+    at: Point? = nil
+    tags: [string] = []
+    shape = Shape.dot
+    extra: json.Json? = nil
+}
+
+fn show(text: string) {
+    let item = try json.decode<Item>(text) catch e {
+        println("error: {e}")
+        return
+    }
+    println("{item} {json.encode(item)}")
+}
+
+fn main() throws {
+    show("\{\"id\": 1, \"name\": \"a\"\}")
+    show("\{\"name\": \"b\", \"tags\": [\"x\"], \"id\": 2, \"kind\": \"l\"\}")
+    show("\{\"id\": 3, \"skip\": \{\"deep\": [1, \{\"x\": null\}, \"s\"]\}, \"name\": \"c\"\}")
+    show("\{\"i\\u0064\": 4, \"n\\u0061me\": \"\\u00e9\\n\"\}")
+    show("\{\"id\": 5, \"id\": 6, \"name\": \"d\"\}")
+    show("\{\"id\": \"x\", \"id\": 7, \"name\": \"e\"\}")
+    show("\{\"id\": 8, \"name\": \"f\", \"at\": \{\"y\": 2, \"x\": 1.5\}, \"shape\": \{\"rect\": \{\"h\": 3, \"w\": 4\}\}\}")
+    show("\{\"id\": 9, \"name\": \"g\", \"extra\": [true, \{\"k\": -0.5e3\}]\}")
+    show("\{\"id\": 9223372036854775807, \"name\": \"max\"\}")
+    show("\{\"id\": -9223372036854775808, \"name\": \"min\"\}")
+    show("\{\"id\": 9223372036854775808, \"name\": \"over\"\}")
+    show("\{\"id\": 1.0, \"name\": \"float\"\}")
+    show("\{\"id\": 1, \"name\": \"a\"\} x")
+    show("\{\"kind\": \"m\", \"name\": 5\}")
+    show("\{\"name\": 5, \"kind\": \"m\"\}")
+    show("\{\"id\": 1, \"name\": \"a\", \"shape\": \{\"dot\": 1, \"rect\": 2\}\}")
+    show("\{\"id\": 1, \"name\": \"a\", \"shape\": \{\"square\": \{\}\}\}")
+    show("\{\"id\": 1, \"name\": \"a\", \"tags\": [\"x\", 2]\}")
+    show("\{\"id\": 1, \"name\": \"a\", \"at\": \{\"x\": 1\}\}")
+    show("\{\"id\": 1, \"name\": \"a\"")
+    show("\{\"id\": 1, \"name\": \"a\\x\"\}")
+    let floats = try json.decode<[float]>("[0, -0, 0.1, 1e22, 1e23, 123456789012345678, 2.2250738585072014e-308, 5e-324, 1.7976931348623157e308]")
+    println(floats, json.encode(floats))
+    println(json.encode([1e15, 1e-4, 9.5e-5, 999999999999999.9, 0.30000000000000004, -1.5, 100.0]))
+    try json.parse(nested(514)) catch e { println(e) }
+    println(try json.parse(nested(513)) != json.Json.null)
+}
+
+/// Returns [depth] lists, each inside the one before.
+fn nested(depth: int) -> string {
+    var open: [string] = []
+    var close: [string] = []
+    for _ in 0..depth {
+        open.push("[")
+        close.push("]")
+    }
+    return open.join("") + close.join("")
+}
