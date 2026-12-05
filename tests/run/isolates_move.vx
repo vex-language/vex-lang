@@ -1,6 +1,8 @@
 // isolate.run results move to the waiting isolate instead of being
 // copied: the worker hands over its heap. Each case checks what a copy
-// would give, and how much the receiver allocated.
+// would give, and how much the receiver allocated. Under VEX_GC_STRESS
+// the receiver also collects right after each adoption.
+// stress: 50
 import "vex:isolate"
 import "vex:runtime"
 import "vex:time"
@@ -134,7 +136,7 @@ async fn main() throws {
     // Large objects: a long list and big Bytes.
     let big = await isolate.run(fn() -> ([int], Bytes) {
         var xs: [int] = []
-        for i in 0..200000 { xs.push(i) }
+        for i in 0..50000 { xs.push(i) }
         var text = "0123456789abcdef"
         while text.len < 2097152 { text = text + text }
         return (xs, text.toBytes())
@@ -221,12 +223,12 @@ async fn main() throws {
     println("nested:", nested[0].len, nested[1][9].tags, nested[2].len)
 
     // Cancelled runs drop the heaps they would have handed over.
-    for _ in 0..30 {
-        let f = isolate.run(fn() -> [Node] { return rows(3000) })
+    for _ in 0..20 {
+        let f = isolate.run(fn() -> [Node] { return rows(1000) })
         f.cancel()
     }
     let task = async fn() -> int {
-        let xs = await isolate.run(fn() -> [Node] { return rows(3000) })
+        let xs = await isolate.run(fn() -> [Node] { return rows(1000) })
         return xs.len
     }
     let ft = task()

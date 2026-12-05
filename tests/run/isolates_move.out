@@ -6,7 +6,7 @@ frozen: false false false
 constant: [2, 3, 5, 7, 11] [2, 3, 5, 7] copied: true
 strings: row number 7 number 131072 131084 copies for C: 0
 slice and literal for C: 6 7
-large: 19999900000 200001 2097152 102
+large: 1249975000 50001 2097152 102
 channels: 7 8 42
 43
 channel result: 5
