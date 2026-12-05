@@ -1875,6 +1875,10 @@ var compoundOps = map[lexer.Kind]lexer.Kind{
 // evaluated first, then the value, and only then is the element located, so
 // a value that grows the list can't leave a stale pointer.
 func (g *gen) assign(s *ast.AssignStmt) {
+	if ifs := g.info.OptAssigns[s]; ifs != nil {
+		g.ifStmt(ifs)
+		return
+	}
 	t := g.info.Types[s.Target]
 	var setup []string
 	var target, recv string

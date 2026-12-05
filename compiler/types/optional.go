@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
 )
@@ -11,6 +12,10 @@ import (
 func (c *checker) unwrapped(t Type, n ast.Node, what string) Type {
 	if o, ok := t.(*Optional); ok {
 		return o.Elem
+	}
+	if op := c.chainOps[n]; op != "" && t != Invalid {
+		c.errorAt(n, "use "+strings.TrimPrefix(op, "?")+" instead", "%s is only for optional values, but this is %s", op, t)
+		return Invalid
 	}
 	if t != Invalid {
 		c.errorAt(n, "it always has a value, so a plain let works", "%s needs an optional value, but this is %s", what, t)
@@ -168,4 +173,63 @@ func wantedIface(want Type) *Interface {
 	}
 	i, _ := want.(*Interface)
 	return i
+}
+
+// Returns the `if let` that an assignment through `?.` or `?[ ]` stands
+// for, or nil when [s] has neither. `a?.b.c = v` becomes
+// `if let t = a { t.b.c = v }`, so [a] is read once and the value is only
+// worked out when [a] isn't nil; a second link in the target nests another
+// `if let` inside.
+func (c *checker) optAssign(s *ast.AssignStmt) *ast.IfStmt {
+	var link ast.Expr
+	var base ast.Expr
+	for e := s.Target; e != nil; {
+		switch x := e.(type) {
+		case *ast.MemberExpr:
+			if x.Optional {
+				link, base = x, x.X
+			}
+			e = x.X
+		case *ast.IndexExpr:
+			if x.Optional {
+				link, base = x, x.X
+			}
+			e = x.X
+		default:
+			e = nil
+		}
+	}
+	if link == nil {
+		return nil
+	}
+	op := "?."
+	if _, ok := link.(*ast.IndexExpr); ok {
+		op = "?[ ]"
+	}
+	c.chainOps[base] = op
+	tmp := &ast.Ident{Span: ast.Span{Start: base.Pos(), End: base.EndOffset()}, Name: "vx__chain"}
+	var swap func(e ast.Expr) ast.Expr
+	swap = func(e ast.Expr) ast.Expr {
+		if e == link {
+			switch x := e.(type) {
+			case *ast.MemberExpr:
+				return &ast.MemberExpr{Span: x.Span, X: tmp, Name: x.Name}
+			case *ast.IndexExpr:
+				return &ast.IndexExpr{Span: x.Span, X: tmp, Index: x.Index}
+			}
+		}
+		switch x := e.(type) {
+		case *ast.MemberExpr:
+			return &ast.MemberExpr{Span: x.Span, X: swap(x.X), Name: x.Name, Optional: x.Optional}
+		case *ast.IndexExpr:
+			return &ast.IndexExpr{Span: x.Span, X: swap(x.X), Index: x.Index, Optional: x.Optional}
+		}
+		return e
+	}
+	inner := &ast.AssignStmt{Span: s.Span, Target: swap(s.Target), Op: s.Op, Value: s.Value}
+	body := ast.Stmt(inner)
+	if next := c.optAssign(inner); next != nil {
+		body = next
+	}
+	return &ast.IfStmt{Span: s.Span, Cond: base, Bind: tmp, Then: &ast.Block{Span: s.Span, Stmts: []ast.Stmt{body}}}
 }
