@@ -333,6 +333,7 @@ Goal: editor support and a debugger on par with Flutter's. Tools that inspect ru
 - [x] **V-901** Fuzz targets as a release gate: Go native fuzzers for the lexer, parser and `vex fmt` (never a panic, positioned errors, idempotent formatting that keeps the tree's shape), the type checker (no panic or hang), code generation (no panic) and JSON decoding (straight into a type and through a `Json` value must agree), seeded from `tests/run`, `tests/errors` and the examples, and run time-boxed by the CI fuzz job (S)
 - [x] **V-902** Non-finite floats in JSON: decoding a number too large for a `float` is a `mismatch` error on both the direct and the `Json` routes, and encoding infinity or NaN stops the program instead of writing `null`, which doesn't decode back (S)
 - [x] **V-905** JSON decoding runs user code once: when the fast reader gives up after a type's `decode` or a field default ran, the error is found on the `Json` value without running them again; a repeated struct key keeps its last value on the fast route too; `-0` keeps its sign in a `float`; lone surrogate escapes read as U+FFFD (S)
+- [x] **V-906** Messages dropped unread release their channels: a message records the channels encoded in it, and one that is never read (sent on a closed channel, waiting in a channel that is freed, the result of a cancelled `isolate.run`, or left in an ended isolate's inbox) drops their references, so they are freed (S)
 
 ---
 

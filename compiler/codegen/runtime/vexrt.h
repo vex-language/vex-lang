@@ -9078,14 +9078,27 @@ VX_FN void vx_cond_wait_ns(vx_cond *c, vx_mutex *m, int64_t ns) {
 
 // A message being encoded. Objects sent before in the same message are
 // written as back references, so sharing and cycles survive the copy.
+// [chans] lists the channels it holds a reference to.
 typedef struct {
     char *buf;
     size_t len, cap;
     struct { const void *p; int64_t id; } *seen;
     size_t seen_len, seen_cap;
+    void **chans;
+    size_t chans_len, chans_cap;
 } vx_enc;
 
+// The bytes before a message's contents: how many channels it holds and
+// where, after the contents, their list starts.
+#define VX_MSG_HEAD 16
+
 VX_FN void vx_enc_put(vx_enc *e, const void *p, size_t n) {
+    if (!e->buf) {
+        e->cap = n + 64 + VX_MSG_HEAD;
+        e->buf = malloc(e->cap);
+        if (!e->buf) vx_out_of_memory();
+        e->len = VX_MSG_HEAD;
+    }
     if (e->len + n > e->cap) {
         e->cap = e->cap * 2 > e->len + n ? e->cap * 2 : e->len + n + 64;
         e->buf = realloc(e->buf, e->cap);
@@ -9138,10 +9151,44 @@ VX_FN bool vx_enc_ref(vx_enc *e, const void *p) {
     return id != 0;
 }
 
-// Ends encoding and returns the message, which the caller frees.
+// Ends encoding and returns the message, which the caller frees with
+// [vx_msg_free] once read, or with [vx_msg_drop] unread.
 VX_FN char *vx_enc_done(vx_enc *e) {
     free(e->seen);
-    return e->buf ? e->buf : calloc(1, 1);
+    int64_t head[2] = {(int64_t)e->chans_len, 0};
+    if (!e->buf) {
+        e->buf = malloc(VX_MSG_HEAD);
+        if (!e->buf) vx_out_of_memory();
+        e->len = e->cap = VX_MSG_HEAD;
+    }
+    head[1] = (int64_t)e->len;
+    if (e->chans_len) vx_enc_put(e, e->chans, e->chans_len * sizeof(void *));
+    free(e->chans);
+    memcpy(e->buf, head, sizeof head);
+    return e->buf + VX_MSG_HEAD;
+}
+
+// Frees the message [m], or does nothing for NULL, once it has been read,
+// so the channels it held belong to the values read.
+VX_FN void vx_msg_free(char *m) {
+    if (m) free(m - VX_MSG_HEAD);
+}
+
+VX_FN void vx_chan_unref(void *c);
+
+// Frees the message [m] that will never be read, or does nothing for
+// NULL, dropping the references of the channels it holds.
+VX_FN void vx_msg_drop(char *m) {
+    if (!m) return;
+    char *base = m - VX_MSG_HEAD;
+    int64_t head[2];
+    memcpy(head, base, sizeof head);
+    for (int64_t i = 0; i < head[0]; i++) {
+        void *c;
+        memcpy(&c, base + head[1] + i * (int64_t)sizeof c, sizeof c);
+        vx_chan_unref(c);
+    }
+    free(base);
 }
 
 // A message being decoded. [objs] lists the objects made so far, for back
@@ -9248,7 +9295,8 @@ VX_FN bool vx_snp_ref(vx_snp *s, const void *p, uint64_t shape) {
 // Ends the snapshot and returns its bytes, or NULL when it failed.
 VX_FN vx_list *vx_snp_done(vx_snp *s) {
     free(s->e.seen);
-    vx_list *b = s->fail ? NULL : vx_bytes_new((int64_t)s->e.len, s->e.buf);
+    free(s->e.chans);
+    vx_list *b = s->fail || !s->e.buf ? NULL : vx_bytes_new((int64_t)(s->e.len - VX_MSG_HEAD), s->e.buf + VX_MSG_HEAD);
     free(s->e.buf);
     return b;
 }
@@ -9658,6 +9706,7 @@ VX_FN bool vx_drain(void) {
             m = next;
             continue;
         }
+        bool read = false;
         if (m->f->state != 0) {
             // A cancelled receive gives its message back to the channel.
             if (m->f->chan) {
@@ -9671,10 +9720,12 @@ VX_FN bool vx_drain(void) {
             if (m->failed) {
                 void *err = NULL;
                 m->fill(m->buf, &err);
+                read = true;
                 vx_future_fail(m->f, err);
             } else {
                 if (m->buf && m->fill) {
                     m->fill(m->buf, m->f->value);
+                    read = true;
                 } else if (m->f->size > 0) {
                     memset(m->f->value, 0, (size_t)m->f->size);
                 }
@@ -9686,7 +9737,11 @@ VX_FN bool vx_drain(void) {
                 m->f->chan = NULL;
             }
         }
-        free(m->buf);
+        if (read) {
+            vx_msg_free(m->buf);
+        } else {
+            vx_msg_drop(m->buf);
+        }
         free(m);
         m = next;
     }
@@ -9844,11 +9899,18 @@ VX_FN void vx_heap_free(void) {
 }
 
 // Frees inbox [in] and the messages still in it, once no thread can post
-// to it.
-VX_FN void vx_inbox_free(vx_inbox *in) {
+// to it. With [release], the messages drop the channels they hold; vex_stop
+// frees the channels itself.
+VX_FN void vx_inbox_free(vx_inbox *in, bool release) {
     for (vx_msg *m = in->head, *next; m; m = next) {
         next = m->next;
-        free(m->buf);
+        if (m->run) {
+            free(m->buf);
+        } else if (release) {
+            vx_msg_drop(m->buf);
+        } else {
+            vx_msg_free(m->buf);
+        }
         free(m);
     }
     vx_mutex_destroy(&in->mu);
@@ -9940,13 +10002,13 @@ VX_FN void *vx_isolate_main(void *p) {
     }
     vx_iso_exit = NULL;
     vx_cur = &vx_main_task;
-    free(s.buf);
+    vx_msg_free(s.buf);
     vx_heap_free();
     // While vex_stop runs, other isolates may still post to the inbox, so
     // vex_stop frees it once they have all ended.
     if (s.iso) vx_mutex_lock(&vx_isos_mu);
     bool keep = s.iso && __atomic_load_n(&vx_stopping, __ATOMIC_ACQUIRE);
-    if (!keep) vx_inbox_free(vx_self);
+    if (!keep) vx_inbox_free(vx_self, true);
     if (s.iso) {
         s.iso->done = true;
         if (!keep) s.iso->inbox = NULL;
@@ -9986,7 +10048,7 @@ VX_FN void vx_isolate_start(vx_isolate_entry entry, vx_enc *e, vx_future *f) {
     if (__atomic_load_n(&vx_stopping, __ATOMIC_ACQUIRE)) {
         // The program is ending; this isolate ends at its next wait.
         vx_mutex_unlock(&vx_isos_mu);
-        free(s->buf);
+        vx_msg_drop(s->buf);
         free(s);
         free(iso);
         return;
@@ -10079,12 +10141,17 @@ VX_DATA vx_chan_core *vx_chans;
 
 VX_FN void vx_chan_ref(vx_chan_core *c) { __atomic_add_fetch(&c->refs, 1, __ATOMIC_RELAXED); }
 
-// Frees [c] and the messages waiting in it.
-VX_FN void vx_chan_free(vx_chan_core *c) {
+// Frees [c] and the messages waiting in it. With [release], the messages
+// drop the channels they hold; vex_stop frees the channels itself.
+VX_FN void vx_chan_free(vx_chan_core *c, bool release) {
     while (c->head) {
         vx_queued *q = c->head;
         c->head = q->next;
-        free(q->buf);
+        if (release) {
+            vx_msg_drop(q->buf);
+        } else {
+            vx_msg_free(q->buf);
+        }
         free(q);
     }
     for (vx_waiter *w = c->waiters, *wn; w; w = wn) {
@@ -10108,7 +10175,7 @@ VX_FN void vx_chan_unref(void *p) {
     }
     if (c->next) c->next->prev = c->prev;
     vx_mutex_unlock(&vx_isos_mu);
-    vx_chan_free(c);
+    vx_chan_free(c, true);
 }
 
 // Returns the running isolate's value of the channel [c], taking over a
@@ -10146,7 +10213,15 @@ VX_FN vx_chan *vx_chan_new(void) {
 // Encodes the channel value [v], whose copy holds a reference of its own.
 VX_FN void vx_enc_chan(vx_enc *e, vx_chan *v) {
     vx_chan_core *c = v ? v->ptr : NULL;
-    if (c) vx_chan_ref(c);
+    if (c) {
+        vx_chan_ref(c);
+        if (e->chans_len == e->chans_cap) {
+            e->chans_cap = e->chans_cap ? e->chans_cap * 2 : 4;
+            e->chans = realloc(e->chans, e->chans_cap * sizeof(void *));
+            if (!e->chans) vx_out_of_memory();
+        }
+        e->chans[e->chans_len++] = c;
+    }
     vx_enc_put(e, &c, sizeof c);
 }
 
@@ -10163,7 +10238,7 @@ VX_FN void vx_chan_send(vx_chan *h, vx_enc *e, int line) {
     vx_mutex_lock(&c->mu);
     if (c->closed) {
         vx_mutex_unlock(&c->mu);
-        free(buf);
+        vx_msg_drop(buf);
         vx_fail(line, "send on a closed channel");
     }
     vx_waiter *w = c->waiters;
@@ -10252,7 +10327,7 @@ VX_FN vx_future *vx_chan_receive(vx_chan *h, void (*fill)(const char *, void *),
         char *buf = vx_chan_take(c);
         vx_mutex_unlock(&c->mu);
         fill(buf, f->value);
-        free(buf);
+        vx_msg_free(buf);
         vx_future_settle(f, 1);
     } else if (c->closed) {
         vx_mutex_unlock(&c->mu);
@@ -10690,7 +10765,7 @@ VX_PUB void vex_stop(void) {
     }
     for (vx_iso *iso = isos, *next; iso; iso = next) {
         next = iso->next;
-        if (iso->inbox) vx_inbox_free(iso->inbox);
+        if (iso->inbox) vx_inbox_free(iso->inbox, true);
         free(iso);
     }
 #ifdef VX_WAKE
@@ -10712,10 +10787,10 @@ VX_PUB void vex_stop(void) {
     // by receives left waiting.
     for (vx_chan_core *c = vx_chans, *next; c; c = next) {
         next = c->next;
-        vx_chan_free(c);
+        vx_chan_free(c, false);
     }
     vx_chans = NULL;
-    vx_inbox_free(vx_self);
+    vx_inbox_free(vx_self, false);
     vx_self = vx_lib_inbox = NULL;
     vx_is_library = false;
     vx_main_task = (vx_task){0};
