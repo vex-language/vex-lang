@@ -69,9 +69,45 @@ func TestBenchmarks(t *testing.T) {
 	}
 }
 
+// The arguments each program of micro/ runs with in the test, and the
+// last line it must print.
+var micro = map[string]struct {
+	args []string
+	want string
+}{
+	"isolates": {[]string{"100", "3"}, "isolates(100) = 4195367"},
+}
+
+// Builds each program of micro/, which time parts of the runtime from
+// inside and have no Go version, and runs it at a small size.
+func TestMicro(t *testing.T) {
+	if _, err := cc.Command(); err != nil {
+		t.Skip(err)
+	}
+	files, _ := filepath.Glob("micro/*.vx")
+	if len(files) == 0 {
+		t.Fatal("no micro benchmarks found")
+	}
+	for _, path := range files {
+		name := strings.TrimSuffix(filepath.Base(path), ".vx")
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			size, ok := micro[name]
+			if !ok {
+				t.Fatalf("add %s to the micro table in bench_test.go", name)
+			}
+			out := runVex(t, path, filepath.Join(t.TempDir(), name), size.args...)
+			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+			if got := lines[len(lines)-1]; got != size.want {
+				t.Errorf("got %q, want %q", got, size.want)
+			}
+		})
+	}
+}
+
 // Compiles the Vex program at [path] to [exe] and returns what it prints
-// when run with [arg].
-func runVex(t *testing.T, path, exe, arg string) []byte {
+// when run with [args].
+func runVex(t *testing.T, path, exe string, args ...string) []byte {
 	prog, err := modules.Load(path)
 	if err != nil {
 		t.Fatal(err)
@@ -80,10 +116,10 @@ func runVex(t *testing.T, path, exe, arg string) []byte {
 	if err != nil {
 		t.Fatalf("compile errors:\n%v", err)
 	}
-	if err := cc.CompileWith(codegen.Generate(info, "main.vx"), exe, prog.CCOptions()); err != nil {
+	if err := cc.CompileWith(codegen.Generate(info, filepath.Base(path)), exe, prog.CCOptions()); err != nil {
 		t.Fatal(err)
 	}
-	return output(t, exec.Command(exe, arg))
+	return output(t, exec.Command(exe, args...))
 }
 
 // Runs [cmd] and returns its standard output, failing the test if it
