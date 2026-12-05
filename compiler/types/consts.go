@@ -89,7 +89,7 @@ func (c *checker) staticConsts(decls []*ast.ConstDecl, owner *Struct, en *Enum, 
 	seen := map[string]int{}
 	for _, d := range decls {
 		name := d.Name.Name
-		if c.reserved(d.Name, "a constant") {
+		if c.memberReserved(d.Name, "a constant") {
 			continue
 		}
 		if line := seen[name]; line > 0 {

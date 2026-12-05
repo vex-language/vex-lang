@@ -1,0 +1,95 @@
+// Members, parameters and locals may take the names of built-in functions.
+import "vex:json"
+
+struct TextField: Codable {
+    input: string
+    print: bool
+    let str: int
+
+    fn expect(assert: int) -> int {
+        return assert + str
+    }
+
+    fn eprintln() -> string {
+        return input
+    }
+}
+
+enum Mode {
+    input
+    print(str: string)
+
+    fn str() -> string {
+        return match self {
+            input => "in"
+            print(str) => "out " + str
+        }
+    }
+}
+
+interface Logger {
+    fn println(line: string)
+}
+
+struct Console: Logger {
+    fn println(line: string) {
+        print("> " + line + "\n")
+    }
+}
+
+// A bare call inside a method reaches the method of the same name first.
+struct Echo {
+    fn print(s: string) {
+        println("echo " + s)
+    }
+
+    fn run() {
+        print("hi")
+        self.print("there")
+    }
+}
+
+extension string {
+    fn eprint() -> int {
+        return self.len
+    }
+}
+
+fn show(input: string, str: int) -> string {
+    return input + "{str}"
+}
+
+fn apply(f: fn(string) -> string) -> string => f("w")
+
+fn log(l: Logger) {
+    l.println("via interface")
+}
+
+fn main() {
+    let input = "typed"
+    let print = 3
+    var str = "a"
+    str += "b"
+    println(input + " {print} " + str)
+
+    let t = TextField(input: "x", print: true, str: 4)
+    println(t.input, t.print, t.str, t.expect(assert: 1), t.eprintln())
+    let text = json.encode(t)
+    println(text)
+    if let back = try? json.decode<TextField>(text) {
+        println(back.input, back.str)
+    }
+
+    println(Mode.input.str(), Mode.print(str: "now").str())
+    Console().println("log")
+    log(Console())
+    Echo().run()
+    println("abc".eprint())
+    println(show(input: "q", str: 7))
+    println(apply { input in input + "!" })
+    for assert in [1, 2] {
+        println(assert)
+    }
+    fn expect(x: int) -> int => x * 2
+    println(expect(21))
+}
