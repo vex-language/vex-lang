@@ -83,6 +83,16 @@ On an Apple M3 (8 cores, 16 GB), macOS 26.4, Apple clang 21, Go 1.23.2, on 2026-
 | strings | 548.0 | 508.5 | 1.08 | 69 | 2223 | 12.7 | 9.7 |
 | tasks | 181.6 | 622.9 | 0.29 | 70 | 2207 | 7.4 | 127.6 |
 
+## Micro benchmarks
+
+`micro/` holds Vex programs that time parts of the runtime from inside, have no Go version and print their own medians. `run.sh` doesn't run them; build them in release mode and run them by hand:
+
+```sh
+bin/vex build bench/micro/isolates.vx -o /tmp/isolates && /tmp/isolates   # [items] [runs]
+```
+
+`isolates.vx` times `isolate.run` and channel round trips, copying lists of 10,000 structs, a keyed list diff and decoding about 1 MB of JSON on the main isolate against in a worker, and sending a 1 MB string and `Bytes`. Its results are in [docs/design/shared-values.md](../docs/design/shared-values.md). `go test ./bench` builds each one and checks the last line it prints at a tiny size, from the `micro` table in `bench_test.go`.
+
 ## Adding a benchmark
 
 Make a folder with `main.vx` and `main.go` that print the same lines, ending with a `name(size) = result` line, and take the size as an optional first argument. Add a line to `benchmarks.tsv` with its id, title and description, separated by tabs, and add the folder to the `small` table in `bench_test.go` with a tiny size and the line the Go version prints at that size.

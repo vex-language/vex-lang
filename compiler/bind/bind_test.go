@@ -82,6 +82,7 @@ bool lib_ok(void);
 void lib_reset();
 int lib_log(const char *format, ...);
 int lib_match(int match, int type);
+int lib_read(int input, int str, int string, int Error);
 void print(int x);
 long double lib_precise(void);
 static inline int lib_twice(int x) { return 2 * x; }
@@ -95,6 +96,7 @@ int other(int x);
 		"pub extern fn lib_reset()",
 		"pub extern fn lib_log(format: string, ...) -> int32",
 		"pub extern fn lib_match(match_: int32, type: int32) -> int32",
+		"pub extern fn lib_read(input: int32, str: int32, string_: int32, Error_: int32) -> int32",
 		`pub extern fn print_(x: int32) as "print"`,
 		"// lib_precise: its result: long double has no Vex type",
 		"// lib_twice: it is a static or inline function, so there is no symbol to link",

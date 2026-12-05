@@ -1265,9 +1265,9 @@ func lowerCamel(s string) string {
 }
 
 // Returns the Vex name for the field or parameter [c]: its C name, with
-// `_` added to a Vex keyword.
+// `_` added to a Vex keyword or built-in type name.
 func fieldName(c string) string {
-	if lexer.IsKeyword(c) || c == "self" {
+	if lexer.IsKeyword(c) || types.IsBuiltinTypeName(c) {
 		return c + "_"
 	}
 	return c

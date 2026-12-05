@@ -659,7 +659,7 @@ println(u.isAdult())          // true
 println(User.guest())         // User(name: "Guest", age: 18)
 ```
 
-Fields and methods are reachable inside methods without `self.`; `self` is available when needed.
+Fields and methods are reachable inside methods without `self.`; `self` is available when needed. They come before the [built-in functions](#built-in-names), as in Swift and Kotlin: in a struct with a method `print(s: string)`, a bare `print("hi")` calls the method.
 
 A struct value is shared, not copied: `let b = a` makes `b` another name for the same struct, so changing `b.age` changes `a.age` too.
 
@@ -1524,7 +1524,7 @@ An import makes the `pub` names of the module usable in the file without a prefi
 - `import "util" as u` gives the names only through the prefix, as in Dart: `u.twice(4)`, and `twice` alone is unknown, with the hint `write u.twice` (the language server offers it as a quick fix).
 - An import whose path ends in a part that can't be a name, such as `import ".."`, `import "../.."` or `import "my-lib"`, needs no `as` and gives its names only without a prefix: `lib/testing/check.vx` can write `import ".."` and use the package root's `Point` and `origin()`. Writing the last part as a prefix, as in `my-lib.parse()`, is an error, `'my-lib' can't be used as a name in code`; give it one with `as` to write the names that way.
 - `show` keeps only the names listed and `hide` leaves the listed ones out, as for [exports](#package-layout-and-exports): `import "package:ui" show Text, Column`, `import "vex:math" as m hide pi`. The list narrows both ways of writing the names, so after `hide pi` neither `pi` nor `math.pi` works; each name in it must be a `pub` name of the module.
-- A name means, in order: a local variable or parameter, a member of the enclosing type, a declaration of this module (in any of its files, or exported by it), then a name an import gives. So a declaration of your own hides an imported one of the same name without a word. The built-in names, such as `print`, `str`, `Set`, `Future`, `Channel`, `Stream`, `Bytes`, `run` and `all`, and those of the core module, such as `Iterable`, always mean the built-in: write `ui.Set` for a package's own `Set`.
+- A name means, in order: a local variable or parameter, a member of the enclosing type, a declaration of this module (in any of its files, or exported by it), then a name an import gives. So a declaration of your own hides an imported one of the same name without a word. The built-in names, such as `print`, `str`, `Set`, `Future`, `Channel`, `Stream`, `Bytes`, `run` and `all`, and those of the core module, such as `Iterable`, always mean the built-in over a module's declarations: write `ui.Set` for a package's own `Set`. A local or a member may still hide a built-in function; see [Built-in names](#built-in-names).
 - Two imports giving different declarations of one name is an error where the name is used alone, never at the imports, so unused clashes are fine. The same declaration reached through two imports, such as one exported by a package and imported from it as well, isn't a clash.
 
 ```text
@@ -3035,7 +3035,7 @@ pub fn geom_describe(s: GeomShape) -> (int, {string? out}) {
 | a function pointer followed by a `void *` context, called with the context first | a `fn(...)` callback, or `async fn(...)` with `--async`; a `const void *` or `const uint8_t *` followed by a `size_t` is `Bytes` |
 
 - Pointers in results and fields are optional, since C may give NULL; parameters aren't.
-- Functions, constants, fields and parameters keep their C names, and types are named in UpperCamelCase (`geom_point` is `GeomPoint`). A name that is a Vex keyword or built-in gets `_` added, and `as "c_name"` keeps the C name.
+- Functions, constants, fields and parameters keep their C names, and types are named in UpperCamelCase (`geom_point` is `GeomPoint`). A function or constant whose name is a Vex keyword or built-in gets `_` added, a field or parameter only for a keyword or built-in type name such as `string_`, and `as "c_name"` keeps the C name.
 - A field holding a pointer to an extern struct, to a pointer, or to an extern type with a release function is a `Pointer<uint8>?` with the C type in a comment beside it.
 - A wrapper keeps the C function's name and is a plain `pub fn`, so sized numbers in it are `int` and `float`; the `extern fn` it calls is private, named with `c_` in front. A `char **` out-parameter is copied into the string it returns and, when `--release char=...` names a function, freed with it; `const char **` ones point at memory C keeps, so they are only copied. A function whose name says it frees (`sqlite3_free_table`) takes its `char **` as a `Pointer<Pointer<uint8>>` instead. A variadic function can't be wrapped, so one with string out-parameters is left out.
 - Whatever can't be expressed, such as a pointer to an extern struct, a callback without a context or one passing a type with a release function, `long double` or a macro with parameters, is listed at the end of the file, one line per C name with the reason. Nothing is left out without a line.
@@ -4065,6 +4065,26 @@ $ vex doc vex:json Json        # the standard library too
 | `.repeat(n)`, `.reversed()` | The string `n` times (`""` when `n` is 0 or less); the grapheme clusters in reverse order, so `"noe\u{308}l".reversed()` is `"lëon"` |
 | `.substring(from, to)`, `.chars()`, `.lines()` | The characters from `from` up to `to`, as `s[from..to]` gives them; each character; each line without its line ending. Indexes count characters, as `len` does, and an index out of range stops the program |
 | `.toBytes()` | The string's UTF-8 bytes as [`Bytes`](#bytes) |
+
+### Built-in names
+
+The built-in types `int`, `float`, `bool`, `string`, `void` and `Error`, and `self`, can't name anything. The built-in functions `print`, `println`, `eprint`, `eprintln`, `input`, `assert`, `str` and `expect` can't name a function, struct, enum, interface, typedef or constant of a module, but members and locals may use them, as in Swift and Kotlin:
+
+- Fields, methods, getters, enum cases, interface requirements, extension members and static constants: `struct TextField { input: string }`, `enum Stream { input, output }`. They are reached through a value or a type (`field.input`, `.input`), and a JSON key is the field's name, `{"input":"..."}`.
+- Parameters, and so argument labels: `fn show(input: string, str: int)` is called `show(input: "a", str: 1)`.
+- Local variables, loop variables, pattern names and local functions, which hide the built-in in their scope, as they hide any outer name.
+
+Inside a method, a member comes before the built-in: in a struct with a method `print(s: string)`, a bare `print("hi")` calls the method, and `self.print` says the same. Calling a built-in that a local or field hides is an error that names what hides it:
+
+```text
+error: 'str' is a string here: a variable hides the built-in function 'str'
+ --> app.vx:3:13
+  |
+3 |     println(str(5))
+  |             ^^^ rename the variable to call the built-in function
+```
+
+`panic` stays reserved everywhere, since a bare `panic(...)` ends a branch, as `return` does, and the compiler knows that from the name.
 
 ## Types
 
