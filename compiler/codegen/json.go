@@ -210,6 +210,12 @@ func (g *gen) fromJSONFunc(t types.Type) string {
 	g.line("%s {", sig)
 	g.ind++
 	if m := ownDecode(t); m != nil {
+		g.line("if (vx_json_dry) {")
+		g.line("    %sbad = vx_json_dry->bad;", g.jsonType())
+		jv, _ := g.jsonTypes()
+		g.line("    if (bad && %s) *vx_err = vx_jwithin(p, vx_json_dry->bad_err);", g.eq(jv, "j", "bad"))
+		g.line("    return %s;", zero)
+		g.line("}")
 		g.line("%s = %s(j, vx_err);", decl(t, "r"), funcName(m))
 		g.line("if (*vx_err) *vx_err = vx_jwithin(p, *vx_err);")
 		g.line("return r;")
@@ -251,7 +257,7 @@ func (g *gen) fromJSONFunc(t types.Type) string {
 		g.line("    vx_jpath q = {p, {NULL, 0}, i};")
 		g.line("    %s = %s(((%s*)src->data)[i], &q, vx_err);", decl(t.Elem, "x"), g.fromJSONFunc(t.Elem), jt)
 		g.line("    if (*vx_err) return NULL;")
-		g.line("    vx_map_set(s, &x);")
+		g.line("    if (!vx_json_dry) vx_map_set(s, &x);")
 		g.line("}")
 		g.line("return s;")
 	case *types.Map:
@@ -293,6 +299,7 @@ func (g *gen) fromJSONFunc(t types.Type) string {
 			g.line("(void)src;")
 		}
 		g.jsonFields(fields, "src", "c.f_", zero)
+		g.line("if (vx_json_dry) return %s;", zero)
 		g.line("return new_%s(%s);", structName(t), strings.Join(args, ", "))
 	case *types.Enum:
 		g.jsonEnum(t)
@@ -300,6 +307,7 @@ func (g *gen) fromJSONFunc(t types.Type) string {
 		switch t {
 		case types.Int:
 			g.line("if (%s) return j->u.c_integer.f_value;", is("integer"))
+			g.line("if (%s && j->u.c_number.f_value == 0 && signbit(j->u.c_number.f_value)) return 0;", is("number"))
 			g.line("if (%s && fabs(j->u.c_number.f_value) >= 9223372036854775808.0 && j->u.c_number.f_value == floor(j->u.c_number.f_value)) {", is("number"))
 			g.line("    *vx_err = vx_jfail(p, VX_LIT(\"number is out of range for int\"));")
 			g.line("    return 0;")
@@ -361,7 +369,8 @@ func (g *gen) jsonFields(fields []*types.Field, src, dst, zero string) {
 		_, opt := f.Type.(*types.Optional)
 		switch {
 		case f.Default != nil:
-			g.line("%s%s = %s;", dst, f.Name, g.expr(f.Default))
+			g.line("if (vx_json_dry) %s%s = (%s){0};", dst, f.Name, ctype(f.Type))
+			g.line("else %s%s = %s;", dst, f.Name, g.expr(f.Default))
 		case opt:
 			g.line("%s%s = (%s){0};", dst, f.Name, ctype(f.Type))
 		default:
@@ -448,6 +457,10 @@ func (g *gen) jsonEnum(t *types.Enum) {
 func (g *gen) jsonRawEnum(t *types.Enum) {
 	from := g.fromRawFunc(t)
 	if t.Raw == types.Int {
+		g.line("if (j->tag == %d && j->u.c_number.f_value == 0 && signbit(j->u.c_number.f_value)) {", g.jsonTag("number"))
+		g.line("    %s *c = %s(0);", enumName(t), from)
+		g.line("    if (c) return c;")
+		g.line("}")
 		g.line("if (j->tag == %d) {", g.jsonTag("integer"))
 		g.ind++
 		g.line("%s *c = %s(j->u.c_integer.f_value);", enumName(t), from)
@@ -513,8 +526,23 @@ func (g *gen) jsonDecodeFunc(t types.Type) string {
 		g.line("vx_jd e = {text.ptr, text.ptr + text.len, 0};")
 		g.line("%sj;", jt)
 		g.line("if (vx_json_scan(text) == 0) {")
-		g.line("    if (%s(&e, &j)) return %s(j, NULL, vx_err);", g.readJSONFunc(j), from)
-		g.line("    vx_json_fail(text.ptr, e.p - text.ptr, \"unexpected character\");")
+		g.ind++
+		g.line("if (!%s(&e, &j)) vx_json_fail(text.ptr, e.p - text.ptr, \"unexpected character\");", g.readJSONFunc(j))
+		g.line("else {")
+		g.ind++
+		// The reading above may have run the type's own code, a `decode`
+		// or a field's default, so the error is found without running it
+		// again.
+		g.line("if (d.ran) {")
+		g.line("    vx_json_dry = &d;")
+		g.line("    (void)%s(j, NULL, vx_err);", from)
+		g.line("    vx_json_dry = NULL;")
+		g.line("    if (*vx_err) return (%s){0};", ctype(t))
+		g.line("}")
+		g.line("return %s(j, NULL, vx_err);", from)
+		g.ind--
+		g.line("}")
+		g.ind--
 		g.line("}")
 		g.line("*vx_err = %s(vx_json_error(), vx_json_error_line(), vx_json_error_column());", caseFunc(je.Case("syntax")))
 		g.line("return (%s){0};", ctype(t))
@@ -571,8 +599,12 @@ func (g *gen) readJSONBody(t types.Type) {
 		g.line("%sj;", g.jsonType())
 		g.line("if (!%s(d, &j)) return false;", g.readJSONFunc(j))
 		g.line("void *err = NULL;")
+		g.line("d->ran = true;")
 		g.line("%s = %s(j, &err);", decl(t, "r"), funcName(m))
-		g.line("if (err) return false;")
+		g.line("if (err) {")
+		g.line("    if (!d->bad) d->bad = j, d->bad_err = err;")
+		g.line("    return false;")
+		g.line("}")
 		g.line("*out = r;")
 		g.line("return true;")
 		return
@@ -644,6 +676,9 @@ func (g *gen) readJSONBody(t types.Type) {
 			}
 		}
 		g.readJSONFields(fields)
+		if t.Init != nil {
+			g.line("d->ran = true;")
+		}
 		g.line("*out = new_%s(%s);", structName(t), strings.Join(args, ", "))
 		g.line("return true;")
 	case *types.Enum:
@@ -670,8 +705,8 @@ func (g *gen) readJSONBody(t types.Type) {
 }
 
 // Writes the reading of an object holding [fields] into the struct `c`
-// of their values. Each field may come once; a missing one takes its
-// default, or nil when optional.
+// of their values. A field that comes twice takes the last value, as in a
+// `Json` object; a missing one takes its default, or nil when optional.
 func (g *gen) readJSONFields(fields []*types.Field) {
 	if len(fields) == 0 {
 		g.line("bool more;")
@@ -742,7 +777,7 @@ func (g *gen) readJSONFields(fields []*types.Field) {
 	g.line("switch (f) {")
 	for i, f := range fields {
 		g.line("case %d:", i)
-		g.line("    if (seen[%d] || !%s(d, &c.f_%s)) return false;", i, g.readJSONFunc(f.Type), f.Name)
+		g.line("    if (!%s(d, &c.f_%s)) return false;", g.readJSONFunc(f.Type), f.Name)
 		g.line("    seen[%d] = true;", i)
 		g.line("    expect = %d;", i+1)
 		g.line("    break;")
@@ -759,7 +794,10 @@ func (g *gen) readJSONFields(fields []*types.Field) {
 		_, opt := f.Type.(*types.Optional)
 		switch {
 		case f.Default != nil:
-			g.line("if (!seen[%d]) c.f_%s = %s;", i, f.Name, g.expr(f.Default))
+			g.line("if (!seen[%d]) {", i)
+			g.line("    d->ran = true;")
+			g.line("    c.f_%s = %s;", f.Name, g.expr(f.Default))
+			g.line("}")
 		case opt:
 			g.line("if (!seen[%d]) c.f_%s = (%s){0};", i, f.Name, ctype(f.Type))
 		default:
@@ -896,7 +934,10 @@ func (g *gen) readJSONValue() {
 	g.line("int64_t i;")
 	g.line("double f;")
 	g.line("switch (vx_jd_num(d, &i, &f)) {")
-	g.line("case 1: *out = %s; return true;", g.jsonCase("integer", "i"))
+	g.line("case 1:")
+	g.line("    if (i == 0 && signbit(f)) *out = %s;", g.jsonCase("number", "f"))
+	g.line("    else *out = %s;", g.jsonCase("integer", "i"))
+	g.line("    return true;")
 	g.line("case 2: *out = %s; return true;", g.jsonCase("number", "f"))
 	g.line("}")
 	g.line("return false;")

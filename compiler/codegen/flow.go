@@ -12,6 +12,11 @@ import (
 type frame struct {
 	defers []*ast.DeferStmt
 	loop   *loopInfo
+
+	// The C label after the deferred block this frame marks, or empty.
+	// An await there that has no value to give jumps to it.
+	deferEnd string
+	endUsed  bool
 }
 
 // A loop being generated.
@@ -86,8 +91,37 @@ func (g *gen) runDefers(f *frame) {
 			}
 			return true
 		})
+		mark := &frame{deferEnd: g.temp()}
+		g.frames = append(g.frames, mark)
 		g.block("", body)
+		g.frames = g.frames[:len(g.frames)-1]
+		if mark.endUsed {
+			g.line("%s:;", mark.deferEnd)
+		}
 	}
+}
+
+// Returns the index of the frame that marks the deferred block being
+// generated, or -1 outside one.
+func (g *gen) deferFrame() int {
+	for i := len(g.frames) - 1; i >= 0; i-- {
+		if g.frames[i].deferEnd != "" {
+			return i
+		}
+	}
+	return -1
+}
+
+// Returns the C code that ends the deferred block marked by the frame at
+// [i], leaving the blocks inside it first.
+func (g *gen) endDefer(i int) string {
+	f := g.frames[i]
+	f.endUsed = true
+	pre := ""
+	if i+1 < len(g.frames) {
+		pre = g.unwind(i + 1)
+	}
+	return pre + "goto " + f.deferEnd + ";"
 }
 
 // Reports whether a return here must do work first.
