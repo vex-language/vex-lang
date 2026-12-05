@@ -1,6 +1,6 @@
 # Shared values across isolates
 
-Status: proposal, 2026-12-04. Backlog V-881 to V-884.
+Status: proposal, 2026-12-04. Backlog V-891 to V-894.
 
 A UI framework on Vex wants big list diffs and JSON decoding off the main thread, so that scrolling, animation and typing stay smooth. [Isolates](../SYNTAX.md#isolates) give it other cores, but every value that crosses between them is deep-copied: the sender encodes it into a byte buffer and the receiver decodes it into its own heap (`vx_enc_*` and `vx_dec_*` in `vexrt.h`). This note measures what that costs today, then proposes how to move results and share immutable data without copying, in phases ordered by what each buys.
 
@@ -122,10 +122,10 @@ Estimates for the benchmark's sizes, from the measurements above. "Main busy" is
 
 | Phase | Task | Size | What it buys |
 |---|---|---|---|
-| 1 | V-881 Move `isolate.run` results by handing over the worker's pages | M | d: main busy about 0.75 ms → 0.12 ms (only the text is copied in). b: about 670 → 350 µs per round trip. c: the edits come back free (75 µs → a few µs). No language change |
-| 2 | V-882 Counted off-heap buffers for strings of 64 KB or more and frozen `Bytes`; `Bytes.freeze()`; C retain and release | M | e: 160 µs → about 1 µs per send. d: the text goes in for about 1 µs instead of 107 µs, so main busy is about 20 µs in all |
-| 3 | V-883 `Shared<T>`, `share(x)`, shareable types and read-only checking, regions and their collector handles, channels | L | b: 296 µs → about 1 µs per copy, whatever the size. c: main busy 233 µs → about 1 µs, so a diff of lists that are already shared costs main nothing. Many workers can read one dataset |
-| 4 | V-884 `json.decodeShared`, C access to regions, `sharedBytes` and collection pacing | M | d: saves the worker the copy into the region (about 1 ms for 10,000 posts) and its intermediate garbage |
+| 1 | V-891 Move `isolate.run` results by handing over the worker's pages | M | d: main busy about 0.75 ms → 0.12 ms (only the text is copied in). b: about 670 → 350 µs per round trip. c: the edits come back free (75 µs → a few µs). No language change |
+| 2 | V-892 Counted off-heap buffers for strings of 64 KB or more and frozen `Bytes`; `Bytes.freeze()`; C retain and release | M | e: 160 µs → about 1 µs per send. d: the text goes in for about 1 µs instead of 107 µs, so main busy is about 20 µs in all |
+| 3 | V-893 `Shared<T>`, `share(x)`, shareable types and read-only checking, regions and their collector handles, channels | L | b: 296 µs → about 1 µs per copy, whatever the size. c: main busy 233 µs → about 1 µs, so a diff of lists that are already shared costs main nothing. Many workers can read one dataset |
+| 4 | V-894 `json.decodeShared`, C access to regions, `sharedBytes` and collection pacing | M | d: saves the worker the copy into the region (about 1 ms for 10,000 posts) and its intermediate garbage |
 
 **Build Phase 1 first.** It covers the case the UI framework asks for first, decoding and computing results in a worker, and it makes the time main spends on a result independent of the result's size. It needs no syntax and no new rules for users, and it stays inside the runtime and the code generated for `isolate.run`. It is also what Dart's `Isolate.run` already does, and for the framework the comparison that matters is with Flutter. Phase 2 is small and independent and can follow at once. Phase 3 is the large one: build it once the framework's own benchmarks show that copying inputs costs frames, as with diffs of 50,000 rows or one dataset read by several workers. At 10,000 rows, the input copies measured here are under 0.3 ms.
 
