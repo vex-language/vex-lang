@@ -108,20 +108,38 @@ func (g *gen) await(e *ast.AwaitExpr) string {
 	if call, ok := e.X.(*ast.CallExpr); ok && g.asyncCallee(g.info.Calls[call]) {
 		x := g.expr(e.X)
 		t := g.info.Types[e]
-		if t == types.Void || t == types.Invalid {
-			return fmt.Sprintf("({ %s; %s })", x, g.unwindIf("vx_cur->cancelled", ""))
+		n, r := g.temp(), g.temp()
+		before := fmt.Sprintf("uint32_t %s = vx_cur->unwinds; ", n)
+		lost := fmt.Sprintf("vx_cur->unwinds != %s", n)
+		void := t == types.Void || t == types.Invalid
+		if d := g.deferFrame(); d >= 0 {
+			// The task goes on even when cancelled; the call's result
+			// is lost only when it unwound.
+			if void {
+				return fmt.Sprintf("({ vx_cur->deferring++; %s; vx_cur->deferring--; })", x)
+			}
+			return fmt.Sprintf("({ %svx_cur->deferring++; %s = %s; vx_cur->deferring--; if (__builtin_expect(%s, 0)) { %s } %s; })",
+				before, decl(t, r), x, lost, g.endDefer(d), r)
 		}
-		r := g.temp()
-		return fmt.Sprintf("({ %s = %s; %s %s; })", decl(t, r), x, g.unwindIf("vx_cur->cancelled", ""), r)
+		check := g.unwindIf(fmt.Sprintf("vx_cur->cancelled && (!vx_cur->deferring || %s)", lost), "")
+		if void {
+			return fmt.Sprintf("({ %s%s; %s })", before, x, check)
+		}
+		return fmt.Sprintf("({ %s%s = %s; %s %s; })", before, decl(t, r), x, check, r)
 	}
 	return g.settle(e, g.expr(e.X), "vx_await_user(%s)")
 }
 
 // Returns C code that unwinds when [cond] holds, as in a cancelled task or
 // a generator a loop left early: it runs [first], then the deferred blocks
-// around it, and returns.
+// around it, and returns. A cancelled task counts the unwinding, so that
+// an await of the call can tell that it gave no value.
 func (g *gen) unwindIf(cond, first string) string {
-	return fmt.Sprintf("if (__builtin_expect(%s, 0)) { %s%s%s }", cond, first, g.leaving(), zeroReturn(g.result))
+	mark := ""
+	if strings.HasPrefix(cond, "vx_cur->cancelled") {
+		mark = "vx_cur->unwinds++; "
+	}
+	return fmt.Sprintf("if (__builtin_expect(%s, 0)) { %s%s%s%s }", cond, first, g.leaving(), mark, zeroReturn(g.result))
 }
 
 // Reports whether [c] calls an async function, method or function value.
@@ -196,7 +214,15 @@ func (g *gen) settle(e ast.Expr, x, wait string) string {
 	}
 	check := ""
 	if strings.HasPrefix(wait, "vx_await_user(") {
-		check = " " + g.unwindIf("vx_cur->cancelled", "")
+		// A future that didn't finish has no value to give. Elsewhere a
+		// cancelled task stops, unless an await in a deferred block called
+		// this code and the value is there.
+		lost := fmt.Sprintf("(%s->state == 0 || %s->state == 3)", f, f)
+		if d := g.deferFrame(); d < 0 {
+			check = " " + g.unwindIf(fmt.Sprintf("vx_cur->cancelled && (!vx_cur->deferring || %s)", lost), "")
+		} else if value != "" {
+			check = fmt.Sprintf(" if (__builtin_expect(%s, 0)) { %s }", lost, g.endDefer(d))
+		}
 	}
 	thrown := g.info.Throwing[e]
 	if thrown == nil {
