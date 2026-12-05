@@ -1789,6 +1789,7 @@ fn main() throws {
 - An enum case without values is its name as a string, `"admin"`, or its raw value when the enum has them. A case with values is an object with one key, the case's name: `{"circle": {"radius": 2.0}}`.
 - An `int` reads only whole numbers. A `float` reads any number, and writes non-finite values as `null`, which doesn't decode back into a `float` that isn't optional.
 - `decode` throws a `JsonError`. `syntax(reason, line, column)` means the text isn't JSON; `mismatch(path, reason)` means it doesn't fit the type, and shows as `users[2].age: expected an int, found a string`.
+- `decode` reads the text straight into the type, building no `Json` value on the way, and `encode` writes into one buffer, so both allocate little more than their result. Keys may come in any order; keys the type doesn't have are skipped, and a repeated key keeps its last value. For speed, prefer `decode<T>(text)` to `fromJson<T>(parse(text))`, which builds the whole `Json` value first.
 - A type can write its own conversion, for dates and other values JSON has no form for. It writes both `fn encode() -> json.Json` and `static fn decode(value: json.Json) throws(json.JsonError) -> Self`, naming its own type for `Self`; its fields then don't have to be Codable. An error `decode` throws gets the path to the value in front of its own.
 
 **JSON of any shape.** `json.parse(text)` gives a `Json` value, an enum with the cases `null`, `boolean(value)`, `integer(value)`, `number(value)`, `text(value)`, `list(items)` and `object(fields)`. Objects keep their keys in order. `json.write(value, indent:)` turns one back into text, as does printing it:
@@ -4151,6 +4152,28 @@ var cache: Cache<string> = [:]
 ## Memory
 
 Memory is managed automatically by a garbage collector: objects nobody can reach any more are freed, including ones that refer to each other in a cycle. There is nothing to free by hand and no `weak` keyword. See [design/memory.md](design/memory.md).
+
+### Performance
+
+Loops and the common list and map helpers allocate nothing per element, so code that runs every frame, such as diffing a list of rows, laying out children or handling input, puts no load on the collector. `runtime.stats().since(before).allocations` counts what a piece of code allocates; [tests/run/alloc_iteration.vx](../tests/run/alloc_iteration.vx) checks each case below.
+
+| Allocates nothing | |
+|---|---|
+| `for` over a list, with or without an index | the elements are read in place |
+| `for` over a map (keys, or keys and values) or a set | entries are read in place |
+| `for` over a range, `a..=b`, `step`, `reversed` or a `Range` value | |
+| `for` over `Bytes` | |
+| `for` over a struct that implements `Iterable<T>` | when its `iterator()` is written `=> S(...)` and `S.next()` only reads and changes fields of `self`, the iterator lives on the stack and `next` is called directly; generic code over `<I: Iterable<T>>` gets this too |
+| `contains`, `indexOf`, `find`, `any`, `all`, `reduce`, `sum`, `min`, `max` | |
+| map lookups, `set.contains`, `==` and `hash` of strings, records, `Hashable` structs and value structs | |
+| optionals, `if let`, `??`, and value-struct temporaries | |
+| closures that capture nothing | made once |
+| closures written as the argument of `sort(by:)`, `sorted(by:)`, `removeWhere`, `find`, `any`, `all`, `filter`, `map`, `flatMap`, `reduce`, `getOrPut`, `update` and the map `filter` and `mapValues` | even when they capture locals: they never outlive the call, so their captured values, and `var`s only such closures capture, live on the stack |
+
+- Helpers that make a new list, map or string allocate it once: `map`, `sorted`, `reversed`, slices, `copy`, `keys`, `values`, `entries`, `chars`, `toList` and `mapValues` size it up front. `filter` and `flatMap` grow theirs as they go, a few times for a long result.
+- An interpolated string such as `"item {i}"` allocates its result and a string for each number in it.
+- Looping over an `Iterable<T>` value whose type is an interface, a generator, or the lazy `map`, `filter` and `enumerated` allocates the iterator once per loop, not per element.
+- A closure kept in a variable or passed to your own function allocates its captured values each time it is made.
 
 ## Runtime errors
 

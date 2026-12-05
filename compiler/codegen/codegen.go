@@ -90,6 +90,19 @@ type gen struct {
 	// The C function of each closure.
 	litNames map[*ast.FuncLit]string
 
+	// The closures passed straight to a built-in member that only calls
+	// them during the call, whose environments live on the stack.
+	stackLits map[*ast.FuncLit]bool
+
+	// The closures that capture each variable, and the [types.Info] they
+	// were found in.
+	capturers     map[*types.Var][]*ast.FuncLit
+	capturersInfo *types.Info
+
+	// While a built-in member call is generated, where the declarations of
+	// the stack environments of its closures go; nil otherwise.
+	envDecls *[]string
+
 	// The prototypes of the wrappers of functions used as values.
 	wrapDecls strings.Builder
 
@@ -260,7 +273,7 @@ func (s *Split) Join(cfile string) string {
 func GenerateUnits(info *types.Info, srcName string, opts Options) *Split {
 	g := &gen{traces: opts.Traces, info: info, reprs: map[string]types.Type{}, fnValues: map[*types.Func]bool{}, throwingValues: map[*types.Func]bool{},
 		opts: map[string]*types.Optional{}, recs: map[string]*types.Record{}, recvs: map[ast.Expr]string{}, chaining: map[ast.Expr]bool{},
-		builds: map[ast.Expr]string{}, fills: map[ast.Expr]fill{}, litNames: map[*ast.FuncLit]string{}, localNames: map[*ast.FuncLit]string{}, codecs: map[string]bool{},
+		builds: map[ast.Expr]string{}, fills: map[ast.Expr]fill{}, litNames: map[*ast.FuncLit]string{}, stackLits: map[*ast.FuncLit]bool{}, localNames: map[*ast.FuncLit]string{}, codecs: map[string]bool{},
 		ifResults: map[*ast.IfExpr]string{}}
 	if opts.CFile != "" {
 		g.lines = &opts
@@ -328,6 +341,9 @@ func GenerateUnits(info *types.Info, srcName string, opts Options) *Split {
 	for _, f := range info.Funcs {
 		g.use(g.funcUnit(f, copies[f]))
 		g.function(f)
+		if f.Owner != nil && directIterator(f.Owner) == f {
+			g.iteratorInto(f)
+		}
 	}
 	// The starting values of constants and variables come before the
 	// function value wrappers, which they can use too.
@@ -436,6 +452,11 @@ func GenerateUnits(info *types.Info, srcName string, opts Options) *Split {
 			continue
 		}
 		g.line("VX_PFN %s;", g.signature(f, false))
+		if f.Owner != nil && directIterator(f.Owner) == f {
+			if st := g.stackIterator(f); st != nil {
+				g.line("VX_PFN %s;", intoSig(f, st))
+			}
+		}
 		if f.Async && !f.Streams() {
 			g.line("VX_PFN %s;", spawnSig(f))
 		}
@@ -1122,6 +1143,7 @@ func (g *gen) function(f *types.Func) {
 	if f.Decl.Export {
 		defer g.exportFunction(f)
 	}
+	g.findStackClosures(f.Decl)
 	g.file = g.info.FileOf[f.Decl]
 	g.enter(g.b)
 	defer func() { g.srcLine = "" }()
@@ -2174,6 +2196,15 @@ func (g *gen) funcLit(e *ast.FuncLit) string {
 	}
 	ptr := g.temp()
 	var b strings.Builder
+	if g.stackLits[e] && g.envDecls != nil {
+		*g.envDecls = append(*g.envDecls, fmt.Sprintf("struct %s %s;", env, ptr))
+		b.WriteString("({ ")
+		for i, init := range inits {
+			fmt.Fprintf(&b, "%s.c%d = %s; ", ptr, i, init)
+		}
+		fmt.Fprintf(&b, "(vx_fn){(void *)%s, &%s}; })", name, ptr)
+		return b.String()
+	}
 	fmt.Fprintf(&b, "({ struct %s *%s = vx_alloc_obj(sizeof(struct %s), VXPM_%s); ", env, ptr, env, env)
 	for i, init := range inits {
 		fmt.Fprintf(&b, "%s->c%d = %s; ", ptr, i, init)
@@ -3001,6 +3032,10 @@ func (g *gen) builtin(c *types.Call, result types.Type, line int) string {
 			return g.toJSON(g.info.Types[c.Args[0]], cs[0])
 		case "jsonAs":
 			return fmt.Sprintf("%s(%s, NULL, &%s)", g.fromJSONFunc(result), cs[0], g.tries[len(g.tries)-1].err)
+		case "jsonRead":
+			return fmt.Sprintf("%s(%s, &%s)", g.jsonDecodeFunc(result), cs[0], g.tries[len(g.tries)-1].err)
+		case "jsonText":
+			return fmt.Sprintf("%s(%s, %s)", g.jsonEncodeFunc(g.info.Types[c.Args[0]]), cs[0], cs[1])
 		case "AnyHashable":
 			return cs[0]
 		case "Bytes", "Bytes.count", "Bytes.list", "Bytes.fromHex":
@@ -3027,7 +3062,100 @@ func (g *gen) builtin(c *types.Call, result types.Type, line int) string {
 	})
 }
 
+// The built-in members that call a function argument only while they
+// run, and never keep it, by the kind of receiver.
+var callingMembers = map[string]map[string]bool{
+	"list": {"sort": true, "sorted": true, "removeWhere": true, "find": true, "any": true, "all": true,
+		"filter": true, "map": true, "flatMap": true, "reduce": true},
+	"map": {"getOrPut": true, "update": true, "filter": true, "mapValues": true},
+}
+
+// Generates the call [e] of the built-in member [c]. A closure written as
+// an argument of a member that never keeps it gets its environment on the
+// stack, declared around the call, so the call allocates nothing for it.
 func (g *gen) memberBuiltin(e *ast.CallExpr, c *types.Call, line int) string {
+	if !g.markStackLits(c) {
+		return g.memberBuiltinCode(e, c, line)
+	}
+	saved := g.envDecls
+	var decls []string
+	g.envDecls = &decls
+	code := g.memberBuiltinCode(e, c, line)
+	g.envDecls = saved
+	if len(decls) == 0 {
+		return code
+	}
+	return "({ " + strings.Join(decls, " ") + " " + code + "; })"
+}
+
+// Adds to [g.stackLits] the closures written as arguments of [c], a
+// built-in member call, when the member never keeps them, and reports
+// whether it is such a member.
+func (g *gen) markStackLits(c *types.Call) bool {
+	kind := ""
+	switch g.info.Types[c.Recv].(type) {
+	case *types.List:
+		kind = "list"
+	case *types.Map:
+		kind = "map"
+	}
+	if !callingMembers[kind][c.Builtin] {
+		return false
+	}
+	for _, a := range c.Args {
+		if lit, ok := a.(*ast.FuncLit); ok && !lit.Async {
+			g.stackLits[lit] = true
+		}
+	}
+	return true
+}
+
+// Adds to [g.stackLits] the closures in [n] that get stack environments,
+// those of trailing blocks included.
+func (g *gen) findStackClosures(n ast.Node) {
+	ast.Inspect(n, func(n ast.Node) bool {
+		if x, ok := n.(*ast.CallExpr); ok {
+			if c := g.info.Calls[x]; c != nil && c.Kind == types.MemberBuiltinCall {
+				g.markStackLits(c)
+			}
+		}
+		return true
+	})
+}
+
+// Reports whether the box of the captured variable [v] can live on the
+// stack: every closure capturing it gets a stack environment, so none
+// outlives the call it is passed to.
+func (g *gen) stackBox(v *types.Var) bool {
+	if g.capturersInfo != g.info {
+		g.capturers, g.capturersInfo = map[*types.Var][]*ast.FuncLit{}, g.info
+		for lit, vs := range g.info.Captures {
+			for _, w := range vs {
+				g.capturers[w] = append(g.capturers[w], lit)
+			}
+		}
+	}
+	lits := g.capturers[v]
+	for _, lit := range lits {
+		if !g.stackLits[lit] {
+			return false
+		}
+	}
+	return len(lits) > 0
+}
+
+// Returns the lines that declare [name], the box of the captured variable
+// [v]: on the heap, or on the stack when only closures that never outlive
+// the call they are passed to capture it.
+func (g *gen) boxDecl(v *types.Var, name string) string {
+	if g.stackBox(v) {
+		cell := g.temp()
+		return fmt.Sprintf("%s; %s = &%s;", decl(v.Type, cell), declPtr(v.Type, name), cell)
+	}
+	return fmt.Sprintf("%s = %s;", declPtr(v.Type, name), boxAlloc(v.Type))
+}
+
+func (g *gen) memberBuiltinCode(e *ast.CallExpr, c *types.Call, line int) string {
 	recv := g.info.Types[c.Recv]
 	return g.ordered(append([]ast.Expr{c.Recv}, c.Args...), func(cs []string) string {
 		if ch, ok := recv.(*types.Channel); ok {
@@ -3226,7 +3354,7 @@ func (g *gen) localFunc(s *ast.LocalFuncStmt) {
 func (g *gen) bindVar(v *types.Var, value string) {
 	if v.Boxed() {
 		name := g.declare(v)
-		g.line("%s = %s;", declPtr(v.Type, name), boxAlloc(v.Type))
+		g.line("%s", g.boxDecl(v, name))
 		g.line("*%s = %s;", name, value)
 		if !flat(v.Type) {
 			g.line("vx_remember(%s);", name)
