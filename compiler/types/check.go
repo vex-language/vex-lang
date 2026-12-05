@@ -1428,6 +1428,11 @@ func (c *checker) stmt(s ast.Stmt) {
 		t := c.expr(s.X, nil)
 		switch s.X.(type) {
 		case *ast.CallExpr:
+			if call := s.X.(*ast.CallExpr); c.pureCall(call) {
+				fn := c.file.Src[call.Fn.Pos().Offset:call.Fn.EndOffset()]
+				c.errorAt(s.X, "remove it, or write `let _ = "+fn+"(...)` to discard it on purpose", "the value of %s(...) is unused", fn)
+				break
+			}
 			if f, ok := t.(*Future); ok && f.Throws != nil {
 				c.warnAt(s.X, "write try await to handle its error, or keep the future with let", "this future can fail, but nothing waits for it")
 			}
@@ -1505,6 +1510,24 @@ func (c *checker) knownCond(e ast.Expr) (bool, bool) {
 	}
 	v, ok := c.fold(e, Bool).(bool)
 	return v, ok
+}
+
+// Reports whether the call [e] only creates a value and can have no other
+// effect: a struct made without an `init` block, an enum case, a changed
+// copy or an enum looked up by raw value. Other calls may be there for
+// their effects, so their results are never reported as unused.
+func (c *checker) pureCall(e *ast.CallExpr) bool {
+	call := c.info.Calls[e]
+	if call == nil {
+		return false
+	}
+	switch call.Kind {
+	case ConstructorCall:
+		return call.Struct != nil && call.Struct.Init == nil
+	case CaseCall, CopyCall, RawCall:
+		return true
+	}
+	return false
 }
 
 // Checks that the condition of [keyword] is a bool.
