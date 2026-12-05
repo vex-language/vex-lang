@@ -40,7 +40,5 @@ fn main() {
 // error: 21:32: the else block of guard must leave, so 'y' always has a value after it
 // error: 24:13: values of type User? can't be compared with ==
 // error: 25:13: can't compare int with nil: only optional values can be nil
-// error: 26:5: can't assign through ?.
 // error: 27:21: expected string, found string?
 // error: 28:24: the default after ?? must be string, found int
-// error: 29:5: can't assign through ?.

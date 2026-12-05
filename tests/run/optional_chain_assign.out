@@ -1,0 +1,7 @@
+P(n: 11, tag: "az", inner: Inner(n: 12), xs: [1, 9], id: 1)
+0 nil
+[42, 3, 3]
+nil
+["a": 1]
+2
+99

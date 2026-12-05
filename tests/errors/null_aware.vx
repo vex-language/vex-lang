@@ -22,6 +22,5 @@ fn main() {
 // error: 9:25: list element: expected string, found int
 // error: 12:13: can't index a [int]?: it may be nil
 // error: 13:13: ?[ ] is only for optional values, but this is [int]
-// error: 14:5: can't assign through ?[ ]
 // error: 16:13: can't index a [string: int]?: it may be nil
 // error: 17:19: index must be int, found string

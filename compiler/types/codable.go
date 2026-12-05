@@ -166,39 +166,62 @@ func (c *checker) checkCodableFields(name string, fields []*Field, own bool) {
 	}
 }
 
-// Checks `jsonOf(value)`, which gives [value] as a `Json`, and
-// `jsonAs(json)`, which reads the type wanted from a `Json` and throws a
-// `JsonError` when it doesn't match. Only the JSON module calls them.
+// The functions only the JSON module calls, which [jsonBuiltin] checks.
+var jsonBuiltins = map[string]bool{"jsonOf": true, "jsonAs": true, "jsonRead": true, "jsonText": true}
+
+// Checks the JSON module's builtins: `jsonOf(value)`, which gives [value]
+// as a `Json`; `jsonAs(json)`, which reads the type wanted from a `Json`
+// and throws a `JsonError` when it doesn't match; `jsonRead(text)`, which
+// does the same from JSON text; and `jsonText(value, indent)`, which
+// writes [value] as JSON text.
 func (c *checker) jsonBuiltin(e *ast.CallExpr, name string, want Type) Type {
 	call := &Call{Kind: BuiltinCall, Builtin: name}
 	c.info.Calls[e] = call
 	json, jsonErr := c.enums["Json"], c.enums["JsonError"]
-	if len(e.Args) != 1 || e.Args[0].Name != nil || json == nil || jsonErr == nil {
+	n := 1
+	if name == "jsonText" {
+		n = 2
+	}
+	named := false
+	for _, a := range e.Args {
+		named = named || a.Name != nil
+	}
+	if len(e.Args) != n || named || json == nil || jsonErr == nil {
 		c.checkArgs(e)
-		c.errorAt(e.Fn, "", "%s takes 1 argument", name)
+		c.errorAt(e.Fn, "", "%s takes %s", name, plural(n, "argument"))
 		return Invalid
 	}
 	arg := e.Args[0].Value
 	call.Args = []ast.Expr{arg}
-	if name == "jsonOf" {
+	if name == "jsonOf" || name == "jsonText" {
 		t := c.expr(arg, nil)
 		if t != Invalid && !codable(t) {
 			c.errorAt(arg, codableHint(t), "%s isn't Codable", t)
 		}
-		return json
+		if name == "jsonOf" {
+			return json
+		}
+		indent := e.Args[1].Value
+		call.Args = append(call.Args, indent)
+		c.assignable(Int, c.expr(indent, Int), indent, "argument")
+		return String
 	}
 	if o := c.optWants[e]; o != nil && want != nil && Identical(o.Elem, want) {
 		// `null` reads as nil only when the optional itself is wanted.
 		want = o
 	}
-	c.assignable(json, c.expr(arg, json), arg, "argument")
+	from := Type(json)
+	if name == "jsonRead" {
+		from = String
+	}
+	c.assignable(from, c.expr(arg, from), arg, "argument")
 	switch {
 	case want == nil:
-		c.errorAt(e, "", "jsonAs needs the type it reads")
+		c.errorAt(e, "", "%s needs the type it reads", name)
 		return Invalid
 	case want != Invalid && !codable(want):
 		c.errorAt(e, codableHint(want), "%s isn't Codable", want)
 	}
-	c.noteThrows(e, jsonErr, "jsonAs can throw, so the call needs try")
+	c.noteThrows(e, jsonErr, name+" can throw, so the call needs try")
 	return want
 }

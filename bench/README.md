@@ -47,6 +47,7 @@ go run ./bench/nbody 1000
 | `fannkuch` | Fannkuch-redux of 10 | Swapping list elements in place |
 | `mandelbrot` | Mandelbrot set on a 3000 × 3000 grid | Tight float loops |
 | `strings` | Builds, joins, splits, replaces and searches strings | Interpolation, string methods, `+` |
+| `loops` | Loops over a list, map, set, ranges and a custom Iterable, and `any`, `all`, `reduce` and `find` with capturing closures | Iteration and list helpers, which should allocate nothing |
 | `maps` | 2 million inserts, 4 million lookups and 1 million removals, then word counts | Hash maps with int and string keys |
 | `sort` | Sorts 3 million ints and 750,000 strings | `sort()`, `sorted()` |
 | `json` | Encodes 1000 records to JSON and decodes them, 200 times | `vex:json` against `encoding/json` |
@@ -89,9 +90,27 @@ On an Apple M3 (8 cores, 16 GB), macOS 26.4, Apple clang 21, Go 1.23.2, on 2026-
 
 ```sh
 bin/vex build bench/micro/isolates.vx -o /tmp/isolates && /tmp/isolates   # [items] [runs]
+bin/vex build bench/micro/json.vx -o /tmp/json && /tmp/json                 # [records] [runs]
 ```
 
-`isolates.vx` times `isolate.run` and channel round trips, copying lists of 10,000 structs, a keyed list diff and decoding about 1 MB of JSON on the main isolate against in a worker, and sending a 1 MB string and `Bytes`. Its results are in [docs/design/shared-values.md](../docs/design/shared-values.md). `go test ./bench` builds each one and checks the last line it prints at a tiny size, from the `micro` table in `bench_test.go`.
+`isolates.vx` times `isolate.run` and channel round trips, copying lists of 10,000 structs, a keyed list diff and decoding about 1 MB of JSON on the main isolate against in a worker, and sending a 1 MB string and `Bytes`. Its results are in [docs/design/shared-values.md](../docs/design/shared-values.md).
+
+`json.vx` times `vex:json` on about 1 MB of JSON, 10,000 small records with ints, floats, bools, strings, optionals and a nested list and struct: decoding into Codable structs, compact and indented, reading into a `Json` value, encoding the structs, compact and indented, and writing the `Json` value back. For each it prints the median and fastest times, the speed of the fastest, and the objects and bytes one run allocates, in all and per MB of JSON. Its arguments are the number of records and of runs.
+
+Decoding reads the text straight into the target type, and encoding writes into one growing buffer, so neither builds a `Json` value on the way. On the Apple M3 above, with other work running, the fastest of 21 runs over 1.27 MB before and after that change:
+
+| | Before MB/s | After MB/s | Before allocations per MB | After allocations per MB |
+|---|---:|---:|---:|---:|
+| decode [Record] | 60 | 475 | 257,096 (12.2 MB) | 52,764 (2.1 MB) |
+| decode [Record], indented | 95 | 609 | 158,019 (7.5 MB) | 32,430 (1.3 MB) |
+| parse Json | 99 | 184 | 229,528 (10.5 MB) | 229,527 (10.5 MB) |
+| encode [Record] | 45 | 525 | 259,069 (35.2 MB) | 1 object (1.0 MB) |
+| encode [Record], indented | 35 | 529 | 159,233 (57.1 MB) | 1 object (1.0 MB) |
+| write Json | 61 | 297 | 125,600 (26.2 MB) | 1 object (1.0 MB) |
+
+The objects decoding allocates are now the result itself: each record, its strings, its list of tags and its point.
+
+`go test ./bench` builds each one and checks the last line it prints at a tiny size, from the `micro` table in `bench_test.go`.
 
 ## Adding a benchmark
 

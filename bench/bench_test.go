@@ -25,6 +25,7 @@ var small = map[string]struct{ arg, want string }{
 	"fib":           {"20", "fib(20) = 6765"},
 	"generators":    {"10000", "generators(10000) = 1000 6514271631881033920"},
 	"json":          {"2", "json(2) = 175194 1190418"},
+	"loops":         {"3", "loops(3) = 41295177987 3"},
 	"mandelbrot":    {"200", "mandelbrot(200) = 15909 4458892548255940331"},
 	"maps":          {"10000", "maps(10000) = 10000 49995000 5000 5000 2"},
 	"nbody":         {"1000", "nbody(1000) = -0.169075164 -0.169087605"},
@@ -76,6 +77,7 @@ var micro = map[string]struct {
 	want string
 }{
 	"isolates": {[]string{"100", "3"}, "isolates(100) = 4195367"},
+	"json":     {[]string{"200", "3"}, "json(200) = 58921"},
 }
 
 // Builds each program of micro/, which time parts of the runtime from
