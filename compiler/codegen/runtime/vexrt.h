@@ -2401,7 +2401,11 @@ VX_FN void vx_rt_collect(void) {
 __attribute__((noinline))
 VX_FN bool vx_collect_idle(int64_t deadline) {
     if (vx_gc_held || !vx_stack_base) return false;
-    size_t young = vx_heap_bytes - vx_h.gc_base, budget = vx_gc_next - vx_h.gc_base;
+    // A base past the heap or the trigger, as a report can leave, counts
+    // as nothing new or nothing left rather than wrapping around.
+    size_t base = vx_h.gc_base;
+    size_t young = vx_heap_bytes > base ? vx_heap_bytes - base : 0;
+    size_t budget = vx_gc_next > base ? vx_gc_next - base : 0;
     if ((double)young < (double)budget * VX_IDLE_SHARE) return false;
     int64_t left = deadline - vx_time_ns();
     if (left <= 0) return false;

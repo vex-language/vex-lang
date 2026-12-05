@@ -334,6 +334,7 @@ Goal: editor support and a debugger on par with Flutter's. Tools that inspect ru
 - [x] **V-902** Non-finite floats in JSON: decoding a number too large for a `float` is a `mismatch` error on both the direct and the `Json` routes, and encoding infinity or NaN stops the program instead of writing `null`, which doesn't decode back (S)
 - [x] **V-905** JSON decoding runs user code once: when the fast reader gives up after a type's `decode` or a field default ran, the error is found on the `Json` value without running them again; a repeated struct key keeps its last value on the fast route too; `-0` keeps its sign in a `float`; lone surrogate escapes read as U+FFFD (S)
 - [x] **V-906** Messages dropped unread release their channels: a message records the channels encoded in it, and one that is never read (sent on a closed channel, waiting in a channel that is freed, the result of a cancelled `isolate.run`, or left in an ended isolate's inbox) drops their references, so they are freed (S)
+- [x] **V-907** Idle collection never wraps its heap counters: `vx_collect_idle` treats a heap below its last base as nothing new and a base past the trigger as a collection that is due, instead of subtracting unsigned sizes that wrap around (S)
 
 ---
 
