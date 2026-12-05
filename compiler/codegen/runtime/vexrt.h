@@ -463,6 +463,7 @@ typedef struct {
     size_t gc_idle;            // collections vex_collect_idle ran
     size_t gc_triggered;       // collections an allocation started at gc_next
     bool last_major;           // whether the last collection was major
+    bool adopted;              // whether it took in the heap of an isolate.run worker
     int64_t pause_last, pause_max; // nanoseconds the collector held the thread
     uint32_t pause_hist[VX_PAUSE_BUCKETS]; // pauses by [vx_pause_bucket]
     double pause_rate[2];      // average nanoseconds per heap byte of minor and major collections, 0 until measured
@@ -1792,8 +1793,9 @@ VX_FN void vx_pages_trim(void) {
 
 #ifndef VX_FREESTANDING
 // Gives back to the system each chunk whose pages are all released, other
-// than the one pages are being cut from, and forgets its pages. Chunks
-// adopted from isolates that ended would otherwise pile up.
+// than the one pages are being cut from, and forgets its pages. It runs in
+// heaps that adopted isolate.run results, whose chunks would otherwise
+// pile up.
 VX_FN void vx_chunks_trim(void) {
     char *cur = vx_h.chunk_end ? vx_h.chunk_end - VX_CHUNK : NULL;
     size_t per = VX_CHUNK / VX_PAGE_SIZE, kept = 0;
@@ -1841,21 +1843,26 @@ VX_FN void vx_release_pages(bool major) {
     size_t demand = used + (vx_gc_next - vx_heap_bytes) / VX_PAGE_SIZE + 1;
     if (demand > vx_h.demand) vx_h.demand = demand;
     if (!major) return;
-    size_t keep = vx_h.demand - used;
+    size_t keep = vx_h.demand - used, released = 0;
     vx_h.demand = demand;
     for (size_t p = 0; p < vx_pages_len; p++) {
         vx_page *pg = vx_pages[p];
-        if (pg->size != 0 || pg->released) continue;
+        if (pg->size != 0) continue;
+        if (pg->released) {
+            released++;
+            continue;
+        }
         if (keep > 0) {
             keep--;
             continue;
         }
         vx_os_release(pg->start, VX_PAGE_SIZE);
         pg->released = true;
+        released++;
         vx_committed(0, VX_PAGE_SIZE);
         vx_h.released_total += VX_PAGE_SIZE;
     }
-    vx_chunks_trim();
+    if (vx_h.adopted && released >= VX_CHUNK / VX_PAGE_SIZE) vx_chunks_trim();
 #endif
 }
 
@@ -10687,6 +10694,7 @@ VX_FN void vx_moved_fill(const char *buf, void *out) {
     vx_heap_bytes += mv->bytes;
     vx_h.gc_base += mv->bytes;
     vx_gc_next += mv->bytes;
+    vx_h.adopted = true;
     vx_committed(mv->committed, 0);
     if (vx_h.page_scan > first) vx_h.page_scan = first;
     if (vx_gc_verify) vx_verify_adopt(first, first_large);
