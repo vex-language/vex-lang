@@ -345,7 +345,14 @@ func runXcode(arg string, s xcodeSettings, version versionFlags, traces bool, st
 		// The app links a stub listing the framework's symbols, which
 		// changes only when they do, so a code change doesn't relink it.
 		stub := filepath.Join(tmp, "App.tbd")
-		if msg, err := exec.Command("xcrun", "tapi", "stubify", "--no-uuids", "-o", stub, lib).CombinedOutput(); err != nil {
+		tapi := exec.Command("xcrun", "tapi", "stubify", "--no-uuids", "-o", stub, lib)
+		// Xcode sets the deployment target of every platform, which newer
+		// tapi refuses; the stub takes its platforms from the library.
+		tapi.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
+			name, _, _ := strings.Cut(kv, "=")
+			return strings.HasSuffix(name, "_DEPLOYMENT_TARGET")
+		})
+		if msg, err := tapi.CombinedOutput(); err != nil {
 			return fail("tapi failed writing the stub of App.framework: %v\n%s", err, bytes.TrimSpace(msg))
 		}
 		stubData, err := os.ReadFile(stub)

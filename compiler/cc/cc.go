@@ -456,6 +456,9 @@ func CompileWith(src, out string, opts Options) error {
 	if target.OS == "ios" && opts.Output == Program {
 		return fmt.Errorf("an iOS app is built and launched by Xcode, so vex can't build a program for %s; build a static library with --archive and link it into the app", target)
 	}
+	if target.OS == "windows" && opts.Output == Archive {
+		return fmt.Errorf("a static library for %s can't be built yet: it is linked into one object with ld -r, which the MinGW linker lacks; build a DLL with --shared", target)
+	}
 	if target.OS == "android" {
 		// The NDK's clang knows Android's headers and libraries; another
 		// clang would need them named.
