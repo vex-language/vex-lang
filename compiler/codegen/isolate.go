@@ -271,7 +271,7 @@ func (g *gen) channelCall(e *ast.CallExpr, c *types.Call, ch *types.Channel, cs 
 		return fmt.Sprintf("vx_chan_receive(%s, %s, sizeof(%s), %s)", cs[0], g.filler(ch.Elem, true), ctype(opt), layoutOf(opt))
 	case "receiveSync":
 		b, r := g.temp(), g.temp()
-		return fmt.Sprintf("({ char *%s = vx_chan_receive_sync(%s); %s %s = {0}; if (%s) { %s(%s, &%s); free(%s); } %s; })",
+		return fmt.Sprintf("({ char *%s = vx_chan_receive_sync(%s); %s %s = {0}; if (%s) { %s(%s, &%s); vx_msg_free(%s); } %s; })",
 			b, cs[0], ctype(&types.Optional{Elem: ch.Elem}), r, b, g.filler(ch.Elem, true), b, r, b, r)
 	}
 	return fmt.Sprintf("vx_chan_close(%s)", cs[0])

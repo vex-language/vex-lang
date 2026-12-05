@@ -19,6 +19,47 @@ import (
 // makes a million of them keeps its peak memory near that of an empty
 // program.
 func TestChannelsAreCollected(t *testing.T) {
+	out := peakUnder(t, `fn main() {
+    var n = 0
+    for i in 0..1000000 {
+        let ch = Channel<int>()
+        ch.send(i)
+        n += ch.receiveSync() ?? 0
+        ch.close()
+    }
+    println(n)
+}
+`)
+	if out != "499999500000" {
+		t.Fatalf("got %q", out)
+	}
+}
+
+// Checks that a message dropped unread, waiting in a channel that is
+// freed, drops the channels it holds, so they are freed too.
+func TestDroppedMessagesFreeTheirChannels(t *testing.T) {
+	out := peakUnder(t, `fn main() {
+    var n = 0
+    for i in 0..1000000 {
+        let outer = Channel<Channel<int>>()
+        let inner = Channel<int>()
+        inner.send(i)
+        outer.send(inner)
+        n += 1
+    }
+    println(n)
+}
+`)
+	if out != "1000000" {
+		t.Fatalf("got %q", out)
+	}
+}
+
+// Builds and runs the program [src], checks that its peak resident size
+// stays under 64 MB, where a million kept channels would take about
+// 160 MB, and returns the first line it printed.
+func peakUnder(t *testing.T, src string) string {
+	t.Helper()
 	if _, err := cc.Command(); err != nil {
 		t.Skip(err)
 	}
@@ -30,25 +71,16 @@ func TestChannelsAreCollected(t *testing.T) {
 	// On Linux the program reports its own peak from /proc: the peak in
 	// the child's resource usage also counts that of this test process,
 	// which Linux carries over when the child calls exec.
-	src := `import "vex:fs"
+	src = `import "vex:fs"
 
-fn main() {
-    var n = 0
-    for i in 0..1000000 {
-        let ch = Channel<int>()
-        ch.send(i)
-        n += ch.receiveSync() ?? 0
-        ch.close()
-    }
-    println(n)
+` + strings.Replace(src, "    println(n)\n}", `    println(n)
     let status = try fs.read("/proc/self/status") catch _ { "" }
     for line in status.split("\n") {
         if line.startsWith("VmHWM:") {
             println(line.replace("VmHWM:", "").replace("kB", "").trim())
         }
     }
-}
-`
+}`, 1)
 	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +98,7 @@ fn main() {
 		t.Fatal(err)
 	}
 	lines := strings.Fields(string(out))
-	if len(lines) == 0 || lines[0] != "499999500000" {
+	if len(lines) == 0 {
 		t.Fatalf("got %q", out)
 	}
 	peak := cmd.ProcessState.SysUsage().(*syscall.Rusage).Maxrss
@@ -80,8 +112,8 @@ fn main() {
 		}
 		peak = kb * 1024
 	}
-	// Kept channels took about 160 MB.
 	if peak > 64<<20 {
 		t.Errorf("peak resident size %d MB, want under 64 MB", peak>>20)
 	}
+	return lines[0]
 }
