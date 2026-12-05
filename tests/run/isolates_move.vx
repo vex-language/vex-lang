@@ -1,0 +1,258 @@
+// isolate.run results move to the waiting isolate instead of being
+// copied: the worker hands over its heap. Each case checks what a copy
+// would give, and how much the receiver allocated.
+import "vex:isolate"
+import "vex:runtime"
+import "vex:time"
+
+extern fn strlen(s: string) -> int
+
+let primes = [2, 3, 5, 7]
+
+struct Node {
+    let id: int
+    next: Node?
+    tags: [string]
+}
+
+struct Box {
+    let name: string
+    ch: Channel<int>
+    chans: [Channel<int>]
+    byName: [string: Channel<int>]
+    lazy let label: string = shout(name)
+}
+
+enum Tree {
+    leaf(v: int)
+    node(l: Tree, r: Tree)
+    empty
+}
+
+enum Failure {
+    tooBig(sizes: [int])
+}
+
+fn shout(s: string) -> string {
+    println("  computing the label of {s}")
+    return s + "!"
+}
+
+fn rows(n: int) -> [Node] {
+    var out: [Node] = []
+    for i in 0..n {
+        out.push(Node(id: i, next: nil, tags: ["tag {i}", "row"]))
+    }
+    return out
+}
+
+fn tree(depth: int) -> Tree {
+    if depth == 0 { return Tree.leaf(v: 1) }
+    return Tree.node(l: tree(depth - 1), r: if depth % 3 == 0 { Tree.empty } else { tree(depth - 1) })
+}
+
+fn leaves(t: Tree) -> int {
+    match t {
+        leaf(v) => return v
+        node(l, r) => return leaves(l) + leaves(r)
+        empty => return 0
+    }
+}
+
+fn checkRaise(n: int) throws(Failure) -> int {
+    var sizes: [int] = []
+    for i in 0..n { sizes.push(i) }
+    throw .tooBig(sizes: sizes)
+}
+
+async fn later(xs: [int]) {
+    await time.sleep(20)
+    xs.push(99)
+}
+
+/// Allocates garbage and collects while results arrive, so collections
+/// run between and right after adoptions.
+async fn churn(rounds: int) {
+    for r in 0..rounds {
+        var junk: [[int]] = []
+        for i in 0..200 { junk.push([i, r]) }
+        if r % 5 == 0 { runtime.collect() }
+        await time.sleep(0)
+    }
+}
+
+async fn main() throws {
+    // Objects, shared and in cycles: no copy, same identity inside.
+    var before = runtime.stats()
+    let nodes = await isolate.run(fn() -> [Node] {
+        let xs = rows(2000)
+        xs[0].next = xs[1]
+        xs[1].next = xs[0]
+        xs.push(xs[0])
+        return xs
+    })
+    var allocs = runtime.stats().since(before).allocations
+    println("nodes:", nodes.len, nodes[1999].tags, "few allocations:", allocs < 20)
+    println("shared:", nodes[0] === nodes[2000], "cycle:", nodes[0].next?.next === nodes[0])
+    nodes[5].tags.push("changed")
+    runtime.collect()
+    println(nodes[5].tags, nodes[1].next?.id ?? -1)
+
+    // Frozen collections come back changeable, as copies do.
+    let frozen = await isolate.run(fn() -> ([int], [string: int], Set<string>) {
+        return ([1, 2, 3].freeze(), ["a": 1].freeze(), Set(["x"]).freeze())
+    })
+    var fl = frozen.$1
+    var fm = frozen.$2
+    var fs = frozen.$3
+    println("frozen:", fl.isFrozen, fm.isFrozen, fs.isFrozen)
+    fl.push(4)
+    fm["b"] = 2
+    fs.insert("y")
+    println(fl, fm, fs.len)
+
+    // A constant of this isolate can't move: the result is copied.
+    before = runtime.stats()
+    var ps = await isolate.run(fn() -> [int] { return primes })
+    allocs = runtime.stats().since(before).allocations
+    ps.push(11)
+    println("constant:", ps, primes, "copied:", allocs > 0)
+
+    // Strings keep their bytes and the NUL after them.
+    let texts = await isolate.run(fn() -> [string] {
+        var big = "ab"
+        while big.len < 100000 { big = big + big }
+        let joined = "row " + "number {7}"
+        return [joined, joined.substring(4, 10), big, "literal"]
+    })
+    before = runtime.stats()
+    let lens = strlen(texts[0]) + strlen(texts[2])
+    allocs = runtime.stats().since(before).allocations
+    println("strings:", texts[0], texts[1], texts[2].len, lens, "copies for C:", allocs)
+    println("slice and literal for C:", strlen(texts[1]), strlen(texts[3]))
+
+    // Large objects: a long list and big Bytes.
+    let big = await isolate.run(fn() -> ([int], Bytes) {
+        var xs: [int] = []
+        for i in 0..200000 { xs.push(i) }
+        var text = "0123456789abcdef"
+        while text.len < 2097152 { text = text + text }
+        return (xs, text.toBytes())
+    })
+    var sum = 0
+    for x in big.$1 { sum += x }
+    var bigList = big.$1
+    bigList.push(1)
+    runtime.collect()
+    println("large:", sum, bigList.len, big.$2.len, big.$2[2097151])
+
+    // Channels are shared, not copied: this isolate's own channel comes
+    // back as the same channel, and a new one keeps its messages.
+    let mine = Channel<int>()
+    let box = await isolate.run(fn() -> Box {
+        let fresh = Channel<int>()
+        fresh.send(42)
+        fresh.send(43)
+        return Box(name: "box", ch: mine, chans: [fresh, mine, fresh], byName: ["fresh": fresh, "mine": mine])
+    })
+    box.ch.send(7)
+    box.chans[1].send(8)
+    println("channels:", await mine.receive() ?? -1, await mine.receive() ?? -1, await box.chans[0].receive() ?? -1)
+    runtime.collect()
+    if let c = box.byName["fresh"] { println(await c.receive() ?? -1) }
+    let lone = await isolate.run(fn() -> Channel<int>? {
+        let c = Channel<int>()
+        c.send(5)
+        return c
+    })
+    if let c = lone { println("channel result:", await c.receive() ?? -1) }
+
+    // A lazy field is worked out again, as in a copy.
+    let labelled = await isolate.run(fn() -> Box {
+        let b = Box(name: "lazy", ch: mine, chans: [], byName: [:])
+        println("  in the worker:", b.label)
+        return b
+    })
+    println("lazy:", labelled.label)
+
+    // Closures build the result, and named and async functions give it.
+    let factor = 3
+    let mapped = await isolate.run(fn() -> [string: [int]] {
+        let xs = [1, 2, 3].map(fn(x) => x * factor)
+        return ["odd": xs.filter(fn(x) => x % 2 == 1), "all": xs]
+    })
+    println("closures:", mapped)
+    let t = await isolate.run(fn() -> Tree { return tree(10) })
+    println("tree leaves:", leaves(t))
+    let asyncRows = await isolate.run(async fn() -> [Node] {
+        await time.sleep(1)
+        return rows(3)
+    })
+    println("async:", asyncRows.len, asyncRows[2].tags)
+
+    // Errors move too.
+    try await isolate.run(fn() throws(Failure) -> int { return try checkRaise(1000) }) catch e {
+        match e {
+            tooBig(sizes) => println("thrown:", sizes.len, sizes[999])
+        }
+    }
+    let r = try? await isolate.run(fn() throws -> [Node] { throw Error("no rows") })
+    println("error:", r == nil)
+
+    // A worker whose task still runs copies its result, which keeps what
+    // the list held when it was returned.
+    before = runtime.stats()
+    let pending = await isolate.run(fn() -> [int] {
+        let xs = [1, 2, 3]
+        let _ = later(xs)
+        return xs
+    })
+    allocs = runtime.stats().since(before).allocations
+    println("pending task:", pending, "copied:", allocs > 0)
+
+    // Nested: a worker adopts its own worker's heap and moves it on.
+    let nested = await isolate.run(async fn() -> [[Node]] {
+        let inner = await isolate.run(fn() -> [Node] { return rows(500) })
+        let other = await isolate.run(async fn() -> [Node] {
+            return await isolate.run(fn() -> [Node] { return rows(10) })
+        })
+        return [inner, other, rows(1)]
+    })
+    println("nested:", nested[0].len, nested[1][9].tags, nested[2].len)
+
+    // Cancelled runs drop the heaps they would have handed over.
+    for _ in 0..30 {
+        let f = isolate.run(fn() -> [Node] { return rows(3000) })
+        f.cancel()
+    }
+    let task = async fn() -> int {
+        let xs = await isolate.run(fn() -> [Node] { return rows(3000) })
+        return xs.len
+    }
+    let ft = task()
+    ft.cancel()
+    await time.sleep(100)
+    runtime.collect()
+    println("cancelled: done")
+
+    // Many results arrive while this isolate allocates and collects.
+    let noise = churn(200)
+    var futures: [Future<[Node]>] = []
+    for i in 0..40 {
+        futures.push(isolate.run(fn() -> [Node] { return rows(100 + i) }))
+    }
+    var total = 0
+    for f in futures {
+        let xs = await f
+        xs[0].tags.push("young {total}")
+        total += xs.len
+    }
+    await noise
+    runtime.collect()
+    var tagged = 0
+    for f in futures {
+        let xs = await f
+        tagged += xs[0].tags.len
+    }
+    println("under load:", total, tagged)
+}
