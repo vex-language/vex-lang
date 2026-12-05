@@ -2002,3 +2002,92 @@ func TestValueStructAttrSameC(t *testing.T) {
 		t.Error("Font isn't stored inline")
 	}
 }
+
+func TestStackClosures(t *testing.T) {
+	c := generate(t, `var kept: [fn() -> int] = []
+
+fn main() {
+    let xs = [1, 2, 3]
+    let limit = 1
+    var seen = 0
+    var total = 0
+    let big = xs.filter { x in
+        seen += 1
+        return x > limit
+    }
+    let doubled = xs.map { x in
+        kept.push(fn() -> int {
+            total += x
+            return total
+        })
+        return x * 2
+    }
+    println(big, doubled, seen, total)
+}
+`)
+	c = c[strings.Index(c, "VX_PFN void fn_main(void) {"):]
+	c = c[:strings.Index(c, "\n}\n")]
+	if !strings.Contains(c, "int64_t *v_seen = &") {
+		t.Errorf("seen, captured only by filter's closure, isn't on the stack:\n%s", c)
+	}
+	if !strings.Contains(c, "int64_t *v_total = vx_alloc_obj") {
+		t.Errorf("total, captured by a kept closure, isn't on the heap:\n%s", c)
+	}
+	if n := strings.Count(c, "vx_alloc_obj"); n != 1 {
+		t.Errorf("main allocates %d objects for closures and boxes, want 1:\n%s", n, c)
+	}
+}
+
+func TestStackIterators(t *testing.T) {
+	src := `var leaked: [Leaker] = []
+
+struct Counter: Iterable<int> {
+    n: int
+    fn iterator() -> Iterator<int> => CounterIterator(left: n)
+}
+
+struct CounterIterator: Iterator<int> {
+    left: int
+    fn next() -> int? {
+        if left == 0 { return nil }
+        left -= 1
+        return left
+    }
+}
+
+struct Leaky: Iterable<int> {
+    n: int
+    fn iterator() -> Iterator<int> => Leaker(left: n)
+}
+
+struct Leaker: Iterator<int> {
+    left: int
+    fn next() -> int? {
+        leaked.push(self)
+        if left == 0 { return nil }
+        left -= 1
+        return left
+    }
+}
+
+fn main() {
+    var sum = 0
+    for x in Counter(n: 3) { sum += x }
+    for x in Leaky(n: 3) { sum += x }
+    println(sum, leaked.len)
+}
+`
+	c := generate(t, src)
+	if !strings.Contains(c, "into_m7Counter_iterator(new_S_Counter(INT64_C(3)), &") {
+		t.Errorf("Counter's iterator isn't on the stack")
+	}
+	if strings.Contains(c, "into_m5Leaky_iterator") {
+		t.Errorf("Leaker keeps self, but its iterator is on the stack")
+	}
+	if !strings.Contains(c, "m15CounterIterator_next(") {
+		t.Errorf("CounterIterator.next isn't called directly")
+	}
+	if out, _, _ := run(t, src, ""); out != "6 4\n" {
+		t.Errorf("got %q", out)
+	}
+}

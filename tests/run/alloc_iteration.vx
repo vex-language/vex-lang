@@ -1,0 +1,574 @@
+// stress: 5000
+import "vex:runtime"
+
+struct Point: Hashable {
+    x: int
+    y: int
+}
+
+@valueStruct
+struct Size: Hashable {
+    let width: int
+    let height: int
+}
+
+struct Counter: Iterable<int> {
+    n: int
+
+    fn iterator() -> Iterator<int> => CounterIterator(left: n)
+}
+
+struct CounterIterator: Iterator<int> {
+    left: int
+
+    fn next() -> int? {
+        if left == 0 { return nil }
+        left -= 1
+        return left
+    }
+}
+
+fn numbers(limit: int) -> Iterable<int> {
+    var i = 0
+    while i < limit {
+        yield i
+        i += 1
+    }
+}
+
+fn ints(n: int) -> [int] {
+    var xs: [int] = []
+    for i in 0..n {
+        xs.push(i)
+    }
+    return xs
+}
+
+fn names(n: int) -> [string] {
+    var xs: [string] = []
+    for i in 0..n {
+        xs.push("name {i}")
+    }
+    return xs
+}
+
+fn sumAll<T>(items: [T], value: fn(T) -> int) -> int {
+    var total = 0
+    for x in items {
+        total += value(x)
+    }
+    return total
+}
+
+fn sumIterable(items: Iterable<int>) -> int {
+    var total = 0
+    for x in items {
+        total += x
+    }
+    return total
+}
+
+fn sumGeneric<I: Iterable<int>>(items: I) -> int {
+    var total = 0
+    for x in items {
+        total += x
+    }
+    return total
+}
+
+var sink = 0
+
+/// Prints the objects [f] allocates for 10 and for 1010 elements.
+fn report(name: string, f: fn(int) -> int) {
+    f(10)
+    let small = f(10)
+    let large = f(1010)
+    println("{name}: {small} {large}")
+}
+
+fn main() {
+    println("loops")
+    report("list") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        for x in xs { sink += x }
+        return runtime.stats().since(before).allocations
+    }
+    report("list with index") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        for i, x in xs { sink += i + x }
+        return runtime.stats().since(before).allocations
+    }
+    report("list of strings") { n in
+        let xs = names(n)
+        let before = runtime.stats()
+        for s in xs { sink += s.len }
+        return runtime.stats().since(before).allocations
+    }
+    report("map keys") { n in
+        var m: [int: int] = [:]
+        for i in 0..n { m[i] = i }
+        let before = runtime.stats()
+        for k in m { sink += k }
+        return runtime.stats().since(before).allocations
+    }
+    report("map keys and values") { n in
+        var m: [int: int] = [:]
+        for i in 0..n { m[i] = i }
+        let before = runtime.stats()
+        for k, v in m { sink += k + v }
+        return runtime.stats().since(before).allocations
+    }
+    report("map .keys") { n in
+        var m: [int: int] = [:]
+        for i in 0..n { m[i] = i }
+        let before = runtime.stats()
+        for k in m.keys { sink += k }
+        return runtime.stats().since(before).allocations
+    }
+    report("map .values") { n in
+        var m: [int: int] = [:]
+        for i in 0..n { m[i] = i }
+        let before = runtime.stats()
+        for v in m.values { sink += v }
+        return runtime.stats().since(before).allocations
+    }
+    report("map .entries") { n in
+        var m: [int: int] = [:]
+        for i in 0..n { m[i] = i }
+        let before = runtime.stats()
+        for e in m.entries { sink += e.key + e.value }
+        return runtime.stats().since(before).allocations
+    }
+    report("set") { n in
+        var s = Set<int>()
+        for i in 0..n { s.insert(i) }
+        let before = runtime.stats()
+        for x in s { sink += x }
+        return runtime.stats().since(before).allocations
+    }
+    report("range") { n in
+        let before = runtime.stats()
+        for i in 0..n { sink += i }
+        return runtime.stats().since(before).allocations
+    }
+    report("range inclusive") { n in
+        let before = runtime.stats()
+        for i in 0..=n { sink += i }
+        return runtime.stats().since(before).allocations
+    }
+    report("range step") { n in
+        let before = runtime.stats()
+        for i in (0..n * 2).step(2) { sink += i }
+        return runtime.stats().since(before).allocations
+    }
+    report("range reversed") { n in
+        let before = runtime.stats()
+        for i in (0..n).reversed() { sink += i }
+        return runtime.stats().since(before).allocations
+    }
+    report("range value") { n in
+        let r = 0..n
+        let before = runtime.stats()
+        for i in r { sink += i }
+        return runtime.stats().since(before).allocations
+    }
+    report("string chars") { n in
+        let s = "a".repeat(n)
+        let before = runtime.stats()
+        for c in s.chars() { sink += c.len }
+        return runtime.stats().since(before).allocations
+    }
+    report("string toBytes") { n in
+        let s = "a".repeat(n)
+        let before = runtime.stats()
+        for b in s.toBytes() { sink += b }
+        return runtime.stats().since(before).allocations
+    }
+    report("Bytes") { n in
+        let b = Bytes(count: n)
+        let before = runtime.stats()
+        for x in b { sink += x }
+        return runtime.stats().since(before).allocations
+    }
+    report("user Iterable") { n in
+        let c = Counter(n: n)
+        let before = runtime.stats()
+        for x in c { sink += x }
+        return runtime.stats().since(before).allocations
+    }
+    report("user Iterable with index") { n in
+        let c = Counter(n: n)
+        let before = runtime.stats()
+        for i, x in c { sink += i + x }
+        return runtime.stats().since(before).allocations
+    }
+    report("Iterable interface value") { n in
+        let c: Iterable<int> = Counter(n: n)
+        let before = runtime.stats()
+        for x in c { sink += x }
+        return runtime.stats().since(before).allocations
+    }
+    report("Iterable parameter") { n in
+        let c = Counter(n: n)
+        let before = runtime.stats()
+        sink += sumIterable(c)
+        return runtime.stats().since(before).allocations
+    }
+    report("generic Iterable parameter") { n in
+        let c = Counter(n: n)
+        let before = runtime.stats()
+        sink += sumGeneric(c)
+        return runtime.stats().since(before).allocations
+    }
+    report("generic list parameter") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        sink += sumAll(xs) { it }
+        return runtime.stats().since(before).allocations
+    }
+    report("generator") { n in
+        let g = numbers(n)
+        let before = runtime.stats()
+        for x in g { sink += x }
+        return runtime.stats().since(before).allocations
+    }
+    report("enumerated") { n in
+        let c = Counter(n: n)
+        let before = runtime.stats()
+        for (i, x) in c.enumerated() { sink += i + x }
+        return runtime.stats().since(before).allocations
+    }
+    report("Iterable map") { n in
+        let c = Counter(n: n)
+        let before = runtime.stats()
+        for x in c.map(fn(x) => x * 2) { sink += x }
+        return runtime.stats().since(before).allocations
+    }
+    report("list of records") { n in
+        var xs: [(int, int)] = []
+        for i in 0..n { xs.push((i, i)) }
+        let before = runtime.stats()
+        for (a, b) in xs { sink += a + b }
+        return runtime.stats().since(before).allocations
+    }
+    report("list of value structs") { n in
+        var xs: [Size] = []
+        for i in 0..n { xs.push(Size(width: i, height: i)) }
+        let before = runtime.stats()
+        for s in xs { sink += s.width + s.height }
+        return runtime.stats().since(before).allocations
+    }
+
+    println("helpers")
+    report("contains") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        if xs.contains(-1) { sink += 1 }
+        return runtime.stats().since(before).allocations
+    }
+    report("contains string") { n in
+        let xs = names(n)
+        let missing = "missing"
+        let before = runtime.stats()
+        if xs.contains(missing) { sink += 1 }
+        return runtime.stats().since(before).allocations
+    }
+    report("indexOf") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        sink += xs.indexOf(n - 1) ?? 0
+        return runtime.stats().since(before).allocations
+    }
+    report("find") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        sink += xs.find { it < 0 } ?? 0
+        return runtime.stats().since(before).allocations
+    }
+    report("any") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        if xs.any(fn(x) => x < 0) { sink += 1 }
+        return runtime.stats().since(before).allocations
+    }
+    report("all") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        if xs.all(fn(x) => x >= 0) { sink += 1 }
+        return runtime.stats().since(before).allocations
+    }
+    report("reduce") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        sink += xs.reduce(0) { a, b in a + b }
+        return runtime.stats().since(before).allocations
+    }
+    report("sum") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        sink += xs.sum()
+        return runtime.stats().since(before).allocations
+    }
+    report("min") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        sink += xs.min() ?? 0
+        return runtime.stats().since(before).allocations
+    }
+    report("any capturing a local") { n in
+        let xs = ints(n)
+        let limit = -1
+        let before = runtime.stats()
+        if xs.any(fn(x) => x < limit) { sink += 1 }
+        return runtime.stats().since(before).allocations
+    }
+    report("any capturing a var") { n in
+        let xs = ints(n)
+        var seen = 0
+        let before = runtime.stats()
+        let found = xs.any { x in
+            seen += 1
+            return x < 0
+        }
+        if !found { sink += seen }
+        return runtime.stats().since(before).allocations
+    }
+    report("any capturing a var declared in a loop") { n in
+        let xs = ints(4)
+        let before = runtime.stats()
+        for i in 0..n {
+            var seen = 0
+            let found = xs.any { x in
+                seen += 1
+                return x > i
+            }
+            if found { sink += seen }
+        }
+        return runtime.stats().since(before).allocations
+    }
+    report("closure kept in a variable") { n in
+        let xs = ints(4)
+        let before = runtime.stats()
+        for i in 0..n {
+            let above = fn(x: int) -> bool => x > i
+            if xs.any(above) { sink += 1 }
+        }
+        return runtime.stats().since(before).allocations
+    }
+    report("map") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        sink += xs.map { it * 2 }.len
+        return runtime.stats().since(before).allocations
+    }
+    report("filter") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        sink += xs.filter { it % 2 == 0 }.len
+        return runtime.stats().since(before).allocations
+    }
+    report("sorted") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        sink += xs.sorted().len
+        return runtime.stats().since(before).allocations
+    }
+    report("sorted by") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        sink += xs.sorted { a, b in a > b }.len
+        return runtime.stats().since(before).allocations
+    }
+    report("sort by") { n in
+        var xs = ints(n)
+        let before = runtime.stats()
+        xs.sort { a, b in a > b }
+        return runtime.stats().since(before).allocations
+    }
+    report("reversed") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        sink += xs.reversed().len
+        return runtime.stats().since(before).allocations
+    }
+    report("slice") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        sink += xs[1..].len
+        return runtime.stats().since(before).allocations
+    }
+    report("copy") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        sink += xs.copy().len
+        return runtime.stats().since(before).allocations
+    }
+    report("flatMap") { n in
+        let xs = ints(n)
+        let before = runtime.stats()
+        sink += xs.flatMap { [it] }.len
+        return runtime.stats().since(before).allocations
+    }
+    report("join") { n in
+        let xs = names(n)
+        let before = runtime.stats()
+        sink += xs.join(",").len
+        return runtime.stats().since(before).allocations
+    }
+    report("set toList") { n in
+        var s = Set<int>()
+        for i in 0..n { s.insert(i) }
+        let before = runtime.stats()
+        sink += s.toList().len
+        return runtime.stats().since(before).allocations
+    }
+    report("range toList") { n in
+        let before = runtime.stats()
+        sink += (0..n).toList().len
+        return runtime.stats().since(before).allocations
+    }
+    report("Bytes toList") { n in
+        let b = Bytes(count: n)
+        let before = runtime.stats()
+        sink += b.toList().len
+        return runtime.stats().since(before).allocations
+    }
+    report("map filter") { n in
+        var m: [int: int] = [:]
+        for i in 0..n { m[i] = i }
+        let before = runtime.stats()
+        sink += m.filter { k, v in k >= 0 }.len
+        return runtime.stats().since(before).allocations
+    }
+    report("map mapValues") { n in
+        var m: [int: int] = [:]
+        for i in 0..n { m[i] = i }
+        let before = runtime.stats()
+        sink += m.mapValues { it + 1 }.len
+        return runtime.stats().since(before).allocations
+    }
+    report("map update capturing a local") { n in
+        var m: [int: int] = [:]
+        for i in 0..n { m[i] = i }
+        let step = 2
+        let before = runtime.stats()
+        for i in 0..n { m.update(i) { it + step } }
+        return runtime.stats().since(before).allocations
+    }
+    report("getOrPut capturing a local") { n in
+        var m: [int: int] = [:]
+        let fallback = 1
+        let before = runtime.stats()
+        for i in 0..n { sink += m.getOrPut(i % 4) { fallback } }
+        return runtime.stats().since(before).allocations
+    }
+    report("sort by capturing a local") { n in
+        var xs = ints(n)
+        let flip = true
+        let before = runtime.stats()
+        xs.sort { a, b in if flip { a > b } else { a < b } }
+        return runtime.stats().since(before).allocations
+    }
+    report("reduce capturing in a loop") { n in
+        let xs = ints(8)
+        let before = runtime.stats()
+        for i in 0..n { sink += xs.reduce(0) { a, b in a + b * i } }
+        return runtime.stats().since(before).allocations
+    }
+    report("int key lookups") { n in
+        var m: [int: int] = [:]
+        for i in 0..n { m[i] = i }
+        let before = runtime.stats()
+        for i in 0..n { sink += m[i] ?? 0 }
+        return runtime.stats().since(before).allocations
+    }
+    report("string key lookups") { n in
+        let keys = names(n)
+        var m: [string: int] = [:]
+        for k in keys { m[k] = 1 }
+        let before = runtime.stats()
+        for k in keys { sink += m[k] ?? 0 }
+        return runtime.stats().since(before).allocations
+    }
+    report("struct key lookups") { n in
+        var keys: [Point] = []
+        for i in 0..n { keys.push(Point(x: i, y: i)) }
+        var m: [Point: int] = [:]
+        for k in keys { m[k] = 1 }
+        let before = runtime.stats()
+        for k in keys { sink += m[k] ?? 0 }
+        return runtime.stats().since(before).allocations
+    }
+    report("value struct key lookups") { n in
+        var keys: [Size] = []
+        for i in 0..n { keys.push(Size(width: i, height: i)) }
+        var m: [Size: int] = [:]
+        for k in keys { m[k] = 1 }
+        let before = runtime.stats()
+        for k in keys { sink += m[k] ?? 0 }
+        return runtime.stats().since(before).allocations
+    }
+    report("set contains") { n in
+        var s = Set<int>()
+        for i in 0..n { s.insert(i) }
+        let before = runtime.stats()
+        for i in 0..n {
+            if s.contains(i) { sink += 1 }
+        }
+        return runtime.stats().since(before).allocations
+    }
+    report("string compare and hash") { n in
+        let xs = names(n)
+        let ys = names(n)
+        let before = runtime.stats()
+        for i in 0..n {
+            if xs[i] == ys[i] { sink += 1 }
+            if xs[i] < ys[i] { sink += 1 }
+            sink += hash(xs[i]) & 1
+        }
+        return runtime.stats().since(before).allocations
+    }
+    report("struct compare and hash") { n in
+        var xs: [Point] = []
+        for i in 0..n { xs.push(Point(x: i, y: i)) }
+        let before = runtime.stats()
+        for i in 0..n {
+            if xs[i] == xs[n - 1 - i] { sink += 1 }
+            sink += hash(xs[i]) & 1
+        }
+        return runtime.stats().since(before).allocations
+    }
+    report("optional unwrapping") { n in
+        var xs: [int?] = []
+        for i in 0..n { xs.push(if i % 2 == 0 { i } else { nil }) }
+        let before = runtime.stats()
+        for x in xs {
+            if let v = x { sink += v }
+            sink += x ?? 0
+        }
+        return runtime.stats().since(before).allocations
+    }
+    report("value struct temporaries") { n in
+        let before = runtime.stats()
+        for i in 0..n {
+            let s = Size(width: i, height: i + 1)
+            let t = Size(width: s.height, height: s.width)
+            if s == t { sink += 1 }
+            sink += t.width
+        }
+        return runtime.stats().since(before).allocations
+    }
+    report("calls to a closure") { n in
+        let f = fn(x: int) -> int => x + 1
+        let before = runtime.stats()
+        for i in 0..n { sink += f(i) }
+        return runtime.stats().since(before).allocations
+    }
+    report("string interpolation") { n in
+        let before = runtime.stats()
+        for i in 0..n { sink += "item {i}".len }
+        return runtime.stats().since(before).allocations
+    }
+}
