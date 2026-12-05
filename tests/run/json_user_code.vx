@@ -1,0 +1,87 @@
+// Decoding runs a type's own code once, even when the fast reader gives
+// up and the error comes from the slower one; -0 keeps its sign in a
+// float; a lone surrogate escape reads as U+FFFD.
+import "vex:json"
+
+var made = 0
+var decodes = 0
+
+fn fresh() -> [int] {
+    made += 1
+    return [made]
+}
+
+struct Tag: Codable {
+    name: string
+
+    fn encode() -> json.Json => json.Json.text(value: name)
+
+    static fn decode(value: json.Json) throws(json.JsonError) -> Tag {
+        decodes += 1
+        guard let s = value.asString else {
+            throw json.JsonError.mismatch(path: "", reason: "expected a tag")
+        }
+        return Tag(name: s)
+    }
+}
+
+struct Inner: Codable {
+    a: int
+    xs: [int] = fresh()
+}
+
+struct Outer: Codable {
+    inner: Inner
+    tag: Tag
+    n: int
+}
+
+struct Bad: Codable {
+    tag: Tag
+}
+
+struct Zero: Codable {
+    f: float
+    i: int
+}
+
+fn tryOuter(text: string) {
+    let before = "{made} {decodes}"
+    let o: Outer? = try json.decode(text) catch err {
+        println(err, "|", before, "->", made, decodes)
+        return
+    }
+    if let o = o {
+        println("ok", o.inner.a, o.inner.xs, o.tag.name, o.n, "|", before, "->", made, decodes)
+    }
+}
+
+fn main() throws {
+    tryOuter("\{\"inner\": \{\"a\": 1}, \"tag\": \"t\", \"n\": 2}")
+    tryOuter("\{\"inner\": \{\"a\": 1}, \"tag\": \"t\", \"n\": \"x\"}")
+    tryOuter("\{\"inner\": \{\"a\": 1}, \"tag\": \"t\", \"n\": 1.5}")
+    tryOuter("\{\"inner\": \{\"a\": 1}, \"tag\": \"t\"}")
+    tryOuter("\{\"inner\": \{\"a\": 1}, \"tag\": \"t\", \"n\": 2, \"n\": 3}")
+    tryOuter("\{\"inner\": \{\"a\": 1, \"a\": 4}, \"tag\": \"t\", \"n\": 2}")
+    tryOuter("\{\"inner\": \{\"a\": 1}, \"tag\": 5, \"n\": 2}")
+    tryOuter("\{\"inner\": \{\"a\": 1}, \"tag\": \"t\", \"n\": 2")
+    let b: Bad? = try? json.decode("\{\"tag\": [1]}")
+    println(b == nil, decodes)
+
+    for text in ["-0", "-0.0", "0", "-0e2"] {
+        let f: float = try json.decode(text)
+        let viaTree: float = try json.fromJson(try json.parse(text))
+        println(text, f, viaTree, 1.0 / f, 1.0 / viaTree)
+    }
+    let z: Zero = try json.decode("\{\"f\": -0, \"i\": -0}")
+    let zt: Zero = try json.fromJson(try json.parse("\{\"f\": -0, \"i\": -0}"))
+    println(z.f, z.i, zt.f, zt.i, json.write(try json.parse("[-0, 0, -0.0]")))
+    println((try json.parse("-0")).asInt, (try json.parse("-0.5")).asInt)
+
+    for text in [r"'\ud83d'", r"'a\udc00b'", r"'\ud83d\ud83d'", r"'😀'"] {
+        let t = text.replace("'", "\"")
+        let s: string = try json.decode(t)
+        let viaTree: string = try json.fromJson(try json.parse(t))
+        println(s, s.len, s == viaTree, json.encode(s))
+    }
+}

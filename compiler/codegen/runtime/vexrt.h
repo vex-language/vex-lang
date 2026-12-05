@@ -5751,8 +5751,16 @@ VX_FN vx_str vx_json_unescape(const char *s, int64_t n) {
 // A cursor reading JSON text: [p] is the next byte and [depth] how deep
 // the next value is nested. Its functions accept exactly what
 // vx_json_scan accepts and return false where the text isn't valid or
-// isn't what they read.
-typedef struct { const char *p, *end; int64_t depth; } vx_jd;
+// isn't what they read. [ran] is set once reading ran the program's own
+// code, such as a type's `decode`, and [bad] is the first `Json` value
+// such a `decode` failed on, with its error in [bad_err].
+typedef struct { const char *p, *end; int64_t depth; bool ran; void *bad, *bad_err; } vx_jd;
+
+// The cursor whose reading failed, while a `Json` value is read into a
+// type only to find the error: that runs none of the program's code,
+// takes the error of a `decode` on a value equal to its [bad], and
+// builds no values.
+VX_DATA VX_TLS vx_jd *vx_json_dry;
 
 VX_FN inline void vx_jd_space(vx_jd *d) {
     while (d->p < d->end && (*d->p == ' ' || *d->p == '\n' || *d->p == '\t' || *d->p == '\r')) d->p++;
@@ -5939,8 +5947,9 @@ VX_FN double vx_json_strtod(const char *s, int64_t n) {
     return v;
 }
 
-// Reads a number. Returns 1 with it in [i] when it is a whole number an
-// int holds, 2 with it in [f] for any other number, or 0.
+// Reads a number. Returns 1 with it in [i], and as a double in [f], when it
+// is a whole number an int holds, 2 with it in [f] for any other number,
+// or 0.
 VX_FN inline int vx_jd_num(vx_jd *d, int64_t *i, double *f) {
     vx_jd_space(d);
     const char *p = d->p, *end = d->end, *start = p;
@@ -5995,6 +6004,8 @@ VX_FN inline int vx_jd_num(vx_jd *d, int64_t *i, double *f) {
     d->p = p;
     if (whole && !lost && m <= (uint64_t)INT64_MAX + neg) {
         *i = neg ? (int64_t)(0 - m) : (int64_t)m;
+        // -0 keeps its sign as a float.
+        *f = neg && m == 0 ? -0.0 : (double)*i;
         return 1;
     }
     if (!lost && m < (1ull << 53) && scale >= -22 && scale <= 22) {
@@ -6007,15 +6018,23 @@ VX_FN inline int vx_jd_num(vx_jd *d, int64_t *i, double *f) {
     return 2;
 }
 
+// Reads a whole number, or a negative zero such as -0.0 as 0, as a `Json`
+// number read into an int does.
 VX_FN inline bool vx_jd_int(vx_jd *d, int64_t *out) {
     double f;
-    return vx_jd_num(d, out, &f) == 1;
+    switch (vx_jd_num(d, out, &f)) {
+    case 1: return true;
+    case 2:
+        *out = 0;
+        return f == 0 && signbit(f);
+    }
+    return false;
 }
 
 VX_FN inline bool vx_jd_float(vx_jd *d, double *out) {
     int64_t i;
     switch (vx_jd_num(d, &i, out)) {
-    case 1: *out = (double)i; return true;
+    case 1: return true;
     case 2: return isfinite(*out);
     }
     return false;
