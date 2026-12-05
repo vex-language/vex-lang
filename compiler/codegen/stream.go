@@ -81,7 +81,12 @@ func (g *gen) forAwait(s *ast.ForStmt) {
 	v := g.declare(elem)
 	g.line("%s;", decl(elem.Type, v))
 	leave := fmt.Sprintf("vx_stream_stop(%s);", st)
-	g.line("if (!vx_stream_next(%s, &%s, %d)) { %s break; }", st, v, g.lineOf(s), g.unwindIf("vx_cur->cancelled", leave+" "))
+	stop := g.unwindIf("vx_cur->cancelled", leave+" ")
+	if g.deferFrame() >= 0 {
+		// A cancelled task in a deferred block leaves the loop and goes on.
+		stop = leave
+	}
+	g.line("if (!vx_stream_next(%s, &%s, %d)) { %s break; }", st, v, g.lineOf(s), stop)
 	if s.Pattern != nil {
 		g.letBind(s.Pattern, g.varName(elem))
 	}

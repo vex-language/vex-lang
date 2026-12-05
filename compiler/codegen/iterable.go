@@ -83,8 +83,8 @@ func directIterator(t types.Type) *types.Func {
 
 // Returns the struct the `iterator` method [m] always makes, when it is
 // written `=> S(...)` and S can live on the stack for a loop: it has no
-// `init`, lazy fields or type arguments, and its `next` keeps no
-// reference to `self`. Returns nil otherwise.
+// `init`, lazy fields, fields with `didSet` or type arguments, and its
+// `next` keeps no reference to `self`. Returns nil otherwise.
 func (g *gen) stackIterator(m *types.Func) *types.Struct {
 	if m == nil || m.Decl.ExprBody == nil {
 		return nil
@@ -102,7 +102,8 @@ func (g *gen) stackIterator(m *types.Func) *types.Struct {
 		return nil
 	}
 	for _, f := range s.Fields {
-		if f.ByInit {
+		// A didSet runs with `self` on each write, so it could keep it.
+		if f.ByInit || f.DidSet != nil {
 			return nil
 		}
 	}

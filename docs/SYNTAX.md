@@ -3718,7 +3718,7 @@ let screen = loadScreen()
 screen.cancel()                 // cancels a and b too
 ```
 
-- A cancelled task stops at its next `await` that waits for a future or a timer; the code after it never runs, but its deferred blocks do, as Swift and Kotlin run `defer` and `finally`. An `await` inside them returns at once. Work that never awaits runs to its end.
+- A cancelled task stops at its next `await` that waits for a future or a timer; the code after it never runs, but its deferred blocks do, as Swift and Kotlin run `defer` and `finally`. An `await` inside them returns at once: it gives the value of a future that has finished and of an async function that returns without waiting, also in the async functions the block calls, and a timer such as `time.sleep` ends at once. An `await` with no value to give, of a future still running or of an async function that had to stop, ends that deferred block, after the blocks deferred inside it, and the code goes on with the next one; an `await` of a `Future<void>` just returns. A `for await` loop inside them ends. Work that never awaits runs to its end.
 - A task waiting for a cancelled future stops too, so cancellation reaches the code that needed the result. In code that isn't async, `run` of a cancelled future stops the program with an error; check `f.isCancelled` first.
 - Cancelling a task also cancels every task it started that is still running, and theirs in turn.
 - `time.timeout(f, ms)` is a future of the value as an optional: the value when `f` finishes in time, otherwise `nil`. Errors from `f` still need `try`. For a `Future<void>` it gives whether `f` finished. A future whose value is already optional can't be timed out, since `nil` would be ambiguous.
@@ -4170,12 +4170,12 @@ Loops and the common list and map helpers allocate nothing per element, so code 
 | `for` over a map (keys, or keys and values) or a set | entries are read in place |
 | `for` over a range, `a..=b`, `step`, `reversed` or a `Range` value | |
 | `for` over `Bytes` | |
-| `for` over a struct that implements `Iterable<T>` | when its `iterator()` is written `=> S(...)` and `S.next()` only reads and changes fields of `self`, the iterator lives on the stack and `next` is called directly; generic code over `<I: Iterable<T>>` gets this too |
+| `for` over a struct that implements `Iterable<T>` | when its `iterator()` is written `=> S(...)` and `S.next()` only reads and changes fields of `self`, none of which has a `didSet`, the iterator lives on the stack and `next` is called directly; generic code over `<I: Iterable<T>>` gets this too |
 | `contains`, `indexOf`, `find`, `any`, `all`, `reduce`, `sum`, `min`, `max` | |
 | map lookups, `set.contains`, `==` and `hash` of strings, records, `Hashable` structs and value structs | |
 | optionals, `if let`, `??`, and value-struct temporaries | |
 | closures that capture nothing | made once |
-| closures written as the argument of `sort(by:)`, `sorted(by:)`, `removeWhere`, `find`, `any`, `all`, `filter`, `map`, `flatMap`, `reduce`, `getOrPut`, `update` and the map `filter` and `mapValues` | even when they capture locals: they never outlive the call, so their captured values, and `var`s only such closures capture, live on the stack |
+| closures written as the argument of `sort(by:)`, `sorted(by:)`, `removeWhere`, `find`, `any`, `all`, `filter`, `map`, `flatMap`, `reduce` (its function, not its starting value), `getOrPut` and `update` (their functions, not their keys) and the map `filter` and `mapValues` | even when they capture locals: they never outlive the call, so their captured values, and `var`s only such closures capture, live on the stack |
 
 - Helpers that make a new list, map or string allocate it once: `map`, `sorted`, `reversed`, slices, `copy`, `keys`, `values`, `entries`, `chars`, `toList` and `mapValues` size it up front. `filter` and `flatMap` grow theirs as they go, a few times for a long result.
 - An interpolated string such as `"item {i}"` allocates its result and a string for each number in it.
