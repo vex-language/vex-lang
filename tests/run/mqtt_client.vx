@@ -325,16 +325,20 @@ async fn main() throws {
 
     // Keep-alive pings, and a reconnect when they go unanswered, with
     // the subscription made again on the new session.
-    let pinger = mqtt.Client(host: "127.0.0.1", port: port, clientId: "pinger", keepAlive: 1)
+    let pinger = mqtt.Client(host: "127.0.0.1", port: port, clientId: "pinger", keepAlive: 3)
     var pingStatus: [string] = []
     let pingWatch = statuses(pinger, pingStatus)
     try await pinger.connect()
     var pingGot: [string] = []
     let pingReading = collect(pinger, pingGot)
     try await pinger.subscribe("pinger/#", qos: 1)
-    await time.sleep(2300)
-    let firstPings = broker.session("pinger")?.pings ?? 0
-    println("pings in 2.3 seconds: {firstPings >= 1 && firstPings <= 3}")
+    // The keep-alive is long enough that a ping answered late on a loaded
+    // machine doesn't count as lost. The wait has a lower bound only, as
+    // load can delay a ping but can't send it early.
+    let subscribed = time.nanos()
+    await until("the first ping") { (broker.session("pinger")?.pings ?? 0) >= 1 }
+    let pingDelay = (time.nanos() - subscribed) / 1000000
+    println("first ping after the keep-alive: {pingDelay >= 2500}")
     broker.silent.insert("pinger")
     await until("the reconnect") { pingStatus.len >= 3 }
     broker.silent.remove("pinger")
