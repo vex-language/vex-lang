@@ -83,7 +83,7 @@ func (c *checker) callbackSig(te *ast.FuncType) *FuncType {
 // named.
 var runtimeEntryNames = map[string]bool{
 	"vex_start": true, "vex_poll": true, "vex_poll_until": true, "vex_now_ns": true,
-	"vex_release": true, "vex_wake_fd": true, "vex_stop": true,
+	"vex_release": true, "vex_wake_fd": true, "vex_stop": true, "vex_collect_idle": true,
 }
 
 // Reports types in the signature of extern or export function [f] that

@@ -1,0 +1,59 @@
+// Frames allocate about 2.4 MB each, half the collector's smallest
+// trigger, and an idle collection between frames keeps every collection
+// out of them. Stress collections come every 5000 allocations, more than
+// a frame makes, and an idle collection restarts their countdown.
+// stress: 5000
+import "vex:runtime"
+import "vex:time"
+
+struct Node {
+    value: int
+    next: Node?
+}
+
+var kept: [Node] = []
+
+/// Allocates 300 buffers of 8 KB that die at once, and one node that
+/// stays, as a frame of an app might.
+fn frame(i: int) -> int {
+    var total = 0
+    for _ in 0..300 {
+        total += Bytes(count: 8192).len
+    }
+    kept.push(Node(value: i, next: kept.last))
+    return total
+}
+
+fn main() {
+    let start = runtime.stats()
+    var idle = 0
+    for i in 0..40 {
+        frame(i)
+        if runtime.collectIdle(time.nanos() + 1_000_000_000) {
+            idle += 1
+        }
+    }
+    let s = runtime.stats().since(start)
+    println("idle collections: {s.idleCollections > 0}")
+    println("counted: {s.idleCollections == idle}")
+    println("triggered collections: {s.triggeredCollections}")
+    println("last pause: {s.lastPauseNs > 0}")
+    println("longest pause: {s.maxPauseNs >= s.lastPauseNs}")
+    println("p99 pause: {s.p99PauseNs > 0 && s.p99PauseNs <= s.maxPauseNs}")
+    println("kept: {kept.len}, last {kept[39].value}, chain {kept[39].next?.next?.value ?? -1}")
+
+    // A deadline already passed never collects.
+    let before = runtime.stats()
+    var late = 0
+    for i in 0..10 {
+        frame(i)
+        if runtime.collectIdle(time.nanos() - 1) {
+            late += 1
+        }
+    }
+    println("late: {late}, idle collections {runtime.stats().since(before).idleCollections}")
+
+    // Nor does one right after a collection, with nothing allocated since.
+    runtime.collect()
+    println("just collected: {runtime.collectIdle(time.nanos() + 1_000_000_000)}")
+}

@@ -417,6 +417,10 @@ typedef struct {
 #define VX_SPAN_ALL 1
 #define VX_SPAN_LARGE 2
 
+// The buckets of the pause histogram: four to an octave of nanoseconds,
+// up to 2^40 (about 18 minutes).
+#define VX_PAUSE_BUCKETS 160
+
 // The heap of one thread. It is a single thread-local struct, rather than
 // one variable per field, so that an allocation looks up thread-local
 // storage once.
@@ -456,6 +460,12 @@ typedef struct {
     size_t released_total;     // bytes of pages given back to the system
     size_t stats_allocs, stats_bytes; // allocations of vex:runtime's own snapshots
     size_t stats_mark_allocs, stats_mark_bytes; // the counters when the last snapshot was read
+    size_t gc_idle;            // collections vex_collect_idle ran
+    size_t gc_triggered;       // collections an allocation started at gc_next
+    bool last_major;           // whether the last collection was major
+    int64_t pause_last, pause_max; // nanoseconds the collector held the thread
+    uint32_t pause_hist[VX_PAUSE_BUCKETS]; // pauses by [vx_pause_bucket]
+    double pause_rate[2];      // average nanoseconds per heap byte of minor and major collections, 0 until measured
 } vx_heap;
 
 
@@ -1809,11 +1819,62 @@ VX_FN void vx_overflow_report(bool in_task);
 // Set while a microcontroller build collects.
 VX_DATA bool vx_collecting;
 
+VX_FN int64_t vx_time_ns(void);
+
+// Returns the bucket of the pause histogram that [ns] falls in.
+VX_FN size_t vx_pause_bucket(int64_t ns) {
+    uint64_t n = ns > 0 ? (uint64_t)ns : 0;
+    if (n < 4) return (size_t)n;
+    size_t octave = 63 - (size_t)__builtin_clzll(n);
+    size_t b = octave * 4 + ((n >> (octave - 2)) & 3);
+    return b < VX_PAUSE_BUCKETS ? b : VX_PAUSE_BUCKETS - 1;
+}
+
+// Returns the largest pause in bucket [b] of the histogram.
+VX_FN int64_t vx_pause_bucket_max(size_t b) {
+    if (b < 4) return (int64_t)b;
+    return (int64_t)(((uint64_t)(4 + b % 4 + 1) << (b / 4 - 2)) - 1);
+}
+
+// Records a pause of [ns] nanoseconds by a collection that started with
+// [bytes] in the heap, for runtime statistics and for predicting the
+// pauses of idle collections.
+VX_FN void vx_pause_note(int64_t ns, size_t bytes, bool major) {
+    if (ns < 0) ns = 0;
+    vx_h.pause_last = ns;
+    if (ns > vx_h.pause_max) vx_h.pause_max = ns;
+    vx_h.pause_hist[vx_pause_bucket(ns)]++;
+    if (ns == 0) return;
+    double rate = (double)ns / (double)(bytes ? bytes : 1), *avg = &vx_h.pause_rate[major];
+    // A pause much longer than usual, as when the system preempted the
+    // thread, raises the average at once; shorter ones lower it slowly.
+    *avg = *avg == 0 || rate > *avg ? rate : *avg * 0.75 + rate * 0.25;
+}
+
+// Returns the pause no more than 1 in 100 collections exceeded, from the
+// histogram: the top of the bucket it falls in, at most the longest pause.
+VX_FN int64_t vx_pause_p99(void) {
+    uint64_t total = 0;
+    for (size_t b = 0; b < VX_PAUSE_BUCKETS; b++) total += vx_h.pause_hist[b];
+    if (total == 0) return 0;
+    uint64_t rank = (total * 99 + 99) / 100, seen = 0;
+    for (size_t b = 0; b < VX_PAUSE_BUCKETS; b++) {
+        seen += vx_h.pause_hist[b];
+        if (seen >= rank) {
+            int64_t top = vx_pause_bucket_max(b);
+            return top < vx_h.pause_max ? top : vx_h.pause_max;
+        }
+    }
+    return vx_h.pause_max;
+}
+
 // Collects garbage, on a stack cleared of stale pointers below this frame,
 // then releases the C pointers of the values found unreachable.
 __attribute__((noinline))
 VX_FN void vx_collect(void) {
     if (vx_gc_held) return;
+    int64_t start = vx_time_ns();
+    size_t bytes = vx_heap_bytes, count = vx_gc_count;
 #ifdef VX_FREESTANDING
     if (vx_cur == &vx_main_task && !vx_mcu_stack_ok()) {
         vx_overflow_report(false);
@@ -1832,6 +1893,13 @@ VX_FN void vx_collect(void) {
     vx_collect_now();
 #endif
     vx_res_run();
+    if (vx_gc_count != count) vx_pause_note(vx_time_ns() - start, bytes, vx_h.last_major);
+}
+
+// Returns whether collection number [count] is major.
+VX_FN bool vx_major_due(size_t count) {
+    bool stalled = vx_h.minors >= 16 && vx_h.gc_base < vx_h.major_next / 2 + vx_h.major_next / 8;
+    return vx_gc_stress ? count % 4 == 0 || vx_h.major_next == 0 : vx_h.gc_base >= vx_h.major_next || stalled;
 }
 
 // Collects garbage. Objects that survive stay marked, which makes them old:
@@ -1848,8 +1916,7 @@ VX_FN void vx_collect_now(void) {
     vx_gc_total += vx_heap_bytes - vx_h.gc_base;
     if (vx_heap_bytes > vx_gc_peak) vx_gc_peak = vx_heap_bytes;
     if (vx_larges_len > 1) qsort(vx_larges, vx_larges_len, sizeof(vx_large *), vx_large_cmp);
-    bool stalled = vx_h.minors >= 16 && vx_h.gc_base < vx_h.major_next / 2 + vx_h.major_next / 8;
-    bool major = vx_gc_stress ? vx_gc_count % 4 == 0 || vx_h.major_next == 0 : vx_h.gc_base >= vx_h.major_next || stalled;
+    bool major = vx_h.last_major = vx_major_due(vx_gc_count);
     vx_h.minors = major ? 0 : vx_h.minors + 1;
     vx_h.gc_majors += major;
     if (vx_gc_verify && !major) vx_verify_writes();
@@ -2005,7 +2072,9 @@ VX_FN void *vx_alloc_block(size_t n, uint64_t mask, size_t esz) {
         h->gc_countdown = vx_gc_stress;
         vx_collect();
     } else if (h->heap_bytes + n > h->gc_next) {
+        size_t count = h->gc_count;
         vx_collect();
+        h->gc_triggered += h->gc_count != count;
     }
     void *p;
     if (n > VX_SMALL_MAX) {
@@ -2312,13 +2381,50 @@ VX_FN void vx_rt_collect(void) {
     vx_collect_full();
 }
 
+// An idle collection runs once the bytes allocated since the last
+// collection reach this share of the bytes that start the next one.
+#define VX_IDLE_SHARE 0.5
+// The pause an idle collection predicts is its average rate times the
+// heap, times this margin, plus [VX_IDLE_SLACK] nanoseconds.
+#define VX_IDLE_MARGIN 1.5
+#define VX_IDLE_SLACK 100000
+// The nanoseconds per heap byte assumed before a collection of the kind
+// has been measured.
+#define VX_IDLE_RATE 1.0
+
+// Collects garbage when the heap is at least [VX_IDLE_SHARE] of the way
+// to its next collection and the collection is predicted to end before
+// [deadline] on [vx_time_ns]'s clock. Returns whether it collected. A
+// collection sets the next one's trigger from the heap it leaves, and an
+// idle one restarts the stress countdown too, so collecting while idle
+// puts off the collection an allocation would start.
+__attribute__((noinline))
+VX_FN bool vx_collect_idle(int64_t deadline) {
+    if (vx_gc_held || !vx_stack_base) return false;
+    size_t young = vx_heap_bytes - vx_h.gc_base, budget = vx_gc_next - vx_h.gc_base;
+    if ((double)young < (double)budget * VX_IDLE_SHARE) return false;
+    int64_t left = deadline - vx_time_ns();
+    if (left <= 0) return false;
+    double rate = vx_h.pause_rate[vx_major_due(vx_gc_count + 1)];
+    double predicted = (rate > 0 ? rate : VX_IDLE_RATE) * (double)vx_heap_bytes * VX_IDLE_MARGIN + VX_IDLE_SLACK;
+    if (predicted > (double)left) return false;
+    size_t count = vx_gc_count;
+    vx_collect();
+    if (vx_gc_count == count) return false;
+    vx_h.gc_idle++;
+    // Under VEX_GC_STRESS the countdown is the trigger.
+    vx_gc_countdown = vx_gc_stress;
+    return true;
+}
+
 // Returns the bytes allocated by the running thread since it started.
 VX_FN size_t vx_allocated_bytes(void) { return vx_h.gc_total + vx_heap_bytes - vx_h.gc_base; }
 
 // Returns counter [which] of the running thread's heap for vex:runtime:
 // objects and bytes allocated, collections, major collections, live bytes
-// after the last collection, and bytes held from the system. Reading the
-// first one marks the start of a snapshot.
+// after the last collection, bytes held from the system, idle and
+// triggered collections, and the last, longest and 99th percentile
+// pauses. Reading the first one marks the start of a snapshot.
 VX_FN int64_t vx_rt_stat(int64_t which) {
     switch (which) {
     case 0:
@@ -2329,7 +2435,12 @@ VX_FN int64_t vx_rt_stat(int64_t which) {
     case 2: return (int64_t)vx_gc_count;
     case 3: return (int64_t)vx_h.gc_majors;
     case 4: return (int64_t)vx_h.gc_base;
-    default: return (int64_t)vx_h.committed;
+    case 5: return (int64_t)vx_h.committed;
+    case 6: return (int64_t)vx_h.gc_idle;
+    case 7: return (int64_t)vx_h.gc_triggered;
+    case 8: return vx_h.pause_last;
+    case 9: return vx_h.pause_max;
+    default: return vx_pause_p99();
     }
 }
 
@@ -10610,6 +10721,16 @@ VX_PUB void vex_stop(void) {
 #endif
     __atomic_store_n(&vx_stopping, false, __ATOMIC_RELEASE);
     vx_started = false;
+}
+
+// Collects garbage now if the heap is far enough along to its next
+// collection and the pause is predicted to end before [deadline_ns] on
+// vex_now_ns's clock, for a host with idle time before its next frame.
+// Returns 1 if it collected, else 0. The host calls it on the thread that
+// called vex_start, as it does vex_poll.
+VX_PUB int vex_collect_idle(int64_t deadline_ns) {
+    VX_LIB_CALL("vex_collect_idle");
+    return vx_collect_idle(deadline_ns);
 }
 
 VX_FN int64_t vx_cores(void) {
