@@ -213,6 +213,7 @@ for i in 0..5 { println(i) }               // 0 to 4
 for i in 1..=5 { println(i) }              // 1 to 5
 for fruit in fruits { println(fruit) }
 for i, fruit in fruits { println("{i}: {fruit}") }
+for c in "héllo" { println(c) }           // each character, as a string
 
 while running { tick() }
 
@@ -308,6 +309,8 @@ let letters = words.reduce(0, fn(n, w) => n + w.len)
 | Member | Result |
 |---|---|
 | `.len`, `.isEmpty`, `.first`, `.last` | Properties; `first` and `last` are `nil` for an empty list |
+| `.indices` | The positions `0..xs.len` as a `Range`: `for i in xs.indices` |
+| `.enumerated()` | The list of `(position, element)` pairs: `for (i, x) in xs.enumerated()` |
 | `.push(x)`, `.pop()`, `.insert(x, at: i)`, `.remove(at: i)`, `.removeWhere(f)`, `.clear()` | Change the list in place; `remove` and `pop` give the element removed |
 | `.sort()`, `.sort(by: f)` | Sort in place. `sort()` needs elements that `<` orders: numbers, strings, enums whose cases carry no values, and structs and enums that define `operator <`. `by:` takes whether `a` goes before `b`. Sorting is stable: equal elements keep their order |
 | `.freeze()`, `.isFrozen` | Makes the list unchangeable and returns it, and whether it is; see [Freezing](#lists) below |
@@ -319,6 +322,7 @@ let letters = words.reduce(0, fn(n, w) => n + w.len)
 | `.min()`, `.max()`, `.sum()` | The smallest and largest element as optionals; the total of an `[int]` or `[float]`, which stops the program if an int total overflows |
 | `.join(separator)` | The elements as text, as `str` shows them, with the separator between; it may be left out |
 
+- `zip(xs, ys)` is the list of `(x, y)` pairs of two lists, as long as the shorter: `for (name, age) in zip(names, ages)`. A function of your own named `zip` takes precedence. In a `for` loop, `enumerated()` and `zip` build no list of pairs.
 - An index out of range stops the program, for `insert`, `remove` and `slice` as for `xs[i]`.
 - `sort()`, `sorted()`, `min()` and `max()` put a float NaN after every number, so the result doesn't depend on where the NaN starts.
 - Changing the list from inside the function passed to `sort(by:)` or `removeWhere`, even setting one element, stops the program; the function sees the list as it was before the call. `filter`, `map`, `find` and the others visit the elements there were at the start, as a `for` loop does.
@@ -4170,6 +4174,7 @@ Loops and the common list and map helpers allocate nothing per element, so code 
 | `for` over a map (keys, or keys and values) or a set | entries are read in place |
 | `for` over a range, `a..=b`, `step`, `reversed` or a `Range` value | |
 | `for` over `Bytes` | |
+| `for` over `xs.indices`, `xs.enumerated()`, `zip(xs, ys)`, a string or `s.chars()` | no list of positions, pairs or characters is built |
 | `for` over a struct that implements `Iterable<T>` | when its `iterator()` is written `=> S(...)` and `S.next()` only reads and changes fields of `self`, none of which has a `didSet`, the iterator lives on the stack and `next` is called directly; generic code over `<I: Iterable<T>>` gets this too |
 | `contains`, `indexOf`, `find`, `any`, `all`, `reduce`, `sum`, `min`, `max` | |
 | map lookups, `set.contains`, `==` and `hash` of strings, records, `Hashable` structs and value structs | |
@@ -4178,7 +4183,7 @@ Loops and the common list and map helpers allocate nothing per element, so code 
 | closures written as the argument of `sort(by:)`, `sorted(by:)`, `removeWhere`, `find`, `any`, `all`, `filter`, `map`, `flatMap`, `reduce` (its function, not its starting value), `getOrPut` and `update` (their functions, not their keys) and the map `filter` and `mapValues` | even when they capture locals: they never outlive the call, so their captured values, and `var`s only such closures capture, live on the stack |
 
 - Helpers that make a new list, map or string allocate it once: `map`, `sorted`, `reversed`, slices, `copy`, `keys`, `values`, `entries`, `chars`, `toList` and `mapValues` size it up front. `filter` and `flatMap` grow theirs as they go, a few times for a long result.
-- An interpolated string such as `"item {i}"` allocates its result and a string for each number in it.
+- An interpolated string such as `"item {i}"` allocates only its result: ints and floats without a format spec are written straight into it. Other values, such as lists, and values with a spec, allocate a string each.
 - Looping over an `Iterable<T>` value whose type is an interface, a generator, or the lazy `map`, `filter` and `enumerated` allocates the iterator once per loop, not per element.
 - A closure kept in a variable or passed to your own function allocates its captured values each time it is made.
 

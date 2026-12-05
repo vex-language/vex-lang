@@ -4643,6 +4643,19 @@ VX_FN vx_str vx_float_str(double v) {
     return vx_str_new(buf, vx_float_fmt(buf, v));
 }
 
+// Like [vx_int_str], but writes the digits into [buf], which holds 24
+// bytes, instead of allocating.
+VX_FN vx_str vx_int_in(char *buf, int64_t v) {
+    return (vx_str){buf, snprintf(buf, 24, "%" PRId64, v)};
+}
+
+// Like [vx_float_str], but writes the digits into [buf], which holds 400
+// bytes, instead of allocating.
+VX_FN vx_str vx_float_in(char *buf, double v) {
+    if (isnan(v) || isinf(v)) return vx_float_str(v);
+    return (vx_str){buf, vx_float_fmt(buf, v)};
+}
+
 VX_FN vx_str vx_bool_str(bool v) { return v ? VX_LIT("true") : VX_LIT("false"); }
 
 // Writes [s] in quotes with escapes into [buf], which holds at least

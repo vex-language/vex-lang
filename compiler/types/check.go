@@ -1727,6 +1727,8 @@ func (c *checker) forLoop(s *ast.ForStmt, body func()) {
 		}
 	} else if t == Bytes {
 		elem = Int
+	} else if t == String {
+		elem = String
 	} else {
 		switch t := t.(type) {
 		case *List:
@@ -1755,7 +1757,7 @@ func (c *checker) forLoop(s *ast.ForStmt, body func()) {
 				c.info.Iterables[s] = it
 				elem = it.Args[0]
 			} else if t != Invalid {
-				c.errorAt(s.Iter, "loop over a list, a map, a range like 0..10 or an Iterable", "can't loop over a value of type %s", t)
+				c.errorAt(s.Iter, "loop over a list, a map, a string, a range like 0..10 or an Iterable", "can't loop over a value of type %s", t)
 			}
 		}
 	}
