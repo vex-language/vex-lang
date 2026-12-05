@@ -10565,7 +10565,9 @@ VX_FN void vx_moved_fill(const char *buf, void *out);
 // error when [failed], to future [f] of the isolate whose inbox is [to] by
 // handing over this isolate's heap, which it must not use again. [walk],
 // when the value holds lists, maps, objects or channels, walks it. Returns
-// false, changing nothing the value reaches, when it has to be copied.
+// false when the value has to be copied; by then the walk may have thawed
+// its frozen collections and cleared its lazy fields, which the copy would
+// do anyway.
 VX_ANY_FN
 VX_FN bool vx_move_result(vx_inbox *to, vx_future *f, const void *value, size_t size, bool failed, void (*walk)(vx_mover *, void *)) {
 #ifdef VX_FREESTANDING
@@ -10579,6 +10581,11 @@ VX_FN bool vx_move_result(vx_inbox *to, vx_future *f, const void *value, size_t 
 #else
     if (vx_move_off || vx_gc_held || !vx_stack_base || vx_tasks_len > 0 || vx_remote_len > 0 || vx_orphans_len > 0 ||
         vx_listeners > 0 || vx_sig_waiting()) return false;
+    // C may still call a callback it was given, even from a release
+    // function, and the collection below keeps nothing but the result.
+    for (size_t i = 0; i < vx_kept_len; i++) {
+        if (vx_kept[i]) return false;
+    }
     char *base = malloc(VX_MSG_HEAD + sizeof(vx_moved) + size);
     if (!base) vx_out_of_memory();
     int64_t head[2] = {VX_MSG_MOVED, 0};

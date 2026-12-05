@@ -3802,7 +3802,7 @@ async fn main() {
 }
 ```
 
-`isolate.run(f)` gives a `Future<T>` of what `f` returns, or `Future<T, E>` when it throws. It takes a closure or the name of a top-level function with no parameters. What the closure uses is copied when it starts. Its result, or its error, comes back without a copy: the isolate ends with it, so the memory holding it is handed to the waiting isolate, which takes it in in time that doesn't grow with the result's size. The program sees what a copy would give, frozen lists, maps and sets included, which come back changeable. The result is copied instead when the isolate still has tasks or callbacks pending, or when it holds a constant, which belongs to the main isolate.
+`isolate.run(f)` gives a `Future<T>` of what `f` returns, or `Future<T, E>` when it throws. It takes a closure or the name of a top-level function with no parameters. What the closure uses is copied when it starts. Its result, or its error, comes back without a copy: the isolate ends with it, so the memory holding it is handed to the waiting isolate, which takes it in in time that doesn't grow with the result's size. The program sees what a copy would give, frozen lists, maps and sets included, which come back changeable. The result is copied instead when the isolate still has tasks pending or callbacks that C was given and hasn't released, or when it holds a constant, which belongs to the main isolate.
 
 **Channels** carry messages between isolates that keep running. `isolate.spawn(f)` starts an isolate that runs until `f` and its tasks are done:
 
