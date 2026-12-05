@@ -1,0 +1,38 @@
+// Built-in function names stay reserved for declarations of a module, and
+// built-in type names and panic everywhere.
+fn print() {}
+struct str {}
+const input = 1
+enum assert { a }
+
+struct S {
+    int: int
+    string: string
+    str: int
+    fn panic() {}
+    fn eprint() -> string {
+        return str(1)
+    }
+}
+
+fn main() {
+    let str = "x"
+    println(str(5))
+    let panic = 1
+    let input = 2
+    let x = input()
+    let bool = true
+}
+
+// error: 3:4: 'print' is a built-in function and can't be used as a function name
+// error: 4:8: 'str' is a built-in function and can't be used as a struct name
+// error: 5:7: 'input' is a built-in function and can't be used as a constant name
+// error: 6:6: 'assert' is a built-in function and can't be used as an enum name
+// error: 9:5: 'int' is a built-in type and can't be used as a field name
+// error: 10:5: 'string' is a built-in type and can't be used as a field name
+// error: 12:8: 'panic' is the built-in function that stops the program and can't be used as a method name
+// error: 14:16: 'str' is a field here: it hides the built-in function 'str'
+// error: 20:13: 'str' is a string here: a variable hides the built-in function 'str'
+// error: 21:9: 'panic' is the built-in function that stops the program and can't be used as a variable name
+// error: 23:13: 'input' is an int here: a variable hides the built-in function 'input'
+// error: 24:9: 'bool' is a built-in type and can't be used as a variable name

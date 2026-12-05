@@ -44,7 +44,7 @@ func (c *checker) ifaceExts() {
 		c.ifaceMembers(i)
 		back := c.enter(f.Decl)
 		switch {
-		case c.reserved(f.Decl.Name, "a method"):
+		case c.memberReserved(f.Decl.Name, "a method"):
 		case c.extClash(i, f):
 		case bodyUsesSelf(f.Decl) || usesSelf(f.Decl):
 			c.perTypeMethod(i, f)

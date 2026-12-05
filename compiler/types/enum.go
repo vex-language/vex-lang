@@ -35,7 +35,7 @@ func (c *checker) declareEnum(ed *ast.EnumDecl) {
 func (c *checker) enumMembers(e *Enum) {
 	defer c.enter(e.Decl)()
 	for _, cd := range e.Decl.Cases {
-		if c.reserved(cd.Name, "a case") {
+		if c.memberReserved(cd.Name, "a case") {
 			continue
 		}
 		if prev := e.Case(cd.Name.Name); prev != nil {
@@ -62,7 +62,7 @@ func (c *checker) enumMembers(e *Enum) {
 		if !e.abstract {
 			c.info.FuncOf[md] = m
 		}
-		if c.reserved(md.Name, "a method") {
+		if c.memberReserved(md.Name, "a method") {
 			continue
 		}
 		if prev := e.member(m.Name); prev != nil {
