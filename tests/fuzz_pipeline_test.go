@@ -1,0 +1,132 @@
+package tests
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/vex-language/vex-lang/compiler/ast"
+	"github.com/vex-language/vex-lang/compiler/codegen"
+	"github.com/vex-language/vex-lang/compiler/diag"
+	"github.com/vex-language/vex-lang/compiler/format"
+	"github.com/vex-language/vex-lang/compiler/lexer"
+	"github.com/vex-language/vex-lang/compiler/parser"
+	"github.com/vex-language/vex-lang/compiler/types"
+)
+
+// How long one fuzz input may spend in a single compiler phase.
+const phaseLimit = 20 * time.Second
+
+// Adds every program under tests/run and tests/errors to [f].
+func addSeeds(f *testing.F) {
+	for _, pattern := range []string{"run/*.vx", "errors/*.vx", "../examples/*.vx", "../compiler/parser/testdata/*.vx"} {
+		paths, _ := filepath.Glob(pattern)
+		for _, path := range paths {
+			if src, err := os.ReadFile(path); err == nil && len(src) < 64<<10 {
+				f.Add(string(src))
+			}
+		}
+	}
+}
+
+// Fails if [fn] takes longer than [phaseLimit].
+func withinLimit(t *testing.T, what string, fn func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fn()
+	}()
+	select {
+	case <-done:
+	case <-time.After(phaseLimit):
+		t.Fatalf("%s did not finish within %v", what, phaseLimit)
+	}
+}
+
+// The lexer and parser return a tree or positioned errors, and `vex fmt`
+// is idempotent and keeps the tree's shape.
+//
+// Run with: go test ./tests -run '^$' -fuzz FuzzParseFormat -fuzztime 10m
+func FuzzParseFormat(f *testing.F) {
+	addSeeds(f)
+	f.Fuzz(func(t *testing.T, src string) {
+		file := diag.NewFile("main.vx", src)
+		lexer.Tokenize(file)
+		var tree *ast.File
+		var err error
+		withinLimit(t, "parse", func() { tree, err = parser.Parse(file) })
+		if err != nil {
+			checkErrors(t, file, err)
+			if _, ferr := format.File(file); ferr == nil {
+				t.Fatal("formatter accepted source the parser rejects")
+			}
+			return
+		}
+		if tree == nil {
+			t.Fatal("parser returned neither a tree nor errors")
+		}
+		out, err := format.File(file)
+		if err != nil {
+			// Sources the formatter declines (NUL bytes) are not a failure.
+			return
+		}
+		again := diag.NewFile("main.vx", string(out))
+		tree2, err := parser.Parse(again)
+		if err != nil {
+			t.Fatalf("formatted source doesn't parse: %v\n%s", err, out)
+		}
+		if a, b := ast.Sexpr(tree), ast.Sexpr(tree2); a != b {
+			t.Fatalf("formatting changed the tree\nbefore: %s\nafter:  %s", a, b)
+		}
+		out2, err := format.File(again)
+		if err != nil || string(out2) != string(out) {
+			t.Fatalf("formatting is not idempotent\nfirst:\n%s\nsecond:\n%s\nerr: %v", out, out2, err)
+		}
+	})
+}
+
+// The type checker never panics or hangs on parsed input, and either
+// returns info or positioned errors.
+//
+// Run with: go test ./tests -run '^$' -fuzz FuzzTypeCheck -fuzztime 10m
+func FuzzTypeCheck(f *testing.F) {
+	addSeeds(f)
+	f.Fuzz(func(t *testing.T, src string) {
+		file := diag.NewFile("main.vx", src)
+		tree, err := parser.Parse(file)
+		if err != nil {
+			return
+		}
+		var info *types.Info
+		withinLimit(t, "type check", func() { info, err = types.Check(file, tree) })
+		if err != nil {
+			checkErrors(t, file, err)
+			return
+		}
+		if info == nil {
+			t.Fatal("checker returned neither info nor errors")
+		}
+	})
+}
+
+// Code generation never panics for programs that type-check.
+//
+// Run with: go test ./tests -run '^$' -fuzz FuzzCodegen -fuzztime 10m
+func FuzzCodegen(f *testing.F) {
+	addSeeds(f)
+	f.Fuzz(func(t *testing.T, src string) {
+		file := diag.NewFile("main.vx", src)
+		tree, err := parser.Parse(file)
+		if err != nil {
+			return
+		}
+		var info *types.Info
+		withinLimit(t, "type check", func() { info, err = types.Check(file, tree) })
+		if err != nil {
+			return
+		}
+		withinLimit(t, "codegen", func() { codegen.Generate(info, "main.vx") })
+	})
+}

@@ -271,6 +271,14 @@ jobs:
         run: go test ./tests -run '^$' -fuzz FuzzCompiler -fuzztime 90s
       - name: Fuzz generated C
         run: go test ./tests -run '^$' -fuzz FuzzGeneratedC -fuzztime 90s
+      - name: Fuzz the parser and formatter
+        run: go test ./tests -run '^$' -fuzz FuzzParseFormat -fuzztime 150s
+      - name: Fuzz the type checker
+        run: go test ./tests -run '^$' -fuzz FuzzTypeCheck -fuzztime 150s
+      - name: Fuzz code generation
+        run: go test ./tests -run '^$' -fuzz FuzzCodegen -fuzztime 120s
+      - name: Fuzz JSON decoding
+        run: go test ./tests -run '^$' -fuzz FuzzJSONDecode -fuzztime 120s
 
   generated:
     name: generated programs
