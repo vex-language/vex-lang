@@ -2824,11 +2824,11 @@ func (g *gen) interpolated(e *ast.InterpolatedString) string {
 					parts = append(parts, formatted(e.Specs[i], t, cs[i]))
 				} else if t == types.Int || t == types.Float {
 					buf, part := g.temp(), g.temp()
-					size, fn := 24, "vx_int_in"
+					size, fn := "24", "vx_int_in"
 					if t == types.Float {
-						size, fn = 400, "vx_float_in"
+						size, fn = "VX_FLOAT_LEN", "vx_float_in"
 					}
-					decls = append(decls, fmt.Sprintf("char %s[%d]; vx_str %s = %s(%s, %s);", buf, size, part, fn, buf, cs[i]))
+					decls = append(decls, fmt.Sprintf("char %s[%s]; vx_str %s = %s(%s, %s);", buf, size, part, fn, buf, cs[i]))
 					parts = append(parts, part)
 				} else {
 					parts = append(parts, show(t, cs[i]))

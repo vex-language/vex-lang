@@ -149,8 +149,10 @@ jobs:
           go-version-file: go.mod
       - name: Install OpenSSL headers for vex:crypto
         run: sudo apt-get update && sudo apt-get install -y libssl-dev
+      # Under the sanitizers ./tests takes about 10 minutes, go test's
+      # default limit.
       - name: Test generated programs under ASan and UBSan
-        run: go test -count=1 ./compiler/codegen ./tests
+        run: go test -count=1 -timeout 20m ./compiler/codegen ./tests
       - name: Test async, isolates, sockets, MQTT, HTTP, SQLite and storage under TSan
         env:
           VEX_CFLAGS: -fsanitize=thread -g
