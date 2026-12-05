@@ -6,6 +6,7 @@
 extern fn cCollect() as "vx_rt_collect"
 extern fn cStat(which: int) -> int as "vx_rt_stat"
 extern fn cStatsEnd() as "vx_rt_stats_end"
+extern fn cCollectIdle(deadline: int) -> bool as "vx_collect_idle"
 
 /// A snapshot of the collector's counters, from [stats].
 ///
@@ -26,9 +27,22 @@ pub struct GcStats {
     pub liveBytes: int
     /// The bytes of memory the heap holds from the system now.
     pub heapBytes: int
+    /// The collections [collectIdle] ran.
+    pub idleCollections: int
+    /// The collections an allocation started because the heap reached
+    /// the size that triggers the next one.
+    pub triggeredCollections: int
+    /// The nanoseconds the last collection held the isolate, or 0 before
+    /// the first.
+    pub lastPauseNs: int
+    /// The longest pause of any collection, in nanoseconds.
+    pub maxPauseNs: int
+    /// The pause no more than 1 in 100 collections exceeded, in
+    /// nanoseconds, estimated to within a fifth.
+    pub p99PauseNs: int
 
     /// Returns the counts between [earlier] and this snapshot, keeping
-    /// this snapshot's [liveBytes] and [heapBytes].
+    /// this snapshot's [liveBytes], [heapBytes] and pauses.
     pub fn since(earlier: GcStats) -> GcStats => GcStats(
         allocations: allocations - earlier.allocations,
         allocatedBytes: allocatedBytes - earlier.allocatedBytes,
@@ -36,6 +50,11 @@ pub struct GcStats {
         majorCollections: majorCollections - earlier.majorCollections,
         liveBytes: liveBytes,
         heapBytes: heapBytes,
+        idleCollections: idleCollections - earlier.idleCollections,
+        triggeredCollections: triggeredCollections - earlier.triggeredCollections,
+        lastPauseNs: lastPauseNs,
+        maxPauseNs: maxPauseNs,
+        p99PauseNs: p99PauseNs,
     )
 }
 
@@ -43,6 +62,19 @@ pub struct GcStats {
 /// reached, old ones too.
 pub fn collect() {
     cCollect()
+}
+
+/// Collects garbage now if the heap is at least halfway to its next
+/// collection and the pause is predicted to end before [deadlineNs], a
+/// time on the clock of `time.nanos()`. Returns whether it collected.
+///
+/// An app calls it when a frame is done early, with the time the next
+/// frame starts, so the pause falls between frames. Collecting sets the
+/// next collection's trigger afresh, which puts off the one an allocation
+/// would start inside a frame. The prediction is the average pause per
+/// heap byte of recent collections times the heap, with a margin.
+pub fn collectIdle(deadlineNs: int) -> bool {
+    return cCollectIdle(deadlineNs)
 }
 
 /// Returns the collector's counters for the running isolate.
@@ -54,6 +86,11 @@ pub fn stats() -> GcStats {
         majorCollections: cStat(3),
         liveBytes: cStat(4),
         heapBytes: cStat(5),
+        idleCollections: cStat(6),
+        triggeredCollections: cStat(7),
+        lastPauseNs: cStat(8),
+        maxPauseNs: cStat(9),
+        p99PauseNs: cStat(10),
     )
     cStatsEnd()
     return s
