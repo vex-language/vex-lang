@@ -1,0 +1,93 @@
+/// Reads a file of JSON text and decodes it into several Codable types by
+/// two routes, straight from the text and through a `Json` value, and
+/// exits with status 1 when the routes disagree.
+import "vex:fs"
+import "vex:json"
+import "vex:os"
+
+enum Kind: string, Codable {
+    small = "s"
+    large = "l"
+}
+
+enum Shape: Codable {
+    circle(radius: float)
+    rect(w: int, h: int)
+    dot
+}
+
+struct Point: Codable {
+    x: float
+    y: float
+}
+
+struct Item: Codable {
+    id: int
+    name: string
+    kind = Kind.small
+    at: Point? = nil
+    tags: [string] = []
+    shape = Shape.dot
+    extra: json.Json? = nil
+}
+
+struct Tree: Codable {
+    name: string
+    children: [Tree] = []
+    attrs: [string: int] = [:]
+}
+
+/// Returns whether both routes agree on [text] for `T`. A float outside
+/// the finite range writes as `null`, so [roundTrip] is off for floats.
+fn check<T: Codable>(label: string, text: string, roundTrip: bool = true) -> bool {
+    let direct = try? json.decode<T>(text)
+    let parsed = try? json.parse(text)
+    var through: T? = nil
+    if let tree = parsed {
+        through = try? json.fromJson<T>(tree)
+    }
+    guard let d = direct else {
+        if through != nil {
+            println("MISMATCH {label}: direct failed, tree route decoded")
+            return false
+        }
+        return true
+    }
+    guard let t = through else {
+        println("MISMATCH {label}: direct decoded, tree route failed")
+        return false
+    }
+    let a = json.encode(d)
+    let b = json.encode(t)
+    if a != b {
+        println("MISMATCH {label}: {a} vs {b}")
+        return false
+    }
+    if !roundTrip {
+        return true
+    }
+    guard let again = try? json.decode<T>(a), json.encode(again) == a else {
+        println("MISMATCH {label}: encoded text {a} doesn't decode back")
+        return false
+    }
+    return true
+}
+
+fn main() throws {
+    let text = try fs.read(os.args()[0])
+    var ok = true
+    ok = check<Item>("Item", text) && ok
+    ok = check<Point>("Point", text) && ok
+    ok = check<Shape>("Shape", text) && ok
+    ok = check<Kind>("Kind", text) && ok
+    ok = check<Tree>("Tree", text) && ok
+    ok = check<[Item]>("[Item]", text) && ok
+    ok = check<[string: float]>("[string: float]", text) && ok
+    ok = check<[int]>("[int]", text) && ok
+    ok = check<string?>("string?", text) && ok
+    ok = check<float>("float", text, roundTrip: false) && ok
+    ok = check<json.Json>("Json", text) && ok
+    if !ok {
+        os.exit(1)
+    }
+}
