@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/vex-language/vex-lang/compiler/cc"
 )
@@ -297,17 +299,70 @@ const xcodeProjectFile = `// !$*UTF8*$!
 `
 
 // The app's main starts the Vex runtime, which runs main, and calls an
-// export fn.
+// export fn, then waits to be terminated so that its output is read.
 const xcodeMain = `#include <stdio.h>
+#include <unistd.h>
 #include "hello.h"
 
 int main(int argc, char **argv) {
     vex_start();
     printf("answer %lld\n", (long long)hello_answer());
     fflush(stdout);
-    return 0;
+    for (;;) pause();
 }
 `
+
+// Launches the app [bundle] on the simulator [udid], reads its output until
+// it is [want] or two minutes pass, and terminates it.
+//
+// The app stays running after it prints. simctl's console loses the output
+// and exits with status 1 when the app ends before simctl has read it,
+// which a loaded machine makes likely for an app that prints and returns.
+func launchApp(t *testing.T, udid, bundle, want string) (string, error) {
+	t.Helper()
+	cmd := exec.Command("xcrun", "simctl", "launch", "--console-pty", "--terminate-running-process", udid, bundle)
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	var mu sync.Mutex
+	var raw strings.Builder
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := pipe.Read(buf)
+			mu.Lock()
+			raw.Write(buf[:n])
+			mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+	// A pty turns \n into \r\n, and simctl adds a line naming the process.
+	output := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		var lines []string
+		for _, line := range strings.SplitAfter(strings.ReplaceAll(raw.String(), "\r\n", "\n"), "\n") {
+			if !strings.HasPrefix(line, bundle+": ") {
+				lines = append(lines, line)
+			}
+		}
+		return strings.Join(lines, "")
+	}
+	for deadline := time.Now().Add(2 * time.Minute); output() != want && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+	}
+	exec.Command("xcrun", "simctl", "terminate", udid, bundle).Run()
+	cmd.Wait()
+	if got := output(); got != want {
+		return got, fmt.Errorf("the app didn't print the expected output in time")
+	}
+	return want, nil
+}
 
 // Builds an iOS app with xcodebuild, its library built by `vex build
 // --xcode` in a Run Script phase, in the Debug and Release
@@ -386,15 +441,8 @@ func TestXcodeApp(t *testing.T) {
 		if out, err := exec.Command("xcrun", "simctl", "install", udid, app).CombinedOutput(); err != nil {
 			t.Fatalf("simctl install: %v\n%s", err, out)
 		}
-		got, err := exec.Command("xcrun", "simctl", "launch", "--console-pty", "--terminate-running-process", udid, bundle).Output()
-		// simctl adds a line naming the process, before or after the app's.
-		var lines []string
-		for _, line := range strings.SplitAfter(strings.ReplaceAll(string(got), "\r\n", "\n"), "\n") {
-			if !strings.HasPrefix(line, bundle+": ") {
-				lines = append(lines, line)
-			}
-		}
-		if err != nil || strings.Join(lines, "") != c.want {
+		got, err := launchApp(t, udid, bundle, c.want)
+		if err != nil || got != c.want {
 			t.Errorf("%s app printed %q, %v; want %q", c.config, got, err, c.want)
 		}
 	}
@@ -418,22 +466,16 @@ func TestXcodeApp(t *testing.T) {
 	// With VEX_LINK = framework the app links App.framework, which the
 	// embed phase copies into it, so a changed .vx file replaces only the
 	// framework and needs one build.
-	launch := func() string {
+	launch := func(want string) string {
 		app := filepath.Join(derived, "Build", "Products", "Debug-iphonesimulator", "App.app")
 		if out, err := exec.Command("xcrun", "simctl", "install", udid, app).CombinedOutput(); err != nil {
 			t.Fatalf("simctl install: %v\n%s", err, out)
 		}
-		got, err := exec.Command("xcrun", "simctl", "launch", "--console-pty", "--terminate-running-process", udid, bundle).Output()
+		got, err := launchApp(t, udid, bundle, want)
 		if err != nil {
-			t.Fatalf("simctl launch: %v\n%s", err, got)
+			t.Errorf("simctl launch: %v\n%s", err, got)
 		}
-		var lines []string
-		for _, line := range strings.SplitAfter(strings.ReplaceAll(string(got), "\r\n", "\n"), "\n") {
-			if !strings.HasPrefix(line, bundle+": ") {
-				lines = append(lines, line)
-			}
-		}
-		return strings.Join(lines, "")
+		return got
 	}
 	if out, err := xcodebuild("Debug", "VEX_LINK=framework"); err == nil || !strings.Contains(out, "Generated.xcconfig changed") {
 		t.Fatalf("first framework build: %v\n%s", err, out)
@@ -445,7 +487,7 @@ func TestXcodeApp(t *testing.T) {
 	if got, err := exec.Command("otool", "-D", embedded).Output(); err != nil || !strings.Contains(string(got), "@rpath/App.framework/App") {
 		t.Errorf("otool -D %s: %q, %v", embedded, got, err)
 	}
-	if got := launch(); got != "debug true\nanswer 42\n" {
+	if got := launch("debug true\nanswer 42\n"); got != "debug true\nanswer 42\n" {
 		t.Errorf("framework app printed %q", got)
 	}
 	runner := filepath.Join(derived, "Build", "Products", "Debug-iphonesimulator", "App.app", "App")
@@ -457,7 +499,7 @@ func TestXcodeApp(t *testing.T) {
 	if strings.Contains(out, "Ld "+runner) {
 		t.Errorf("an edited .vx file relinked the app:\n%s", out)
 	}
-	if got := launch(); got != "debug true\nanswer 43\n" {
+	if got := launch("debug true\nanswer 43\n"); got != "debug true\nanswer 43\n" {
 		t.Errorf("edited framework app printed %q", got)
 	}
 	if err := os.WriteFile(filepath.Join(project, "main.vx"), []byte("fn main() {\n    foo()\n}\n"), 0o644); err != nil {
