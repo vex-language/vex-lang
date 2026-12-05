@@ -3032,6 +3032,10 @@ func (g *gen) builtin(c *types.Call, result types.Type, line int) string {
 			return g.toJSON(g.info.Types[c.Args[0]], cs[0])
 		case "jsonAs":
 			return fmt.Sprintf("%s(%s, NULL, &%s)", g.fromJSONFunc(result), cs[0], g.tries[len(g.tries)-1].err)
+		case "jsonRead":
+			return fmt.Sprintf("%s(%s, &%s)", g.jsonDecodeFunc(result), cs[0], g.tries[len(g.tries)-1].err)
+		case "jsonText":
+			return fmt.Sprintf("%s(%s, %s)", g.jsonEncodeFunc(g.info.Types[c.Args[0]]), cs[0], cs[1])
 		case "AnyHashable":
 			return cs[0]
 		case "Bytes", "Bytes.count", "Bytes.list", "Bytes.fromHex":
