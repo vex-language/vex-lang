@@ -1,0 +1,8 @@
+// Writing a float that JSON can't spell stops the program.
+import "vex:json"
+
+fn main() {
+    let zero = 0.0
+    println(json.encode([1.5, 2.5]))
+    println(json.encode([1.0 / zero]))
+}

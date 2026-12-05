@@ -37,9 +37,10 @@ struct Tree: Codable {
     attrs: [string: int] = [:]
 }
 
-/// Returns whether both routes agree on [text] for `T`. A float outside
-/// the finite range writes as `null`, so [roundTrip] is off for floats.
-fn check<T: Codable>(label: string, text: string, roundTrip: bool = true) -> bool {
+/// Returns whether both routes agree on [text] for `T`. Writing a value
+/// is skipped when [encode] is off, as a `Json` that holds infinity can't
+/// be written.
+fn check<T: Codable>(label: string, text: string, encode: bool) -> bool {
     let direct = try? json.decode<T>(text)
     let parsed = try? json.parse(text)
     var through: T? = nil
@@ -57,14 +58,14 @@ fn check<T: Codable>(label: string, text: string, roundTrip: bool = true) -> boo
         println("MISMATCH {label}: direct decoded, tree route failed")
         return false
     }
+    if !encode {
+        return true
+    }
     let a = json.encode(d)
     let b = json.encode(t)
     if a != b {
         println("MISMATCH {label}: {a} vs {b}")
         return false
-    }
-    if !roundTrip {
-        return true
     }
     guard let again = try? json.decode<T>(a), json.encode(again) == a else {
         println("MISMATCH {label}: encoded text {a} doesn't decode back")
@@ -73,20 +74,44 @@ fn check<T: Codable>(label: string, text: string, roundTrip: bool = true) -> boo
     return true
 }
 
+/// Returns whether every number in [j] is finite.
+fn finite(j: json.Json) -> bool {
+    match j {
+        number(v) => return v.isFinite
+        list(items) => {
+            for item in items {
+                if !finite(item) {
+                    return false
+                }
+            }
+        }
+        object(fields) => {
+            for _, value in fields {
+                if !finite(value) {
+                    return false
+                }
+            }
+        }
+        _ => {}
+    }
+    return true
+}
+
 fn main() throws {
     let text = try fs.read(os.args()[0])
+    let encode = if let j = try? json.parse(text) { finite(j) } else { true }
     var ok = true
-    ok = check<Item>("Item", text) && ok
-    ok = check<Point>("Point", text) && ok
-    ok = check<Shape>("Shape", text) && ok
-    ok = check<Kind>("Kind", text) && ok
-    ok = check<Tree>("Tree", text) && ok
-    ok = check<[Item]>("[Item]", text) && ok
-    ok = check<[string: float]>("[string: float]", text) && ok
-    ok = check<[int]>("[int]", text) && ok
-    ok = check<string?>("string?", text) && ok
-    ok = check<float>("float", text, roundTrip: false) && ok
-    ok = check<json.Json>("Json", text) && ok
+    ok = check<Item>("Item", text, encode) && ok
+    ok = check<Point>("Point", text, encode) && ok
+    ok = check<Shape>("Shape", text, encode) && ok
+    ok = check<Kind>("Kind", text, encode) && ok
+    ok = check<Tree>("Tree", text, encode) && ok
+    ok = check<[Item]>("[Item]", text, encode) && ok
+    ok = check<[string: float]>("[string: float]", text, encode) && ok
+    ok = check<[int]>("[int]", text, encode) && ok
+    ok = check<string?>("string?", text, encode) && ok
+    ok = check<float>("float", text, encode) && ok
+    ok = check<json.Json>("Json", text, encode) && ok
     if !ok {
         os.exit(1)
     }

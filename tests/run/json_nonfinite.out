@@ -1,0 +1,23 @@
+direct: number is out of range for float
+tree: number is out of range for float
+direct: number is out of range for float
+tree: number is out of range for float
+direct: 0.0
+tree: 0.0
+direct: 1.7976931348623157e+308
+tree: 1.7976931348623157e+308
+direct: number is out of range for float
+tree: number is out of range for float
+direct: number is out of range for int
+tree: number is out of range for int
+direct: number is out of range for int
+tree: number is out of range for int
+direct: values[1]: number is out of range for float
+tree: values[1]: number is out of range for float
+direct: y: number is out of range for float
+tree: y: number is out of range for float
+direct: [1]: number is out of range for float
+tree: [1]: number is out of range for float
+direct: {"label":"a","values":[]}
+tree: {"label":"a","values":[]}
+false

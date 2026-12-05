@@ -1787,7 +1787,7 @@ fn main() throws {
 - Codable types are `int`, `float`, `bool`, `string`, `Bytes` (as a base64 string), lists, sets, maps with `string` keys and optionals of those, and structs and enums that list `Codable`. Every field of a Codable type must be Codable; a generic one asks for it with `<T: Codable>`.
 - A struct is an object with a key for each field, in the order they are declared. A missing key takes the field's default, or `nil` for an optional; without either it is an error.
 - An enum case without values is its name as a string, `"admin"`, or its raw value when the enum has them. A case with values is an object with one key, the case's name: `{"circle": {"radius": 2.0}}`.
-- An `int` reads only whole numbers. A `float` reads any number, and writes non-finite values as `null`, which doesn't decode back into a `float` that isn't optional.
+- An `int` reads only whole numbers, and a number past the range of an `int` is a `mismatch` (`number is out of range for int`). A `float` reads any number, but one too large for a float, such as `1e400`, is a `mismatch` too (`number is out of range for float`), as in Swift's `JSONDecoder`; one too small reads as `0.0`. JSON has no spelling for infinity or NaN, so `encode` and `write` stop the program with an error when they meet one, instead of writing text that doesn't read back; check `isFinite` first when a value might not be.
 - `decode` throws a `JsonError`. `syntax(reason, line, column)` means the text isn't JSON; `mismatch(path, reason)` means it doesn't fit the type, and shows as `users[2].age: expected an int, found a string`.
 - `decode` reads the text straight into the type, building no `Json` value on the way, and `encode` writes into one buffer, so both allocate little more than their result. Keys may come in any order; keys the type doesn't have are skipped, and a repeated key keeps its last value. For speed, prefer `decode<T>(text)` to `fromJson<T>(parse(text))`, which builds the whole `Json` value first.
 - A type can write its own conversion, for dates and other values JSON has no form for. It writes both `fn encode() -> json.Json` and `static fn decode(value: json.Json) throws(json.JsonError) -> Self`, naming its own type for `Self`; its fields then don't have to be Codable. An error `decode` throws gets the path to the value in front of its own.
@@ -1805,6 +1805,7 @@ println(name, first, doc)                   // Ann vex {"user":{"name":"Ann","la
 
 - `get(key)` and `at(index)` look inside objects and lists, giving `nil` when the value isn't one or has no such entry. `asBool`, `asInt`, `asFloat`, `asString`, `asList` and `asObject` give the value as that type, or `nil`; `isNull` tells whether it is `null`. `asFloat` reads whole numbers too.
 - `json.toJson(value)` and `try json.fromJson<T>(json)` convert between Codable values and `Json`, for JSON that is partly known.
+- `parse` accepts a number too large for a float and keeps it as `number(inf)`, so a value the program skips doesn't fail; reading that number as a `float` is the error above, and writing it stops the program.
 - `Json` is Codable and Equatable, so it can be a field of a Codable struct, holding whatever the JSON has there.
 
 ## Dates and times
