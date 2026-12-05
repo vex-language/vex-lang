@@ -2808,9 +2808,12 @@ func binop(k lexer.Kind, t types.Type, a, b string, line int) string {
 	return fmt.Sprintf("(%s %s %s)", a, op(k), b)
 }
 
+// Generates a string with embedded values. An int or float with no format
+// spec is written into a buffer on the stack, so the only allocation is the
+// result.
 func (g *gen) interpolated(e *ast.InterpolatedString) string {
 	return g.ordered(e.Exprs, func(cs []string) string {
-		var parts []string
+		var parts, decls []string
 		for i, text := range e.Texts {
 			if text != "" {
 				parts = append(parts, "VX_LIT("+cQuote(text)+")")
@@ -2819,12 +2822,24 @@ func (g *gen) interpolated(e *ast.InterpolatedString) string {
 				t := g.info.Types[e.Exprs[i]]
 				if i < len(e.Specs) && e.Specs[i] != nil {
 					parts = append(parts, formatted(e.Specs[i], t, cs[i]))
+				} else if t == types.Int || t == types.Float {
+					buf, part := g.temp(), g.temp()
+					size, fn := 24, "vx_int_in"
+					if t == types.Float {
+						size, fn = 400, "vx_float_in"
+					}
+					decls = append(decls, fmt.Sprintf("char %s[%d]; vx_str %s = %s(%s, %s);", buf, size, part, fn, buf, cs[i]))
+					parts = append(parts, part)
 				} else {
 					parts = append(parts, show(t, cs[i]))
 				}
 			}
 		}
-		return fmt.Sprintf("vx_str_join(%d, (vx_str[]){%s})", len(parts), strings.Join(parts, ", "))
+		join := fmt.Sprintf("vx_str_join(%d, (vx_str[]){%s})", len(parts), strings.Join(parts, ", "))
+		if len(decls) == 0 {
+			return join
+		}
+		return "({ " + strings.Join(decls, " ") + " " + join + "; })"
 	})
 }
 
@@ -3029,6 +3044,9 @@ func (g *gen) builtin(c *types.Call, result types.Type, line int) string {
 			return fmt.Sprintf("vx_assert(%s, %s, %d)", cs[0], arg(1, `VX_LIT("")`), line)
 		case "str":
 			return show(g.info.Types[c.Args[0]], cs[0])
+		case "zip":
+			ta, tb := g.info.Types[c.Args[0]].(*types.List), g.info.Types[c.Args[1]].(*types.List)
+			return g.zippedList(result.(*types.List).Elem, ta.Elem, tb.Elem, cs[0], cs[1])
 		case "hash":
 			ts := make([]types.Type, len(c.Args))
 			for i, a := range c.Args {
@@ -3044,9 +3062,6 @@ func (g *gen) builtin(c *types.Call, result types.Type, line int) string {
 		case "jsonRead":
 			return fmt.Sprintf("%s(%s, &%s)", g.jsonDecodeFunc(result), cs[0], g.tries[len(g.tries)-1].err)
 		case "jsonText":
-		case "zip":
-			ta, tb := g.info.Types[c.Args[0]].(*types.List), g.info.Types[c.Args[1]].(*types.List)
-			return g.zippedList(result.(*types.List).Elem, ta.Elem, tb.Elem, cs[0], cs[1])
 			return fmt.Sprintf("%s(%s, %s)", g.jsonEncodeFunc(g.info.Types[c.Args[0]]), cs[0], cs[1])
 		case "AnyHashable":
 			return cs[0]

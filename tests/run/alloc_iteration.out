@@ -74,4 +74,6 @@ struct compare and hash: 0 0
 optional unwrapping: 0 0
 value struct temporaries: 0 0
 calls to a closure: 0 0
-string interpolation: 20 2020
+string interpolation: 10 1010
+string interpolation of floats: 10 1010
+string interpolation of ints and strings: 10 1010

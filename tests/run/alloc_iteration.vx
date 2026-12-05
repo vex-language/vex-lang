@@ -596,4 +596,15 @@ fn main() {
         for i in 0..n { sink += "item {i}".len }
         return runtime.stats().since(before).allocations
     }
+    report("string interpolation of floats") { n in
+        let before = runtime.stats()
+        for i in 0..n { sink += "x {float(i) / 4.0} y".len }
+        return runtime.stats().since(before).allocations
+    }
+    report("string interpolation of ints and strings") { n in
+        let name = "ab"
+        let before = runtime.stats()
+        for i in 0..n { sink += "{name}: {i}/{n} done".len }
+        return runtime.stats().since(before).allocations
+    }
 }
