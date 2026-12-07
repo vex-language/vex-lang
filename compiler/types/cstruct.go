@@ -224,6 +224,9 @@ func (c *checker) unionMember(s *Struct, fd *ast.Field) {
 	case fd.Let || fd.PrivateSet:
 		c.errorAt(fd.Name, "remove it", "fields of an extern union share their storage, so they can't be let or private(set)")
 	}
+	if fd.PubInit {
+		c.errorAt(fd.Name, "remove pub(init), and set the field after creating the union", "an extern union is created with all its fields zero, so '%s' can't be pub(init)", fd.Name.Name)
+	}
 	for _, m := range s.Members {
 		if m.Name == fd.Name.Name {
 			c.errorAt(fd.Name, "", "field '%s' is already declared on line %d", m.Name, m.Decl.Pos().Line)

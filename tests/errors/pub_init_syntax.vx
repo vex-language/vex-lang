@@ -1,0 +1,44 @@
+// Mistakes in writing `pub(init)`.
+struct A {
+    pub(set) a: int
+}
+
+struct B {
+    pub pub(init) b: int
+}
+
+struct C {
+    pub(init) fn c() {}
+}
+
+struct D {
+    pub(init) init {}
+}
+
+struct E {
+    pub(init) static let e = 1
+}
+
+struct F {
+    pub(init) lazy let f: int = 1
+}
+
+extension A {
+    pub(init) g: int
+}
+
+extension B {
+    internal pub(init) g: int
+}
+
+pub(init) fn g() {}
+
+// error: 3:9: expected 'init' after 'pub(', found 'set'
+// error: 7:9: a pub field is already a parameter of the constructor everywhere
+// error: 11:15: expected a field after 'pub(init)', found 'fn'
+// error: 15:15: expected a field after 'pub(init)', found 'init'
+// error: 19:15: expected a field after 'pub(init)', found 'static'
+// error: 23:15: expected a field after 'pub(init)', found 'lazy'
+// error: 27:5: extensions can't add fields
+// error: 31:14: extensions can't add fields
+// error: 34:4: expected 'fn', 'struct', 'enum' or 'interface', found '('

@@ -1,0 +1,9 @@
+/// Another module, with an optional field.
+pub struct Slot<T> {
+    pub(init) item: T?
+    pub fn take() -> T? {
+        let t = item
+        item = nil
+        return t
+    }
+}

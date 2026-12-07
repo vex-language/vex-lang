@@ -789,6 +789,58 @@ fn main() {
 	}
 }
 
+func TestPubInitFields(t *testing.T) {
+	lib := `pub struct Cell<T> {
+    reads: int = 0
+    /// The value now.
+    pub(init) held: T
+    pub label: string = ""
+    internal note: string = ""
+    pub get value -> T => held
+}
+
+pub struct Size {
+    uses: int = 0
+    pub(init) w: int
+    pub(init) h: int
+}
+`
+	src := `import "lib"
+
+fn main() {
+    let c = lib.Cell(held: 1, label: "a")
+    println(c.value)
+}
+`
+	dir := writeFiles(t, map[string]string{"package.toml": "[package]\nname = \"app\"\n", "main.vx": src, "lib/lib.vx": lib})
+	c := start(t)
+	uri := c.open(filepath.Join(dir, "main.vx"))
+	if diags := c.diagnostics(uri); len(diags) > 0 {
+		t.Fatalf("diagnostics: %v", diags)
+	}
+
+	// Private fields that aren't pub(init) are no parameters here.
+	want := `Cell<int>(held: int, label: string = "", note: string = "")`
+	var sh signatureHelp
+	decodeInto(t, c.request("textDocument/signatureHelp", params(uri, at(t, src, "1, label", 0, 0))), &sh)
+	if len(sh.Signatures) != 1 || sh.Signatures[0].Label != want || sh.ActiveParameter != 0 {
+		t.Errorf("signature help: %+v", sh)
+	}
+	typing := strings.Replace(src, `lib.Cell(held: 1, label: "a")`, `lib.Size(1, `, 1)
+	c.change(uri, 2, typing)
+	decodeInto(t, c.request("textDocument/signatureHelp", params(uri, at(t, typing, "1, ", 0, 3))), &sh)
+	if len(sh.Signatures) != 1 || sh.Signatures[0].Label != "Size(w: int, h: int)" || sh.ActiveParameter != 1 {
+		t.Errorf("signature help while typing: %+v", sh)
+	}
+	c.change(uri, 3, src)
+
+	var h hover
+	decodeInto(t, c.request("textDocument/hover", params(uri, at(t, src, "held", 0, 1))), &h)
+	if !strings.Contains(h.Contents.Value, "held: ") || !strings.Contains(h.Contents.Value, "The value now.") {
+		t.Errorf("hover of the argument: %q", h.Contents.Value)
+	}
+}
+
 func TestQuickFixes(t *testing.T) {
 	src := `import "vex:math"
 

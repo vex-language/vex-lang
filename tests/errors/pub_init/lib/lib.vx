@@ -1,0 +1,35 @@
+struct Secret {}
+
+pub struct Cell<T> {
+    pub(init) held: T
+    count: int = 0
+}
+
+pub struct Both {
+    pub(init) a: int
+    b: int
+}
+
+pub struct Leak {
+    pub(init) s: Secret
+}
+
+pub struct Derived {
+    pub(init) let d: int
+    init { d = 1 }
+}
+
+pub struct DerivedOf<T> {
+    pub(init) let d: T?
+    init { d = nil }
+}
+
+pub extern union U {
+    pub(init) i: int32
+    f: float32
+}
+
+// error: 14:18: pub(init) field 's' of Leak exposes private struct 'Secret'
+// error: 18:19: init sets the let field 'd', so it can't be a pub(init) parameter
+// error: 23:19: init sets the let field 'd', so it can't be a pub(init) parameter
+// error: 28:15: an extern union is created with all its fields zero, so 'i' can't be pub(init)

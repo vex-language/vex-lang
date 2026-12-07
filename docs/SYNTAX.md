@@ -735,6 +735,28 @@ c.count = 5                      // error: count can only be set inside Counter
 
 Creating the struct or a copy of it can still give the field a value, wherever the field can be read: `private(set)` and `internal(set)` limit assignment only, not the constructor's parameters. Extensions of the struct in its own module count as inside it.
 
+**Private fields the constructor sets.** In other modules a private field isn't a parameter of the constructor (see [Modules](#modules)). `pub(init)` makes it one everywhere, and changes nothing else: the field stays private, so other modules can give its first value but never read or set it. It is Kotlin's `class Cell<T>(private var held: T)`, written like `private(set)`:
+
+```swift
+pub struct Cell<T: Equatable> {
+    pub(init) held: T
+
+    pub get value -> T => held
+    pub fn set(next: T) { if next != held { held = next } }
+}
+
+// In another module or package:
+let c = Cell(0)                  // or Cell(held: 0)
+c.set(1)
+println(c.value)                 // 1
+println(c.held)                  // error: field 'held' of ui.Cell<int> is private to ui
+```
+
+- It is an ordinary parameter, named after the field and in the field's place: it can be positional, have a default, take a trailing block and give a type argument.
+- It goes before `let`, `private(set)` and `internal(set)`, and after `internal`: `internal pub(init) origin: SourceLocation` is read only in its package and given by anyone who creates the struct. A `pub` field is a parameter everywhere already, so `pub pub(init)` is an error, and so is `pub(init)` on a `let` field that `init` sets.
+- `copy` follows the field's own visibility: in other modules it keeps the value and can't be given a new one.
+- The field's type must be visible to those who create the struct, as for a `pub` field. `vex doc` lists the field as `pub(init) held: T`.
+
 **`init`.** An `init` block runs each time the struct is created, after its fields are set, as in Kotlin. It can check them, adjust them, and set `let` fields that have no default.
 
 ```swift
@@ -1572,7 +1594,7 @@ fn helper() {}                          // private to models
 ```
 
 - `pub` goes on functions, structs, enums, interfaces, fields and methods. Enum cases and interface methods are public whenever their enum or interface is, and so is a method a struct writes for one of its interfaces.
-- A private field isn't a parameter of the constructor in other modules: it always takes its default there, and giving it is an error, `field 'y' of lib.Point is private to lib`. So another module can only create a struct whose private fields all have defaults. Otherwise give it a `pub static fn` that creates it.
+- A private field isn't a parameter of the constructor in other modules, unless it is marked [`pub(init)`](#structs): it always takes its default there, and giving it is an error, `field 'y' of lib.Point is private to lib`. So another module can only create a struct whose private fields all have defaults. Otherwise mark them `pub(init)`, or give the struct a `pub static fn` that creates it.
 - A `pub` declaration can't name a private type of its own module, since other modules could reach it but never write the type: `pub fn make() -> Secret` with a private `struct Secret` is an error, and so are a `pub` field, method, enum case payload, interface method, `pub typedef` or constraint that names one. Mark the type `pub`, or drop `pub` from the declaration.
 - `internal` in place of `pub`, as in Kotlin, makes a declaration, field, method, getter or setter visible to every module of the same package or project and to no other, so a package can share code between its modules without making it part of its API: `internal fn layout()`, `internal tag: int`. `export` never passes internal names on, and `vex doc` leaves them out. `internal` is a keyword only before a declaration or member on the same line, so it can still name a variable.
 - In the same way, an internal field isn't a parameter of the constructor outside its package, as in Swift, where a memberwise initializer is no more visible than its fields. It takes its default there, so `pub struct ForEach { pub items: [int]; internal origin: SourceLocation = #callerLocation }` is created as `ui.ForEach(items: xs)` in an app, and `ui.ForEach(items: xs, origin: here)` is an error, `field 'origin' of ui.ForEach is internal to its package, so it isn't a parameter of the initializer here`. A struct with an internal field that has no default can't be created outside its package: `ui.Key can't be created outside its package because field 'id' is internal and has no default`. Inside the package, internal fields are parameters as usual.

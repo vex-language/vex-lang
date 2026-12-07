@@ -37,3 +37,9 @@ ready:bool:1
  kind : uint32  :  3
  m: [String: Int] = [k:1]
 }
+
+struct Cell {
+  pub  ( init )  held:int
+  internal   pub (init) let  id :int=0
+ pub (init)  private(set)  n:int
+}

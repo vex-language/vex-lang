@@ -115,6 +115,9 @@ func fieldString(f *ast.Field) string {
 	case f.PrivateSet:
 		s = "private(set) " + s
 	}
+	if f.PubInit {
+		s = "pub(init) " + s
+	}
 	if f.Type != nil {
 		s += ": " + ast.TypeString(f.Type)
 	}

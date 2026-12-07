@@ -1,0 +1,26 @@
+// A pub(init) field is a parameter elsewhere, and nothing more.
+import "lib"
+
+fn main() {
+    let c = lib.Cell(1)
+    println(c.held)
+    c.held = 2
+    let d = c.copy(held: 3)
+    let e = lib.Cell("a", count: 2)
+    let f = lib.Cell(1, 2)
+    let g: lib.Cell<int> = lib.Cell("a")
+    let h = lib.Both(a: 1)
+    let i = lib.Cell<int>()
+    if c case Cell(:held) { println(held) }
+    let j = lib.DerivedOf<int>()
+}
+
+// error: 6:15: field 'held' of lib.Cell<int> is private to lib
+// error: 7:7: field 'held' of lib.Cell<int> is private to lib
+// error: 8:20: field 'held' of lib.Cell<int> is private to lib
+// error: 9:27: field 'count' of lib.Cell<string> is private to lib
+// error: 10:25: too many arguments: Cell takes 1 argument
+// error: 11:28: expected lib.Cell<int>, found lib.Cell<string>
+// error: 12:13: lib.Both can't be created outside lib because field 'b' is private
+// error: 13:13: missing argument 'held' in call to Cell
+// error: 14:21: field 'held' of lib.Cell<int> is private to lib
