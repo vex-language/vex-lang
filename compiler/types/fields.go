@@ -60,6 +60,9 @@ func (c *checker) inferFields(s *Struct) {
 			// A cycle error may have set it already.
 			f.Type, f.Inferred = t, true
 		}
+		if f.DidSet != nil {
+			f.DidSet.Params[0].Type = f.Type
+		}
 	}
 	c.scope, c.fn, c.self, c.lits, c.defaultsOwner = outer, fn, self, lits, owner
 	back()
