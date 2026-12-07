@@ -1,0 +1,87 @@
+// `freeze(x)` takes a value of any type: it freezes a list, map or set,
+// also inside an optional, and gives anything else back as it is.
+import "cells"
+
+struct Point: Equatable {
+    x: int
+    tags: [string]
+}
+
+struct Size: Equatable {
+    let width: int
+    let height: int
+}
+
+enum Shape: Equatable {
+    dot
+    path(points: [int])
+}
+
+extension type Ids(list: [int]): Equatable
+
+/// A type of the program's own may use a name like the built-in's.
+interface Freezable {
+    fn freeze() -> string
+}
+
+struct Pond: Freezable {
+    fn freeze() -> string => "pond"
+}
+
+const primes = [2, 3, 5]
+
+fn made() -> [int] {
+    println("made")
+    return [7]
+}
+
+async fn later() -> [int] => [8]
+
+async fn main() {
+    let xs = [1, 2]
+    let list = cells.Cell(value: xs)
+    println(xs.isFrozen, list.value.isFrozen, list.value === xs)
+    let next = [3]
+    list.set(next)
+    println(next.isFrozen, list.value)
+
+    let map = cells.Cell(value: ["a": 1])
+    let set = cells.Cell(value: Set(["x"]))
+    println(map.value.isFrozen, set.value.isFrozen)
+
+    // An optional's collection is frozen too, and nil stays nil.
+    let held: [int]? = [4]
+    let some = cells.Cell(value: held)
+    println(held?.isFrozen ?? false, some.value)
+    some.set(nil)
+    println(some.value ?? [])
+    let m: [string: int]? = ["b": 2]
+    println(cells.frozen(m)?.isFrozen ?? false)
+
+    // Everything else stays as it is, and so do collections inside it.
+    println(cells.Cell(value: 1).value, cells.Cell(value: 1.5).value, cells.Cell(value: "s").value, cells.Cell(value: true).value)
+    let n: int? = 5
+    println(cells.Cell(value: n).value ?? 0)
+    let p = Point(x: 1, tags: ["t"])
+    println(cells.Cell(value: p).value === p, p.tags.isFrozen)
+    println(cells.Cell(value: Size(width: 1, height: 2)).value)
+    let points = [1]
+    println(cells.Cell(value: Shape.path(points: points)).value, cells.Cell(value: Shape.dot).value, points.isFrozen)
+    let ids = Ids(list: [1])
+    println(cells.Cell(value: ids).value.list.isFrozen)
+    let (_, inner) = cells.frozen((1, [9]))
+    println(inner.isFrozen)
+    let nested = cells.frozen([[1], [2]])
+    println(nested.isFrozen, nested[0].isFrozen)
+    let double = cells.frozen(fn(x: int) => x * 2)
+    println(double(4))
+
+    // Outside generic code the result keeps its type, and the value is
+    // worked out once.
+    let once: [int] = freeze(made())
+    println(once.isFrozen, freeze(primes).isFrozen, freeze(await later()).isFrozen)
+
+    println(cells.Lake(depth: 5).winter(), Pond().freeze())
+    let pond: Freezable = cells.frozen(Pond())
+    println(pond.freeze(), tea())
+}

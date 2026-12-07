@@ -3047,6 +3047,8 @@ func (g *gen) builtin(c *types.Call, result types.Type, line int) string {
 		case "zip":
 			ta, tb := g.info.Types[c.Args[0]].(*types.List), g.info.Types[c.Args[1]].(*types.List)
 			return g.zippedList(result.(*types.List).Elem, ta.Elem, tb.Elem, cs[0], cs[1])
+		case "freeze":
+			return g.freeze(g.info.Types[c.Args[0]], cs[0], line)
 		case "hash":
 			ts := make([]types.Type, len(c.Args))
 			for i, a := range c.Args {
