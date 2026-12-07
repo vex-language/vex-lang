@@ -668,7 +668,7 @@ func (c *checker) genericFuncCall(e *ast.CallExpr, g *genericFunc, want Type) Ty
 func (c *checker) genericStructCall(e *ast.CallExpr, g *genericStruct, want Type) Type {
 	tmpl := c.structTemplate(g)
 	name := g.decl.Name.Name
-	args := c.inferTypeArgs(e, g.params, fieldSlots(tmpl), tmpl, want, name)
+	args := c.inferTypeArgs(e, g.params, c.ctorSlots(tmpl), tmpl, want, name)
 	if args == nil {
 		return Invalid
 	}
