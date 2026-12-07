@@ -8,7 +8,7 @@ import (
 )
 
 // The built-in constraints a type parameter can require.
-var constraintNames = []string{"Equatable", "Comparable", "Hashable", "Codable"}
+var constraintNames = []string{"Equatable", "Comparable", "Hashable", "Codable", "Identity"}
 
 // How deeply generic code may instantiate more generic code, which stops
 // functions like `fn f<T>(x: T) { f([x]) }` from creating types forever.
@@ -38,6 +38,9 @@ type genericStruct struct {
 	insts  map[string]*Struct
 	tmpl   *Struct
 	failed bool
+
+	// Set when the struct lists the built-in `Identity`.
+	identity bool
 }
 
 // Returns the type parameters declared by [tps], reporting bad names and
@@ -108,7 +111,7 @@ func (c *checker) typeParams(tps []*ast.TypeParam) []*TypeParam {
 				}
 				hint := didYouMean(id.Name, names)
 				if hint == "" {
-					hint = "use an interface, or Equatable (==), Comparable (< >), Hashable (map keys) or Codable (JSON)"
+					hint = "use an interface, or Equatable (==), Comparable (< >), Hashable (map keys), Codable (JSON) or Identity (== as ===)"
 				}
 				c.errorAt(id, hint, "unknown constraint '%s'", id.Name)
 				continue
@@ -366,7 +369,7 @@ func (c *checker) declareGenericStruct(sd *ast.StructDecl) {
 	if c.reserved(sd.Name, "a struct") || c.taken(sd.Name) {
 		return
 	}
-	g := &genericStruct{decl: sd, insts: map[string]*Struct{}}
+	g := &genericStruct{decl: sd, insts: map[string]*Struct{}, identity: c.listsIdentity(sd.Interfaces)}
 	g.params = c.typeParams(sd.TypeParams)
 	c.genStructs[name] = g
 }
@@ -550,7 +553,7 @@ func (c *checker) instStruct(g *genericStruct, args []Type, at ast.Node) *Struct
 		return nil
 	}
 	defer c.enter(g.decl)()
-	s := &Struct{Name: g.decl.Name.Name + "<" + c.instanceArgs(args) + ">", Module: c.mod, Base: g.decl.Name.Name, Args: args, Decl: g.decl, generic: g, abstract: abstract}
+	s := &Struct{Name: g.decl.Name.Name + "<" + c.instanceArgs(args) + ">", Module: c.mod, Base: g.decl.Name.Name, Args: args, Decl: g.decl, generic: g, abstract: abstract, identity: g.identity}
 	if !abstract {
 		s.Decl = ast.Clone(g.decl)
 		c.callerDefaults(s.Decl)
@@ -781,6 +784,8 @@ func constraintHint(cst string) string {
 		return "Hashable types are int, string, bool, Bytes, enums whose cases carry no values, records of those, and structs and enums that list Hashable"
 	case "Codable":
 		return codableHint(Void)
+	case "Identity":
+		return "Identity types are structs that list Identity or implement an interface that extends it, and those interfaces"
 	}
 	return "Equatable types are int, float, bool, string, Bytes, enums whose cases carry no values, structs that define operator ==, structs and enums that list Equatable or Hashable, and lists, maps, optionals and records of those"
 }
@@ -796,6 +801,15 @@ func satisfies(t Type, constraint string) bool {
 		return mapKeyType(t)
 	case "Codable":
 		return codable(t)
+	case "Identity":
+		switch t := t.(type) {
+		case *Struct:
+			return t.IdentityEq()
+		case *Interface:
+			return identityIface(t)
+		case *TypeParam:
+			return t.Has("Identity")
+		}
 	}
 	return false
 }

@@ -80,6 +80,11 @@ func (c *checker) notValueReasons(s *Struct, nested bool) []string {
 	}
 	listed := false
 	for _, te := range d.Interfaces {
+		if te.Module == "" && len(te.Args) == 0 && te.Name == "Identity" && s.identity {
+			why = append(why, "it lists Identity, which compares by identity, and a value struct has none")
+			listed = true
+			continue
+		}
 		if te.Module != "" || len(te.Args) > 0 || te.Name != "Equatable" && te.Name != "Hashable" && te.Name != "Codable" {
 			why = append(why, "it lists "+ast.TypeString(te)+", and only Equatable, Hashable and Codable keep it inline")
 			listed = true
