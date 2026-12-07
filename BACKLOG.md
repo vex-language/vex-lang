@@ -330,7 +330,7 @@ Goal: code that runs inside a frame can't allocate, block or wait, checked at co
 - [ ] **V-918** `@frameSafe` on functions, methods, getters, `init`s and `extern fn`s: the checker for allocation, blocking, waiting and recursion with errors at the expression and the call chain; standard library marks checked against `runtime.stats()`; `os.isDebug` and `assert` exemptions; `@frameUnsafe("reason")` and `vex check --frame-report` (L)
 - [ ] **V-919** Frame safety across code: inference within a package, marks required at package boundaries, interface requirements, `@frameSafe fn` types and closure literals, generics checked per instance (M)
 - [ ] **V-920** The run-time frame check in debug and test builds (`VEX_FRAME_SAFE`), `reserve` and `capacity` with growth past capacity reported, and `--sanitize realtime` marking frame-safe C for clang's RTSan (M)
-- [ ] **V-921** Non-escaping closure parameters for user functions: closures passed where the compiler proves they don't escape get stack environments, as the built-in helpers' closures do (M)
+- [x] **V-921** Non-escaping closure parameters for user functions: closures passed where the compiler proves they don't escape get stack environments, as the built-in helpers' closures do (M) (done by V-887, #322)
 
 ### Editor plugins
 
