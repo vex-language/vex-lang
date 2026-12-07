@@ -129,7 +129,7 @@ func (c *checker) ctorSlots(s *Struct) []slot {
 		return slots
 	}
 	for i := range slots {
-		if f := s.Field(slots[i].name); f != nil && f.Decl != nil && !c.reach(f.Decl.Pub, f.Decl.Internal, s.Module) {
+		if f := s.Field(slots[i].name); f != nil && f.Decl != nil && !f.Decl.PubInit && !c.reach(f.Decl.Pub, f.Decl.Internal, s.Module) {
 			slots[i].hiddenIn = s
 		}
 	}
@@ -167,10 +167,10 @@ func (c *checker) hiddenValue(v ast.Expr, t Type) {
 func (c *checker) hiddenNoDefault(e *ast.CallExpr, s slot) {
 	st := s.hiddenIn
 	what, outside := "private", st.Module.String()
-	hint := fmt.Sprintf("give '%s' a default or mark it pub, or add a pub static fn that creates it", s.name)
+	hint := fmt.Sprintf("give '%s' a default or mark it pub or pub(init), or add a pub static fn that creates it", s.name)
 	if st.Field(s.name).Decl.Internal {
 		what, outside = "internal and has no default", "its package"
-		hint = fmt.Sprintf("give '%s' a default, or add a pub static fn to %s that creates it", s.name, st.Module)
+		hint = fmt.Sprintf("give '%s' a default or mark it pub(init), or add a pub static fn to %s that creates it", s.name, st.Module)
 	}
 	if strings.HasPrefix(st.Module.Path, "vex:") {
 		hint = fmt.Sprintf("use a function of %s that makes one", st.Module)
@@ -393,6 +393,9 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 	if name == "zip" {
 		return c.zipCall(e)
 	}
+	if name == "freeze" && c.pending[name] == 0 {
+		return c.freezeCall(e)
+	}
 	c.checkArgs(e)
 	var names []string
 	for n := range c.funcs {
@@ -606,6 +609,9 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		hint := didYouMean(name, ifaceNames(recv))
 		if tp, ok := recv.(*TypeParam); ok && hint == "" {
 			hint = fmt.Sprintf("require an interface that has it: <%s: Name>", tp.Name)
+			if name == "freeze" {
+				hint = "freeze(x) takes a value of any type and freezes it if it is a list, map or set"
+			}
 			for _, i := range c.info.Interfaces {
 				if i.Method(name) != nil {
 					hint = fmt.Sprintf("require it: <%s: %s>", tp.Name, i.Name)

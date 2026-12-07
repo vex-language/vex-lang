@@ -320,6 +320,11 @@ type Field struct {
 	// package can change.
 	InternalSet bool
 
+	// Set for `pub(init) name: T`, which is a parameter of the constructor
+	// wherever the struct can be created, though the field itself is only
+	// visible as [Pub] and [Internal] say.
+	PubInit bool
+
 	// The width of a C bitfield, `flags: uint32 : 3`; 0 for other fields.
 	Bits int
 

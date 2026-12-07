@@ -346,6 +346,17 @@
           }
         },
         {
+          "match": "\\b(pub)(\\()(init)(\\))",
+          "captures": {
+            "1": {
+              "name": "storage.modifier.vex"
+            },
+            "3": {
+              "name": "storage.modifier.vex"
+            }
+          }
+        },
+        {
           "match": "\\b(private)(\\()(set)(\\))",
           "captures": {
             "1": {

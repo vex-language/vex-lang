@@ -11,6 +11,7 @@ pub struct Counter: Equatable, Codable {
         }
     }
     let ticks: Stream<int>
+    pub(init) seed: int
     init {
         count = 1
     }

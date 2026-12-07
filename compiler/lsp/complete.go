@@ -16,7 +16,7 @@ import (
 
 // Names of the built-in functions and types, offered everywhere.
 var (
-	builtinFuncs = []string{"print", "println", "eprint", "eprintln", "input", "panic", "assert", "str", "expect"}
+	builtinFuncs = []string{"print", "println", "eprint", "eprintln", "input", "panic", "assert", "str", "expect", "freeze"}
 	builtinTypes = []string{"int", "float", "bool", "string", "Error"}
 
 	// Words that start declarations without being keywords.
@@ -590,14 +590,14 @@ func (s *server) signatureHelp(p positionParams) any {
 		pa, pf := s.analyzeText(d, text[:paren]+"()"+closers(prefix)+text[lineEnd(text, off):])
 		if pf != nil && pa.index != nil {
 			if r := pf.refAt(paren); r != nil && r.end == paren {
-				sym = r.sym
+				sym, f = r.sym, pf
 			}
 		}
 	}
 	if sym == nil {
 		return nil
 	}
-	label, params, doc := callSignature(sym)
+	label, params, doc := callSignature(sym, f)
 	if label == "" {
 		return nil
 	}
@@ -657,9 +657,18 @@ func openCall(text string, off int) (paren, arg int, named string) {
 	return -1, 0, ""
 }
 
-// Returns the label of what [sym] calls, the byte ranges of its
-// parameters in the label, and its doc comment.
-func callSignature(sym *symbol) (string, [][2]int, string) {
+// Reports whether [fd], a field of a struct declared in [owner], is a
+// parameter of its constructor in [from].
+func ctorParam(fd *ast.Field, owner, from *fileInfo) bool {
+	if fd == nil || owner == nil || owner.mod == from.mod || fd.PubInit {
+		return true
+	}
+	return fd.Pub && (!fd.Internal || owner.mod.PackageID() == from.mod.PackageID())
+}
+
+// Returns the label of what [sym] calls in file [from], the byte ranges of
+// its parameters in the label, and its doc comment.
+func callSignature(sym *symbol, from *fileInfo) (string, [][2]int, string) {
 	var b strings.Builder
 	var params [][2]int
 	add := func(text string) {
@@ -688,7 +697,7 @@ func callSignature(sym *symbol) (string, [][2]int, string) {
 	case *types.Struct:
 		b.WriteString(o.Name + "(")
 		for _, f := range o.Fields {
-			if f.ByInit {
+			if f.ByInit || !ctorParam(f.Decl, sym.file, from) {
 				continue
 			}
 			text := f.Name + ": " + f.Type.String()

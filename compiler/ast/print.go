@@ -413,6 +413,9 @@ func build(n Node) *tree {
 			if f.PrivateSet {
 				label = "private(set) " + label
 			}
+			if f.PubInit {
+				label = "pub(init) " + label
+			}
 			if f.Pub {
 				label = "pub " + label
 			}

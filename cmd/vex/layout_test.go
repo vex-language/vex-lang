@@ -192,7 +192,7 @@ func TestInternalFieldsInInitializer(t *testing.T) {
 		"field 'tag' of ui.Node is internal to its package, so it isn't a parameter of the initializer here\n --> " + filepath.Join(app, "main.vx") + ":6:32",
 		"leave it out: only code in its own package can set it",
 		"ui.Key can't be created outside its package because field 'id' is internal and has no default\n --> " + filepath.Join(app, "main.vx") + ":7:13",
-		"give 'id' a default, or add a pub static fn to src/core that creates it",
+		"give 'id' a default or mark it pub(init), or add a pub static fn to src/core that creates it",
 		"too many arguments: ui.Node takes 2 arguments",
 		"field 'tag' of ui.Node is internal to its package, so it isn't a parameter of copy here",
 	} {

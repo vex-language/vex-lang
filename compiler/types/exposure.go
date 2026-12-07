@@ -32,9 +32,13 @@ func (c *checker) declExposes(d ast.Decl) {
 		what := fmt.Sprintf("struct '%s'", d.Name.Name)
 		c.paramsExpose(d.TypeParams, nil, "pub "+what, what)
 		for _, f := range d.Fields {
-			if f.Pub {
+			if f.Pub || f.PubInit {
+				mark := "pub"
+				if !f.Pub {
+					mark = "pub(init)"
+				}
 				field := fmt.Sprintf("field '%s'", f.Name.Name)
-				c.exposes(f.Type, d.TypeParams, fmt.Sprintf("pub %s of %s", field, d.Name.Name), field)
+				c.exposes(f.Type, d.TypeParams, fmt.Sprintf("%s %s of %s", mark, field, d.Name.Name), field)
 			}
 		}
 		c.membersExpose(d.Name.Name, d.TypeParams, d.Methods, d.Consts)

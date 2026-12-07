@@ -390,6 +390,8 @@ func TestFields(t *testing.T) {
     let id: int
     pub private(set) balance = 0
     note = "none"
+    pub(init) private(set) owner: string
+    internal pub(init) let code: int
     init {
         balance = 1
     }
@@ -399,7 +401,7 @@ func TestFields(t *testing.T) {
 	if errs != nil {
 		t.Fatalf("unexpected errors:\n%v", errs)
 	}
-	want := `(pub struct Account let field id: int (pub private(set) field balance 0) (field note "none") (init (block (= balance 1))))`
+	want := `(pub struct Account let field id: int (pub private(set) field balance 0) (field note "none") pub(init) private(set) field owner: string pub pub(init) let field code: int (init (block (= balance 1))))`
 	if got := ast.Sexpr(f.Decls[0]); got != want {
 		t.Errorf("\n got: %s\nwant: %s", got, want)
 	}

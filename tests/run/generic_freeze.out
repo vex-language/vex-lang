@@ -1,0 +1,19 @@
+true true true
+true [3]
+true true
+true [4]
+[]
+true
+1 1.5 s true
+5
+true false
+Size(width: 1, height: 2)
+Shape.path(points: [1]) Shape.dot false
+false
+false
+true false
+8
+made
+true true true
+3 pond
+pond iced tea

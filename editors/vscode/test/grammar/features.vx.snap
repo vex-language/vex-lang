@@ -86,6 +86,16 @@
 #                     ^ source.vex keyword.operator.comparison.vex
 #                      ^^^ source.vex support.type.primitive.vex
 #                         ^ source.vex keyword.operator.comparison.vex
+>    pub(init) seed: int
+#^^^^ source.vex
+#    ^^^ source.vex storage.modifier.vex
+#       ^ source.vex
+#        ^^^^ source.vex storage.modifier.vex
+#            ^ source.vex
+#             ^^^^^ source.vex
+#                  ^ source.vex punctuation.separator.colon.vex
+#                   ^ source.vex
+#                    ^^^ source.vex support.type.primitive.vex
 >    init {
 #^^^^ source.vex
 #    ^^^^ source.vex storage.type.function.vex

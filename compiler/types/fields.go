@@ -99,6 +99,9 @@ func (c *checker) initBlock(s *Struct) {
 					f.ByInit = true
 				}
 			}
+			if f.ByInit && f.Decl.PubInit && (s.generic == nil || s.abstract) {
+				c.errorAt(f.Decl.Name, "remove pub(init), or don't set it in init", "init sets the let field '%s', so it can't be a pub(init) parameter", f.Name)
+			}
 		}
 	}
 }

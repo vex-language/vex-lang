@@ -12,7 +12,7 @@
 - Settings: `vex.env`, `vex.trace.server`, `vex.codeLens.enabled`, `vex.build.mode`, `vex.build.target`, `vex.build.sanitizers` and `vex.test.timeout`.
 - Tasks for `check`, `fmt`, `doc`, `get`, `doctor` and `deploy`, with `programArgs`, `mode` and `host` properties.
 - A getting-started walkthrough, an editor context menu, Explorer context menu entries and keyboard shortcuts.
-- Highlighting of `vex` code blocks in Markdown, and of `extension type`, `private(set)`, `didSet`, `oldValue`, `it`, `union` and the stream, channel and derived-interface types.
+- Highlighting of `vex` code blocks in Markdown, and of `extension type`, `private(set)`, `pub(init)`, `didSet`, `oldValue`, `it`, `union` and the stream, channel and derived-interface types.
 - 35 more snippets, 72 in all.
 - Workspace Trust support: nothing runs `vex` in an untrusted folder.
 - Semantic highlighting, inlay hints for inferred types, highlights of the name under the cursor and Go to Symbol in Workspace, from the language server.
