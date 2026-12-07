@@ -1,0 +1,39 @@
+// A field with `didSet` may leave its type to its default value, which is
+// then the type of `oldValue` too.
+struct Size {
+    let width: int
+}
+
+struct Panel {
+    count = 2 {
+        didSet { println("count {oldValue + 1} {count}") }
+    }
+    title = "a" {
+        didSet { println("title {oldValue.len} {title}") }
+    }
+    sizes = [Size(width: 1)] {
+        didSet { println("sizes {oldValue[0].width} {sizes.len}") }
+    }
+    inner = Inner() {
+        didSet { println("inner {oldValue.ratio} {inner.ratio}") }
+    }
+}
+
+struct Inner {
+    ratio = 0.5 {
+        didSet {
+            let half: float = oldValue / 2.0
+            println("ratio {half} {ratio}")
+        }
+    }
+}
+
+fn main() {
+    let p = Panel()
+    p.count = 5
+    p.count += 1
+    p.title = "long"
+    p.sizes = []
+    p.inner.ratio = 1.5
+    p.inner = Inner(ratio: 3.5)
+}

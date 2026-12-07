@@ -359,6 +359,7 @@ Goal: code that runs inside a frame can't allocate, block or wait, checked at co
 - [x] **V-907** Idle collection never wraps its heap counters: `vx_collect_idle` treats a heap below its last base as nothing new and a base past the trigger as a collection that is due, instead of subtracting unsigned sizes that wrap around (S)
 - [x] **V-904** Awaits in deferred blocks of a cancelled task return at once with their value when it is there (`await quick()` gives 5, `time.sleep` ends at once, also in the async functions the block calls), as the docs say, instead of the first `await` silently ending the block; one with no value ends that block only, for tasks and for streams left early (S)
 - [x] **V-903** Stack closures and iterators never escape: only the function arguments a built-in member calls and never keeps get a stack environment (not `reduce`'s starting value or `getOrPut`'s key), and an iterator struct with a `didSet` field stays on the heap, since `didSet` sees `self` (S)
+- [x] **V-925** `didSet` on a field without a written type (`count = 2 { didSet { ... } }`) gives `oldValue` the type of the default value; it had none, and the generated C didn't compile (S)
 
 ---
 

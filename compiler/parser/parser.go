@@ -1735,7 +1735,6 @@ func (p *parser) operatorDecl() *ast.FuncDecl {
 	return fn
 }
 
-// Parses the `{ didSet { ... } }` block after field [f].
 // Reports whether the `{` at the current token may start a trailing
 // block. In a field's default value, a block starting with `didSet`
 // belongs to the field.
@@ -1759,6 +1758,7 @@ func (p *parser) observerAt(k int) bool {
 	return t.Kind == lexer.Ident && (t.Text == "didSet" || t.Text == "willSet")
 }
 
+// Parses the `{ didSet { ... } }` block after field [f].
 func (p *parser) observer(f *ast.Field) *ast.FuncDecl {
 	p.next()
 	p.skipNewlines()
