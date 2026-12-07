@@ -1,0 +1,33 @@
+// Mistakes with the built-in function `freeze`.
+fn nothing() {}
+
+fn early() {
+    let xs = freeze([1])
+    fn freeze(x: [int]) -> [int] => x
+}
+
+fn keep<T>(x: T) -> T {
+    x.freeze()
+    return freeze(x)
+}
+
+fn main() {
+    freeze()
+    freeze([1], [2])
+    freeze(value: [1])
+    freeze([1]) { 2 }
+    freeze(nothing())
+    let s: string = freeze([1])
+    freeze<int>(1)
+    keep([1])
+}
+
+// error: 5:14: local function 'freeze' is used before it is declared
+// error: 10:7: T has no method 'freeze'
+// error: 15:5: freeze takes 1 value
+// error: 16:5: freeze takes 1 value
+// error: 17:5: freeze takes 1 value
+// error: 18:5: freeze takes 1 value
+// error: 19:12: this expression has no value
+// error: 20:21: expected string, found [int]
+// error: 21:12: 'freeze' is not generic, so it takes no type arguments

@@ -16,7 +16,7 @@ import (
 
 // Names of the built-in functions and types, offered everywhere.
 var (
-	builtinFuncs = []string{"print", "println", "eprint", "eprintln", "input", "panic", "assert", "str", "expect"}
+	builtinFuncs = []string{"print", "println", "eprint", "eprintln", "input", "panic", "assert", "str", "expect", "freeze"}
 	builtinTypes = []string{"int", "float", "bool", "string", "Error"}
 
 	// Words that start declarations without being keywords.

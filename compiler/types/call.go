@@ -393,6 +393,9 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 	if name == "zip" {
 		return c.zipCall(e)
 	}
+	if name == "freeze" && c.pending[name] == 0 {
+		return c.freezeCall(e)
+	}
 	c.checkArgs(e)
 	var names []string
 	for n := range c.funcs {
@@ -606,6 +609,9 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		hint := didYouMean(name, ifaceNames(recv))
 		if tp, ok := recv.(*TypeParam); ok && hint == "" {
 			hint = fmt.Sprintf("require an interface that has it: <%s: Name>", tp.Name)
+			if name == "freeze" {
+				hint = "freeze(x) takes a value of any type and freezes it if it is a list, map or set"
+			}
 			for _, i := range c.info.Interfaces {
 				if i.Method(name) != nil {
 					hint = fmt.Sprintf("require it: <%s: %s>", tp.Name, i.Name)

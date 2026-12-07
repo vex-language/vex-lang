@@ -1,0 +1,2 @@
+/// Has a function called `freeze`, which an import gives.
+pub fn freeze(s: string) -> string => "iced {s}"

@@ -714,6 +714,30 @@ fn main() {
 	}
 }
 
+func TestFreezeCompletion(t *testing.T) {
+	for _, tt := range []struct {
+		decl    string
+		builtin bool
+	}{{"", true}, {"fn freeze(x: int) -> int => x\n", false}} {
+		src := tt.decl + "fn main() {\n    let n = freeze(1)\n    println(n)\n}\n"
+		dir := writeFiles(t, map[string]string{"main.vx": src})
+		c := start(t)
+		uri := c.open(filepath.Join(dir, "main.vx"))
+		if diags := c.diagnostics(uri); len(diags) > 0 {
+			t.Fatalf("diagnostics: %v", diags)
+		}
+		items := labels(t, c.request("textDocument/completion", params(uri, at(t, src, "println", 0, 2))))
+		if it, ok := items["freeze"]; !ok || (it.Detail == "built-in function") != tt.builtin {
+			t.Errorf("completion of freeze after %q: %v", tt.decl, it)
+		}
+		var h hover
+		decodeInto(t, c.request("textDocument/hover", params(uri, at(t, src, "n)", 0, 0))), &h)
+		if !strings.Contains(h.Contents.Value, "let n: int") {
+			t.Errorf("hover of the result after %q: %q", tt.decl, h.Contents.Value)
+		}
+	}
+}
+
 func TestSignatureHelp(t *testing.T) {
 	src := `/// Greets [name] [times] times.
 fn greet(name: string, times: int = 1) -> string {
