@@ -477,7 +477,7 @@ func space(a, b *elem) bool {
 		if endsOperand(a) {
 			return !glued(a, b)
 		}
-		return ak != lexer.Fn && ak != lexer.Throws
+		return ak != lexer.Fn && ak != lexer.Throws && ak != lexer.Pub
 	}
 	return true
 }

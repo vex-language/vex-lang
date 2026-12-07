@@ -517,7 +517,7 @@ func (b *builder) decl(d ast.Decl) *Decl {
 			return x
 		}
 		for _, f := range d.Fields {
-			if b.all || f.Pub && !f.Internal {
+			if b.all || f.Pub && !f.Internal || f.PubInit {
 				m := b.new(Field, f.Name.Name, f, f.Doc)
 				m.Signature = fieldString(f)
 				b.add(x, m)

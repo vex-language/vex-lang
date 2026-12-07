@@ -61,7 +61,7 @@ type parser struct {
 
 // Turns each `internal` that starts a declaration or member into a [lexer.Pub]
 // token, keeping its text, since it is a keyword only there: before a
-// keyword that starts one, or a name, on the same line.
+// keyword that starts one, `pub(init)` or a name, on the same line.
 func markInternal(toks []lexer.Token) {
 	for i := 0; i+1 < len(toks); i++ {
 		t, next := toks[i], toks[i+1]
@@ -71,6 +71,10 @@ func markInternal(toks []lexer.Token) {
 		switch next.Kind {
 		case lexer.Fn, lexer.Async, lexer.Struct, lexer.Enum, lexer.Interface, lexer.Extern, lexer.Const, lexer.Typedef, lexer.Static, lexer.Let, lexer.Var, lexer.Ident:
 			toks[i].Kind = lexer.Pub
+		case lexer.Pub:
+			if i+2 < len(toks) && toks[i+2].Kind == lexer.LParen {
+				toks[i].Kind = lexer.Pub
+			}
 		}
 	}
 }
@@ -1419,9 +1423,13 @@ func (p *parser) literalPattern() ast.Expr {
 // Parses one field or method inside a struct body.
 func (p *parser) member(s *ast.StructDecl) {
 	pub, internal := false, false
-	if p.at(lexer.Pub) {
+	if p.at(lexer.Pub) && p.peek(1).Kind != lexer.LParen {
 		internal = p.next().Text == "internal"
 		pub = true
+	}
+	if p.at(lexer.Pub) && p.peek(1).Kind == lexer.LParen {
+		p.pubInit(s, pub, internal)
+		return
 	}
 	t := p.tok()
 	switch t.Kind {
@@ -1502,6 +1510,33 @@ func (p *parser) member(s *ast.StructDecl) {
 		p.fail(t, "", "expected a field or method, found %s", describe(t))
 	}
 	p.field(s, pub, internal, "", false, t.Pos)
+}
+
+// Parses a field that starts with `pub(init)`, after any `pub` or
+// `internal`.
+func (p *parser) pubInit(s *ast.StructDecl, pub, internal bool) {
+	kw := p.next()
+	p.next()
+	if t := p.tok(); t.Kind != lexer.Ident || t.Text != "init" {
+		p.fail(t, "write pub(init) before a private field the constructor takes everywhere", "expected 'init' after 'pub(', found %s", describe(t))
+	}
+	p.next()
+	p.expect(lexer.RParen)
+	if pub && !internal {
+		p.fail(kw, "remove pub(init)", "a pub field is already a parameter of the constructor everywhere")
+	}
+	t := p.tok()
+	set := t.Kind == lexer.Ident && (t.Text == "private" || t.Text == "internal") && p.peek(1).Kind == lexer.LParen
+	if after := p.peek(1).Kind; t.Kind != lexer.Let && !set && (t.Kind != lexer.Ident || after != lexer.Colon && after != lexer.Assign) {
+		p.fail(t, "write it as pub(init) name: T", "expected a field after 'pub(init)', found %s", describe(t))
+	}
+	n := len(s.Fields)
+	p.member(s)
+	if len(s.Fields) > n {
+		f := s.Fields[n]
+		f.Pub, f.Internal, f.PubInit = pub, internal, true
+		f.Start = kw.Pos
+	}
 }
 
 // Parses a field: `name: T`, `name: T = value` or `name = value`, after
@@ -3433,6 +3468,11 @@ func (p *parser) extensionDecl() *ast.ExtensionDecl {
 				i := 0
 				if p.at(lexer.Pub) {
 					i = 1
+				}
+				for j := 0; j <= i; j++ {
+					if p.peek(j).Kind == lexer.Pub && p.peek(j+1).Kind == lexer.LParen {
+						p.fail(p.peek(j), "compute it instead: get name -> T { ... }", "extensions can't add fields")
+					}
 				}
 				if name := p.peek(i); name.Kind == lexer.Ident && p.peek(i+1).Kind == lexer.Colon {
 					p.fail(name, fmt.Sprintf("compute it instead: get %s -> T { ... }", name.Text), "extensions can't add fields")

@@ -55,6 +55,8 @@ pub struct Box<T: Equatable & Hashable>: Codable {
     pub tags: [string: int] = [:]
     pub label = "a \"b\" \{c\}"
     hidden: int = 0
+    pub(init) seed: int = 0
+    internal pub(init) let origin: int = 0
 
     pub static const limit: int = 1 << 4
     pub static var made = 0
@@ -112,6 +114,8 @@ fn main() {}
   private(set) items: [T] = []
   tags: [string: int] = [:]
   label = "a \"b\" \{c\}"
+  pub(init) seed: int = 0
+  pub(init) let origin: int = 0
   static const limit: int = 1 << 4
   static var made: int
   fn add(item: T, at: int = -1, mode: Mode = .fast) throws -> bool

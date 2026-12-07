@@ -1,0 +1,52 @@
+// `pub(init)` makes a private field a parameter of the constructor in
+// other modules, where it still can't be read or set.
+import "cells"
+import "store"
+import "vex:json"
+import "vex:runtime"
+
+struct Form {
+    name = cells.Cell("")
+    age: cells.Cell<int?> = cells.Cell(nil)
+}
+
+fn main() throws {
+    // Positional, named, inferred and written type arguments.
+    let c = cells.Cell(0)
+    println(c.set(4), c.set(4), c.value, c.value, c.readCount)
+    println(cells.Cell(held: [1, 2]).value, cells.Cell<float>(1).value)
+    let wide: cells.Cell<int?> = cells.Cell(3)
+    println(wide.value ?? 0, wide.set(nil), wide.value ?? -1)
+    let f = Form()
+    f.name.set("Ann")
+    println(f.name.value, f.age.value ?? 18)
+
+    // The value is stored in the cell itself: one object.
+    let before = runtime.stats()
+    let one = cells.Cell(7)
+    let made = runtime.stats().since(before).allocations
+    println(made, one.value)
+
+    // Defaults, init, didSet and copy work as for other fields.
+    let g = cells.Gauge("cpu", low: 5, level: 2)
+    g.raise(by: 3)
+    println(g.show())
+    println(cells.Gauge("mem", level: 40, unit: "MB").show())
+    let h = g.copy(label: "gpu")
+    println(h.show(), g == g.copy())
+
+    // JSON has the private fields, as before.
+    let text = json.encode(cells.Gauge("disk", level: 1))
+    println(text)
+    println((try json.decode<cells.Gauge>(text)).show())
+
+    println(cells.Size(2, h: 3).area, cells.Size(1, 2) == cells.Size(1, 2))
+    println(cells.Button("ok") { "pressed" }.press())
+    println([1.0, 2.0].map(fn(w) => cells.Size(w, 1)).len)
+    let size: fn(float, float) -> cells.Size = cells.Size.new
+    println(size(3, 4).area)
+
+    let s = store.Slot("x")
+    println(s.take() ?? "none", s.take() ?? "none")
+    println(cells.local())
+}

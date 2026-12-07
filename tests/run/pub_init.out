@@ -1,0 +1,16 @@
+true false 4 4 2
+[1, 2] 1.0
+3 true -1
+Ann 18
+1 7
+cpu 8% from 5, span 0, was [5]
+mem 40MB from 0, span 40, was []
+gpu 8% from 5, span 3, was [5] false
+{"label":"disk","low":0,"level":1,"unit":"%","changes":[],"span":1}
+disk 1% from 0, span 1, was []
+6.0 true
+pressed
+2
+12.0
+x none
+a b 3

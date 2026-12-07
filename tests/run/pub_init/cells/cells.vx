@@ -1,0 +1,65 @@
+/// A value that counts its reads, kept in a private field that the
+/// constructor sets.
+pub struct Cell<T: Equatable> {
+    reads: int = 0
+    pub(init) held: T
+
+    pub get value -> T {
+        reads += 1
+        return held
+    }
+
+    pub get readCount -> int => reads
+
+    pub fn set(next: T) -> bool {
+        if next == held {
+            return false
+        }
+        held = next
+        return true
+    }
+}
+
+/// Mixes every kind of field, and an init that sees the parameters.
+pub struct Gauge: Equatable, Codable {
+    pub label: string
+    pub(init) let low: int = 0
+    pub(init) private(set) level: int {
+        didSet {
+            changes.push(oldValue)
+        }
+    }
+    internal pub(init) unit: string = "%"
+    changes: [int] = []
+    pub let span: int
+
+    init {
+        if level < low {
+            level = low
+        }
+        span = level - low
+    }
+
+    pub fn raise(by: int) { level += by }
+    pub fn show() -> string => "{label} {level}{unit} from {low}, span {span}, was {changes}"
+}
+
+@valueStruct
+pub struct Size: Hashable {
+    pub(init) let w: float
+    pub(init) let h: float
+    pub get area -> float => w * h
+}
+
+pub struct Button {
+    pub title: string
+    pub(init) action: fn() -> string
+    pub fn press() -> string => action()
+}
+
+/// In the field's own module nothing changes.
+pub fn local() -> string {
+    let c = Cell(held: "a", reads: 3)
+    let d = c.copy(held: "b")
+    return "{c.held} {d.held} {d.reads}"
+}
