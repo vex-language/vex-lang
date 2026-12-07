@@ -60,6 +60,26 @@ fn sumAll<T>(items: [T], value: fn(T) -> int) -> int {
     return total
 }
 
+fn hasAny(xs: [int], test: fn(int) -> bool) -> bool => xs.any(test)
+
+fn hasAnyVia(xs: [int], test: fn(int) -> bool) -> bool => hasAny(xs, test)
+
+fn each(xs: [int], body: fn(int)) {
+    for x in xs { body(x) }
+}
+
+struct Bag {
+    items: [int]
+
+    fn count(test: fn(int) -> bool) -> int {
+        var n = 0
+        for x in items {
+            if test(x) { n += 1 }
+        }
+        return n
+    }
+}
+
 fn sumIterable(items: Iterable<int>) -> int {
     var total = 0
     for x in items {
@@ -380,6 +400,61 @@ fn main() {
             let above = fn(x: int) -> bool => x > i
             if xs.any(above) { sink += 1 }
         }
+        return runtime.stats().since(before).allocations
+    }
+    report("closure kept in a variable and called") { n in
+        let before = runtime.stats()
+        for i in 0..n {
+            let plus = fn(x: int) -> int => x + i
+            sink += plus(1)
+        }
+        return runtime.stats().since(before).allocations
+    }
+    report("closure passed to a function") { n in
+        let xs = ints(4)
+        let before = runtime.stats()
+        for i in 0..n {
+            if hasAny(xs, fn(x) => x > i) { sink += 1 }
+        }
+        return runtime.stats().since(before).allocations
+    }
+    report("closure passed through two functions") { n in
+        let xs = ints(4)
+        let before = runtime.stats()
+        for i in 0..n {
+            if hasAnyVia(xs, fn(x) => x > i) { sink += 1 }
+        }
+        return runtime.stats().since(before).allocations
+    }
+    report("closure kept in a variable passed to a function") { n in
+        let xs = ints(4)
+        let before = runtime.stats()
+        for i in 0..n {
+            let above = fn(x: int) -> bool => x > i
+            if hasAny(xs, above) { sink += 1 }
+        }
+        return runtime.stats().since(before).allocations
+    }
+    report("trailing block passed to a function, capturing a var") { n in
+        let xs = ints(4)
+        let before = runtime.stats()
+        for i in 0..n {
+            var total = 0
+            each(xs) { x in total += x + i }
+            sink += total
+        }
+        return runtime.stats().since(before).allocations
+    }
+    report("closure passed to a method") { n in
+        let bag = Bag(items: ints(4))
+        let before = runtime.stats()
+        for i in 0..n { sink += bag.count { it > i } }
+        return runtime.stats().since(before).allocations
+    }
+    report("closure passed to a generic function") { n in
+        let xs = ints(4)
+        let before = runtime.stats()
+        for i in 0..n { sink += sumAll(xs, fn(x) => x * i) }
         return runtime.stats().since(before).allocations
     }
     report("map") { n in

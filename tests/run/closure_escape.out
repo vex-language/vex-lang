@@ -1,0 +1,26 @@
+escaping parameters
+stored in a global list: 0 3
+stored in a struct field: 6 0
+stored in a local list that is returned: 0 9
+captured by a closure: 0 13
+captured by a closure inside a helper: 0 45
+returned: 0 18
+passed to a function that keeps it: 0 21
+used in defer: 24 24
+generator: 55 0
+recursion: 30 30
+mutual recursion: 33 33
+interface call: 36 36
+function value: 0 39
+async: 42
+escaping locals
+local stored: 45 45
+local returned: 0 48
+local captured: 51 52
+local passed to a function that keeps it: 54 54
+local var: 0 57
+local used in defer: 60 60
+local passed to an interface method: 63 63
+non-escaping
+passed to a function: 4 0
+kept in a local and called: 15 0
