@@ -930,12 +930,13 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	update := fs.Bool("update-snapshots", false, "set testing.updateSnapshots, so snapshot tests write what they see")
 	release := fs.Bool("release", false, "build the tests as vex build builds a program: os.isDebug false, no stack traces")
 	archive := fs.Bool("archive", false, "build the tests into a static library whose vex_test_main runs them")
-	targetName := fs.String("target", "", "the system to build the tests for, with --archive")
-	minOS := fs.String("min-os", "", "the oldest iOS or macOS version the tests run on, with --archive")
+	targetName := fs.String("target", "", "the system to build the tests for: with --archive, any; without, this one or an android-* target, which runs them on a device")
+	minOS := fs.String("min-os", "", "the oldest iOS or macOS version the tests run on, or the Android API level")
+	serial := fs.String("serial", "", "the Android device to run the tests on when several are connected (default: $ANDROID_SERIAL)")
 	out := fs.String("o", "", "the static library to write, with --archive")
 	mode := addModeFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: vex test [file or folder] [-filter text] [-timeout seconds] [--update-snapshots] [--release | --debug] [--opt level] [--sanitize=list] [--archive [--target os-arch] [--min-os version] [-o output]]")
+		fmt.Fprintln(stderr, "Usage: vex test [file or folder] [-filter text] [-timeout seconds] [--update-snapshots] [--release | --debug] [--opt level] [--sanitize=list] [--target android-arch [--serial serial] [--min-os level]] [--archive [--target os-arch] [--min-os version] [-o output]]")
 	}
 	var files []string
 	for len(args) > 0 {
@@ -977,6 +978,7 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	defer stop.release()
 	opts, project := testOptions(target(files))
 	opts.Release, opts.Target = *release, sys
+	onDevice := !*archive && sys.OS == "android"
 	prog, info, code := loadWith(opts, project, stderr)
 	if code != exitOK {
 		return code
@@ -989,6 +991,14 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 		ccOpts.Output = cc.Archive
 		ccOpts.MinOS = *minOS
 		return buildTestArchive(prog, info, ccOpts, project, opts.TestDir, *out, !*release, stdout, stderr)
+	}
+	ccOpts.MinOS = *minOS
+	var device *testDevice
+	if onDevice {
+		var code int
+		if device, code = chooseDevice(*serial, stderr); code != exitOK {
+			return code
+		}
 	}
 	dir, err := os.MkdirTemp("", "vex-test-")
 	if err != nil {
@@ -1011,6 +1021,9 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	if *update {
 		args[2] = "1"
 	}
+	if device != nil {
+		return device.run(sys, exe, project, args, stop, stdout, stderr)
+	}
 	return execute(exe, args, stdout, stderr)
 }
 
@@ -1021,6 +1034,16 @@ func testArchiveError(fs *flag.FlagSet, archive bool, sys cc.Target) string {
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	if !archive {
 		switch {
+		case sys.OS == "android":
+			switch {
+			case set["o"]:
+				return "-o builds a test library; add --archive"
+			case set["update-snapshots"]:
+				return "--update-snapshots can't write snapshots back from a device; run it on this computer"
+			}
+			return ""
+		case set["serial"]:
+			return "--serial chooses the Android device the tests run on, with an android-* target"
 		case sys.OS == "ios":
 			return fmt.Sprintf("vex test can't run tests for %s: an iOS app is built and launched by Xcode; build them into a static library with vex test --target %s --archive and return vex_test_main(argc, argv) from the host's main", sys, sys)
 		case sys != cc.Host() && sys.Freestanding():
@@ -1033,6 +1056,8 @@ func testArchiveError(fs *flag.FlagSet, archive bool, sys cc.Target) string {
 		return ""
 	}
 	switch {
+	case set["serial"]:
+		return "--serial chooses the device the tests run on, which --archive doesn't run them on"
 	case sys.Freestanding():
 		return fmt.Sprintf("%s has no operating system to load a library; run tests on this computer instead", sys)
 	case set["filter"] || set["timeout"] || set["update-snapshots"]:

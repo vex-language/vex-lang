@@ -25,7 +25,9 @@ It never installs anything itself.
 
 The C toolchain is needed to build programs, git to download packages with
 vex get, and Xcode (on macOS) and the Android SDK, NDK and a JDK only to
-build apps for phones, so problems with those are warnings.
+build apps for phones (and the Platform-Tools' adb to run tests on a phone or
+emulator with vex test --target android-*), so problems with those are
+warnings.
 
 Flags:
   -v, --verbose     show where each tool was found, and more details
@@ -610,7 +612,7 @@ func (d *doctor) androidTools(s *section, sdk string) {
 		}
 		s.ok("Platform-tools %sat %s", rev, adb)
 	} else {
-		s.warn("The Android SDK Platform-Tools (adb) aren't installed", "Install them in "+sdkTools)
+		s.warn("The Android SDK Platform-Tools (adb) aren't installed", "Install them in "+sdkTools+"; vex test --target android-* runs tests on a device through adb")
 	}
 }
 

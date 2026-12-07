@@ -144,7 +144,8 @@ package.toml follow --target.
                     [platforms], else 26). --shared builds lib<name>.so for
                     System.loadLibrary, with 16 KB pages; its stdout and
                     stderr go to logcat, tagged with its name. A program runs
-                    from adb shell. os.target is android. TLS in vex:net and
+                    from adb shell, and tests run on a device with vex test
+                    --target. os.target is android. TLS in vex:net and
                     vex:crypto aren't available yet
   rp2040            experimental: a Raspberry Pi Pico's RP2040, with no
                     operating system, as <out>.elf, or with -o <name>.uf2
@@ -228,9 +229,30 @@ func init() {
 				"  --archive         build the tests into a static library and header for a\n" +
 				"                    host app instead of running them\n" +
 				"  --target os-arch  the system to build the library for, such as\n" +
-				"                    ios-sim-arm64 (default: this one); needs --archive\n" +
-				"  --min-os version  the oldest iOS or macOS version the library runs on\n" +
+				"                    ios-sim-arm64 (default: this one); needs --archive, except\n" +
+				"                    android-arm64, android-armv7 and android-x64, which run the\n" +
+				"                    tests on a device (see below)\n" +
+				"  --min-os version  the oldest iOS or macOS version the library runs on, or\n" +
+				"                    the Android API level the tests are built for (default: 26)\n" +
+				"  --serial serial   the Android device to run the tests on (default:\n" +
+				"                    $ANDROID_SERIAL, else the only one connected)\n" +
 				"  -o output         the library to write, or the folder for several\n" + modeHelp +
+				"\nWith --target android-arm64, android-armv7 or android-x64 and no --archive, the\n" +
+				"tests are built for Android and run on a phone or emulator through adb (from\n" +
+				"the Android SDK's platform-tools, found on the PATH or in ANDROID_HOME). With\n" +
+				"one device connected it is used; with several, name one with --serial or\n" +
+				"ANDROID_SERIAL. Every call to adb after that carries -s <serial>, vex never\n" +
+				"starts or stops the adb server, and the device's ABI must match the target\n" +
+				"(arm64-v8a, armeabi-v7a or x86_64). The test program and, for a project, its\n" +
+				"files (leaving out hidden ones) are copied into a folder of its own under\n" +
+				"/data/local/tmp, which is removed afterwards, also after a failure, a crash or\n" +
+				"Ctrl+C; tests run with the project folder there as their working directory, so\n" +
+				"relative paths such as testdata/in.txt find their files. Output and exit status\n" +
+				"are the tests' own, standard output and error kept apart. Ctrl+C stops the\n" +
+				"tests on the device too. Variables starting with VEX_ are passed on.\n" +
+				"testing.testFile is a path on this computer, which the device doesn't have,\n" +
+				"and --update-snapshots can't write back from there. The device needs Android 7.0\n" +
+				"(API 24) or later.\n" +
 				"\nWithout --release, os.isDebug is true and runtime errors list the calls that\nled to them. A failing expect shows its own file and line and the compared\nvalues in both modes; with --release, a runtime error in a test shows the\nline it happened on but not the calls that led there.\n" +
 				"\nWith --archive, the library's int vex_test_main(int argc, char **argv) starts\nthe runtime, runs the tests, prints what vex test prints and returns its exit\nstatus, so a host's main is return vex_test_main(argc, argv);. It reads\n-filter, -timeout and --update-snapshots from argv; vex test --archive takes\nnone of them. iOS can't fork, so the tests run one after another in the\nhost's process: a runtime error, crash or timeout ends the run after naming\nthe test. testing.testFile is the path the file had at build time. A project\nwith tests in several modules builds a library for each.\n"},
 		{"bind", "c <header> [flags]", "Write Vex declarations for a C header", runBind, bindHelp},

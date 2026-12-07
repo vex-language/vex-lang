@@ -55,6 +55,18 @@ func FindNDK() string {
 			return dir
 		}
 	}
+	sdks := AndroidSDKs()
+	for _, sdk := range sdks {
+		if dir := NewestNDK(sdk); dir != "" {
+			return dir
+		}
+	}
+	return ""
+}
+
+// Returns the folders an Android SDK may be in: `$ANDROID_HOME`, then
+// `$ANDROID_SDK_ROOT`, then where Android Studio installs it.
+func AndroidSDKs() []string {
 	var sdks []string
 	for _, key := range []string{"ANDROID_HOME", "ANDROID_SDK_ROOT"} {
 		if dir := getenv(key); dir != "" {
@@ -64,12 +76,7 @@ func FindNDK() string {
 	if sdk := defaultAndroidSDK(); sdk != "" {
 		sdks = append(sdks, sdk)
 	}
-	for _, sdk := range sdks {
-		if dir := NewestNDK(sdk); dir != "" {
-			return dir
-		}
-	}
-	return ""
+	return sdks
 }
 
 // Returns the folder Android Studio installs the Android SDK in, or "".

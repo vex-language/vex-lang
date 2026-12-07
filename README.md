@@ -211,6 +211,7 @@ vex clean                   # empty the build cache and the package cache
 vex bind c sqlite3.h --prefix sqlite3_,SQLITE_ -o sqlite.vx  # Vex declarations for a C header
 vex repl                    # type lines of Vex and see their results
 vex doctor                  # check the C compiler, git, Xcode and Android tools
+vex test --target android-arm64  # run the tests on a phone or emulator through adb
 vex lsp                     # the language server that editors start
 vex version                 # the toolchain version, also runtime.version in programs
 ```

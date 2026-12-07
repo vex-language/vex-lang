@@ -371,7 +371,7 @@ func TestDoctorAndroid(t *testing.T) {
 		"    • Android Studio 2024.1 at /opt/android-studio\n" +
 		"    ! $ANDROID_HOME is /gone, which doesn't exist\n      Set $ANDROID_HOME to the Android SDK folder, or unset it\n" +
 		"    • Android SDK at /sdk (from $ANDROID_SDK_ROOT)\n" +
-		"    ! The Android SDK Platform-Tools (adb) aren't installed\n      Install them in " + sdkTools + "\n" +
+		"    ! The Android SDK Platform-Tools (adb) aren't installed\n      Install them in " + sdkTools + "; vex test --target android-* runs tests on a device through adb\n" +
 		"    • NDK 21.4.7075529 at /sdk/ndk-bundle, for API level 26 and later by default\n" +
 		"    ! Java 11.0.26 at /jdk11/bin/java (from $JAVA_HOME) is too old; Android builds need JDK 17 or newer\n" +
 		"      Set $JAVA_HOME to Android Studio's JDK: /opt/android-studio/jbr\n"
