@@ -47,6 +47,19 @@ func (c *checker) perTypeMethod(i *Interface, f *Func) {
 	c.info.Funcs = append(c.info.Funcs, f)
 }
 
+// Marks [m], a default declared by an interface, as per-type when its
+// body uses `Self`, as for [perTypeMethod]. Its signature can't use Self:
+// such requirements have no default.
+func (c *checker) perTypeDefault(m *Func) {
+	if !bodyUsesSelf(m.Decl) {
+		return
+	}
+	if m.Async {
+		c.errorAt(m.Decl.Name, "remove async, or Self", "an async default can't use Self")
+	}
+	m.PerType = true
+}
+
 // Returns the copy of the per-type method [f] for type [t], creating it
 // on first use, or [f] itself when [t] is an interface, a type parameter
 // or the generic form of a type, whose calls pick the copy at run time or
@@ -83,6 +96,11 @@ func (c *checker) perTypeCopy(t Type, f *Func) *Func {
 	c.info.FuncOf[md] = cp
 	c.info.Funcs = append(c.info.Funcs, cp)
 	env := ownerEnv(cp)
+	if i := f.Iface; i != nil && i.generic != nil {
+		for n, p := range c.ifaceParams(i.generic) {
+			env[p.Name] = i.Args[n]
+		}
+	}
 	c.withEnv(env, func() { c.signature(cp) })
 	c.jobs = append(c.jobs, func() {
 		c.withEnv(env, func() {
@@ -91,4 +109,13 @@ func (c *checker) perTypeCopy(t Type, f *Func) *Func {
 		})
 	})
 	return cp
+}
+
+// Returns the copy for [t] of [m], a method of [t], when [m] is a
+// per-type default, so a call on a value of known type runs it directly.
+func (c *checker) ownCopy(t Type, m *Func) *Func {
+	if !m.PerType || m.Iface == nil {
+		return m
+	}
+	return c.perTypeCopy(t, m)
 }

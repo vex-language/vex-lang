@@ -668,15 +668,21 @@ type Func struct {
 	// the parameters and the instances. [TypeArgs] is then the parameters.
 	gen *genericMethod
 
-	// Set for a method an interface extension adds whose body uses
-	// `Self`. Each implementing type gets its own copy, one of [Copies],
-	// and calls on interface values pick the copy for the value's type.
+	// Set for a method an interface extension adds, or an interface
+	// default, whose body uses `Self`. Each implementing type gets its own
+	// copy, one of [Copies], and calls on interface values pick the copy
+	// for the value's type.
 	PerType bool
 	Copies  []*Func
 	copies  map[Type]*Func
 
 	// Set for one of the [Copies] of a per-type method.
 	copied bool
+}
+
+// Returns the copy of the per-type method [f] for [t], or nil.
+func (f *Func) CopyFor(t Type) *Func {
+	return f.copies[t]
 }
 
 // Returns the signature, such as `fn add(a: int, b: int) -> int`.

@@ -1,0 +1,34 @@
+// Mistakes with Self in the bodies of interface defaults.
+interface View {
+    fn body() -> View
+}
+
+interface Same: View {
+    fn same(old: View) -> bool => if let o = old as? Self { o == self } else { false }
+    async fn later(old: View) -> bool => old is Self
+    fn twin() -> Self => self
+}
+
+interface Left: View {
+    fn pick(old: View) -> bool => old is Self
+}
+
+interface Right: View {
+    fn pick(old: View) -> bool => false
+}
+
+struct Plain: Same {
+    fn body() -> View => self
+    fn twin() -> Plain => self
+}
+
+struct Both: Left, Right {
+    fn body() -> View => self
+}
+
+fn main() {}
+
+// error: 7:61: values of type Plain can't be compared with ==
+// error: 8:14: an async default can't use Self
+// error: 9:8: a requirement that uses Self can't have a default
+// error: 25:8: Both gets a default 'pick' from both Left and Right
