@@ -1,0 +1,252 @@
+// stress: 20
+import "vex:time"
+
+var kept: [fn() -> int] = []
+
+/// Calls [f] with [x].
+fn apply(f: fn(int) -> int, x: int) -> int => f(x)
+
+/// Keeps [f] in [kept].
+fn keep(f: fn() -> int) {
+    kept.push(f)
+}
+
+/// A struct with a field that holds a closure.
+struct Holder {
+    f: fn() -> int
+}
+
+var holders: [Holder] = []
+
+fn storeInField(f: fn() -> int) -> int {
+    holders.push(Holder(f: f))
+    return f()
+}
+
+fn storeInLocalList(f: fn() -> int) -> [fn() -> int] {
+    var fs: [fn() -> int] = []
+    fs.push(f)
+    return fs
+}
+
+fn capture(f: fn() -> int) -> fn() -> int => fn() -> int => f() + 1
+
+fn captureInHelper(f: fn() -> int) -> [fn() -> int] {
+    return [1, 2].map { x in
+        let g = fn() -> int => f() * x
+        return g
+    }
+}
+
+fn identity(f: fn() -> int) -> fn() -> int => f
+
+fn passOn(f: fn() -> int) -> int {
+    keep(f)
+    return 0
+}
+
+fn deferred(f: fn() -> int) -> int {
+    defer { kept.push(f) }
+    return f()
+}
+
+/// Yields values of [f] lazily, after the call has returned.
+fn generate(f: fn() -> int) -> Iterable<int> {
+    yield f()
+    yield f() + 1
+}
+
+/// Calls [f] after waiting, long after the caller moved on.
+async fn later(f: fn() -> int) -> int {
+    await time.sleep(1)
+    return f()
+}
+
+fn recurse(f: fn() -> int, n: int) -> int {
+    if n == 0 {
+        keep(f)
+        return f()
+    }
+    return recurse(f, n - 1)
+}
+
+fn ping(f: fn() -> int, n: int) -> int {
+    if n == 0 { return f() }
+    return pong(f, n - 1)
+}
+
+fn pong(f: fn() -> int, n: int) -> int {
+    if n == 1 { keep(f) }
+    return ping(f, n)
+}
+
+interface Sink {
+    fn take(f: fn() -> int) -> int
+}
+
+struct Keeper: Sink {
+    count: int
+
+    fn take(f: fn() -> int) -> int {
+        kept.push(f)
+        return f()
+    }
+}
+
+/// Uses enough stack to overwrite what dead frames left there.
+fn clobber(n: int) -> int {
+    let a = [n, n + 1, n + 2, n + 3, n + 4, n + 5, n + 6, n + 7]
+    if n == 0 { return a.len }
+    return clobber(n - 1) + a[0]
+}
+
+/// Sums what every kept closure gives, after the stack has been reused.
+fn drain() -> int {
+    sink += clobber(50)
+    var total = 0
+    for f in kept { total += f() }
+    kept = []
+    return total
+}
+
+var sink = 0
+
+/// Prints what [f] gives and what the closures it kept give later.
+fn report(name: string, f: fn(string) -> int) {
+    let got = f("ab")
+    println("{name}: {got} {drain()}")
+}
+
+/// Makes a closure capturing a string built at run time.
+fn word(s: string) -> string => "{s}{s.len}"
+
+async fn main() {
+    println("escaping parameters")
+    report("stored in a global list") { s in
+        let w = word(s)
+        keep(fn() => w.len)
+        return 0
+    }
+    report("stored in a struct field") { s in
+        let w = word(s)
+        return storeInField(fn() => w.len * 2)
+    }
+    report("stored in a local list that is returned") { s in
+        let w = word(s)
+        for g in storeInLocalList(fn() => w.len * 3) { kept.push(g) }
+        return 0
+    }
+    report("captured by a closure") { s in
+        let w = word(s)
+        kept.push(capture(fn() => w.len * 4))
+        return 0
+    }
+    report("captured by a closure inside a helper") { s in
+        let w = word(s)
+        for g in captureInHelper(fn() => w.len * 5) { kept.push(g) }
+        return 0
+    }
+    report("returned") { s in
+        let w = word(s)
+        kept.push(identity(fn() => w.len * 6))
+        return 0
+    }
+    report("passed to a function that keeps it") { s in
+        let w = word(s)
+        return passOn(fn() => w.len * 7)
+    }
+    report("used in defer") { s in
+        let w = word(s)
+        return deferred(fn() => w.len * 8)
+    }
+    report("generator") { s in
+        let w = word(s)
+        let it = generate(fn() => w.len * 9)
+        sink += clobber(50)
+        var total = 0
+        for x in it { total += x }
+        return total
+    }
+    report("recursion") { s in
+        let w = word(s)
+        return recurse(fn() => w.len * 10, 3)
+    }
+    report("mutual recursion") { s in
+        let w = word(s)
+        return ping(fn() => w.len * 11, 4)
+    }
+    report("interface call") { s in
+        let w = word(s)
+        let sinkValue: Sink = Keeper(count: 0)
+        return sinkValue.take(fn() => w.len * 12)
+    }
+    report("function value") { s in
+        let w = word(s)
+        let k = keep
+        k(fn() => w.len * 13)
+        return 0
+    }
+    let w = word("ab")
+    let future = later(fn() => w.len * 14)
+    sink += clobber(50)
+    println("async: {await future}")
+
+    println("escaping locals")
+    report("local stored") { s in
+        let w = word(s)
+        let f = fn() -> int => w.len * 15
+        kept.push(f)
+        return f()
+    }
+    report("local returned") { s in
+        let w = word(s)
+        let make = fn() -> fn() -> int {
+            let f = fn() -> int => w.len * 16
+            return f
+        }
+        kept.push(make())
+        return 0
+    }
+    report("local captured") { s in
+        let w = word(s)
+        let f = fn() -> int => w.len * 17
+        kept.push(fn() -> int => f() + 1)
+        return f()
+    }
+    report("local passed to a function that keeps it") { s in
+        let w = word(s)
+        let f = fn() -> int => w.len * 18
+        keep(f)
+        return f()
+    }
+    report("local var") { s in
+        let w = word(s)
+        var f = fn() -> int => w.len * 19
+        kept.push(f)
+        f = fn() -> int => 0
+        return f()
+    }
+    report("local used in defer") { s in
+        let w = word(s)
+        let f = fn() -> int => w.len * 20
+        defer { kept.push(f) }
+        return f()
+    }
+    report("local passed to an interface method") { s in
+        let w = word(s)
+        let f = fn() -> int => w.len * 21
+        let k: Sink = Keeper(count: 0)
+        return k.take(f)
+    }
+
+    println("non-escaping")
+    report("passed to a function") { s in
+        let w = word(s)
+        return apply(fn(x) => w.len + x, 1)
+    }
+    report("kept in a local and called") { s in
+        let w = word(s)
+        let f = fn(x: int) -> int => w.len * x
+        return f(2) + apply(f, 3)
+    }
+}

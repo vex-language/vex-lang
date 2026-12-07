@@ -90,9 +90,14 @@ type gen struct {
 	// The C function of each closure.
 	litNames map[*ast.FuncLit]string
 
-	// The closures passed straight to a built-in member that only calls
-	// them during the call, whose environments live on the stack.
+	// The closures whose environments live on the stack: those passed
+	// straight to a built-in member or a function that only calls them
+	// during the call, and those kept in a local that is only called.
 	stackLits map[*ast.FuncLit]bool
+
+	// The escape state of the parameters of the functions looked at so
+	// far.
+	escapes map[*types.Func]*paramEscape
 
 	// The closures that capture each variable, and the [types.Info] they
 	// were found in.
@@ -273,7 +278,7 @@ func (s *Split) Join(cfile string) string {
 func GenerateUnits(info *types.Info, srcName string, opts Options) *Split {
 	g := &gen{traces: opts.Traces, info: info, reprs: map[string]types.Type{}, fnValues: map[*types.Func]bool{}, throwingValues: map[*types.Func]bool{},
 		opts: map[string]*types.Optional{}, recs: map[string]*types.Record{}, recvs: map[ast.Expr]string{}, chaining: map[ast.Expr]bool{},
-		builds: map[ast.Expr]string{}, fills: map[ast.Expr]fill{}, litNames: map[*ast.FuncLit]string{}, stackLits: map[*ast.FuncLit]bool{}, localNames: map[*ast.FuncLit]string{}, codecs: map[string]bool{},
+		builds: map[ast.Expr]string{}, fills: map[ast.Expr]fill{}, litNames: map[*ast.FuncLit]string{}, stackLits: map[*ast.FuncLit]bool{}, escapes: map[*types.Func]*paramEscape{}, localNames: map[*ast.FuncLit]string{}, codecs: map[string]bool{},
 		ifResults: map[*ast.IfExpr]string{}}
 	if opts.CFile != "" {
 		g.lines = &opts
@@ -1143,7 +1148,7 @@ func (g *gen) function(f *types.Func) {
 	if f.Decl.Export {
 		defer g.exportFunction(f)
 	}
-	g.findStackClosures(f.Decl)
+	g.findStackClosures(f)
 	g.file = g.info.FileOf[f.Decl]
 	g.enter(g.b)
 	defer func() { g.srcLine = "" }()
@@ -1603,7 +1608,7 @@ func (g *gen) emitStmt(s ast.Stmt) {
 			g.letPattern(s)
 			break
 		}
-		g.bindVar(g.info.Defs[s.Name], g.expr(s.Value))
+		g.letStmt(s)
 	case *ast.AssignStmt:
 		g.assign(s)
 	case *ast.GuardStmt:
@@ -2117,8 +2122,8 @@ func (g *gen) funcLit(e *ast.FuncLit) string {
 
 	outer, ind, vals, boxes, used, tmp, self, rng := g.b, g.ind, g.vals, g.boxes, g.used, g.tmp, g.self, g.rng
 	result, throws, tries, frames, frameName := g.result, g.throws, g.tries, g.frames, g.frameName
-	root, srcLine := g.root, g.srcLine
-	g.frames = nil
+	root, srcLine, envDecls := g.root, g.srcLine, g.envDecls
+	g.frames, g.envDecls = nil, nil
 	var body strings.Builder
 	g.enter(&body)
 	if e.ExprBody != nil {
@@ -2178,7 +2183,7 @@ func (g *gen) funcLit(e *ast.FuncLit) string {
 	g.recordDebug(name, g.frameName)
 	g.b, g.ind, g.vals, g.boxes, g.used, g.tmp, g.self, g.rng = outer, ind, vals, boxes, used, tmp, self, rng
 	g.result, g.throws, g.tries, g.frames, g.frameName = result, throws, tries, frames, frameName
-	g.root, g.srcLine = root, srcLine
+	g.root, g.srcLine, g.envDecls = root, srcLine, envDecls
 
 	if len(caps) > 0 {
 		fmt.Fprintf(&g.cur.decls, "struct %s {", env)
@@ -2927,8 +2932,10 @@ func (g *gen) callCode(e *ast.CallExpr) string {
 				return g.atLine(line, g.variadicCall(c.Func, c.Args, cs))
 			})
 		}
-		return g.orderedBy(c.Args, rank, func(cs []string) string {
-			return g.atLine(line, g.callee(e, c.Func)+"("+g.args(e, cs)+")")
+		return g.withStackEnvs(c.Args, func() string {
+			return g.orderedBy(c.Args, rank, func(cs []string) string {
+				return g.atLine(line, g.callee(e, c.Func)+"("+g.args(e, cs)+")")
+			})
 		})
 	case types.ConstructorCall:
 		if wrapped(c.Struct) != nil {
@@ -2950,13 +2957,15 @@ func (g *gen) callCode(e *ast.CallExpr) string {
 	case types.RawCall:
 		return g.fromRawFunc(c.Enum) + "(" + g.expr(c.Args[0]) + ")"
 	case types.MethodCall:
-		if c.Recv == nil {
-			return g.orderedBy(c.Args, rank, func(cs []string) string {
-				return g.atLine(line, g.callee(e, c.Func)+"("+g.args(e, append([]string{g.selfRef()}, cs...))+")")
+		return g.withStackEnvs(c.Args, func() string {
+			if c.Recv == nil {
+				return g.orderedBy(c.Args, rank, func(cs []string) string {
+					return g.atLine(line, g.callee(e, c.Func)+"("+g.args(e, append([]string{g.selfRef()}, cs...))+")")
+				})
+			}
+			return g.orderedBy(append([]ast.Expr{c.Recv}, c.Args...), append([]int{-1}, rank...), func(cs []string) string {
+				return g.atLine(line, g.callee(e, c.Func)+"("+g.args(e, cs)+")")
 			})
-		}
-		return g.orderedBy(append([]ast.Expr{c.Recv}, c.Args...), append([]int{-1}, rank...), func(cs []string) string {
-			return g.atLine(line, g.callee(e, c.Func)+"("+g.args(e, cs)+")")
 		})
 	case types.InterfaceCall:
 		return g.atLine(line, g.ifaceCall(e, c, rank))
@@ -3119,6 +3128,48 @@ func (g *gen) memberBuiltin(e *ast.CallExpr, c *types.Call, line int) string {
 	return "({ " + strings.Join(decls, " ") + " " + code + "; })"
 }
 
+// Returns [code] run with [g.envDecls] collecting the stack environments
+// of the closures among [args] that have them, declared around it.
+func (g *gen) withStackEnvs(args []ast.Expr, code func() string) string {
+	stack := false
+	for _, a := range args {
+		if lit, ok := a.(*ast.FuncLit); ok && g.stackLits[lit] {
+			stack = true
+		}
+	}
+	if !stack {
+		return code()
+	}
+	saved := g.envDecls
+	var decls []string
+	g.envDecls = &decls
+	out := code()
+	g.envDecls = saved
+	if len(decls) == 0 {
+		return out
+	}
+	return "({ " + strings.Join(decls, " ") + " " + out + "; })"
+}
+
+// Generates the `let` statement [s]. A closure it keeps on the stack has
+// its environment declared just before, so it lives as long as the local.
+func (g *gen) letStmt(s *ast.LetStmt) {
+	lit, ok := s.Value.(*ast.FuncLit)
+	if !ok || !g.stackLits[lit] {
+		g.bindVar(g.info.Defs[s.Name], g.expr(s.Value))
+		return
+	}
+	saved := g.envDecls
+	var decls []string
+	g.envDecls = &decls
+	value := g.expr(s.Value)
+	g.envDecls = saved
+	for _, d := range decls {
+		g.line("%s", d)
+	}
+	g.bindVar(g.info.Defs[s.Name], value)
+}
+
 // Adds to [g.stackLits] the closures written as the arguments of [c], a
 // built-in member call, that the member only calls and never keeps, and
 // reports whether it takes such an argument.
@@ -3145,17 +3196,22 @@ func (g *gen) markStackLits(c *types.Call) bool {
 	return true
 }
 
-// Adds to [g.stackLits] the closures in [n] that get stack environments,
-// those of trailing blocks included.
-func (g *gen) findStackClosures(n ast.Node) {
-	ast.Inspect(n, func(n ast.Node) bool {
+// Adds to [g.stackLits] the closures in the body of [f] that get stack
+// environments, those of trailing blocks included.
+func (g *gen) findStackClosures(f *types.Func) {
+	ast.Inspect(f.Decl, func(n ast.Node) bool {
 		if x, ok := n.(*ast.CallExpr); ok {
-			if c := g.info.Calls[x]; c != nil && c.Kind == types.MemberBuiltinCall {
-				g.markStackLits(c)
+			if c := g.info.Calls[x]; c != nil {
+				if c.Kind == types.MemberBuiltinCall {
+					g.markStackLits(c)
+				} else {
+					g.markCallLits(x, c, funcModule(f))
+				}
 			}
 		}
 		return true
 	})
+	g.markLocalLits(f.Decl, f.Decl, !f.Async && !f.Generates() && !f.Streams(), funcModule(f))
 }
 
 // Reports whether the box of the captured variable [v] can live on the

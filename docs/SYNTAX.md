@@ -4195,11 +4195,13 @@ Loops and the common list and map helpers allocate nothing per element, so code 
 | optionals, `if let`, `??`, and value-struct temporaries | |
 | closures that capture nothing | made once |
 | closures written as the argument of `sort(by:)`, `sorted(by:)`, `removeWhere`, `find`, `any`, `all`, `filter`, `map`, `flatMap`, `reduce` (its function, not its starting value), `getOrPut` and `update` (their functions, not their keys) and the map `filter` and `mapValues` | even when they capture locals: they never outlive the call, so their captured values, and `var`s only such closures capture, live on the stack |
+| closures passed to your own functions and methods that only call them | when the function only calls the parameter, or passes it on to such a helper or to another such function; storing it, returning it, capturing it in a closure, using it in `defer`, recursion, async functions and generators, interface calls, function values and functions of other packages all keep it on the heap |
+| closures kept in a `let` that is only called, or passed where a closure written in place would stay on the stack | not when the local is stored, returned, captured by another closure or used in `defer`, nor directly inside an async function or a generator |
 
 - Helpers that make a new list, map or string allocate it once: `map`, `sorted`, `reversed`, slices, `copy`, `keys`, `values`, `entries`, `chars`, `toList` and `mapValues` size it up front. `filter` and `flatMap` grow theirs as they go, a few times for a long result.
 - An interpolated string such as `"item {i}"` allocates only its result: ints and floats without a format spec are written straight into it. Other values, such as lists, and values with a spec, allocate a string each.
 - Looping over an `Iterable<T>` value whose type is an interface, a generator, or the lazy `map`, `filter` and `enumerated` allocates the iterator once per loop, not per element.
-- A closure kept in a variable or passed to your own function allocates its captured values each time it is made.
+- Other closures that capture something allocate their captured values each time they are made.
 
 ## Runtime errors
 

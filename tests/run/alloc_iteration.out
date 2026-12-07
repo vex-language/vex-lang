@@ -44,7 +44,14 @@ min: 0 0
 any capturing a local: 0 0
 any capturing a var: 0 0
 any capturing a var declared in a loop: 0 0
-closure kept in a variable: 10 1010
+closure kept in a variable: 0 0
+closure kept in a variable and called: 0 0
+closure passed to a function: 0 0
+closure passed through two functions: 0 0
+closure kept in a variable passed to a function: 0 0
+trailing block passed to a function, capturing a var: 0 0
+closure passed to a method: 0 0
+closure passed to a generic function: 0 0
 map: 2 2
 filter: 3 9
 sorted: 4 4
