@@ -2091,3 +2091,224 @@ fn main() {
 		t.Errorf("got %q", out)
 	}
 }
+
+// Closures passed to parameters that are only called, or kept in locals
+// that are only called, get stack environments; every way a closure can
+// outlive its caller keeps it on the heap.
+func TestClosureEscape(t *testing.T) {
+	src := `import "vex:sqlite"
+
+var kept: [fn() -> int] = []
+
+struct Holder {
+    f: fn() -> int
+}
+
+struct Bag {
+    items: [int]
+
+    fn count(test: fn(int) -> bool) -> int {
+        var n = 0
+        for x in items {
+            if test(x) { n += 1 }
+        }
+        return n
+    }
+
+    static fn run(f: fn() -> int) -> int => f()
+}
+
+interface Sink {
+    fn take(f: fn() -> int) -> int
+}
+
+struct Keeper: Sink {
+    n: int
+
+    fn take(f: fn() -> int) -> int => f()
+}
+
+fn apply(f: fn() -> int) -> int => f()
+
+fn forward(f: fn() -> int) -> int => apply(f)
+
+fn anyOf(xs: [int], f: fn(int) -> bool) -> bool => xs.any(f)
+
+fn pick<T>(x: T, f: fn(T) -> int) -> int => f(x)
+
+fn keep(f: fn() -> int) -> int {
+    kept.push(f)
+    return 0
+}
+
+fn field(f: fn() -> int) -> int => Holder(f: f).f()
+
+fn wrap(f: fn() -> int) -> int {
+    kept.push(fn() -> int => f())
+    return 0
+}
+
+fn local(f: fn() -> int) -> int {
+    fn inner() -> int => f()
+    return inner()
+}
+
+fn ret(f: fn() -> int) -> fn() -> int => f
+
+fn passOn(f: fn() -> int) -> int => keep(f)
+
+fn seed(xs: [int], f: fn() -> int) -> fn() -> int => xs.reduce(f) { acc, x in acc }
+
+fn deferred(f: fn() -> int) -> int {
+    defer { f() }
+    return 0
+}
+
+fn same(f: fn() -> int) -> bool => f === f
+
+fn generate(f: fn() -> int) -> Iterable<int> {
+    yield f()
+}
+
+async fn later(f: fn() -> int) -> int => f()
+
+fn recurse(f: fn() -> int, n: int) -> int => if n == 0 { f() } else { recurse(f, n - 1) }
+
+fn ping(f: fn() -> int, n: int) -> int => if n == 0 { f() } else { pong(f, n - 1) }
+
+fn pong(f: fn() -> int, n: int) -> int => ping(f, n)
+
+fn winApply(k: int) -> int => apply(fn() => k)
+
+fn winForward(k: int) -> int => forward(fn() => k)
+
+fn winBuiltin(k: int) -> bool => anyOf([1, 2], fn(x) => x > k)
+
+fn winGeneric(k: int) -> int => pick("a", fn(s) => s.len + k)
+
+fn winMethod(k: int) -> int => Bag(items: [1]).count { it > k }
+
+fn winStatic(k: int) -> int => Bag.run(fn() => k)
+
+fn winTrailingVar(k: int) -> int {
+    var total = 0
+    let n = Bag(items: [1, 2]).count { x in
+        total += x + k
+        return true
+    }
+    return n + total
+}
+
+fn winLocal(k: int) -> int {
+    let f = fn() -> int => k
+    return f() + apply(f) + forward(f)
+}
+
+fn heapStore(k: int) -> int => keep(fn() => k)
+
+fn heapField(k: int) -> int => field(fn() => k)
+
+fn heapCaptured(k: int) -> int => wrap(fn() => k)
+
+fn heapLocalFunc(k: int) -> int => local(fn() => k)
+
+fn heapReturned(k: int) -> int => ret(fn() => k)()
+
+fn heapPassedOn(k: int) -> int => passOn(fn() => k)
+
+fn heapReduceSeed(k: int) -> int => seed([1], fn() => k)()
+
+fn heapDefer(k: int) -> int => deferred(fn() => k)
+
+fn heapIdentity(k: int) -> bool => same(fn() => k)
+
+fn heapGenerator(k: int) -> Iterable<int> => generate(fn() => k)
+
+fn heapAsync(k: int) {
+    later(fn() => k)
+}
+
+fn heapRecursion(k: int) -> int => recurse(fn() => k, 2)
+
+fn heapMutualRecursion(k: int) -> int => ping(fn() => k, 2)
+
+fn heapInterface(k: int) -> int {
+    let s: Sink = Keeper(n: 0)
+    return s.take(fn() => k)
+}
+
+fn heapFunctionValue(k: int) -> int {
+    let g = apply
+    return g(fn() => k)
+}
+
+fn heapOtherPackage(db: sqlite.Database, k: int) throws(sqlite.SqliteError) {
+    var n = 0
+    try db.transaction { n += k }
+}
+
+fn heapLocalStored(k: int) -> int {
+    let f = fn() -> int => k
+    kept.push(f)
+    return f()
+}
+
+fn heapLocalCaptured(k: int) -> int {
+    let f = fn() -> int => k
+    let g = fn() -> int => f()
+    return g()
+}
+
+fn heapLocalVar(k: int) -> int {
+    var f = fn() -> int => k
+    f = fn() -> int => k + 1
+    return f()
+}
+
+fn heapLocalDefer(k: int) -> int {
+    let f = fn() -> int => k
+    defer { f() }
+    return 0
+}
+
+fn heapLocalReturned(k: int) -> fn() -> int {
+    let f = fn() -> int => k
+    return f
+}
+
+async fn heapLocalAsync(k: int) -> int {
+    let f = fn() -> int => k
+    return f()
+}
+
+fn heapLocalGenerator(k: int) -> Iterable<int> {
+    let f = fn() -> int => k
+    yield f()
+}
+
+fn main() {}
+`
+	c := generateProject(t, map[string]string{"main.vx": src})
+	body := func(name string) string {
+		loc := regexp.MustCompile(`[ *](?:bd_)?fn_` + name + `\(.*\) \{\n`).FindStringIndex(c)
+		if loc == nil {
+			t.Fatalf("no function %s", name)
+		}
+		return c[loc[0] : strings.Index(c[loc[0]:], "\n}\n")+loc[0]]
+	}
+	heap := regexp.MustCompile(`vx_alloc_obj\(sizeof\(struct env_`)
+	stack := regexp.MustCompile(`struct env_\w+ _t\d+;`)
+	for _, name := range regexp.MustCompile(`(?m)^(?:async )?fn ((?:win|heap)\w+)`).FindAllStringSubmatch(src, -1) {
+		b := body(name[1])
+		if strings.HasPrefix(name[1], "win") {
+			if heap.MatchString(b) || !stack.MatchString(b) {
+				t.Errorf("%s: closure isn't on the stack:\n%s", name[1], b)
+			}
+		} else if !heap.MatchString(b) {
+			t.Errorf("%s: closure isn't on the heap:\n%s", name[1], b)
+		}
+	}
+	if b := body("winTrailingVar"); !strings.Contains(b, "int64_t *v_total = &") {
+		t.Errorf("a var captured only by a closure passed to a method isn't on the stack:\n%s", b)
+	}
+}

@@ -212,6 +212,8 @@ func (c *checker) private(at ast.Node, m *Module, pub bool, what string) bool {
 
 // Reports whether modules [a] and [b] belong to the same package. Each
 // module of the standard library is a package of its own.
+func SamePackage(a, b *Module) bool { return samePackage(a, b) }
+
 func samePackage(a, b *Module) bool {
 	return a == b || a != nil && b != nil && a.pkg != nil && a.pkg == b.pkg
 }
