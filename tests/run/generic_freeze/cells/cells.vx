@@ -1,0 +1,23 @@
+/// A cell that freezes the collections it holds, whatever its `T` is.
+
+pub struct Cell<T: Equatable> {
+    pub private(set) value: T
+
+    init {
+        freeze(value)
+    }
+
+    pub fn set(next: T) {
+        value = freeze(next)
+    }
+}
+
+pub fn frozen<T>(x: T) -> T => freeze(x)
+
+/// Has a method of its own called `freeze`, which comes first inside it.
+pub struct Lake {
+    pub depth: int
+
+    pub fn freeze(by: int) -> int => depth - by
+    pub fn winter() -> int => freeze(2)
+}

@@ -1,0 +1,14 @@
+// A declaration called `freeze` comes before the built-in function.
+fn freeze(x: int, by: int = 1) -> int => x - by
+
+fn local() -> string {
+    fn freeze(s: string) -> string => "local {s}"
+    return freeze("a")
+}
+
+fn param(freeze: fn(int) -> int) -> int => freeze(1)
+
+fn main() {
+    println(freeze(3), freeze(3, by: 2), local(), param(fn(x) => x + 10))
+    println([1].freeze().isFrozen)
+}

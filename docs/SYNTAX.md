@@ -341,6 +341,20 @@ println(items.isFrozen, mine.isFrozen)   // true false
 - Constant lists, maps and sets are frozen, so `primes.isFrozen` is `true`.
 - A list can be frozen inside a loop over it, and stays frozen when the loop ends; freezing it from the function passed to `sort(by:)` or `removeWhere` stops the program, as changing it does.
 - A copy sent to another isolate, or brought back by `reload.restore`, is a new list and isn't frozen.
+- `freeze(x)` does the same for a value of any type, for generic code that doesn't know whether its `T` is a collection, as JavaScript's `Object.freeze` takes any value. It freezes a list, map or set, or the one an optional holds, and gives `x` back with its own type. Any other value, such as an `int`, a struct, an enum, an extension type or `nil`, is left alone, and so are the collections inside it:
+
+  ```swift
+  struct Cell<T: Equatable> {
+      private(set) value: T
+
+      fn set(next: T) {
+          if os.isDebug { freeze(next) }   // catches changes made behind the cell's back
+          value = next
+      }
+  }
+  ```
+
+  The compiler knows each `T`, so there is no test when the program runs, and `freeze(5)` costs nothing. A function, local or member of your own named `freeze`, or an imported one, takes precedence.
 
 **Converting lists.** A list can be used where a list of another element type is expected when every element converts on its own: a `[Circle]` as a `[Shape]` when `Circle` implements `Shape`, or an `[int]` as an `[int?]`. The list is copied with each element converted, so the copy and the original change separately; otherwise a `Square` pushed onto the `[Shape]` would land in the `[Circle]`. `cast<T>()` makes the same copy where no type is written:
 

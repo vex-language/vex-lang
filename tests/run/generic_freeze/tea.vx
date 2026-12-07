@@ -1,0 +1,4 @@
+import "ice"
+
+/// Calls the imported `freeze`, which comes before the built-in one.
+fn tea() -> string => freeze("tea")
