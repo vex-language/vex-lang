@@ -73,8 +73,9 @@ async fn main() {
     println(inner.isFrozen)
     let nested = cells.frozen([[1], [2]])
     println(nested.isFrozen, nested[0].isFrozen)
-    let double = cells.frozen(fn(x: int) => x * 2)
-    println(double(4))
+    let by = xs.len
+    let times = cells.frozen(fn(x: int) => x * by)
+    println(times(4))
 
     // Outside generic code the result keeps its type, and the value is
     // worked out once.
