@@ -57,6 +57,8 @@ pub struct Box<T: Equatable & Hashable>: Codable {
     hidden: int = 0
     pub(init) seed: int = 0
     internal pub(init) let origin: int = 0
+    @debugOnly pub let createdAt: SourceLocation = #callerLocation
+    @debugOnly internal trace: int = 0
 
     pub static const limit: int = 1 << 4
     pub static var made = 0
@@ -116,6 +118,7 @@ fn main() {}
   label = "a \"b\" \{c\}"
   pub(init) seed: int = 0
   pub(init) let origin: int = 0
+  @debugOnly let createdAt: SourceLocation = #callerLocation
   static const limit: int = 1 << 4
   static var made: int
   fn add(item: T, at: int = -1, mode: Mode = .fast) throws -> bool

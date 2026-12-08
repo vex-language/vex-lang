@@ -490,7 +490,7 @@ func (p *parser) decl() ast.Decl {
 			if t, ok := d.(*ast.TestDecl); ok {
 				t.Fn.DebugOnly = true
 			} else if d != nil {
-				p.errorAt(*a.debugOnly, `put it before a test: @debugOnly test "name" { ... }`, "@debugOnly can't be used here")
+				p.errorAt(*a.debugOnly, debugOnlyHint, "@debugOnly can't be used here")
 			}
 		}
 		if a.threadStack != nil {
@@ -3568,9 +3568,6 @@ func (p *parser) attributed(m members, parse func()) {
 	if a.threadStack != nil {
 		p.errorAt(*a.threadStack, "put it before an extern fn", "@threadStack can't be used here")
 	}
-	if a.debugOnly != nil {
-		p.errorAt(*a.debugOnly, `put it before a test: @debugOnly test "name" { ... }`, "@debugOnly can't be used here")
-	}
 	if a.valueStruct != nil {
 		p.errorAt(*a.valueStruct, valueStructHint, "@valueStruct can't be used here")
 	}
@@ -3578,6 +3575,15 @@ func (p *parser) attributed(m members, parse func()) {
 	at = p.tok()
 	before := []int{lenOf(m.fns), lenOf(m.fields), lenOf(m.consts), lenOf(m.cases)}
 	parse()
+	if a.debugOnly != nil {
+		if m.fields != nil && len(*m.fields) > before[1] {
+			for _, f := range (*m.fields)[before[1]:] {
+				f.DebugOnly = true
+			}
+		} else {
+			p.errorAt(*a.debugOnly, debugOnlyHint, "@debugOnly can't be used here")
+		}
+	}
 	if dep == nil {
 		return
 	}
@@ -3632,13 +3638,17 @@ type attrs struct {
 	valueStruct *lexer.Token
 }
 
+// The hint for `@debugOnly` written elsewhere than before a test or a
+// struct field.
+const debugOnlyHint = `put it before a test or a struct field: @debugOnly test "name" { ... } or @debugOnly origin: SourceLocation = #callerLocation`
+
 // The hint for `@valueStruct` written elsewhere than before a struct.
 const valueStructHint = "put it before a struct: @valueStruct struct Name { let field: T }"
 
 // Parses the attributes before a declaration, each followed by an
 // optional newline. `@deprecated` goes before declarations and members,
 // `@expectFatal` before tests, each with an optional message in
-// parentheses, `@debugOnly` before tests, `@nonExhaustive` before enums,
+// parentheses, `@debugOnly` before tests and struct fields, `@nonExhaustive` before enums,
 // `@valueStruct` before structs and `@threadStack` before extern
 // functions.
 func (p *parser) attributes() attrs {

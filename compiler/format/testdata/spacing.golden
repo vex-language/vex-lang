@@ -42,4 +42,5 @@ struct Cell {
     pub(init) held: int
     internal pub(init) let id: int = 0
     pub(init) private(set) n: int
+    @debugOnly internal origin: SourceLocation = #callerLocation
 }

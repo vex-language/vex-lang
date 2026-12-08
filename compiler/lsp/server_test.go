@@ -1235,3 +1235,36 @@ func TestWorkspaceSymbols(t *testing.T) {
 		t.Errorf("every symbol: %s", got)
 	}
 }
+
+// Debug-only fields show their attribute in hovers and completions.
+func TestDebugOnlyField(t *testing.T) {
+	src := `import "vex:os"
+
+struct Cell: Identity {
+    held: int
+    /// Where the cell was created.
+    @debugOnly origin: SourceLocation = #callerLocation
+}
+
+fn main() {
+    let c = Cell(held: 1)
+    if os.isDebug {
+        println(c.origin)
+    }
+}
+`
+	dir := writeFiles(t, map[string]string{"main.vx": src})
+	c := start(t)
+	uri := c.open(filepath.Join(dir, "main.vx"))
+	var h hover
+	decodeInto(t, c.request("textDocument/hover", params(uri, at(t, src, "c.origin", 0, 3))), &h)
+	for _, w := range []string{"@debugOnly var Cell.origin: SourceLocation", "Where the cell was created."} {
+		if !strings.Contains(h.Contents.Value, w) {
+			t.Errorf("hover: want %q in %q", w, h.Contents.Value)
+		}
+	}
+	items := labels(t, c.request("textDocument/completion", params(uri, at(t, src, "c.origin", 0, 2))))
+	if it, ok := items["origin"]; !ok || it.Detail != "@debugOnly SourceLocation" {
+		t.Errorf("completion: %v", items)
+	}
+}

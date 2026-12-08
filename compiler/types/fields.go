@@ -290,7 +290,9 @@ func (c *checker) copyCall(e *ast.CallExpr, m *ast.MemberExpr, s *Struct) Type {
 		}
 		slots = append(slots, sl)
 	}
-	call := &Call{Kind: CopyCall, Struct: s, Recv: m.X, Args: c.bind(e, slots, s.String()+".copy")}
+	n := len(slots)
+	slots = append(slots, debugSlots(s, true)...)
+	call := &Call{Kind: CopyCall, Struct: s, Recv: m.X, Args: c.bind(e, slots, s.String()+".copy")[:n:n]}
 	for _, a := range call.Args {
 		call.Keep = append(call.Keep, keep[a])
 	}
