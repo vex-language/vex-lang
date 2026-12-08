@@ -305,10 +305,26 @@ func TestRunSignalReports(t *testing.T) {
 	}
 }
 
-// Reports whether a process runs a file under [dir].
+// Reports whether a process runs a file under [dir]. Where there is a
+// /proc it reads each process's exe link, as the device does, since ps
+// on Linux gives only the first 15 bytes of a program's name; elsewhere
+// ps gives the program's path.
 func running(dir string) bool {
+	if exes, _ := filepath.Glob("/proc/[0-9]*/exe"); len(exes) > 0 {
+		for _, link := range exes {
+			if exe, err := os.Readlink(link); err == nil && strings.HasPrefix(exe, dir+"/") {
+				return true
+			}
+		}
+		return false
+	}
 	out, _ := exec.Command("ps", "-axo", "comm=").Output()
-	return strings.Contains(string(out), dir)
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), dir+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func TestRunTimeoutKillsOnDevice(t *testing.T) {
@@ -316,7 +332,7 @@ func TestRunTimeoutKillsOnDevice(t *testing.T) {
 	s := open(t, f)
 	sleeper(t, s, "sleeper")
 	start := time.Now()
-	res, err := s.Run(adb.Cmd{Exe: "sleeper", Timeout: 400 * time.Millisecond})
+	res, err := s.Run(adb.Cmd{Exe: "sleeper", Timeout: 1500 * time.Millisecond})
 	if err != nil || !res.TimedOut || res.Code != 137 {
 		t.Fatalf("%+v, %v", res, err)
 	}
@@ -334,7 +350,7 @@ func TestRunStopKillsOnDevice(t *testing.T) {
 	sleeper(t, s, "sleeper")
 	stop := make(chan os.Signal, 2)
 	go func() {
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(1500 * time.Millisecond)
 		stop <- os.Interrupt
 	}()
 	res, err := s.Run(adb.Cmd{Exe: "sleeper", Stop: stop})
@@ -346,7 +362,7 @@ func TestRunStopKillsOnDevice(t *testing.T) {
 	}
 	stop2 := make(chan os.Signal, 1)
 	go func() {
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(1500 * time.Millisecond)
 		stop2 <- syscall.SIGTERM
 	}()
 	res, err = s.Run(adb.Cmd{Exe: "sleeper", Stop: stop2})
@@ -362,13 +378,16 @@ func TestRunScopeKillsOnlyItsFolder(t *testing.T) {
 	sleeper(t, s, "b/sleeper")
 	other := make(chan adb.Result, 1)
 	go func() {
-		res, _ := s.Run(adb.Cmd{Exe: "b/sleeper", Scope: "b", Timeout: 3 * time.Second})
+		res, _ := s.Run(adb.Cmd{Exe: "b/sleeper", Scope: "b", Timeout: 8 * time.Second})
 		other <- res
 	}()
-	time.Sleep(500 * time.Millisecond)
-	res, err := s.Run(adb.Cmd{Exe: "a/sleeper", Scope: "a", Timeout: 300 * time.Millisecond})
+	time.Sleep(time.Second)
+	res, err := s.Run(adb.Cmd{Exe: "a/sleeper", Scope: "a", Timeout: 1500 * time.Millisecond})
 	if err != nil || !res.TimedOut {
 		t.Fatalf("%+v, %v", res, err)
+	}
+	if running(filepath.Join(f.Root, s.Dir, "a")) {
+		t.Error("the first run still runs")
 	}
 	// The other run is still going, then ends by its own timeout.
 	if !running(filepath.Join(f.Root, s.Dir, "b")) {
