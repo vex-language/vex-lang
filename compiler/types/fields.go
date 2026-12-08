@@ -67,6 +67,12 @@ func (c *checker) inferFields(s *Struct) {
 	c.scope, c.fn, c.self, c.lits, c.defaultsOwner = outer, fn, self, lits, owner
 	back()
 	s.inference = inferred
+	// Another struct's default may get here first, so the interfaces wait
+	// for this rather than for the declarations' order.
+	if s.conformLater {
+		s.conformLater = false
+		c.conformances(s)
+	}
 }
 
 // Returns the hint for giving a type, with the example [decl] written for

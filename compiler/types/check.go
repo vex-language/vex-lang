@@ -569,10 +569,7 @@ func (c *checker) collect() {
 	c.checkAliases()
 	c.declareStaticConsts()
 	for _, s := range append([]*Struct(nil), c.info.Structs...) {
-		if s.untyped() {
-			c.inferFields(s)
-			c.conformances(s)
-		}
+		c.inferFields(s)
 	}
 	c.checkStructCycles()
 	c.checkExternCycles()
@@ -716,7 +713,8 @@ func (c *checker) structMembers(s *Struct) {
 		}
 	}
 	if s.untyped() {
-		// Checked once the field types are known.
+		// Checked by [checker.inferFields] once the field types are known.
+		s.conformLater = true
 		return
 	}
 	c.conformances(s)

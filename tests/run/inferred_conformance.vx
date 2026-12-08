@@ -1,0 +1,43 @@
+// A struct whose untyped fields another struct's default infers first
+// still implements its interfaces (V-936).
+interface Named {
+    fn name() -> string
+    get size -> int
+    fn greet() -> string => "hi {name()} {size}"
+}
+
+fn show(n: Named) -> string => n.greet()
+
+struct Style {
+    v: int = 3
+}
+
+struct Screen {
+    home = Home()
+    title = show(Home())
+    size = Home().size
+    copied = Home().copy(size: 9)
+    box = Box(item: Home())
+}
+
+struct Box<T: Named>: Named {
+    item: T
+    style: Style = Style()
+    fn name() -> string => "box of {item.name()}"
+    get size -> int => item.size + 1
+}
+
+struct Home: Named {
+    internal style = Style()
+    internal size = 2
+    fn name() -> string => "home{style.v}"
+}
+
+fn main() {
+    let s = Screen()
+    let all: [Named] = [s.home, Home(), s.copied, s.box, Box(item: s.box)]
+    for n in all {
+        println(show(n))
+    }
+    println(s.title, s.size)
+}

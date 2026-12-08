@@ -383,6 +383,10 @@ type Struct struct {
 	// Where working out the types of fields declared without one stands.
 	inference inferState
 
+	// Set while checking the interfaces it lists waits for the types of
+	// its untyped fields.
+	conformLater bool
+
 	generic *genericStruct
 
 	// Set for instances whose arguments are type parameters. They are only
