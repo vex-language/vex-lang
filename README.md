@@ -190,6 +190,7 @@ vex fmt --check .           # list unformatted files and exit 1 (for CI)
 cat a.vx | vex fmt -        # format standard input to standard output
 vex doc                     # write HTML API docs from /// comments to doc/
 vex doc vex:json Json       # print one declaration's signature and docs
+vex build --emit-api a.json # write the pub API as JSON, for code generators
 vex run                     # run the project in this folder (with a package.toml)
 vex run app.vx one two      # arguments after the program go to it (os.args())
 vex build --debug app.vx    # -O0 -g for lldb or gdb, which show and stop at .vx lines; os.isDebug is true
