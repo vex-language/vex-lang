@@ -10987,6 +10987,18 @@ VX_PUB bool vex_is_running(void) { return vx_started; }
 #include <link.h>
 #endif
 
+// Returns the base of the image that holds [addr], or NULL.
+VX_FN void *vx_image_base(void *addr) {
+#ifdef _WIN32
+    HMODULE mod;
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)addr, &mod)) return (void *)mod;
+    return NULL;
+#else
+    Dl_info info;
+    return dladdr(addr, &info) ? info.dli_fbase : NULL;
+#endif
+}
+
 // Writes the path of the image that holds [addr] to [buf].
 VX_FN void vx_image_name(void *addr, char *buf, size_t cap) {
     snprintf(buf, cap, "(unknown)");
@@ -11002,10 +11014,17 @@ VX_FN void vx_image_name(void *addr, char *buf, size_t cap) {
 #endif
 }
 
+VX_FN void vx_check_only_runtime(void);
+
+// Returns an address in this library's own image. The runtime refers to
+// its own hidden function directly, where the address of an exported one
+// may come through the global offset table and so from another library.
+VX_FN void *vx_own_image(void) { return vx_image_base((void *)vx_check_only_runtime); }
+
 // Reports whether [sym], a vex_is_running some image exports, belongs to
-// another runtime that runs, writing that image's path to [other].
-VX_FN bool vx_other_runtime(void *sym, char *other, size_t cap) {
-    if (!sym || sym == (void *)vex_is_running || !((bool (*)(void))sym)()) return false;
+// another image whose runtime runs, writing that image's path to [other].
+VX_FN bool vx_other_runtime(void *sym, void *self, char *other, size_t cap) {
+    if (!sym || vx_image_base(sym) == self || !((bool (*)(void))sym)()) return false;
     vx_image_name(sym, other, cap);
     return true;
 }
@@ -11039,6 +11058,7 @@ VX_FN int vx_list_image(struct dl_phdr_info *info, size_t size, void *data) {
 VX_FN void vx_check_only_runtime(void) {
     char other[1024];
     bool found = false;
+    void *self_base = vx_own_image();
 #ifdef _WIN32
     typedef BOOL(WINAPI * enum_modules)(HANDLE, HMODULE *, DWORD, LPDWORD);
     enum_modules list = (enum_modules)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "K32EnumProcessModules");
@@ -11047,7 +11067,7 @@ VX_FN void vx_check_only_runtime(void) {
     if (list && list(GetCurrentProcess(), mods, sizeof mods, &size)) {
         size_t n = size / sizeof mods[0];
         if (n > 1024) n = 1024;
-        for (size_t i = 0; i < n && !found; i++) found = vx_other_runtime((void *)GetProcAddress(mods[i], "vex_is_running"), other, sizeof other);
+        for (size_t i = 0; i < n && !found; i++) found = vx_other_runtime((void *)GetProcAddress(mods[i], "vex_is_running"), self_base, other, sizeof other);
     }
 #elif defined(__APPLE__)
     uint32_t n = _dyld_image_count();
@@ -11057,21 +11077,21 @@ VX_FN void vx_check_only_runtime(void) {
         if (!name || strncmp(name, "/usr/lib/", 9) == 0 || strncmp(name, "/System/", 8) == 0 || strstr(name, "/RuntimeRoot/")) continue;
         void *h = dlopen(name, RTLD_NOLOAD | RTLD_LAZY | RTLD_LOCAL);
         if (!h) continue;
-        found = vx_other_runtime(dlsym(h, "vex_is_running"), other, sizeof other);
+        found = vx_other_runtime(dlsym(h, "vex_is_running"), self_base, other, sizeof other);
         dlclose(h);
     }
 #elif defined(__linux__)
     // The program's handle finds what it and its global libraries export.
     void *h = dlopen(NULL, RTLD_LAZY);
     if (h) {
-        found = vx_other_runtime(dlsym(h, "vex_is_running"), other, sizeof other);
+        found = vx_other_runtime(dlsym(h, "vex_is_running"), self_base, other, sizeof other);
         dlclose(h);
     }
     vx_image_list l = {0};
     dl_iterate_phdr(vx_list_image, &l);
     for (size_t i = 0; i < l.len; i++) {
         if (!found && (h = dlopen(l.names[i], RTLD_NOLOAD | RTLD_LAZY | RTLD_LOCAL))) {
-            found = vx_other_runtime(dlsym(h, "vex_is_running"), other, sizeof other);
+            found = vx_other_runtime(dlsym(h, "vex_is_running"), self_base, other, sizeof other);
             dlclose(h);
         }
         free(l.names[i]);
@@ -11080,7 +11100,7 @@ VX_FN void vx_check_only_runtime(void) {
 #endif
     if (!found) return;
     char self[1024];
-    vx_image_name((void *)vex_is_running, self, sizeof self);
+    vx_image_name((void *)vx_check_only_runtime, self, sizeof self);
     fflush(stdout);
     fprintf(stderr, "error: the Vex library %s can't start, since the Vex library %s already runs in this process; a process runs one Vex runtime, so build the Vex code of both into one library, or call vex_stop on the other first\n", self, other);
     vx_logcat_drain();
