@@ -74,6 +74,22 @@ func TestSDKPackages(t *testing.T) {
 		t.Errorf("resolve with git: %v %+v", err, pkgs)
 	}
 
+	// Every dependent's minimum counts, also a package's from git.
+	needy := newRepo(t, "needy")
+	needy.release("v0.1.0", map[string]string{"package.toml": manifestFor("needy", `ui = { sdk = "ui", version = "0.4" }`), "needy.vx": "pub fn f() {}\n"})
+	tooNew := newProject(t, `ui = { sdk = "ui", version = "0.3" }`, dep("needy", needy, "0.1"))
+	if err := Get(tooNew, nil, "", io.Discard); err == nil || !strings.Contains(err.Error(), "needy 0.1.0 needs ui 0.4 or newer, but the installed extension ext is 0.3.1") {
+		t.Errorf("get with a dependent's minimum: %v", err)
+	}
+	fakeSDK(t, "0.4.0", map[string]string{"ui": uiDir})
+	if err := Get(tooNew, nil, "", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	fakeSDK(t, "0.3.1", map[string]string{"ui": uiDir})
+	if _, err := Resolve(tooNew, io.Discard); err == nil || !strings.Contains(err.Error(), "needy needs ui 0.4 or newer, but the installed extension ext is 0.3.1") {
+		t.Errorf("resolve with a dependent's minimum: %v", err)
+	}
+
 	// One package can't come from both the SDK and git.
 	uiRepo := newRepo(t, "ui")
 	uiRepo.release("v0.1.0", map[string]string{"package.toml": manifestFor("ui"), "ui.vx": "pub fn f() {}\n"})

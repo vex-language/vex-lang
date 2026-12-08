@@ -177,15 +177,14 @@ func (r *resolver) local(d *dependency, owner string) (*fetched, error) {
 // the project.
 func (r *resolver) fromSDK(d *dependency, owner string) (*fetched, error) {
 	key := d.src.id(r.root)
-	if f := r.fetched[key]; f != nil {
-		return f, nil
-	}
 	if owner == "" {
 		owner = modules.ProjectFile
 	}
 	if FromSDK == nil {
 		return nil, fmt.Errorf("%s depends on '%s' from the SDK, but this vex has no extensions", owner, d.key)
 	}
+	// Every dependent's minimum is checked, also when the package is
+	// already found.
 	dir, ext, have, err := FromSDK(d.src.sdk)
 	if err != nil {
 		return nil, fmt.Errorf("%s depends on '%s' from the SDK: %v", owner, d.key, err)
@@ -194,6 +193,9 @@ func (r *resolver) fromSDK(d *dependency, owner string) (*fetched, error) {
 		if v, ok := parseVersion(have); ok && v.Less(d.min) {
 			return nil, fmt.Errorf("%s needs %s %s or newer, but the installed extension %s is %s; install a newer release of it", owner, d.key, d.want, ext, have)
 		}
+	}
+	if f := r.fetched[key]; f != nil {
+		return f, nil
 	}
 	if info, err := os.Stat(filepath.Join(dir, modules.ProjectFile)); err != nil || info.IsDir() {
 		return nil, fmt.Errorf("the package '%s' of the extension %s has no %s in %s", d.src.sdk, ext, modules.ProjectFile, dir)
@@ -263,7 +265,11 @@ func (r *resolver) choose(m *manifest) ([]*fetched, error) {
 			order = append(order, id)
 			return nil
 		}
-		if d.src.local != "" || d.src.sdk != "" {
+		if d.src.sdk != "" {
+			_, err := r.fromSDK(d, from)
+			return err
+		}
+		if d.src.local != "" {
 			return nil
 		}
 		if cur.min.Major != d.min.Major {
@@ -481,6 +487,11 @@ func Resolve(dir string, log io.Writer) (map[string]*modules.Package, error) {
 			if d.src.local != "" || d.src.sdk != "" {
 				// Path dependencies and packages of the SDK need no lock
 				// entry: they are read from disk on every build.
+				if d.src.sdk != "" {
+					if _, err := r.fromSDK(d, owner); err != nil {
+						return nil, err
+					}
+				}
 				if p := pkgs[id]; p != nil {
 					out[d.key] = p
 					continue
