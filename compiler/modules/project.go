@@ -118,7 +118,7 @@ func (s *Section) Owner() string {
 }
 
 // The sections vex itself defines, which no package can own.
-var builtinSections = []string{"package", "c", "deploy", "dependencies", "dev-dependencies", "platforms", "app"}
+var BuiltinSections = []string{"package", "c", "deploy", "dependencies", "dev-dependencies", "platforms", "app"}
 
 // The system versions a package needs, or an app is built for. Zero
 // values are unset.
@@ -467,7 +467,7 @@ func parseProject(f *diag.File) (*Project, diag.List) {
 				switch {
 				case !sectionName.MatchString(name):
 					fail(vcol, len(val), "name a section such as \"assets\"", "'%s' isn't a section name", name)
-				case slices.Contains(builtinSections, name):
+				case slices.Contains(BuiltinSections, name):
 					fail(vcol, len(val), "vex reads that section itself; choose another name", "a package can't own [%s]", name)
 				case slices.Contains(proj.Owns, name):
 					fail(vcol, len(val), "", "'%s' is listed twice", name)
