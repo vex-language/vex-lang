@@ -284,23 +284,28 @@ func newChecker() *checker {
 	}
 }
 
+// Runs [fn], stopping it quietly when it reports one error too many.
+func untilTooMany(fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			if _, ok := r.(tooMany); !ok {
+				panic(r)
+			}
+		}
+	}()
+	fn()
+}
+
 func (c *checker) run() (*Info, error) {
 	defer func() { c.view.from = nil }()
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				if _, ok := r.(tooMany); !ok {
-					panic(r)
-				}
-			}
-		}()
+	untilTooMany(func() {
 		c.declareError()
 		c.collect()
 		c.exposures()
 		c.bodies()
-	}()
+	})
 	c.errs = append(c.errs, c.clashes...)
-	c.markValueStructs()
+	untilTooMany(c.markValueStructs)
 	c.typeLocations()
 	c.fileTable()
 	c.warnUnused(0)

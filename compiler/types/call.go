@@ -307,7 +307,11 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 	}
 	if c.self != nil {
 		if t, ok := c.extCall(e, nil, id, c.self.Type, name, want); ok {
-			c.info.Uses[id] = c.info.Calls[e].Func
+			// A call that failed to check, such as one whose type arguments
+			// can't be inferred, records no [Call].
+			if call := c.info.Calls[e]; call != nil {
+				c.info.Uses[id] = call.Func
+			}
 			c.use(c.self)
 			return t
 		}

@@ -124,11 +124,6 @@ func (c *checker) valueDebugFields() {
 		}
 		c.setUnit(c.units[s.Decl])
 		for _, f := range s.DebugFields {
-			if len(c.errs)+1 >= maxErrors {
-				// Reporting more would stop the checker outside its
-				// recovery from too many errors.
-				return
-			}
 			t := unwrapOpt(f.Type)
 			inner, isStruct := t.(*Struct)
 			ok := t == Int || t == Float || t == Bool || t == String || isStruct && (inner.byValue || loc != nil && inner == loc.structs["SourceLocation"])
