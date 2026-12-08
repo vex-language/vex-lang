@@ -671,6 +671,9 @@ func (c *checker) binary(e *ast.BinaryExpr, want Type) Type {
 
 	switch e.Op {
 	case lexer.Eq, lexer.NotEq:
+		if identityMix(x, y) || identityMix(y, x) {
+			return Bool
+		}
 		if !Identical(x, y) {
 			c.errorAt(e, conversionHint(x, y), "can't compare %s with %s", x, y)
 		} else if !comparable(x) {
@@ -680,6 +683,9 @@ func (c *checker) binary(e *ast.BinaryExpr, want Type) Type {
 			}
 			if tp, ok := x.(*TypeParam); ok {
 				hint = fmt.Sprintf("require it: <%s: Equatable>", tp.Name)
+			}
+			if i, ok := x.(*Interface); ok {
+				hint = fmt.Sprintf("compare them with ===, or make %s extend Identity", i.Name)
 			}
 			c.errorAt(e, hint, "values of type %s can't be compared with %s", x, op)
 		}
@@ -844,6 +850,13 @@ func ordered(t Type) bool {
 	return t == Int || t == Float || t == String
 }
 
+// Reports whether [x] is an interface whose values compare by identity
+// and [y] a type whose values it can hold, so `==` compares them as `===`.
+func identityMix(x, y Type) bool {
+	i, ok := x.(*Interface)
+	return ok && identityIface(i) && reference(y) && assignableType(i, y)
+}
+
 // Reports whether values of type [t] can be compared with `==`.
 func comparable(t Type) bool {
 	switch t := t.(type) {
@@ -861,6 +874,8 @@ func comparable(t Type) bool {
 		return comparable(t.Elem)
 	case *TypeParam:
 		return t.Has("Equatable")
+	case *Interface:
+		return identityIface(t)
 	case *Record:
 		for _, f := range t.FieldTypes() {
 			if !comparable(f) {

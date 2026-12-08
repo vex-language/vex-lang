@@ -233,6 +233,9 @@ func TestUnresolvedReferencesWarnOnce(t *testing.T) {
 /// Uses [Nothing] and [Nothing] and [count].
 pub fn f(count: int) {}
 
+/// Compares by [Identity], not by its [Equatable] fields.
+pub struct Store: Identity {}
+
 fn main() {}
 `})
 	var warn bytes.Buffer

@@ -296,7 +296,7 @@ func (t *TypeParam) Has(constraint string) bool {
 		}
 	}
 	for _, c := range cs {
-		if c == constraint || constraint == "Equatable" && (c == "Comparable" || c == "Hashable") {
+		if gives(c, constraint) || constraint == "Equatable" && c == "Comparable" {
 			return true
 		}
 	}
@@ -383,6 +383,9 @@ type Struct struct {
 	// Set for instances whose arguments are type parameters. They are only
 	// used while checking generic code and are never compiled.
 	abstract bool
+
+	// Set when the struct lists the built-in `Identity`.
+	identity bool
 
 	// Set when the struct is passed by value; see [Struct.ByValue].
 	byValue bool

@@ -9,8 +9,8 @@ import (
 	"github.com/vex-language/vex-lang/compiler/lexer"
 )
 
-// Reports whether [list] names the built-in [marker], `Equatable` or
-// `Hashable`, which a struct or enum lists to get == or hashing.
+// Reports whether [list] names the built-in [marker], such as `Equatable`
+// or `Hashable`, which a struct or enum lists to get == or hashing.
 func declares(list []*ast.NamedType, marker string) bool {
 	for _, te := range list {
 		if te.Module == "" && len(te.Args) == 0 && te.Name == marker {
@@ -22,21 +22,39 @@ func declares(list []*ast.NamedType, marker string) bool {
 
 // Reports whether [te] names one of the built-in markers.
 func isMarker(te *ast.NamedType) bool {
-	return te.Module == "" && len(te.Args) == 0 && (te.Name == "Equatable" || te.Name == "Hashable" || te.Name == "Codable")
+	return te.Module == "" && len(te.Args) == 0 && (te.Name == "Equatable" || te.Name == "Hashable" || te.Name == "Codable" || te.Name == "Identity")
 }
 
-// Reports whether the struct asked for == by listing `Equatable` or
-// `Hashable`.
+// Reports whether the struct asked for == by listing `Equatable`,
+// `Hashable` or `Identity`.
 func (s *Struct) Equatable() bool {
-	return s.Decl != nil && (declares(s.Decl.Interfaces, "Equatable") || declares(s.Decl.Interfaces, "Hashable") || s.DerivesOrder()) || implies(s.Interfaces, "Equatable")
+	return s.Decl != nil && (declares(s.Decl.Interfaces, "Equatable") || declares(s.Decl.Interfaces, "Hashable") || s.DerivesOrder()) || implies(s.Interfaces, "Equatable") || s.IdentityEq()
+}
+
+// Reports whether the struct compares and hashes by identity, as `===`
+// does, because it or an interface it implements lists `Identity`.
+func (s *Struct) IdentityEq() bool {
+	return s.Underlying() == nil && (s.identity || implies(s.Interfaces, "Identity"))
+}
+
+// Reports whether [list] names the built-in `Identity`, which an
+// interface of that name declared in the module hides.
+func (c *checker) listsIdentity(list []*ast.NamedType) bool {
+	return declares(list, "Identity") && c.interfaces["Identity"] == nil
+}
+
+// Reports whether a built-in constraint [have] gives [want]: `Hashable`
+// gives `Equatable`, and `Identity` gives both.
+func gives(have, want string) bool {
+	return have == want || want == "Equatable" && have == "Hashable" || have == "Identity" && (want == "Equatable" || want == "Hashable")
 }
 
 // Reports whether one of [ifaces] lists the built-in constraint [name],
-// or `Hashable` when [name] is `Equatable`.
+// or one that gives it.
 func implies(ifaces []*Interface, name string) bool {
 	for _, i := range ifaces {
 		for _, c := range i.Constraints {
-			if c == name || name == "Equatable" && c == "Hashable" {
+			if gives(c, name) {
 				return true
 			}
 		}
@@ -44,9 +62,20 @@ func implies(ifaces []*Interface, name string) bool {
 	return false
 }
 
-// Reports whether the struct listed `Hashable`.
+// Reports whether values of interface [i] compare and hash by identity:
+// [i] or an interface it extends lists `Identity`.
+func identityIface(i *Interface) bool {
+	for _, j := range i.All() {
+		if slices.Contains(j.Constraints, "Identity") {
+			return true
+		}
+	}
+	return false
+}
+
+// Reports whether the struct listed `Hashable`, or compares by identity.
 func (s *Struct) Hashable() bool {
-	return s.Decl != nil && declares(s.Decl.Interfaces, "Hashable") || implies(s.Interfaces, "Hashable")
+	return s.Decl != nil && declares(s.Decl.Interfaces, "Hashable") || implies(s.Interfaces, "Hashable") || s.IdentityEq()
 }
 
 // Returns the struct's own `fn hash() -> int`, or nil.
@@ -98,6 +127,10 @@ func (c *checker) checkEquality() {
 		if s == c.info.Error || s.generic != nil && !s.abstract || !s.Equatable() {
 			continue
 		}
+		if s.IdentityEq() {
+			c.checkIdentity(s.Decl.Name.Name, s.Decl.Name, s.Decl.Interfaces, s.Methods, s.Operator("=="))
+			continue
+		}
 		if s.DerivesOrder() && !declares(s.Decl.Interfaces, "Equatable") && !declares(s.Decl.Interfaces, "Hashable") {
 			// Checked with the order, which needs ==.
 			continue
@@ -111,7 +144,14 @@ func (c *checker) checkEquality() {
 		}
 	}
 	for _, e := range enums {
-		if e.generic != nil && !e.abstract || !e.Equatable() {
+		if e.generic != nil && !e.abstract {
+			continue
+		}
+		if e.Decl != nil && c.listsIdentity(e.Decl.Interfaces) || implies(e.Interfaces, "Identity") {
+			c.errorAt(identityAt(e.Decl.Interfaces, e.Decl.Name), "list Equatable to compare the cases and their values", "enum %s can't be Identity: an enum is a value, compared by its case and the values it carries", e.Name)
+			continue
+		}
+		if !e.Equatable() {
 			continue
 		}
 		var fields []*Field
@@ -120,6 +160,31 @@ func (c *checker) checkEquality() {
 		}
 		c.checkEqualFields(e.Decl.Name.Name, e.Decl.Name, fields, e.Operator("==") != nil, e.Hashable(), e.Methods)
 	}
+}
+
+// Checks a struct [name], declared at [at], that compares by identity: it
+// may not write its own == or hash, which would contradict it.
+func (c *checker) checkIdentity(name string, at ast.Node, listed []*ast.NamedType, methods []*Func, eq *Func) {
+	why := "it lists Identity"
+	if !declares(listed, "Identity") {
+		why = "an interface it implements extends Identity"
+	}
+	if eq != nil && eq.Decl != nil {
+		c.errorAt(eq.Decl.Name, "remove this operator ==, or stop listing Identity", "%s compares by identity, since %s, so it can't define operator ==", name, why)
+	}
+	if h := memberOf(methods, "hash", ast.Method); h != nil && h.Decl != nil && len(h.Params) == 0 {
+		c.errorAt(h.Decl.Name, "remove fn hash, which identity gives", "%s hashes by identity, since %s, so it can't define fn hash", name, why)
+	}
+}
+
+// Returns where [list] names `Identity`, or [def].
+func identityAt(list []*ast.NamedType, def ast.Node) ast.Node {
+	for _, te := range list {
+		if te.Module == "" && len(te.Args) == 0 && te.Name == "Identity" {
+			return te
+		}
+	}
+	return def
 }
 
 // Checks the [fields] of the type [name], declared at [at], that asked for
@@ -161,7 +226,10 @@ func equalHint(t Type, marker string) string {
 	case *TypeParam:
 		return fmt.Sprintf("require it: <%s: %s>", t.Name, marker)
 	case *Interface:
-		return "write your own operator ==, comparing it with ==="
+		if marker == "Hashable" {
+			return fmt.Sprintf("make %s extend Identity, so its values hash by identity", t.Name)
+		}
+		return fmt.Sprintf("make %s extend Identity, so its values compare by identity", t.Name)
 	}
 	return "write your own operator ==" + map[string]string{"Hashable": " and fn hash() -> int"}[marker]
 }

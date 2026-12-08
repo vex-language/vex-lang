@@ -19,6 +19,8 @@ func mapKeyType(t Type) bool {
 		return t.Hashable()
 	case *TypeParam:
 		return t.Has("Hashable")
+	case *Interface:
+		return identityIface(t)
 	case *Optional:
 		return mapKeyType(t.Elem)
 	case *Record:
@@ -106,7 +108,7 @@ func (c *checker) mapLit(e *ast.MapLit, want Type) Type {
 			if key != Invalid && !mapKeyType(key) {
 				c.errorAt(k, keyHint(key), "%s can't be a map key", key)
 			}
-		} else if !Identical(key, kt) {
+		} else if _, iface := key.(*Interface); !Identical(key, kt) && !(iface && assignableType(key, kt)) {
 			c.mismatch(k, key, kt, fmt.Sprintf("key %d", i+1))
 		}
 		if lit := literalKey(k); lit != "" {

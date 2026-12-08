@@ -19,6 +19,9 @@ var (
 	builtinFuncs = []string{"print", "println", "eprint", "eprintln", "input", "panic", "assert", "str", "expect", "freeze"}
 	builtinTypes = []string{"int", "float", "bool", "string", "Error"}
 
+	// The interfaces the compiler gives a type that lists them.
+	builtinInterfaces = []string{"Equatable", "Hashable", "Comparable", "Codable", "Identity"}
+
 	// Words that start declarations without being keywords.
 	softKeywords = []string{"extension", "export", "sealed", "test", "defer", "repeat", "yield", "init", "get", "set", "operator", "self"}
 )
@@ -455,6 +458,9 @@ func (s *server) scopeCompletions(c *completions, d *document, off int) {
 	}
 	for _, n := range builtinTypes {
 		c.add(CompletionItem{Label: n, Kind: kindStruct, Detail: "built-in type", SortText: "4"})
+	}
+	for _, n := range builtinInterfaces {
+		c.add(CompletionItem{Label: n, Kind: kindInterface, Detail: "built-in interface", SortText: "4"})
 	}
 	for _, k := range lexer.Keywords() {
 		c.add(CompletionItem{Label: k, Kind: kindKeyword, SortText: "9"})

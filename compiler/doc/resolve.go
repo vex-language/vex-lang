@@ -13,7 +13,7 @@ import (
 var builtinNames = map[string]bool{
 	"int": true, "float": true, "bool": true, "string": true, "Error": true, "Range": true,
 	"Future": true, "Codable": true, "Comparable": true, "Equatable": true, "Hashable": true,
-	"Self": true, "self": true, "nil": true, "true": true, "false": true,
+	"Identity": true, "Self": true, "self": true, "nil": true, "true": true, "false": true,
 }
 
 // A set of documented modules, whose doc comments may refer to each

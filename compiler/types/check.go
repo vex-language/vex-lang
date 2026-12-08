@@ -572,7 +572,7 @@ func (c *checker) collect() {
 }
 
 func (c *checker) declareStruct(sd *ast.StructDecl) {
-	s := &Struct{Name: sd.Name.Name, Module: c.mod, Decl: sd}
+	s := &Struct{Name: sd.Name.Name, Module: c.mod, Decl: sd, identity: c.listsIdentity(sd.Interfaces)}
 	if c.reserved(sd.Name, "a struct") || c.ifaceTaken(sd.Name) {
 		return
 	}
