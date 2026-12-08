@@ -173,10 +173,8 @@ func TestTestDeviceWrongABI(t *testing.T) {
 }
 
 func TestTestDeviceNoAdb(t *testing.T) {
+	adbtest.NoSDK(t)
 	t.Setenv("PATH", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("ANDROID_HOME", t.TempDir())
-	t.Setenv("ANDROID_SDK_ROOT", "")
 	code, _, errOut := runCLI("test", "--target", "android-arm64", writeFile(t, deviceTests))
 	if code != exitError || !strings.Contains(errOut, "vex: adb wasn't found; install the Android SDK Platform-Tools") {
 		t.Errorf("code %d, stderr %q", code, errOut)

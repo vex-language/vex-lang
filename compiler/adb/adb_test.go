@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -115,20 +116,23 @@ func TestChoose(t *testing.T) {
 }
 
 func TestFindWithoutAdb(t *testing.T) {
+	adbtest.NoSDK(t)
 	t.Setenv("PATH", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
 	t.Setenv("ANDROID_HOME", t.TempDir())
-	t.Setenv("ANDROID_SDK_ROOT", "")
 	if _, err := adb.Find(); err == nil || !strings.Contains(err.Error(), "adb wasn't found") {
 		t.Fatalf("got %v", err)
 	}
 }
 
 func TestFindInSDK(t *testing.T) {
+	adbtest.NoSDK(t)
 	sdk := t.TempDir()
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("ANDROID_HOME", sdk)
 	name := filepath.Join(sdk, "platform-tools", "adb")
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
 	os.MkdirAll(filepath.Dir(name), 0o755)
 	os.WriteFile(name, []byte("#!/bin/sh\n"), 0o755)
 	if got, err := adb.Find(); err != nil || got != name {
