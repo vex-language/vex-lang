@@ -48,6 +48,17 @@ async fn main() throws {
     cat.stdin.close()
     println(try await cat.stdout.readText(), await cat.wait())
 
+    // A program that closes its streams before it exits still exits as it
+    // chooses, as GNU cat does at the end of its input.
+    let quiet = try process.start(["sh", "-c", "exec 0<&- 1>&- 2>&-; sleep 0.3; exit 3"], pty: true)
+    println(try await quiet.stdout.readText(), await quiet.wait())
+
+    // Closing both stdin and stdout hangs up the terminal.
+    let hung = try process.start(["sleep", "30"], pty: true)
+    hung.stdin.close()
+    hung.stdout.close()
+    println(await hung.wait())
+
     // Output waits for the reader, also after the program exits, and more
     // than the terminal holds gets through.
     let late = try process.start(["sh", "-c", "echo late"], pty: true)

@@ -85,6 +85,12 @@ typedef struct vxh_proc {
     bool at_line_start;
 #ifndef _WIN32
     int exit_w;
+    // Another descriptor of a pseudo-terminal's master side, kept until
+    // the child is reaped or this side closes stdout, since Linux hangs up
+    // the terminal, and sends the session SIGHUP, once the master closes,
+    // and the relay sees the end as soon as the child closes its streams,
+    // which it may do before it exits.
+    int hold;
     pthread_mutex_t mu;
 #endif
     bool done;
@@ -113,6 +119,9 @@ void vxh_proc_free(vxh_proc *p) {
     if (!p) return;
     for (int i = 0; i < 3; i++) vxh_close(&p->fds[i]);
     vxh_close(&p->exit_fd);
+    pthread_mutex_lock(&p->mu);
+    vxh_close(&p->hold);
+    pthread_mutex_unlock(&p->mu);
     vxh_unref(p);
 }
 
@@ -277,6 +286,7 @@ static void *vxh_waiter(void *arg) {
         p->code = 128 + p->signal;
     }
     p->done = true;
+    vxh_close(&p->hold);
     pthread_mutex_unlock(&p->mu);
     vxh_close(&p->exit_w);
     vxh_unref(p);
@@ -349,7 +359,7 @@ typedef struct {
 
 // Copies what the child prints to its pseudo-terminal into the socket
 // this side reads, until the terminal's last other user closes it or this
-// side closes the socket, which then lets go of the terminal. Reading at once matters: macOS doesn't let a child
+// side closes the socket. Reading at once matters: macOS doesn't let a child
 // leading its session finish exiting while its output is unread, and drops
 // what is left once it does, and Linux fails reads with EIO rather than
 // giving the end. Through the socket, the output reads and ends as a
@@ -453,7 +463,7 @@ vxh_proc *vxh_proc_start(const char **argv, const char **env, bool clear, const 
         vxh_fail(VXH_P_OTHER, "out of memory");
         return NULL;
     }
-    p->fds[0] = p->fds[1] = p->fds[2] = p->exit_fd = p->exit_w = -1;
+    p->fds[0] = p->fds[1] = p->fds[2] = p->exit_fd = p->exit_w = p->hold = -1;
     pthread_mutex_init(&p->mu, NULL);
     atomic_init(&p->refs, 1);
     int child[3] = {-1, -1, -1}, report[2] = {-1, -1}, exits[2] = {-1, -1}, tty = -1, master = -1, relay[2] = {-1, -1};
@@ -474,7 +484,8 @@ vxh_proc *vxh_proc_start(const char **argv, const char **env, bool clear, const 
             // A descriptor of its own for writing, so closing stdin leaves
             // the relay reading.
             p->fds[0] = vxh_high(fcntl(master, F_DUPFD_CLOEXEC, 3));
-            if (p->fds[0] < 0) e = errno;
+            p->hold = vxh_high(fcntl(master, F_DUPFD_CLOEXEC, 3));
+            if (p->fds[0] < 0 || p->hold < 0) e = errno;
             p->fds[1] = relay[0];
             relay[0] = -1;
             vxh_nonblock(p->fds[1]);
@@ -582,6 +593,11 @@ void vxh_proc_close(vxh_proc *p, int64_t i) {
         char eof[2];
         eof[0] = eof[1] = tcgetattr(p->fds[0], &t) == 0 ? (char)t.c_cc[VEOF] : 4;
         (void)!write(p->fds[0], eof, p->at_line_start ? 1 : 2);
+    }
+    if (p->pty && i == 1) {
+        pthread_mutex_lock(&p->mu);
+        vxh_close(&p->hold);
+        pthread_mutex_unlock(&p->mu);
     }
     vxh_close(&p->fds[i]);
 }
