@@ -98,8 +98,8 @@ func TestTestDeviceFlags(t *testing.T) {
 }
 
 // Builds the tests for Android and runs them through the fake adb. The
-// fake can't run an Android program, so the shell reports it can't
-// execute it; what matters is what was copied where, with which calls,
+// fake never runs an Android program, and fails it as a shell that
+// can't execute it does; what matters is what was copied where, with which calls,
 // and that nothing is left behind.
 func TestTestDeviceRun(t *testing.T) {
 	needNDK(t)
@@ -173,10 +173,8 @@ func TestTestDeviceWrongABI(t *testing.T) {
 }
 
 func TestTestDeviceNoAdb(t *testing.T) {
+	adbtest.NoSDK(t)
 	t.Setenv("PATH", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("ANDROID_HOME", t.TempDir())
-	t.Setenv("ANDROID_SDK_ROOT", "")
 	code, _, errOut := runCLI("test", "--target", "android-arm64", writeFile(t, deviceTests))
 	if code != exitError || !strings.Contains(errOut, "vex: adb wasn't found; install the Android SDK Platform-Tools") {
 		t.Errorf("code %d, stderr %q", code, errOut)
