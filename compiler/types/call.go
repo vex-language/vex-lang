@@ -252,6 +252,7 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 			if m = c.methodInst(e, m, want); m == nil {
 				return Invalid
 			}
+			m = c.ownCopy(owner, m)
 			c.info.Uses[id] = m
 			kind := MethodCall
 			if m.Static {
@@ -549,6 +550,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		if method = c.methodInst(e, method, want); method == nil {
 			return Invalid
 		}
+		method = c.ownCopy(recv, method)
 		c.info.Calls[e] = &Call{Kind: MethodCall, Func: method, Recv: m.X, Args: c.bind(e, c.paramSlots(method), name)}
 		return method.Result
 	}
@@ -582,6 +584,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 		if method = c.methodInst(e, method, want); method == nil {
 			return Invalid
 		}
+		method = c.ownCopy(recv, method)
 		c.info.Calls[e] = &Call{Kind: MethodCall, Func: method, Recv: m.X, Args: c.bind(e, c.paramSlots(method), name)}
 		return method.Result
 	}

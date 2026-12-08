@@ -102,6 +102,9 @@ func (g *gen) descriptor(t implementer) {
 					m = x
 				}
 			}
+			if m != nil && m.PerType {
+				m = m.CopyFor(t.t)
+			}
 			switch {
 			case f != nil && kind == ast.Getter:
 				g.thunk(thunk, im, func(args []string) string {
@@ -204,9 +207,9 @@ func (g *gen) ifaceCall(e *ast.CallExpr, c *types.Call, rank []int) string {
 	})
 }
 
-// Writes [f], a method an interface extension adds whose body uses
-// `Self`, as a function that calls the copy for the type of the value it
-// is called on.
+// Writes [f], a method an interface extension adds or an interface
+// default whose body uses `Self`, as a function that calls the copy for
+// the type of the value it is called on.
 func (g *gen) perTypeDispatch(f *types.Func) {
 	var args []string
 	for n := range f.Params {
