@@ -211,6 +211,10 @@ func init() {
 				"                    the iOS slices' deployment target, and\n" +
 				"                    --min-os ios=17.0,macos=14.0 the Mac's too (default:\n" +
 				"                    18.0 for iOS, 13.0 for macOS)\n" +
+				"  --emit-api file   write the package's pub API as JSON to file, or to standard\n" +
+				"                    output for -, and build nothing unless -o, --archive,\n" +
+				"                    --shared, --reloadable, --xcframework, --xcode or\n" +
+				"                    --gradle is given too; vex doc --json prints the same\n" +
 				"  --traces          list the calls that led to a runtime error; on with --debug\n" +
 				"  --target os-arch  the system to build for: linux-x64, linux-arm64,\n" +
 				"                    linux-armv7, macos-arm64, macos-x64, windows-x64,\n" +

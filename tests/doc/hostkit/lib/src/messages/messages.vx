@@ -1,0 +1,7 @@
+/// A heartbeat sent both ways.
+pub struct Ping: Equatable, Codable {
+    pub let id: int
+    pub let at: float = 0
+}
+
+pub struct Unshown {}

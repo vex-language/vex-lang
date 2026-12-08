@@ -1,0 +1,115 @@
+/// Typed messages between a host app and its Vex screens.
+
+import "geo"
+import "vex:json"
+export "src/messages" show Ping
+
+/// A message sent to the host, carrying a [T].
+///
+/// Send one with [send]; the host answers through [FromHost].
+pub struct ToHost<T: Codable>: Codable {
+    /// The channel the message goes to.
+    pub let channel: string
+
+    /// The payload.
+    pub let body: T
+
+    /// Given when the message is created, but read only here.
+    pub(init) retries: int = 3
+
+    pub private(set) sent: bool = false
+    internal trace: int = 0
+    hidden: int = 0
+
+    /// Sends the message, waiting at most [timeout] seconds.
+    pub async fn send(timeout: float = 1.5, internal at: SourceLocation = #callerLocation) throws -> bool => true
+
+    /// The length of [channel].
+    pub get size -> int => channel.len
+}
+
+/// A message the host sends to Vex.
+pub struct FromHost<T: Codable>: Codable {
+    pub let body: T
+}
+
+/// A request the host answers with a [Res].
+pub struct HostRequest<Req: Codable, Res: Codable> {
+    pub let request: Req
+    pub let reply: fn(Res) -> bool
+}
+
+/// A piece of shared state, compared by identity, at a [geo.Point].
+pub struct Store: Identity {
+    pub count: int = 0
+    pub at: geo.Point? = nil
+
+    /// The most screens open at once.
+    pub static const maxScreens: int = 8
+}
+
+/// What happened on the host side.
+@nonExhaustive
+pub enum HostEvent: Codable {
+    /// The app came to the front.
+    resumed
+    /// A tap at a point.
+    tapped(x: float, y: float)
+    failed(code: int, message: string)
+}
+
+/// Raw codes for the C side.
+pub enum Level: int {
+    low = 1
+    high = 2
+}
+
+/// A failure while talking to the host.
+pub enum HostError { closed, timeout(after: float) }
+
+/// Something that can receive messages.
+pub interface Receiver: Equatable {
+    /// Handles one [HostEvent].
+    fn receive(event: HostEvent) throws(HostError)
+}
+
+/// An identifier the host assigns.
+pub extension type ScreenId(value: int): Equatable, Hashable {
+    pub fn next() -> ScreenId => ScreenId(value: value + 1)
+
+    pub operator +(other: ScreenId) -> ScreenId => ScreenId(value: value + other.value)
+}
+
+/// A list of pending messages.
+pub typedef Queue<T: Codable> = [ToHost<T>]
+
+/// Returns the first of [items] that [test] accepts, or nil.
+pub fn first<T>(items: [T], test: fn(T) -> bool) -> T? {
+    for x in items {
+        if test(x) { return x }
+    }
+    return nil
+}
+
+/// Opens a screen; use [open] instead.
+@deprecated("use open")
+pub fn show(name: string) {}
+
+/// Opens the screen called [name] with [options].
+pub fn open(name: string, options: [string: string] = [:], tags: (int, {string label})? = nil) throws(HostError) -> ScreenId => ScreenId(value: 1)
+
+/// Reads a message the host wrote, with [Ping] as its fallback.
+pub fn read(text: string, at: SourceLocation? = nil) throws(json.JsonError) -> json.Json => try json.parse(text)
+
+/// Answers a [Ping] with the next one.
+pub fn heartbeat(last: Ping?) -> Ping => Ping(id: (last?.id ?? 0) + 1)
+
+/// Starts the screens; the host calls it as `hostkit_start`.
+export fn hostkit_start(width: int32, height: int32) -> bool => true
+
+internal fn helper() {}
+
+/// Adds a greeting to every string.
+pub extension string {
+    pub fn greet() -> string => "hi " + self
+}

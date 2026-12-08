@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vexlang.org/schemas/api/v1.json",
+  "title": "Vex package API description",
+  "description": "What vex build --emit-api and vex doc --json write: the pub API of a package. Absent booleans are false; absent lists are empty.",
+  "type": "object",
+  "required": ["version", "package", "modules"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {"const": 1},
+    "package": {"type": "string", "description": "The package or program name, or the vex:module described."},
+    "modules": {"type": "array", "items": {"$ref": "#/$defs/module"}, "description": "The root module first, then the others by path."}
+  },
+  "$defs": {
+    "module": {
+      "type": "object",
+      "required": ["name", "path", "declarations"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string"},
+        "path": {"type": "string", "description": "How the module is imported; empty for the root module."},
+        "doc": {"type": "string"},
+        "links": {"type": "array", "items": {"$ref": "#/$defs/link"}},
+        "declarations": {"type": "array", "items": {"$ref": "#/$defs/declaration"}, "description": "Sorted by id."}
+      }
+    },
+    "visibility": {"enum": ["pub", "internal", "private"]},
+    "location": {
+      "type": "object",
+      "required": ["file", "line", "column"],
+      "additionalProperties": false,
+      "properties": {
+        "file": {"type": "string", "description": "Relative to the project folder, with forward slashes, as #callerLocation gives it."},
+        "line": {"type": "integer", "minimum": 1},
+        "column": {"type": "integer", "minimum": 1}
+      }
+    },
+    "link": {
+      "type": "object",
+      "required": ["ref", "kind"],
+      "additionalProperties": false,
+      "properties": {
+        "ref": {"type": "string", "description": "The text between the brackets."},
+        "kind": {"enum": ["declaration", "parameter", "builtin", "unresolved"]},
+        "target": {
+          "type": "object",
+          "required": ["module", "id"],
+          "additionalProperties": false,
+          "properties": {"module": {"type": "string"}, "id": {"type": "string"}}
+        }
+      },
+      "if": {"properties": {"kind": {"const": "declaration"}}},
+      "then": {"required": ["target"]}
+    },
+    "typeParam": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string"},
+        "constraints": {"type": "array", "items": {"$ref": "#/$defs/type"}}
+      }
+    },
+    "param": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "description": "Also the argument label: Vex has no separate external names."},
+        "type": {"$ref": "#/$defs/type"},
+        "default": {"type": "string", "description": "The default value in source form, or … when it is long or not a simple expression."}
+      }
+    },
+    "type": {
+      "type": "object",
+      "required": ["kind"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"enum": ["builtin", "named", "typeParam", "optional", "list", "array", "map", "record", "function", "opaque"]},
+        "module": {"type": "string", "description": "named: the path of the module that lists the declaration, vex:core for the core module."},
+        "name": {"type": "string"},
+        "args": {"type": "array", "items": {"$ref": "#/$defs/type"}},
+        "wrapped": {"$ref": "#/$defs/type"},
+        "element": {"$ref": "#/$defs/type"},
+        "length": {"type": "integer", "minimum": 1},
+        "key": {"$ref": "#/$defs/type"},
+        "value": {"$ref": "#/$defs/type"},
+        "positional": {"type": "array", "items": {"$ref": "#/$defs/type"}},
+        "named": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "type"],
+            "additionalProperties": false,
+            "properties": {"name": {"type": "string"}, "type": {"$ref": "#/$defs/type"}}
+          }
+        },
+        "params": {"type": "array", "items": {"$ref": "#/$defs/type"}},
+        "result": {"$ref": "#/$defs/type"},
+        "throws": {"$ref": "#/$defs/type"},
+        "async": {"type": "boolean"},
+        "text": {"type": "string"}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "builtin"}}}, "then": {"required": ["name"]}},
+        {"if": {"properties": {"kind": {"const": "named"}}}, "then": {"required": ["module", "name"]}},
+        {"if": {"properties": {"kind": {"const": "typeParam"}}}, "then": {"required": ["name"]}},
+        {"if": {"properties": {"kind": {"const": "optional"}}}, "then": {"required": ["wrapped"]}},
+        {"if": {"properties": {"kind": {"const": "list"}}}, "then": {"required": ["element"]}},
+        {"if": {"properties": {"kind": {"const": "array"}}}, "then": {"required": ["length", "element"]}},
+        {"if": {"properties": {"kind": {"const": "map"}}}, "then": {"required": ["key", "value"]}},
+        {"if": {"properties": {"kind": {"const": "opaque"}}}, "then": {"required": ["text"]}}
+      ]
+    },
+    "declaration": {
+      "type": "object",
+      "required": ["kind", "name", "id", "visibility", "signature", "location"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"enum": ["struct", "enum", "interface", "extensionType", "typedef", "externType", "extension", "function", "constant", "variable", "field", "case", "method", "property", "operator"]},
+        "name": {"type": "string"},
+        "id": {"type": "string", "description": "Unique in its module, and the fragment of the declaration on its vex doc page."},
+        "visibility": {"$ref": "#/$defs/visibility"},
+        "signature": {"type": "string"},
+        "location": {"$ref": "#/$defs/location"},
+        "doc": {"type": "string", "description": "The /// comment as Markdown, without the slashes."},
+        "links": {"type": "array", "items": {"$ref": "#/$defs/link"}},
+        "deprecated": {
+          "type": "object",
+          "required": ["message"],
+          "additionalProperties": false,
+          "properties": {"message": {"type": "string"}}
+        },
+        "reexportedFrom": {"type": "string", "description": "The path of the module that declares a declaration this module exports."},
+        "typeParams": {"type": "array", "items": {"$ref": "#/$defs/typeParam"}},
+        "conformances": {"type": "array", "items": {"$ref": "#/$defs/type"}, "description": "The interfaces the header lists, as written."},
+        "codable": {"enum": ["derived", "custom"]},
+        "extern": {"type": "boolean"},
+        "union": {"type": "boolean"},
+        "valueStruct": {"type": "boolean"},
+        "sealed": {"type": "boolean"},
+        "nonExhaustive": {"type": "boolean"},
+        "rawType": {"$ref": "#/$defs/type"},
+        "representation": {"$ref": "#/$defs/param"},
+        "fields": {"type": "array", "items": {"$ref": "#/$defs/declaration"}, "description": "In declaration order."},
+        "cases": {"type": "array", "items": {"$ref": "#/$defs/declaration"}, "description": "In declaration order."},
+        "members": {"type": "array", "items": {"$ref": "#/$defs/declaration"}, "description": "Methods, properties, operators and constants, sorted by id."},
+        "static": {"type": "boolean"},
+        "async": {"type": "boolean"},
+        "accessor": {"enum": ["get", "set", "lazy"]},
+        "unary": {"type": "boolean"},
+        "variadic": {"type": "boolean"},
+        "export": {"type": "boolean"},
+        "cName": {"type": "string"},
+        "params": {"type": "array", "items": {"$ref": "#/$defs/param"}},
+        "result": {"$ref": "#/$defs/type"},
+        "throws": {"$ref": "#/$defs/type"},
+        "type": {"$ref": "#/$defs/type"},
+        "setter": {"enum": ["pub", "internal", "private", "none"]},
+        "initParam": {"type": "boolean"},
+        "debugOnly": {"type": "boolean"},
+        "bits": {"type": "integer", "minimum": 1},
+        "default": {"type": "string"},
+        "payload": {"type": "array", "items": {"$ref": "#/$defs/param"}},
+        "rawValue": {"type": "string"},
+        "value": {"type": "string"},
+        "release": {"type": "string"}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "field"}}}, "then": {"required": ["setter"]}},
+        {"if": {"properties": {"kind": {"const": "extensionType"}}}, "then": {"required": ["representation"]}},
+        {"if": {"properties": {"kind": {"enum": ["typedef", "extension"]}}}, "then": {"required": ["type"]}},
+        {"if": {"properties": {"kind": {"const": "property"}}}, "then": {"required": ["accessor"]}}
+      ]
+    }
+  }
+}
