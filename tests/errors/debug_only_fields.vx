@@ -1,0 +1,79 @@
+// Debug-only fields: where they can be declared and used.
+import "vex:os"
+
+interface Located {
+    get origin -> SourceLocation
+}
+
+struct Cell: Identity {
+    held: int
+    @debugOnly internal origin: SourceLocation = #callerLocation
+    @debugOnly count: int
+    @debugOnly guess = 3
+    @debugOnly pub(init) given: int = 0
+    @debugOnly watched: int = 0 {
+        didSet { println(watched) }
+    }
+
+    fn line() -> int => origin.line
+}
+
+struct Loc: Located {
+    @debugOnly origin: SourceLocation = #callerLocation
+}
+
+extern struct CPoint {
+    x: int32
+    @debugOnly y: int32 = 0
+}
+
+struct Val {
+    let x: int
+    @debugOnly hits: int = 0
+    @debugOnly let names: [string] = []
+}
+
+fn later(c: Cell) {
+    if c.held > 0 {
+        return
+    }
+    guard os.isDebug, c.held > 0 else { return }
+    println(c.origin)
+}
+
+fn main() {
+    let c = Cell(held: 1, origin: SourceLocation(file: "a", line: 1, column: 1))
+    let d = c.copy(count: 2)
+    println(c.origin)
+    if !os.isDebug {
+    } else {
+        println(c.origin)
+    }
+    if c.held > 0 && os.isDebug {
+        println(c.origin)
+    }
+    let f = fn() { println(c.origin) }
+    if os.isDebug {
+        let g = fn() { println(c.origin) }
+        c.count = 2
+    }
+    c.count += 1
+}
+
+// error: 11:16: debug-only field 'count' needs a default value, since it is never a parameter of the initializer
+// error: 12:16: debug-only field 'guess' needs a type
+// error: 13:26: debug-only field 'given' is never a parameter of the initializer
+// error: 14:16: debug-only field 'watched' can't have a didSet block
+// error: 18:25: 'origin' is a debug-only field of Cell, so it can only be used where os.isDebug is true
+// error: 21:8: Loc doesn't implement getter 'origin' from Located
+// error: 27:16: a field of an extern struct can't be debug-only
+// error: 32:16: debug-only field 'hits' of value struct Val must be let, as its other fields are
+// error: 33:20: debug-only field 'names' of value struct Val can't hold [string]
+// error: 41:15: 'origin' is a debug-only field of Cell, so it can only be used where os.isDebug is true
+// error: 45:27: 'origin' is a debug-only field of Cell, so it isn't a parameter of the initializer
+// error: 46:20: 'count' is a debug-only field of Cell, so it isn't a parameter of copy
+// error: 47:15: 'origin' is a debug-only field of Cell, so it can only be used where os.isDebug is true
+// error: 50:19: 'origin' is a debug-only field of Cell, so it can only be used where os.isDebug is true
+// error: 53:19: 'origin' is a debug-only field of Cell, so it can only be used where os.isDebug is true
+// error: 55:30: 'origin' is a debug-only field of Cell, so it can only be used where os.isDebug is true
+// error: 60:7: 'count' is a debug-only field of Cell, so it can only be used where os.isDebug is true

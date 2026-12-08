@@ -1,0 +1,142 @@
+/// Debug-only fields: stored only where `os.isDebug` is true, used only in
+/// code that runs there, and left out of everything that compares,
+/// copies, lists or encodes a struct, so both builds print the same.
+import "vex:os"
+import "vex:json"
+import "vex:runtime"
+
+interface AnyState {
+    get debug -> string
+}
+
+struct State<T>: AnyState {
+    value: T
+    get debug -> string => "{value}"
+}
+
+interface View: Fields<AnyState> {
+    fn body() -> string
+}
+
+struct Counter: View {
+    title: string
+    count = State(value: 0)
+    @debugOnly internal trace: State<string> = State(value: "t")
+    fn body() -> string => title
+}
+
+/// A cell that remembers where it was created, in debug builds.
+struct Cell<T: Equatable>: Identity {
+    held: T
+    @debugOnly internal origin: SourceLocation = #callerLocation
+    @debugOnly reads: int = 0
+
+    init {
+        if os.isDebug {
+            reads = -1
+        }
+    }
+
+    fn get() -> T {
+        if os.isDebug {
+            reads += 1
+        }
+        return held
+    }
+
+    fn set(value: T) {
+        guard os.isDebug else {
+            held = value
+            return
+        }
+        if reads < 0 {
+            panic("cell from {origin.file}:{origin.line} written before it was read")
+        }
+        held = value
+    }
+
+    /// Returns where the cell was created, or "" in release builds.
+    fn place() -> string {
+        guard os.isDebug else { return "" }
+        let at = origin
+        return "{at.file}:{at.line}"
+    }
+}
+
+/// A value struct keeps its inline storage with a debug-only field.
+@valueStruct
+struct Point: Equatable, Hashable, Codable {
+    let x: int
+    let y: int
+    @debugOnly let label: string = "point"
+    @debugOnly let at: SourceLocation = #callerLocation
+}
+
+struct Event: Codable, Equatable {
+    name: string
+    @debugOnly let origin: SourceLocation = #callerLocation
+}
+
+fn make(n: int) -> Cell<int> => Cell(held: n)
+
+@debugOnly
+test "debug fields" {
+    let c = Cell(held: 1)
+    expect(c.origin.line > 0)
+}
+
+fn main() throws {
+    let c = make(5)
+    println(c.get(), c.held)
+    c.set(value: 6)
+    println(c.get())
+    let place = c.place()
+    println(if os.isDebug { c.origin.line } else { 80 })
+    if os.isDebug {
+        // The default records the line that created the cell.
+        assert(c.origin.line == 80)
+        assert(place == "debug_only_fields.vx:80")
+        assert(c.reads == 1)
+        let read = fn() -> int => c.origin.line
+        assert(read() == 80)
+    } else {
+        assert(place == "")
+    }
+
+    let p = Point(x: 1, y: 2)
+    let q = p.copy(y: 3)
+    var seen: [Point: int] = [:]
+    seen[p] = 1
+    println(p, q, p == Point(x: 1, y: 2), seen[Point(x: 1, y: 2)])
+    let text = json.encode(p)
+    println(text)
+    let back: Point = try json.decode(text)
+    println(back == p)
+    if os.isDebug {
+        assert(q.label == "point" && q.at.line == p.at.line)
+        assert(back.label == "point")
+    }
+
+    let e = Event(name: "start")
+    println(e, json.encode(e), e == Event(name: "start"))
+    let counter = Counter(title: "c")
+    println(counter.fields().len, counter.fieldNames())
+    if os.isDebug {
+        assert(counter.trace.value == "t")
+    }
+
+    // Many cells survive collections with their debug fields.
+    var cells: [Cell<string>] = []
+    for i in 0..2000 {
+        cells.push(Cell(held: "c{i}"))
+    }
+    runtime.collect()
+    var total = 0
+    for cell in cells {
+        total += cell.get().len
+        if os.isDebug {
+            assert(cell.origin.line == 131)
+        }
+    }
+    println(total)
+}

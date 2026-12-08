@@ -42,6 +42,12 @@ func (g *gen) copyCall(c *types.Call, rank []int) string {
 			}
 			i++
 		}
+		if g.info.Debug {
+			// A changed copy keeps the receiver's debug-only fields.
+			for _, f := range c.Struct.DebugFields {
+				args = append(args, fieldRef(c.Struct, src, f.Name))
+			}
+		}
 		name := structName(c.Struct)
 		if types.IsExternUnion(c.Struct) {
 			return fmt.Sprintf("({ %s *%s = %s; %s *o = new_%s(); o->u = %s->u; o; })", name, src, cs[0], name, name, src)

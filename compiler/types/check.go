@@ -83,6 +83,12 @@ type checker struct {
 	// The field whose type is being worked out from its default, or nil.
 	inferring *Field
 
+	// Greater than 0 in code that only runs in debug builds, where
+	// debug-only fields can be used: inside `if os.isDebug`, after
+	// `guard os.isDebug`, in a `@debugOnly` test and in the defaults of
+	// debug-only fields.
+	debugCode int
+
 	// Methods of interface extensions whose signatures aren't resolved yet.
 	pendingExts []*Func
 
@@ -636,6 +642,10 @@ func (c *checker) structMembers(s *Struct) {
 		if fd.Bits > 0 && !s.Decl.Extern {
 			c.errorAt(fd.Name, "declare the struct with extern struct", "bitfields are only for fields of extern structs")
 		}
+		if fd.DebugOnly {
+			c.debugField(s, fd)
+			continue
+		}
 		f := &Field{Name: fd.Name.Name, Default: fd.Default, Owner: s, Decl: fd, Let: fd.Let, PrivateSet: fd.PrivateSet}
 		switch {
 		case s.Decl.Union:
@@ -661,6 +671,10 @@ func (c *checker) structMembers(s *Struct) {
 		}
 		if md.Accessor == ast.Observer {
 			if f := s.Field(m.Name); f != nil && f.Decl.Name.Start == md.Name.Start {
+				if f.DebugOnly {
+					c.errorAt(md.Name, "set it only in debug code, and do the work there", "debug-only field '%s' can't have a didSet block", f.Name)
+					continue
+				}
 				f.DidSet = m
 				c.addMethod(s, m)
 			}
@@ -1077,6 +1091,7 @@ func (c *checker) checkDefaults() {
 				c.assignable(f.Type, c.expr(f.Default, f.Type), f.Default, "default of '"+f.Name+"'")
 			}
 		}
+		c.debugDefaults(s)
 		c.defaultsOwner = nil
 		back()
 	}
@@ -1264,6 +1279,12 @@ func (c *checker) funcBody(f *Func) {
 	}
 	c.fn, c.self, c.loops, c.lits = f, nil, 0, nil
 	c.scope = nil
+	saved := c.debugCode
+	c.debugCode = 0
+	if f.Decl.DebugOnly {
+		c.debugCode = 1
+	}
+	defer func() { c.debugCode = saved }()
 	c.push()
 	if f.Owner != nil && !f.Static {
 		c.self = &Var{Name: "self", Type: f.Owner, Kind: SelfVar, Decl: f.Decl.Name}
@@ -1448,7 +1469,14 @@ func (c *checker) stmt(s ast.Stmt) {
 	case *ast.IfStmt:
 		c.push()
 		_, pushed := c.conds(s.Conds(), "if")
+		debug := c.debugHeader(s.Conds())
+		if debug {
+			c.debugCode++
+		}
 		c.stmt(s.Then)
+		if debug {
+			c.debugCode--
+		}
 		c.popN(pushed)
 		c.pop()
 		if s.Else != nil {
@@ -1974,6 +2002,11 @@ func (c *checker) stmts(list []ast.Stmt) {
 			warned = true
 		}
 		c.stmt(s)
+		if g, ok := s.(*ast.GuardStmt); ok && c.debugHeader(g.Conds()) {
+			// The rest of the block runs only in debug builds.
+			c.debugCode++
+			defer func() { c.debugCode-- }()
+		}
 	}
 }
 
