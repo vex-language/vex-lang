@@ -57,6 +57,10 @@ type gen struct {
 	// Set when functions keep frames for stack traces.
 	traces bool
 
+	// Whether the program is built as a library for a host, whose
+	// exported functions start it when the host hasn't.
+	library bool
+
 	// Where the variables of each function are recorded for a debugger,
 	// or nil.
 	debug *DebugInfo
@@ -280,6 +284,7 @@ func GenerateUnits(info *types.Info, srcName string, opts Options) *Split {
 		opts: map[string]*types.Optional{}, recs: map[string]*types.Record{}, recvs: map[ast.Expr]string{}, chaining: map[ast.Expr]bool{},
 		builds: map[ast.Expr]string{}, fills: map[ast.Expr]fill{}, litNames: map[*ast.FuncLit]string{}, stackLits: map[*ast.FuncLit]bool{}, escapes: map[*types.Func]*paramEscape{}, localNames: map[*ast.FuncLit]string{}, codecs: map[string]bool{},
 		ifResults: map[*ast.IfExpr]string{}}
+	g.library = opts.Library && !info.Testing
 	if opts.CFile != "" {
 		g.lines = &opts
 	}

@@ -184,6 +184,14 @@ func init() {
 				"                    a running app replaces to reload the code, a static\n" +
 				"                    library of the [c] host sources, lib<name>-host.a, that\n" +
 				"                    the app links with -force_load, and the C header\n" +
+				"  --xcframework     with --archive or --shared, on a Mac with Xcode: build the\n" +
+				"                    library for ios-arm64, ios-sim-arm64 and ios-sim-x64,\n" +
+				"                    macos-arm64 and macos-x64, or the comma-separated\n" +
+				"                    --target list, and join them into <name>.xcframework\n" +
+				"                    with the header and a module map; --min-os 17.0 sets\n" +
+				"                    the iOS slices' deployment target, and\n" +
+				"                    --min-os ios=17.0,macos=14.0 the Mac's too (default:\n" +
+				"                    18.0 for iOS, 13.0 for macOS)\n" +
 				"  --traces          list the calls that led to a runtime error; on with --debug\n" +
 				"  --target os-arch  the system to build for: linux-x64, linux-arm64,\n" +
 				"                    linux-armv7, macos-arm64, macos-x64, windows-x64,\n" +
@@ -211,7 +219,7 @@ func init() {
 				"\nWith --debug, a debugger such as lldb or gdb shows the Vex source: set\nbreakpoints by .vx line (breakpoint set --file app.vx --line 12) and step from\nstatement to statement. The generated C is kept next to the program as\n<out>.c, for the code that comes from no statement, such as the runtime.\n" +
 				"\nRuntime errors show their source line. Stack traces, on for vex run and vex\ntest, cost time in programs made of many small calls, so a build leaves them\nout unless --traces or --debug is given.\n" +
 				"\nos.isDebug is true with --debug, as in vex run and vex test, and false\notherwise, so code in if os.isDebug { ... } is left out of the program.\n" +
-				"\nA library has no C main. Its host calls vex_start() once, which runs main on\nthe calling thread and returns, then vex_poll() from its run loop, which runs\nthe tasks and timers that are ready, or vex_poll_until(deadline) to stop between\ntasks once a frame's time is up. The header declares them and the\nprogram's export fn functions, and vex_wake_fd(), a descriptor the host can\nsleep on until vex_poll has work, and vex_collect_idle(deadline), which\ncollects garbage between frames when the pause fits before the deadline.\nFor a static library, vex build prints the libraries the host links with it,\nsuch as -lm.\n" + xcodeHelp + targetHelp},
+				"\nA library has no C main. Its host calls vex_start() once, which runs main on\nthe calling thread and returns, or else the first call of an export fn does\nthe same, then vex_poll() from its run loop, which runs\nthe tasks and timers that are ready, or vex_poll_until(deadline) to stop between\ntasks once a frame's time is up. The header declares them and the\nprogram's export fn functions, and vex_wake_fd(), a descriptor the host can\nsleep on until vex_poll has work, and vex_collect_idle(deadline), which\ncollects garbage between frames when the pause fits before the deadline.\nFor a static library, vex build prints the libraries the host links with it,\nsuch as -lm.\n" + xcodeHelp + targetHelp},
 		{"deploy", "[file or folder] [user@host[:dir]] [flags] [-- args]", "Run a program on a board over SSH", runDeploy, deployHelp},
 		{"flash", "[file or folder] [flags]", "Copy a program to a microcontroller over USB", runFlash, flashHelp},
 		{"monitor", "[--port path] [--baud n]", "Show a board's serial console", runMonitor, monitorHelp},

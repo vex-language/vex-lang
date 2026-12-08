@@ -220,6 +220,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	heap := fs.String("heap", "", "the heap of a microcontroller build, such as 64k")
 	archive := fs.Bool("archive", false, "build a static library for a host app, with a C header")
 	shared := fs.Bool("shared", false, "build a shared library for a host app, with a C header")
+	xcframework := fs.Bool("xcframework", false, "with --archive or --shared: build the library for iOS, the iOS Simulator and macOS and join them into <name>.xcframework")
 	reloadable := fs.Bool("reloadable", false, "build a shared library an iOS or macOS app can replace while it runs, and a static library of its host sources")
 	minOS := fs.String("min-os", "", "the oldest iOS or macOS version to run on, such as 18.0")
 	xcode := fs.Bool("xcode", false, "build the library, header and Generated.xcconfig of an Xcode app, in a Run Script build phase")
@@ -235,7 +236,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	jsonOut := fs.Bool("json", false, "print the app info as JSON")
 	mode := addModeFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--archive | --shared | --reloadable] [--target os-arch] [--min-os version] [--sysroot dir] [--heap size] [--traces] [--debug] [--opt level] [--sanitize=list]")
+		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--archive | --shared | --reloadable] [--xcframework] [--target os-arch] [--min-os version] [--sysroot dir] [--heap size] [--traces] [--debug] [--opt level] [--sanitize=list]")
 		fmt.Fprintln(stderr, "       vex build --xcode [project folder] [--platform name] [--archs list] [--configuration name] [--min-os version] [--reloadable] [--build-name version] [--build-number n] [--traces]")
 		fmt.Fprintln(stderr, "       vex build --xcode-info-plist [project folder] [--build-name version] [--build-number n]")
 		fmt.Fprintln(stderr, "       vex build --xcode-embed [project folder]")
@@ -277,7 +278,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		return runXcodeEmbed(arg, os.Getenv, stdout, stderr)
 	}
 	if *infoPlist {
-		for _, name := range []string{"o", "archive", "shared", "reloadable", "target", "sysroot", "heap", "debug", "sanitize", "opt", "xcode", "platform", "archs", "configuration", "min-os", "traces", "print-app-info", "json"} {
+		for _, name := range []string{"o", "archive", "shared", "reloadable", "xcframework", "target", "sysroot", "heap", "debug", "sanitize", "opt", "xcode", "platform", "archs", "configuration", "min-os", "traces", "print-app-info", "json"} {
 			if set[name] {
 				fmt.Fprintf(stderr, "vex: --xcode-info-plist only sets the version in the built Info.plist, so it takes only a project folder, --build-name and --build-number\n")
 				return exitUsage
@@ -294,7 +295,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "vex: --print-app-info prints JSON; give both --print-app-info and --json")
 			return exitUsage
 		}
-		for _, name := range []string{"o", "archive", "shared", "reloadable", "target", "sysroot", "heap", "debug", "sanitize", "opt", "xcode", "platform", "archs", "configuration", "min-os", "traces"} {
+		for _, name := range []string{"o", "archive", "shared", "reloadable", "xcframework", "target", "sysroot", "heap", "debug", "sanitize", "opt", "xcode", "platform", "archs", "configuration", "min-os", "traces"} {
 			if set[name] {
 				fmt.Fprintf(stderr, "vex: --print-app-info builds nothing, so it takes only a project folder, --build-name and --build-number\n")
 				return exitUsage
@@ -307,7 +308,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "vex: --xcode takes the optimization level from Xcode; set the VEX_OPT build setting instead of --opt")
 			return exitUsage
 		}
-		for _, name := range []string{"o", "archive", "shared", "target", "sysroot", "heap", "debug", "sanitize"} {
+		for _, name := range []string{"o", "archive", "shared", "xcframework", "target", "sysroot", "heap", "debug", "sanitize"} {
 			if set[name] {
 				dash := "--"
 				if name == "o" {
@@ -344,6 +345,23 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "vex: --%s is for an Xcode build; add --xcode\n", name)
 			return exitUsage
 		}
+	}
+	if *xcframework {
+		if !*archive && !*shared {
+			fmt.Fprintln(stderr, "vex: --xcframework joins the static or shared library of each platform; add --archive or --shared")
+			return exitUsage
+		}
+		for _, name := range []string{"sysroot", "heap"} {
+			if set[name] {
+				fmt.Fprintf(stderr, "vex: --%s is for Linux and board targets, not an xcframework\n", name)
+				return exitUsage
+			}
+		}
+		output := cc.Archive
+		if *shared {
+			output = cc.Shared
+		}
+		return runXCFramework(xcframeworkBuild{path: target(files), targets: *targetName, out: *out, output: output, minOS: *minOS, traces: *traces, mode: mode}, stdout, stderr)
 	}
 	output := cc.Program
 	if *archive {

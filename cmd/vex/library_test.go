@@ -176,8 +176,8 @@ func TestLibraryOutputs(t *testing.T) {
 	}
 }
 
-// Calling Vex before vex_start, or from a thread that doesn't run Vex,
-// stops the program with a message.
+// Calling vex_poll before vex_start, or Vex from a thread that doesn't run
+// it, stops the program with a message.
 func TestLibraryEntryErrors(t *testing.T) {
 	needCC(t)
 	if runtime.GOOS == "windows" {
@@ -185,8 +185,8 @@ func TestLibraryEntryErrors(t *testing.T) {
 	}
 	dir := t.TempDir()
 	lib := buildLibrary(t, dir, libraryApp, "--archive")
-	early := buildHost(t, dir, "early", "#include \"app.h\"\nint main(void) { return (int)app_ticks(); }\n", lib, "-lm")
-	if _, errOut, code := runHost(t, early); code != 1 || errOut != "error: app_ticks was called before vex_start\n" {
+	early := buildHost(t, dir, "early", "#include \"app.h\"\nint main(void) { return (int)vex_poll(); }\n", lib, "-lm")
+	if _, errOut, code := runHost(t, early); code != 1 || errOut != "error: vex_poll was called before vex_start\n" {
 		t.Errorf("before vex_start: code %d, stderr %q", code, errOut)
 	}
 	thread := buildHost(t, dir, "thread", `#include <pthread.h>

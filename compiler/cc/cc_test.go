@@ -259,7 +259,7 @@ func TestHostLinkArgsObjC(t *testing.T) {
 		{Options{Target: ios, Frameworks: []string{"UIKit"}}, "-framework UIKit -lm"},
 		{Options{Target: ios, Frameworks: []string{"UIKit"}, Packages: []Package{{Sources: []string{"/p/glue.m"}}}}, "-framework UIKit -framework Foundation -lobjc -lm"},
 		{Options{Target: ios, Frameworks: []string{"Foundation"}, Libs: []string{"objc"}, Sources: []string{"/a/b.m"}}, "-lobjc -framework Foundation -lm"},
-		{Options{Target: Target{OS: "linux", Arch: "arm64"}, Sources: []string{"/a/b.m"}}, "-lm"},
+		{Options{Target: Target{OS: "linux", Arch: "arm64"}, Sources: []string{"/a/b.m"}}, "-lm -ldl"},
 	}
 	for _, c := range cases {
 		if got := strings.Join(c.opts.HostLinkArgs(), " "); got != c.want {

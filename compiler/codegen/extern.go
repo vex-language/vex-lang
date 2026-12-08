@@ -479,7 +479,11 @@ func (g *gen) exportFunction(f *types.Func) {
 	call := funcName(f) + "(" + strings.Join(args, ", ") + ")"
 	g.line("")
 	g.line("%s %s(%s) {", externType(f.Result, f.CResult), f.Name, strings.Join(params, ", "))
-	g.line("    VX_LIB_CALL(%s);", cQuote(f.Name))
+	if g.library {
+		g.line("    VX_LIB_EXPORT(%s);", cQuote(f.Name))
+	} else {
+		g.line("    VX_LIB_CALL(%s);", cQuote(f.Name))
+	}
 	if f.Result == types.Void {
 		g.line("    %s;", call)
 	} else {
