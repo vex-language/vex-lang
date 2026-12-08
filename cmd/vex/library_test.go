@@ -425,7 +425,13 @@ int main(void) {
         }
         wakes++;
     }
-    printf("woken %s\n", wakes >= 4 && wakes < 40 ? "a few times" : "too often");
+    // A slow host can handle several steps in one vex_poll, so only an
+    // excess fails; a step that never wakes the host times out above.
+    if (wakes < 40) {
+        printf("woken a few times\n");
+    } else {
+        printf("woken %d times\n", wakes);
+    }
     fprintf(stderr, "wakes: %d\n", wakes);
     return 0;
 }
