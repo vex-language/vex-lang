@@ -12,6 +12,8 @@ exit code 7
 stderr isn't piped; start the program with stderr: .pipe
 hello
 partial exit code 0
+ exit code 3
+killed by signal 1
 exit code 0 late
 
 100000 exit code 0
