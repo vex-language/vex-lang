@@ -2,7 +2,6 @@ package codegen
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/types"
@@ -79,7 +78,7 @@ func Header(info *types.Info, name string) string {
 	fmt.Fprintf(&b, "#ifndef %s\n#define %s\n\n", guard, guard)
 	b.WriteString("#include <stdbool.h>\n#include <stdint.h>\n\n")
 	b.WriteString("#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n")
-	b.WriteString(libraryAPI)
+	b.WriteString(types.LibraryAPI)
 	var exports []*types.Func
 	for _, f := range info.Funcs {
 		if f.Decl.Export {
@@ -125,9 +124,7 @@ func Header(info *types.Info, name string) string {
 // exported functions.
 func LibraryExports(info *types.Info) []string {
 	var out []string
-	for _, m := range apiName.FindAllStringSubmatch(libraryAPI, -1) {
-		out = append(out, m[1])
-	}
+	out = append(out, types.RuntimeEntryNames()...)
 	for _, f := range info.Funcs {
 		if f.Decl.Export {
 			out = append(out, f.Name)
@@ -135,59 +132,6 @@ func LibraryExports(info *types.Info) []string {
 	}
 	return out
 }
-
-// Matches the name of each function [libraryAPI] declares.
-var apiName = regexp.MustCompile(`(?m)^[a-z0-9_]+ \*?(vex_[a-z0-9_]+)\(`)
-
-// The runtime's entry points, as the header declares them.
-const libraryAPI = `// Prepares the Vex runtime on the calling thread and runs the program's
-// main, then returns. Call it once, before anything else; Vex code runs
-// on this thread from then on. Without it, the first call of an exported
-// function starts the program on its thread the same way.
-void vex_start(void);
-
-// Reports whether the program runs: vex_start, or the first call of an
-// exported function, started it and vex_stop hasn't ended it. It may be
-// called from any thread.
-bool vex_is_running(void);
-
-// Runs the tasks that are ready and the timers that are due. Returns the
-// milliseconds until the next timer, or -1 when nothing is pending.
-int64_t vex_poll(void);
-
-// Runs ready work as vex_poll does, until nothing more is ready or
-// vex_now_ns() reaches deadline_ns, checked between tasks: a task runs on
-// to its next wait. Returns 0 while work is left ready, so the host polls
-// again next frame, otherwise what vex_poll returns.
-int64_t vex_poll_until(int64_t deadline_ns);
-
-// Returns the monotonic clock vex_poll_until's deadline is measured on, in
-// nanoseconds. It may be called from any thread, before vex_start too.
-int64_t vex_now_ns(void);
-
-// Lets Vex free the context of a callback that C no longer calls.
-void vex_release(void *ctx);
-
-// Returns a descriptor that becomes readable whenever vex_poll has work
-// that didn't come from this thread, such as a timer coming due, or -1
-// where there is none. vex_poll drains it.
-int vex_wake_fd(void);
-
-// Ends the program: stops its isolates at their next wait and joins their
-// threads, drops pending timers and tasks, closes vex_wake_fd's descriptor
-// and frees the heap, so the library can be unloaded with nothing left
-// running, or started again with vex_start. Call it on the thread that
-// called vex_start, outside any call into Vex, after stopping the host's
-// own calls of callbacks.
-void vex_stop(void);
-
-// Collects garbage if enough was allocated since the last collection and
-// the pause is predicted to end before deadline_ns on vex_now_ns()'s
-// clock, so a host with time left before its next frame takes the pause
-// there rather than inside a frame. Returns 1 if it collected, else 0.
-// Call it on the thread that called vex_start.
-int vex_collect_idle(int64_t deadline_ns);
-`
 
 // Returns the extern structs that [fns] take or return, each after those
 // it holds, and whether any of them takes or returns Bytes.

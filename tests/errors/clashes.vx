@@ -3,6 +3,7 @@ export fn exit(code: int) {}
 export fn vex_poll() -> int => 0
 export fn my_time() -> int => 2
 export fn vex_now_ns() -> int => 0
+export fn vex_is_running() -> bool => true
 
 interface Loader {
     fn load() -> int
@@ -18,4 +19,5 @@ fn main() {}
 // error: 2:11: export function 'exit' would clash with the C library function of that name
 // error: 3:11: 'vex_poll' is already exported by the Vex runtime
 // error: 5:11: 'vex_now_ns' is already exported by the Vex runtime
-// error: 12:14: 'load' can't be async, since it implements Loader
+// error: 6:11: 'vex_is_running' is already exported by the Vex runtime
+// error: 13:14: 'load' can't be async, since it implements Loader
