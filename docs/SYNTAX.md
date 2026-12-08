@@ -721,6 +721,32 @@ struct Style {
 }
 ```
 
+**Debug-only fields.** `@debugOnly` before a field keeps it only in debug builds, where [`os.isDebug`](#platform-conditionals) is `true`; a release build doesn't store it, so it costs nothing there. Frameworks use it to record where a value was made and report that in debug-build errors:
+
+```swift
+pub struct Cell<T: Equatable>: Identity {
+    held: T
+    frozen: bool = false
+    @debugOnly internal origin: SourceLocation = #callerLocation
+
+    fn set(value: T) {
+        if os.isDebug && frozen {
+            panic("cell created at {origin.file}:{origin.line} changed while frozen")
+        }
+        held = value
+    }
+}
+
+let c = Cell(held: 0)            // in a debug build, c.origin is this line
+```
+
+- Code reads and writes the field only where it runs in debug builds alone: inside `if os.isDebug { ... }` or `if os.isDebug && more { ... }`, after `guard os.isDebug else { ... }` in the same block, in a [`@debugOnly` test](#tests), and in the defaults of debug-only fields. Closures written there count too. Elsewhere it is an error, `'origin' is a debug-only field of Cell, so it can only be used where os.isDebug is true`, with the hint to wrap the use in `if os.isDebug { ... }`. The condition must start with `os.isDebug` and have no other clause: `if x && os.isDebug`, `if !os.isDebug { return }`, `if os.isDebug, let y = ...` and the `else` of `if !os.isDebug` don't count. The same programs compile in both builds, and a release build leaves out the branches that use the field.
+- The field needs a type and a default. It is never a parameter of the initializer, where naming it is an error, `'origin' is a debug-only field of Cell, so it isn't a parameter of the initializer`, nor of `copy`, whose result keeps the original's value; it can't be `pub(init)` and can't have a `didSet` block. Each value made by the initializer starts with the default, worked out where the value is made: `= #callerLocation` gives the line that called the initializer, as for any field defaulting to it, also from another package.
+- So that both builds mean the same, it is left out of everything else a struct's fields take part in: derived `==` and hashing, printing, JSON encoding and decoding (a decoded value gets the default, with `#callerLocation` giving the field's own line), `fields()` and `fieldNames()` of `Fields<T>`, struct patterns, and the shape and contents of [reload snapshots](#c-functions) (a restored value gets the default). It doesn't stand in for an interface's property. Values sent to an [isolate](#isolates) carry it in debug builds, so its type must be sendable when the struct is sent.
+- A value struct stays a value struct: debug-only fields don't count toward the rules or the 64-byte limit, so the release layout is unchanged. In a debug build the field is stored inline with the others, so it must be `let` and hold what a value struct can (`int`, `float`, `bool`, `string`, a plain enum, a value struct, an optional of those) or a `SourceLocation`; otherwise it is an error such as `debug-only field 'hits' of value struct Point must be let, as its other fields are`.
+- An extern struct's fields can't be debug-only, since C shares its layout. Nothing else the two builds share holds a struct's layout: library headers from `vex build --archive` and `--shared` declare only extern structs, and reload snapshots are made only in debug builds.
+- `@debugOnly` goes only before tests and struct fields; before a method, a constant or a top-level declaration it is an error, `@debugOnly can't be used here`. A method that only debug builds need checks `os.isDebug` in its body. The editor and `vex doc` show the attribute in the field's signature.
+
 **Fields only the struct changes.** `private(set)` lets a field be read wherever it is visible but only assigned inside the struct's own methods, as in Swift:
 
 ```swift
@@ -1663,7 +1689,7 @@ warning: 'draw' is deprecated: use render() instead
 - It goes on functions, structs, enums, interfaces, type aliases, extern types, constants, fields, methods, getters, setters, enum cases and interface requirements. On an extension it marks every member the extension adds. The message is optional: `@deprecated` alone warns without one.
 - Each use from another module is a warning at the use, in `vex build`, `vex run`, `vex check` and the editor. Uses inside the declaring module don't warn, as in Dart, so a library can keep calling its own deprecated code. A type that implements a deprecated interface requirement doesn't warn; calls through the interface do.
 - `vex doc` shows the message above the declaration's doc comment.
-- The other attributes are [`@expectFatal`](#tests) and [`@debugOnly`](#tests), which go before a test, `@nonExhaustive`, for enums that may gain cases (see [Enums and match](#enums-and-match)), [`@valueStruct`](#structs), which checks that a struct is stored inline, and [`@threadStack`](#c-functions), which goes before an extern function.
+- The other attributes are [`@expectFatal`](#tests), which goes before a test, [`@debugOnly`](#tests), which goes before a test or a [struct field](#structs), `@nonExhaustive`, for enums that may gain cases (see [Enums and match](#enums-and-match)), [`@valueStruct`](#structs), which checks that a struct is stored inline, and [`@threadStack`](#c-functions), which goes before an extern function.
 - `vex:` modules come with the compiler:
   - `vex:math`: `abs`, `min`, `max`, `clamp`, `pow` and `gcd` for integers and comparable values; `sqrt`, `cbrt`, `powf`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `floor`, `ceil`, `round`, `trunc`, `absf` and `pi()` for floats
   - `vex:strings`: `repeat`, `join`, `padLeft`, `padRight`, which are also the methods `s.repeat(n)`, `parts.join(sep)`, `s.padStart(width, with: fill)` and `s.padEnd(width, with: fill)`; and `percentEncode(s, component: true, form: false)` and `percentDecode(s, form: false) throws` for RFC 3986 percent-encoding. Component mode, the default, escapes every byte but letters, digits and `-._~`, for a value in a path segment or query; `component: false` keeps the delimiters `:/?#[]@!$&'()*+,;=` too, for a whole URL. `%` is always escaped. `+` is not a space: decoding keeps it, unless `form: true`, which reads `+` as a space and, when encoding, writes a space as `+`, as HTML forms do. `percentDecode` throws for a `%` without two hex digits after it and for bytes that aren't UTF-8
@@ -3170,7 +3196,7 @@ let separator = match os.target {
 
 - Every branch is still type-checked, so mistakes in code for other systems show up on yours. Only the C for the branch taken is generated, so a branch may call a C function that exists on one system only.
 - This works for any condition made of constants: `const verbose = false` turns `if verbose { ... }` into nothing. A constant left side of `&&` or `||` that decides the result is enough, since the right side then never runs.
-- `os.isDebug` is a `bool` constant, as Dart's `kDebugMode`: `true` in `vex run`, `vex test` and `vex build --debug`, `false` in other builds, `--traces` and `--sanitize` included, and in `vex test --release`. Code for development, such as extra checks and logging, goes in `if os.isDebug { ... }`, `if os.isDebug && verbose`, or `guard !os.isDebug else { ... }`, and a release build carries none of it, though it is still type-checked:
+- `os.isDebug` is a `bool` constant, as Dart's `kDebugMode`: `true` in `vex run`, `vex test` and `vex build --debug`, `false` in other builds, `--traces` and `--sanitize` included, and in `vex test --release`. Code for development, such as extra checks and logging, goes in `if os.isDebug { ... }`, `if os.isDebug && verbose`, or `guard !os.isDebug else { ... }`, and a release build carries none of it, though it is still type-checked. Statements after `guard os.isDebug else { ... }` aren't compiled in a release build either, and both places may use [debug-only fields](#structs):
 
   ```swift
   if os.isDebug {
@@ -4007,7 +4033,7 @@ test "rejects an index past the end" {
 ✗ pops an empty stack
   expected a fatal error containing "empty stack", but the test ended without one
 ```
-- `@debugOnly` on the line before a test runs it only where `os.isDebug` is `true`, as in a plain `vex test`. Under `vex test --release` it isn't run: it prints `- name (skipped: debug only)`, the summary counts it, as in `3 tests: 2 passed, 0 failed, 1 skipped`, and it doesn't change the exit status. Use it for tests of checks that only debug builds make, such as code under `if os.isDebug { ... }`. It takes no arguments, goes with `@expectFatal` in either order, and works with `-filter` and in test libraries built with `--archive`.
+- `@debugOnly` on the line before a test runs it only where `os.isDebug` is `true`, as in a plain `vex test`. Under `vex test --release` it isn't run: it prints `- name (skipped: debug only)`, the summary counts it, as in `3 tests: 2 passed, 0 failed, 1 skipped`, and it doesn't change the exit status. Use it for tests of checks that only debug builds make, such as code under `if os.isDebug { ... }`. Its body may use [debug-only fields](#structs), and a release build compiles none of it. It takes no arguments, goes with `@expectFatal` in either order, and works with `-filter` and in test libraries built with `--archive`.
 
 ```swift
 @debugOnly
