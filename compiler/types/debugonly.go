@@ -124,6 +124,11 @@ func (c *checker) valueDebugFields() {
 		}
 		c.setUnit(c.units[s.Decl])
 		for _, f := range s.DebugFields {
+			if len(c.errs)+1 >= maxErrors {
+				// Reporting more would stop the checker outside its
+				// recovery from too many errors.
+				return
+			}
 			t := unwrapOpt(f.Type)
 			inner, isStruct := t.(*Struct)
 			ok := t == Int || t == Float || t == Bool || t == String || isStruct && (inner.byValue || loc != nil && inner == loc.structs["SourceLocation"])
@@ -137,5 +142,20 @@ func (c *checker) valueDebugFields() {
 				c.errorAt(f.Decl.Name, "use a type a value struct can hold, such as int, string or SourceLocation", "debug-only field '%s' of value struct %s can't hold %s", f.Name, s.Name, f.Type)
 			}
 		}
+	}
+}
+
+// Records the `&&` operators along the left side of the header [conds]
+// when it is a single condition, whose right sides may use debug-only
+// fields once their left sides imply `os.isDebug`.
+func (c *checker) markDebugChain(conds []*ast.Cond) {
+	if len(conds) != 1 || conds[0].Bind != nil || conds[0].Case != nil {
+		return
+	}
+	for e, ok := conds[0].Value.(*ast.BinaryExpr); ok && e.Op == lexer.AndAnd; e, ok = e.X.(*ast.BinaryExpr) {
+		if c.debugChains == nil {
+			c.debugChains = map[*ast.BinaryExpr]bool{}
+		}
+		c.debugChains[e] = true
 	}
 }
