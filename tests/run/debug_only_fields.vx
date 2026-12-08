@@ -57,7 +57,7 @@ struct Cell<T: Equatable>: Identity {
 
     /// Returns where the cell was created, or "" in release builds.
     fn place() -> string {
-        guard os.isDebug else { return "" }
+        guard os.isDebug && origin.line > 0 else { return "" }
         let at = origin
         return "{at.file}:{at.line}"
     }
@@ -92,6 +92,12 @@ fn main() throws {
     println(c.get())
     let place = c.place()
     println(if os.isDebug { c.origin.line } else { 80 })
+    if os.isDebug && c.held > 0 && c.origin.line != 80 {
+        println("wrong line")
+    } else if os.isDebug && c.origin.line == 80 {
+        assert(c.reads == 1)
+    }
+    println(if os.isDebug && c.origin.line != 80 { "wrong" } else { "line ok" })
     if os.isDebug {
         // The default records the line that created the cell.
         assert(c.origin.line == 80)
@@ -135,7 +141,7 @@ fn main() throws {
     for cell in cells {
         total += cell.get().len
         if os.isDebug {
-            assert(cell.origin.line == 131)
+            assert(cell.origin.line == 137)
         }
     }
     println(total)

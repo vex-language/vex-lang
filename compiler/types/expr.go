@@ -607,6 +607,10 @@ func (c *checker) binary(e *ast.BinaryExpr, want Type) Type {
 				// The right side runs only when the left holds.
 				c.pushNarrowed(e.X)
 				defer c.pop()
+				if c.debugChains[e] && c.impliesDebug(e.X) {
+					c.debugCode++
+					defer func() { c.debugCode-- }()
+				}
 			}
 			if t := c.expr(x, Bool); !Identical(t, Bool) {
 				c.errorAt(x, "", "'%s' needs bool on both sides, found %s", op, t)

@@ -58,6 +58,12 @@ fn main() {
         c.count = 2
     }
     c.count += 1
+    if os.isDebug || c.origin.line > 0 {
+    }
+    if c.held > 0 && os.isDebug && c.origin.line > 0 {
+    }
+    let ok = os.isDebug && c.origin.line > 0
+    guard os.isDebug && c.count > 0, c.held > 0 else { return }
 }
 
 // error: 11:16: debug-only field 'count' needs a default value, since it is never a parameter of the initializer
@@ -77,3 +83,7 @@ fn main() {
 // error: 53:19: 'origin' is a debug-only field of Cell, so it can only be used where os.isDebug is true
 // error: 55:30: 'origin' is a debug-only field of Cell, so it can only be used where os.isDebug is true
 // error: 60:7: 'count' is a debug-only field of Cell, so it can only be used where os.isDebug is true
+// error: 61:24: 'origin' is a debug-only field of Cell, so it can only be used where os.isDebug is true
+// error: 63:38: 'origin' is a debug-only field of Cell, so it can only be used where os.isDebug is true
+// error: 65:30: 'origin' is a debug-only field of Cell, so it can only be used where os.isDebug is true
+// error: 66:27: 'count' is a debug-only field of Cell, so it can only be used where os.isDebug is true

@@ -12,6 +12,7 @@ func (c *checker) ifValue(e *ast.IfExpr, want Type) Type {
 	given := result != nil
 	for s := e.If; ; {
 		c.push()
+		c.markDebugChain(s.Conds())
 		_, pushed := c.conds(s.Conds(), "if")
 		debug := c.debugHeader(s.Conds())
 		if debug {

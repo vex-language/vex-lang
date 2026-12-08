@@ -89,6 +89,12 @@ type checker struct {
 	// debug-only fields.
 	debugCode int
 
+	// The `&&` operators along the left side of the whole condition of an
+	// `if` or `guard` with no other clause. When the left side of one
+	// implies `os.isDebug`, a release build drops the whole statement, so
+	// its right side counts as debug code.
+	debugChains map[*ast.BinaryExpr]bool
+
 	// Methods of interface extensions whose signatures aren't resolved yet.
 	pendingExts []*Func
 
@@ -1468,6 +1474,7 @@ func (c *checker) stmt(s ast.Stmt) {
 		}
 	case *ast.IfStmt:
 		c.push()
+		c.markDebugChain(s.Conds())
 		_, pushed := c.conds(s.Conds(), "if")
 		debug := c.debugHeader(s.Conds())
 		if debug {
