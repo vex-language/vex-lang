@@ -34,7 +34,7 @@ pub struct FromHost<T: Codable>: Codable {
 }
 
 /// A request the host answers with a [Res].
-pub struct HostRequest<Req: Codable, Res: Codable> {
+pub struct HostRequest<Req: Codable, Res: Codable = Req> {
     pub let request: Req
     pub let reply: fn(Res) -> bool
 }

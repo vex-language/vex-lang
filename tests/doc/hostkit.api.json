@@ -204,7 +204,7 @@
           "name": "HostRequest",
           "id": "HostRequest",
           "visibility": "pub",
-          "signature": "struct HostRequest<Req: Codable, Res: Codable>",
+          "signature": "struct HostRequest<Req: Codable, Res: Codable = Req>",
           "location": {
             "file": "lib/hostkit.vx",
             "line": 37,
@@ -234,7 +234,11 @@
                   "kind": "builtin",
                   "name": "Codable"
                 }
-              ]
+              ],
+              "default": {
+                "kind": "typeParam",
+                "name": "Req"
+              }
             }
           ],
           "fields": [

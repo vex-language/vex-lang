@@ -413,6 +413,27 @@ func TestHover(t *testing.T) {
 	}
 }
 
+func TestHoverTypeParamDefault(t *testing.T) {
+	src := "enum NoRoute: Hashable {\n    none\n}\n\nstruct Stack<R: Hashable = NoRoute> {\n    path: [R] = []\n}\n\nfn main() {\n    let s = Stack()\n    println(s.path.len)\n}\n"
+	dir := writeFiles(t, map[string]string{"package.toml": "[package]\nname = \"nav\"\n", "main.vx": src})
+	c := start(t)
+	uri := c.open(filepath.Join(dir, "main.vx"))
+	for _, tt := range []struct {
+		marker string
+		shift  int
+		want   string
+	}{
+		{"R: Hashable", 0, "(type parameter) R: Hashable = NoRoute"},
+		{"Stack()", 1, "struct Stack<R = NoRoute>"},
+	} {
+		var h hover
+		decodeInto(t, c.request("textDocument/hover", params(uri, at(t, src, tt.marker, 0, tt.shift))), &h)
+		if !strings.Contains(h.Contents.Value, tt.want) {
+			t.Errorf("hover on %q: want %q in %q", tt.marker, tt.want, h.Contents.Value)
+		}
+	}
+}
+
 func TestDefinition(t *testing.T) {
 	_, main, models := shopProject(t)
 	c := start(t)
