@@ -204,7 +204,7 @@ func positional(args []string) (int, bool) {
 
 // The flags of `vex test` that take a value in the next argument when it
 // isn't written with `=`.
-var testValueFlags = map[string]bool{"filter": true, "timeout": true, "sanitize": true, "target": true, "min-os": true, "o": true}
+var testValueFlags = map[string]bool{"filter": true, "timeout": true, "sanitize": true, "target": true, "min-os": true, "serial": true, "o": true}
 
 // Finds the target ending in `...` in the arguments of `vex test`, and
 // returns its index and the folder before the dots.

@@ -29,6 +29,7 @@ var (
 	update = flag.Bool("update", false, "rewrite the .out files of the examples")
 	target = flag.String("target", "", "build the examples for another system, such as linux-armv7")
 	runner = flag.String("runner", "", "run the examples through this program, such as qemu-arm for -target linux-armv7")
+	serial = flag.String("serial", "", "the Android device to run the examples on with -target android-*, when several are connected (default: $ANDROID_SERIAL)")
 )
 
 // How long a test program may run before [output] kills it.
@@ -117,7 +118,8 @@ func stressInterval(path string) string {
 // present, and compares what it prints with NAME.out, and with NAME.err
 // for standard error, also while the collector runs far more often than
 // usual. With -target, the programs are built for that system and run
-// through -runner.
+// through -runner, or, for an android-* target without one, on a
+// device through adb (see -serial).
 func TestExamples(t *testing.T) {
 	if _, err := cc.Command(); err != nil {
 		t.Skip(err)
@@ -135,6 +137,26 @@ func TestExamples(t *testing.T) {
 			return exec.Command(*runner, exe)
 		}
 		return exec.Command(exe)
+	}
+	// Runs the program [exe] with [stdin], if any, and [env] besides the
+	// environment, if any, and returns what it wrote to standard output
+	// and error.
+	runProgram := func(exe string, stdin []byte, env []string) ([]byte, []byte, error) {
+		cmd := command(exe)
+		if env != nil {
+			cmd.Env = append(os.Environ(), env...)
+		}
+		if stdin != nil {
+			cmd.Stdin = bytes.NewReader(stdin)
+		}
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		got, err := output(cmd)
+		return got, stderr.Bytes(), err
+	}
+	if system.OS == "android" && *runner == "" {
+		device := openDevice(t, system)
+		runProgram = device.run
 	}
 	paths, _ := filepath.Glob("../examples/*.vx")
 	if len(paths) == 0 {
@@ -166,15 +188,10 @@ func TestExamples(t *testing.T) {
 			if err := cc.CompileWith(src, exe, opts); err != nil {
 				t.Fatal(err)
 			}
-			cmd := command(exe)
-			if in, err := os.ReadFile(base + ".in"); err == nil {
-				cmd.Stdin = bytes.NewReader(in)
-			}
-			var stderr bytes.Buffer
-			cmd.Stderr = &stderr
-			got, err := output(cmd)
+			in, _ := os.ReadFile(base + ".in")
+			got, stderr, err := runProgram(exe, in, nil)
 			if err != nil {
-				t.Fatalf("%v\n%s", err, stderr.String())
+				t.Fatalf("%v\n%s", err, stderr)
 			}
 			// NAME.windows.out, when present, holds the output on Windows,
 			// for a program that shows which system it runs on.
@@ -186,8 +203,8 @@ func TestExamples(t *testing.T) {
 				if err := os.WriteFile(out, got, 0o644); err != nil {
 					t.Fatal(err)
 				}
-				if stderr.Len() > 0 {
-					if err := os.WriteFile(base+".err", stderr.Bytes(), 0o644); err != nil {
+				if len(stderr) > 0 {
+					if err := os.WriteFile(base+".err", stderr, 0o644); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -202,19 +219,13 @@ func TestExamples(t *testing.T) {
 			}
 			// NAME.err, when present, holds what the program writes to
 			// standard error.
-			if wantErr, err := os.ReadFile(base + ".err"); err == nil && !bytes.Equal(stderr.Bytes(), wantErr) {
-				t.Errorf("standard error differs from %s.err\n--- got\n%s--- want\n%s", name, stderr.Bytes(), wantErr)
+			if wantErr, err := os.ReadFile(base + ".err"); err == nil && !bytes.Equal(stderr, wantErr) {
+				t.Errorf("standard error differs from %s.err\n--- got\n%s--- want\n%s", name, stderr, wantErr)
 			}
 
-			stress := command(exe)
-			stress.Env = append(os.Environ(), "VEX_GC_STRESS="+stressInterval(path), "VEX_GC_VERIFY=1")
-			if in, err := os.ReadFile(base + ".in"); err == nil {
-				stress.Stdin = bytes.NewReader(in)
-			}
-			var stressErr bytes.Buffer
-			stress.Stderr = &stressErr
-			if got, err := output(stress); err != nil || !bytes.Equal(got, want) {
-				t.Errorf("under VEX_GC_STRESS: %v\n--- got\n%s--- standard error\n%s", err, got, stressErr.Bytes())
+			stressEnv := []string{"VEX_GC_STRESS=" + stressInterval(path), "VEX_GC_VERIFY=1"}
+			if got, stressErr, err := runProgram(exe, in, stressEnv); err != nil || !bytes.Equal(got, want) {
+				t.Errorf("under VEX_GC_STRESS: %v\n--- got\n%s--- standard error\n%s", err, got, stressErr)
 			}
 		})
 	}
