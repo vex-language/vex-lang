@@ -49,7 +49,7 @@ func TestDeviceRunner(t *testing.T) {
 		t.Errorf("left %v on the device", left)
 	}
 	for _, c := range f.Calls() {
-		if c != "[devices]" && !strings.HasPrefix(c, "[-s][fake-1][") {
+		if c != "[devices]" && c != "[version]" && !strings.HasPrefix(c, "[-s][fake-1][") {
 			t.Errorf("a call without -s: %s", c)
 		}
 	}

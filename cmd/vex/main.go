@@ -241,8 +241,10 @@ func init() {
 				"tests are built for Android and run on a phone or emulator through adb (from\n" +
 				"the Android SDK's platform-tools, found on the PATH or in ANDROID_HOME). With\n" +
 				"one device connected it is used; with several, name one with --serial or\n" +
-				"ANDROID_SERIAL. Every call to adb after that carries -s <serial>, vex never\n" +
-				"starts or stops the adb server, and the device's ABI must match the target\n" +
+				"ANDROID_SERIAL. An adb server must already be running (adb start-server, or\n" +
+				"Android Studio) and have the version of the adb found; otherwise vex stops and\n" +
+				"says so. Every call to adb after that carries -s <serial>, vex never starts,\n" +
+				"stops or restarts the adb server, and the device's ABI must match the target\n" +
 				"(arm64-v8a, armeabi-v7a or x86_64). The test program and, for a project, its\n" +
 				"files (leaving out hidden ones) are copied into a folder of its own under\n" +
 				"/data/local/tmp, which is removed afterwards, also after a failure, a crash or\n" +

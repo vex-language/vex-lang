@@ -2,9 +2,12 @@
 // the adb command line tool, for `vex test --target android-*` and the
 // test suite's adb runner.
 //
-// It never starts, stops or restarts the adb server on purpose: it only
-// runs the commands below, each with `-s <serial>` once a device is
-// chosen. A run copies its files into a folder of its own under
+// It never starts, stops or restarts the adb server: before any adb call
+// it checks that a server is listening, and that its version is the
+// adb client's, since a client that finds another version kills the
+// server and starts its own, which drops Android Studio's devices. It
+// then only runs `adb devices`, `adb version` and commands with
+// `-s <serial>`. A run copies its files into a folder of its own under
 // /data/local/tmp and removes that folder and nothing else.
 package adb
 
@@ -14,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path"
@@ -60,8 +64,77 @@ func Find() (string, error) {
 	return "", errors.New("adb wasn't found; install the Android SDK Platform-Tools and put them on the PATH, or set ANDROID_HOME")
 }
 
-// Lists the devices adb knows about.
+// Returns the address of the adb server the client talks to.
+func serverAddr() string {
+	host, port := os.Getenv("ANDROID_ADB_SERVER_ADDRESS"), os.Getenv("ANDROID_ADB_SERVER_PORT")
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	if port == "" {
+		port = "5037"
+	}
+	return net.JoinHostPort(host, port)
+}
+
+var clientVersionRE = regexp.MustCompile(`(?m)^Android Debug Bridge version \d+\.\d+\.(\d+)`)
+
+// Asks the adb server at [addr] for its version with the host:version
+// request. It returns false when the server doesn't answer as one.
+func serverVersion(conn net.Conn) (int, bool) {
+	conn.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := io.WriteString(conn, "000chost:version"); err != nil {
+		return 0, false
+	}
+	var head [8]byte
+	if _, err := io.ReadFull(conn, head[:]); err != nil || string(head[:4]) != "OKAY" {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(string(head[4:]), 16, 16)
+	if err != nil || n == 0 || n > 16 {
+		return 0, false
+	}
+	body := make([]byte, n)
+	if _, err := io.ReadFull(conn, body); err != nil {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(string(body), 16, 31)
+	return int(v), err == nil
+}
+
+// Checks that an adb server is listening and that it has the version
+// of [adb], and says what to do when not. It never starts or stops a
+// server: `adb version` doesn't touch one, and the version of the
+// server is read from the socket.
+func CheckServer(adb string) error {
+	addr := serverAddr()
+	conn, err := net.DialTimeout("tcp", addr, time.Second)
+	if err != nil {
+		return fmt.Errorf("no adb server is running at %s; vex doesn't start one, since a new server can replace the one Android Studio uses; start one with adb start-server, or open Android Studio, then run again", addr)
+	}
+	defer conn.Close()
+	server, ok := serverVersion(conn)
+	if !ok {
+		return nil
+	}
+	out, err := capture(adb, "", "version")
+	if err != nil {
+		return err
+	}
+	m := clientVersionRE.FindStringSubmatch(out)
+	if m == nil {
+		return nil
+	}
+	if client, _ := strconv.Atoi(m[1]); client != server {
+		return fmt.Errorf("the adb server at %s is version %d, but the adb at %s is version %d; adb would stop that server and start its own, which disconnects Android Studio's devices; use the adb the server runs (put its platform-tools first on the PATH, or set ANDROID_HOME), or stop the server yourself with adb kill-server", addr, server, adb, client)
+	}
+	return nil
+}
+
+// Lists the devices adb knows about, after [CheckServer].
 func Devices(adb string) ([]Device, error) {
+	if err := CheckServer(adb); err != nil {
+		return nil, err
+	}
 	out, err := capture(adb, "", "devices")
 	if err != nil {
 		return nil, err
@@ -172,6 +245,9 @@ var dirRE = regexp.MustCompile(`^/data/local/tmp/vex-[0-9a-f]{12}$`)
 func Open(adb, serial string, t cc.Target) (*Session, error) {
 	abi, err := ABI(t)
 	if err != nil {
+		return nil, err
+	}
+	if err := CheckServer(adb); err != nil {
 		return nil, err
 	}
 	feats, err := capture(adb, serial, "features")

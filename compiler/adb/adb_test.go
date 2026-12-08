@@ -398,7 +398,7 @@ func TestNeverTouchesTheServer(t *testing.T) {
 	s.Run(adb.Cmd{Exe: "p"})
 	s.Close()
 	for _, call := range f.Calls() {
-		if call == "[devices]" {
+		if call == "[devices]" || call == "[version]" {
 			continue
 		}
 		if !strings.HasPrefix(call, "[-s][fake-1][") {
@@ -408,6 +408,35 @@ func TestNeverTouchesTheServer(t *testing.T) {
 			if strings.Contains(call, bad) {
 				t.Errorf("server call: %s", call)
 			}
+		}
+	}
+}
+
+func TestNoServer(t *testing.T) {
+	f := adbtest.Install(t, adbtest.Config{NoServer: true})
+	path, _ := adb.Find()
+	_, err := adb.Devices(path)
+	if err == nil || !strings.Contains(err.Error(), "no adb server is running at 127.0.0.1:") || !strings.Contains(err.Error(), "adb start-server") || !strings.Contains(err.Error(), "Android Studio") {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := adb.Open(path, "fake-1", arm64); err == nil {
+		t.Error("Open ran without a server")
+	}
+	if got := f.Calls(); len(got) != 1 || got[0] != "" {
+		t.Errorf("adb was called: %v", got)
+	}
+}
+
+func TestServerVersionMismatch(t *testing.T) {
+	f := adbtest.Install(t, adbtest.Config{ServerVersion: 40, ClientVersion: 41})
+	path, _ := adb.Find()
+	_, err := adb.Devices(path)
+	if err == nil || !strings.Contains(err.Error(), "is version 40, but the adb at "+path+" is version 41") {
+		t.Fatalf("got %v", err)
+	}
+	for _, c := range f.Calls() {
+		if c != "[version]" && c != "" {
+			t.Errorf("a call besides adb version: %s", c)
 		}
 	}
 }

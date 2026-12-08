@@ -28,7 +28,7 @@ func deviceProject(t *testing.T) string {
 func serialCalls(f *adbtest.Fake) []string {
 	var calls []string
 	for _, c := range f.Calls() {
-		if c != "[devices]" {
+		if c != "[devices]" && c != "[version]" {
 			calls = append(calls, c)
 		}
 	}
@@ -130,7 +130,7 @@ func TestTestDeviceRun(t *testing.T) {
 	}
 	var run string
 	for _, c := range f.Calls() {
-		if !strings.HasPrefix(c, "[devices]") && !strings.HasPrefix(c, "[-s][fake-1]") {
+		if !strings.HasPrefix(c, "[devices]") && c != "[version]" && !strings.HasPrefix(c, "[-s][fake-1]") {
 			t.Errorf("a call without -s: %s", c)
 		}
 		if strings.Contains(c, "bin/test'") && strings.Contains(c, "[shell][-T][env ") {
