@@ -58,11 +58,19 @@ func (g *gen) libraryStart(info *types.Info, vars, consts bool) {
 	g.line("    vx_lib_depth--;")
 	g.line("}")
 	g.line("")
-	// The first thread to call an exported function starts the program;
-	// one that comes while it starts fails the entry check.
-	g.line("VX_PFN void vx_lib_autostart(void) {")
+	// The first thread to call an exported function starts the program,
+	// once: after vex_stop, calls fail the entry check. Another thread
+	// that calls while it starts, main included, is told so.
+	g.line("VX_PFN void vx_lib_autostart(const char *name) {")
 	g.line("    static bool starting;")
-	g.line("    if (vx_started || __atomic_exchange_n(&starting, true, __ATOMIC_ACQ_REL)) return;")
+	g.line("    bool other = __atomic_load_n(&starting, __ATOMIC_ACQUIRE);")
+	g.line("    if (!other && (vx_started || __atomic_load_n(&vx_lib_ran, __ATOMIC_ACQUIRE))) return;")
+	g.line("    if (other || __atomic_exchange_n(&starting, true, __ATOMIC_ACQ_REL)) {")
+	g.line("        fflush(stdout);")
+	g.line("        fprintf(stderr, \"error: %%s was called while the program is starting on another thread, whose call of an exported function started it; call Vex from that thread\\n\", name);")
+	g.line("        vx_logcat_drain();")
+	g.line("        _Exit(1);")
+	g.line("    }")
 	g.line("    vex_start();")
 	g.line("    __atomic_store_n(&starting, false, __ATOMIC_RELEASE);")
 	g.line("}")

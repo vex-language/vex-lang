@@ -8797,10 +8797,13 @@ VX_FN inline void vx_lib_leave(int *depth) { (void)depth; vx_lib_depth--; }
 // Starts a library's program on the calling thread, as vex_start does,
 // when an exported function is called before the host started it. A
 // library defines it.
-VX_PFN void vx_lib_autostart(void);
+VX_PFN void vx_lib_autostart(const char *name);
+// Set once a library's program has started, by vex_start or lazily, and
+// kept after vex_stop, so only the first start is lazy.
+VX_DATA bool vx_lib_ran;
 // Counts a call of an exported function of a library, starting the
-// program first if nothing has; a thread that runs Vex pays one test.
-#define VX_LIB_EXPORT(name) if (__builtin_expect(!vx_self, 0)) vx_lib_autostart(); VX_LIB_CALL(name)
+// program first if it never ran; a thread that runs Vex pays one test.
+#define VX_LIB_EXPORT(name) if (__builtin_expect(!vx_self, 0)) vx_lib_autostart(name); VX_LIB_CALL(name)
 
 // Starts a test clock at [unix] seconds after 1970-01-01 UTC, for
 // time.testClock. Timers already set keep the time left until they are
@@ -11132,6 +11135,7 @@ VX_FN void vx_lib_init(void) {
     vx_lib_inbox = vx_self;
     vx_is_library = true;
     vx_started = true;
+    __atomic_store_n(&vx_lib_ran, true, __ATOMIC_RELEASE);
 }
 
 // Stops the program when C calls [name], an exported function or one of
@@ -11140,7 +11144,9 @@ __attribute__((unused))
 VX_FN void vx_entry_check(const char *name) {
     if (vx_self) return;
     fflush(stdout);
-    if (!vx_started) {
+    if (!vx_started && __atomic_load_n(&vx_lib_ran, __ATOMIC_ACQUIRE)) {
+        fprintf(stderr, "error: %s was called after vex_stop ended the program; call vex_start before calling into it again\n", name);
+    } else if (!vx_started) {
         fprintf(stderr, "error: %s was called before vex_start\n", name);
     } else {
         fprintf(stderr, "error: %s was called from a thread that doesn't run Vex; call it on the thread that started the program, or from code Vex called\n", name);

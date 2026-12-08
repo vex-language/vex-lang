@@ -155,6 +155,46 @@ int main(void) {
 	}
 }
 
+// A thread whose first call comes while another thread's first call is
+// starting the program is told which thread runs Vex.
+func TestLibraryLazyStartRace(t *testing.T) {
+	needCC(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("the C hosts use POSIX calls")
+	}
+	dir := t.TempDir()
+	lib := buildLibrary(t, dir, `extern fn usleep(us: uint32) -> int32
+
+export fn app_value() -> int => 1
+
+fn main() {
+    usleep(500000)
+}
+`, "--archive")
+	exe := buildHost(t, dir, "host", `#include <pthread.h>
+#include <unistd.h>
+#include "app.h"
+
+static void *first(void *arg) {
+    (void)arg;
+    app_value();
+    return 0;
+}
+
+int main(void) {
+    pthread_t t;
+    pthread_create(&t, 0, first, 0);
+    usleep(100000);
+    app_value();
+    pthread_join(t, 0);
+    return 0;
+}
+`, lib, "-lm")
+	if out, errOut, code := runHost(t, exe); code != 1 || !strings.HasPrefix(errOut, "error: app_value was called while the program is starting on another thread") {
+		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
 // Without vex_start, the first call of an exported function starts the
 // program on its thread and runs main first; the host then polls as
 // usual, and a call from another thread still stops the program.
@@ -194,7 +234,9 @@ int main(int argc, char **argv) {
     printf("done %lld\n", (long long)app_ticks());
     vex_stop();
     printf("running %d\n", vex_is_running());
-    printf("ticks %lld\n", (long long)app_ticks());
+    fflush(stdout);
+    app_ticks();
+    printf("restarted\n");
     return 0;
 }
 `, lib, "-lm")
@@ -211,8 +253,10 @@ int main(int argc, char **argv) {
 		}
 		return out.String(), errOut.String(), code
 	}
-	want := "running 0\nsetup\nsum 490\nrunning 1\ntick 1: 90\ntick 2: 90\ntick 3: 90\ndone 3\nrunning 0\nsetup\nticks 0\n"
-	if out, errOut, code := run(""); code != 0 || out != want {
+	// Only the first start is lazy: after vex_stop, a call, such as a
+	// stray callback into a build hot reload replaced, is an error.
+	want := "running 0\nsetup\nsum 490\nrunning 1\ntick 1: 90\ntick 2: 90\ntick 3: 90\ndone 3\nrunning 0\n"
+	if out, errOut, code := run(""); code != 1 || out != want || errOut != "error: app_ticks was called after vex_stop ended the program; call vex_start before calling into it again\n" {
 		t.Errorf("lazy start: code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 	if _, errOut, code := run("thread"); code != 1 || !strings.HasPrefix(errOut, "error: app_ticks was called from a thread that doesn't run Vex;") {
