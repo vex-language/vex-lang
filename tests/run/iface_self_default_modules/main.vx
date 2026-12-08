@@ -1,0 +1,20 @@
+import "ui"
+
+struct Badge: ui.Pure {
+    count: int
+    fn describe() -> string => "Badge({count})"
+}
+
+struct Always: ui.Pure {
+    fn describe() -> string => "Always"
+    fn unchanged(old: ui.View) -> bool => true
+}
+
+fn main() {
+    let views: [ui.View] = [Badge(count: 1), ui.Text(text: "a"), Always()]
+    for v in views {
+        println(v.describe(), ui.skip(v, Badge(count: 1)), ui.skip(v, ui.Text(text: "a")))
+    }
+    let p: ui.Pure = Badge(count: 2)
+    println(p.unchanged(Badge(count: 2)), Badge(count: 3).unchanged(Badge(count: 4)))
+}

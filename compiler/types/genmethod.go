@@ -21,12 +21,13 @@ func isTemplate(args []Type, params []*TypeParam) bool {
 	return typeKey(args) == typeKey(paramTypes(params))
 }
 
-// Returns [methods] without those that have their own type parameters,
-// whose bodies are checked through their instances.
+// Returns [methods] without those that have their own type parameters or
+// are per-type defaults, whose bodies are checked through their instances
+// or copies.
 func plainMethods(methods []*Func) []*Func {
 	var out []*Func
 	for _, m := range methods {
-		if m.gen == nil {
+		if m.gen == nil && !m.PerType {
 			out = append(out, m)
 		}
 	}

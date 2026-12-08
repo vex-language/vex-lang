@@ -1173,6 +1173,14 @@ v.body()                                     // Leaf's default
 ```
 
 - The default's signature must match the requirement. Static, generic and `Self` requirements can't get one, as in their own interface.
+- A default's body can use `Self` for the type of the value it is called on, as in a method an extension adds (see below), while its signature can't. Each implementing type gets its own copy, where `Self` is that type, and a call on an interface value runs the copy for the value's type. A type can still write its own, and such a default can't be `async`:
+
+```swift
+interface Pure: View, Equatable {
+    fn unchanged(old: View) -> bool => if let o = old as? Self { o == self } else { false }
+}
+```
+
 - The most specific default wins: one from `Leaf` replaces one from `View`. A type that gets defaults from two interfaces where neither extends the other must write its own.
 
 An interface can also list `Equatable` or `Hashable` among those it extends. Each type that implements it gets `==`, and hashing for `Hashable`, as if it listed them itself, and a type parameter it constrains can be compared or used as a map key: `fn tally<K: Key>(keys: [K]) -> [K: int]` with `interface Key: Hashable { ... }`. Values of the interface itself still can't be compared with `==`; compare them through `Self` in an extension, as below. An interface that extends [`Identity`](#equality-and-hashing) is the exception: its values compare and hash by identity.
@@ -1261,7 +1269,7 @@ let points: [Point] = read(texts: ["1,2", "3,4"])
 Requirements can also have their own type parameters: `fn apply<U>(f: fn(int) -> U) -> [U]`.
 
 - An interface with a static requirement, a generic method, or a requirement that uses `Self` can only be a constraint, as in `<T: Parse>`. It can't be the type of a variable, parameter or list, since an interface value has no way to reach those members.
-- Those requirements can't have defaults, and the interface's defaults can't call them. Its other members work as usual.
+- Those requirements can't have defaults, and the interface's defaults can't call them, except a default whose body uses `Self`, which runs as each type's own method. Its other members work as usual.
 - Methods of structs and enums can also write `Self` for their own type: `static fn zero() -> Self`.
 
 **Extending interfaces.** `extension Shape { ... }` adds methods to every type that implements `Shape`, as in Swift. They work on interface values, in generic code and on the types themselves:

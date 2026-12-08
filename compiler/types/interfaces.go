@@ -94,7 +94,7 @@ func (c *checker) instIface(g *genericIface, args []Type, at ast.Node) *Interfac
 // of a generic interface.
 func (c *checker) ifaceBodies(i *Interface) {
 	for _, m := range i.Methods {
-		if hasBody(m.Decl) {
+		if hasBody(m.Decl) && !m.PerType {
 			c.paramDefaults(m)
 			c.funcBody(m)
 		}
@@ -193,6 +193,9 @@ func (c *checker) ifaceMembers(i *Interface) {
 			}
 			if !c.requirementOK(m) {
 				continue
+			}
+			if hasBody(md) {
+				c.perTypeDefault(m)
 			}
 			if hasBody(md) && !i.abstract {
 				c.info.FuncOf[md] = m
@@ -403,6 +406,11 @@ func (c *checker) conform(t conformer) {
 			if f.PerType {
 				c.perTypeCopy(t.typ, f)
 			}
+		}
+	}
+	for _, m := range *t.methods {
+		if m.PerType {
+			c.perTypeCopy(t.typ, m)
 		}
 	}
 }
@@ -918,6 +926,7 @@ func (c *checker) inheritedDefault(i *Interface, m *Func, j *Interface, prev *Fu
 		c.errorAt(md.Name, "", "'%s' doesn't match %s: expected %s, found %s", m.Name, j.Name, memberType(prev), memberType(m))
 		return
 	}
+	c.perTypeDefault(m)
 	i.Defaults = append(i.Defaults, m)
 	if !i.abstract {
 		c.info.FuncOf[md] = m
