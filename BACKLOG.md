@@ -167,6 +167,8 @@ Goal: the language features real apps need before any UI work.
 - [ ] **V-860** Nested copy through a key path: `state.copy(\.user.address.city, "Oslo")` rebuilds each struct on the way down (S)
 - [x] **V-861** Identity equality for reference structs by listing an interface, so `==` means `===` without writing it out (S)
 - [x] **V-926** `Self` in the body of an interface's default method, as in an added method: each implementing type gets its own copy, so `fn unchanged(old: View) -> bool => if let o = old as? Self { o == self } else { false }` works as a replaceable default without a helper in an extension (S)
+- [ ] **V-927** Debug-only fields: `@debugOnly internal origin: SourceLocation = #callerLocation` exists only in debug builds and takes no space in release ones; the compiler allows reading it only where `os.isDebug` is known to be true, and it isn't a constructor parameter (S)
+- [ ] **V-928** Weak references: `Weak<T: Identity>` and an identity-keyed `WeakMap<K: Identity, V>` whose entries go when the key is collected, for debug side tables, caches and DevTools (M)
 - [ ] **V-862** Cooperative cancellation of `isolate.run`: cancelling the future asks the isolate to stop at its next check point (M)
 - [ ] **V-863** Value structs that implement interfaces, boxed only where an interface value is needed, or escape analysis that keeps more structs off the heap (L)
 - [ ] **V-864** Typed errors generic over `E`: `fn map<E>(f: fn(T) throws(E) -> U) throws(E)` (M)
