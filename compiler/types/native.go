@@ -2,8 +2,11 @@ package types
 
 import (
 	"fmt"
-	"github.com/vex-language/vex-lang/compiler/ast"
+	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/vex-language/vex-lang/compiler/ast"
 )
 
 // The sized C numbers that extern and export signatures may use, and
@@ -79,12 +82,69 @@ func (c *checker) callbackSig(te *ast.FuncType) *FuncType {
 	return ft
 }
 
-// The functions a library's runtime exports, which an export fn can't be
-// named.
-var runtimeEntryNames = map[string]bool{
-	"vex_start": true, "vex_poll": true, "vex_poll_until": true, "vex_now_ns": true,
-	"vex_release": true, "vex_wake_fd": true, "vex_stop": true, "vex_collect_idle": true,
+// Returns the names of the functions a library's runtime exports, from
+// [LibraryAPI], which an export fn can't be named.
+func RuntimeEntryNames() []string {
+	var out []string
+	for _, m := range apiName.FindAllStringSubmatch(LibraryAPI, -1) {
+		out = append(out, m[1])
+	}
+	return out
 }
+
+// Matches the name of each function [LibraryAPI] declares.
+var apiName = regexp.MustCompile(`(?m)^[a-z0-9_]+ \*?(vex_[a-z0-9_]+)\(`)
+
+// The entry points of a library's runtime, as its C header declares
+// them.
+const LibraryAPI = `// Prepares the Vex runtime on the calling thread and runs the program's
+// main, then returns. Call it once, before anything else; Vex code runs
+// on this thread from then on. Without it, the first call of an exported
+// function starts the program on its thread the same way.
+void vex_start(void);
+
+// Reports whether the program runs: vex_start, or the first call of an
+// exported function, started it and vex_stop hasn't ended it. It may be
+// called from any thread.
+bool vex_is_running(void);
+
+// Runs the tasks that are ready and the timers that are due. Returns the
+// milliseconds until the next timer, or -1 when nothing is pending.
+int64_t vex_poll(void);
+
+// Runs ready work as vex_poll does, until nothing more is ready or
+// vex_now_ns() reaches deadline_ns, checked between tasks: a task runs on
+// to its next wait. Returns 0 while work is left ready, so the host polls
+// again next frame, otherwise what vex_poll returns.
+int64_t vex_poll_until(int64_t deadline_ns);
+
+// Returns the monotonic clock vex_poll_until's deadline is measured on, in
+// nanoseconds. It may be called from any thread, before vex_start too.
+int64_t vex_now_ns(void);
+
+// Lets Vex free the context of a callback that C no longer calls.
+void vex_release(void *ctx);
+
+// Returns a descriptor that becomes readable whenever vex_poll has work
+// that didn't come from this thread, such as a timer coming due, or -1
+// where there is none. vex_poll drains it.
+int vex_wake_fd(void);
+
+// Ends the program: stops its isolates at their next wait and joins their
+// threads, drops pending timers and tasks, closes vex_wake_fd's descriptor
+// and frees the heap, so the library can be unloaded with nothing left
+// running, or started again with vex_start. Call it on the thread that
+// called vex_start, outside any call into Vex, after stopping the host's
+// own calls of callbacks.
+void vex_stop(void);
+
+// Collects garbage if enough was allocated since the last collection and
+// the pause is predicted to end before deadline_ns on vex_now_ns()'s
+// clock, so a host with time left before its next frame takes the pause
+// there rather than inside a frame. Returns 1 if it collected, else 0.
+// Call it on the thread that called vex_start.
+int vex_collect_idle(int64_t deadline_ns);
+`
 
 // Reports types in the signature of extern or export function [f] that
 // can't cross into C.
@@ -92,7 +152,7 @@ func (c *checker) nativeTypes(f *Func) {
 	what, hint := "passed to C", "C functions take int, float, bool, string, string?, sized numbers such as int32, extern types, extern structs and enums, pointers, Bytes, [string] and fn(...) callbacks"
 	if f.Decl.Export {
 		switch name := f.Decl.Name.Name; {
-		case runtimeEntryNames[name]:
+		case slices.Contains(RuntimeEntryNames(), name):
 			c.errorAt(f.Decl.Name, "use another name", "'%s' is already exported by the Vex runtime", name)
 		case cLibraryNames[name]:
 			c.errorAt(f.Decl.Name, "use another name, such as my_"+name, "export function '%s' would clash with the C library function of that name", name)

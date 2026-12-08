@@ -12,8 +12,16 @@ func (c *checker) ifValue(e *ast.IfExpr, want Type) Type {
 	given := result != nil
 	for s := e.If; ; {
 		c.push()
+		c.markDebugChain(s.Conds())
 		_, pushed := c.conds(s.Conds(), "if")
+		debug := c.debugHeader(s.Conds())
+		if debug {
+			c.debugCode++
+		}
 		result = c.branchValue(e, s.Then, result, given)
+		if debug {
+			c.debugCode--
+		}
 		c.popN(pushed)
 		c.pop()
 		switch els := s.Else.(type) {

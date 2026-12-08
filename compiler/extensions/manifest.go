@@ -107,13 +107,25 @@ func Parse(file, src string, reserved Reserved) (*Extension, []error) {
 			continue
 		}
 		seenKeys[where+"."+key] = n
-		if table == "project" && key == "commands" {
+		if table == "project" && (key == "commands" || key == "tables") {
 			list, ok := parseList(val)
 			if !ok {
-				fail(n, `'commands' must be a list of strings, such as ["run", "build"]`)
+				example := `["run", "build"]`
+				if key == "tables" {
+					example = `["app", "module"]`
+				}
+				fail(n, "'%s' must be a list of strings, such as %s", key, example)
 				continue
 			}
-			e.Claim.Commands = list
+			if key == "tables" {
+				e.Claim.Tables = list
+			} else {
+				e.Claim.Commands = list
+			}
+			continue
+		}
+		if table == "project" && key == "table" {
+			fail(n, `[project] names its tables in a list: tables = [%s]`, val)
 			continue
 		}
 		s, ok := parseString(val)
@@ -127,10 +139,6 @@ func Parse(file, src string, reserved Reserved) (*Extension, []error) {
 			dst = map[string]*string{"name": &e.Name, "version": &e.Version, "vex": &e.Vex, "description": &e.Description, "exec": &e.Exec}[key]
 		case "command":
 			dst = map[string]*string{"name": &command.Name, "summary": &command.Summary}[key]
-		case "project":
-			if key == "table" {
-				dst = &e.Claim.Table
-			}
 		case "template":
 			dst = map[string]*string{"name": &template.Name, "summary": &template.Summary, "path": &template.Path, "flag": &template.Flag}[key]
 		case "template.param":
@@ -201,8 +209,20 @@ func (e *Extension) check(file string, reserved Reserved) []error {
 		}
 	}
 	if c := e.Claim; c != nil {
-		if c.Table != ClaimTable {
-			fail(0, "[project] needs table = \"%s\": a project is claimed by the [%s] table of its package.toml, which package.toml keeps for the app framework", ClaimTable, ClaimTable)
+		if len(c.Tables) == 0 {
+			fail(0, "[project] needs 'tables', the tables of package.toml that mark the projects it claims, such as [\"%s\"]", ClaimTable)
+		}
+		claimed := map[string]bool{}
+		for _, t := range c.Tables {
+			switch {
+			case !validTable.MatchString(t):
+				fail(0, "[project] can't claim the table '%s'; name a top-level table of lowercase letters, digits, _ and -, which claims its tables such as [%s.ios] too", t, t)
+			case t != ClaimTable && slices.Contains(reserved.Tables, t):
+				fail(0, "[project] can't claim the table [%s], which vex reads itself", t)
+			case claimed[t]:
+				fail(0, "[project] claims the table [%s] twice", t)
+			}
+			claimed[t] = true
 		}
 		if len(c.Commands) == 0 {
 			fail(0, "[project] needs 'commands', the built-in commands it takes over, from %s", strings.Join(ClaimableCommands, ", "))
