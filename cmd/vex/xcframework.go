@@ -22,6 +22,44 @@ import (
 // both processors.
 var xcframeworkTargets = []string{"ios-arm64", "ios-sim-arm64", "ios-sim-x64", "macos-arm64", "macos-x64"}
 
+// The oldest macOS an xcframework's Mac slices run on unless --min-os
+// names another: macOS 13, the oldest Apple still updated when Xcode 26
+// shipped, rather than clang's default, the Mac that builds it.
+const xcframeworkMacMinOS = "13.0"
+
+// Returns the iOS and macOS deployment targets of an xcframework from the
+// --min-os flag [flag]: a plain version such as 17.0 for the iOS slices,
+// or ios= and macos= entries, such as ios=16.0,macos=13.0. An unset
+// target is "".
+func xcframeworkMinOS(flag string) (ios, macos string, err error) {
+	if flag == "" {
+		return "", "", nil
+	}
+	if !strings.Contains(flag, "=") {
+		return flag, "", cc.ParseMinOS(flag)
+	}
+	for _, part := range strings.Split(flag, ",") {
+		key, val, _ := strings.Cut(strings.TrimSpace(part), "=")
+		var dst *string
+		switch key {
+		case "ios":
+			dst = &ios
+		case "macos":
+			dst = &macos
+		default:
+			return "", "", fmt.Errorf("--min-os with --xcframework takes a version for the iOS slices, such as 17.0, or ios= and macos= entries, such as ios=16.0,macos=13.0, not %q", part)
+		}
+		if *dst != "" {
+			return "", "", fmt.Errorf("--min-os gives %s twice", key)
+		}
+		if err := cc.ParseMinOS(val); err != nil {
+			return "", "", err
+		}
+		*dst = val
+	}
+	return ios, macos, nil
+}
+
 // The settings of an xcframework build.
 type xcframeworkBuild struct {
 	// The program's source file or project folder.
@@ -108,10 +146,18 @@ func runXCFramework(b xcframeworkBuild, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitUsage
 	}
-	hasIOS := slices.ContainsFunc(platforms, func(p []cc.Target) bool { return p[0].OS == "ios" })
-	if msg := minOSError(b.minOS, platforms[0][0]); msg != "" {
-		fmt.Fprintf(stderr, "vex: %s\n", msg)
+	iosMin, macMin, err := xcframeworkMinOS(b.minOS)
+	if err != nil {
+		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitUsage
+	}
+	hasIOS := slices.ContainsFunc(platforms, func(p []cc.Target) bool { return p[0].OS == "ios" })
+	if iosMin != "" && !hasIOS {
+		fmt.Fprintf(stderr, "vex: the xcframework has no iOS slice for --min-os %s; give the Mac's as --min-os macos=%s\n", iosMin, iosMin)
+		return exitUsage
+	}
+	if macMin == "" {
+		macMin = xcframeworkMacMinOS
 	}
 	if _, err := exec.LookPath("xcodebuild"); err != nil {
 		fmt.Fprintln(stderr, "vex: --xcframework joins the libraries with xcodebuild, which comes with Xcode; install Xcode from the App Store")
@@ -130,7 +176,7 @@ func runXCFramework(b xcframeworkBuild, stdout, stderr io.Writer) int {
 		lib    string
 		opts   cc.Options
 	}
-	var name, header string
+	var name, header, headerFrom string
 	var groups [][]*slice
 	var links []string
 	for _, p := range platforms {
@@ -145,14 +191,20 @@ func runXCFramework(b xcframeworkBuild, stdout, stderr io.Writer) int {
 				if name == "" {
 					name = strings.TrimSuffix(filepath.Base(b.path), filepath.Ext(b.path))
 				}
-				header = codegen.Header(info, name)
+			}
+			// Each slice's header must be the same, since the xcframework
+			// has one for all of them.
+			if h := codegen.Header(info, name); header == "" {
+				header, headerFrom = h, t.String()
+			} else if h != header {
+				fmt.Fprintf(stderr, "vex: the C header for %s differs from the one for %s, as when an export fn or extern struct depends on the target; an xcframework has one header, so make them the same or build the slices as separate libraries\n", t, headerFrom)
+				return exitError
 			}
 			opts := prog.CCOptions()
 			opts.Output = b.output
-			// --min-os is the iOS slices' deployment target, or the Mac's
-			// when there are no iOS slices.
-			if t.OS == "ios" || !hasIOS {
-				opts.MinOS = b.minOS
+			opts.MinOS = iosMin
+			if t.OS == "macos" {
+				opts.MinOS = macMin
 			}
 			if !b.mode.apply(&opts, stderr) {
 				return exitUsage
@@ -250,7 +302,7 @@ func runXCFramework(b xcframeworkBuild, stdout, stderr io.Writer) int {
 		}
 		built = append(built, strings.Join(names, " + "))
 	}
-	fmt.Fprintf(stdout, "Built %s for %s, with its header %s and module %s\n", out, strings.Join(built, ", "), name+"/"+name+".h", moduleName(name))
+	fmt.Fprintf(stdout, "Built %s for %s, with its header %s and module %s\n", out, strings.Join(built, ", "), moduleName(name)+"/"+name+".h", moduleName(name))
 	if b.output == cc.Archive {
 		fmt.Fprintf(stdout, "Link it with: %s\n", strings.Join(links, " "))
 	}
@@ -288,11 +340,11 @@ func moduleName(name string) string {
 	return string(ident)
 }
 
-// Writes [header] as <name>/<name>.h into [dir], with a module map beside
-// it. The folder of its own keeps the module maps of several
-// xcframeworks in one app apart.
+// Writes [header] as <module>/<name>.h into [dir], with a module map
+// beside it. The folder, named after the module Swift imports, keeps the
+// module maps of several xcframeworks in one app apart.
 func writeXCFrameworkHeaders(dir, name, header string) error {
-	sub := filepath.Join(dir, name)
+	sub := filepath.Join(dir, moduleName(name))
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		return err
 	}

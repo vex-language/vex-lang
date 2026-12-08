@@ -187,8 +187,10 @@ func init() {
 				"                    library for ios-arm64, ios-sim-arm64 and ios-sim-x64,\n" +
 				"                    macos-arm64 and macos-x64, or the comma-separated\n" +
 				"                    --target list, and join them into <name>.xcframework\n" +
-				"                    with the header and a module map; --min-os sets the\n" +
-				"                    iOS slices' deployment target\n" +
+				"                    with the header and a module map; --min-os 17.0 sets\n" +
+				"                    the iOS slices' deployment target, and\n" +
+				"                    --min-os ios=17.0,macos=14.0 the Mac's too (default:\n" +
+				"                    18.0 for iOS, 13.0 for macOS)\n" +
 				"  --traces          list the calls that led to a runtime error; on with --debug\n" +
 				"  --target os-arch  the system to build for: linux-x64, linux-arm64,\n" +
 				"                    linux-armv7, macos-arm64, macos-x64, windows-x64,\n" +
