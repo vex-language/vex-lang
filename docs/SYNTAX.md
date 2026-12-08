@@ -1762,6 +1762,16 @@ ui = { path = "../.." }          # the folder holding ui's package.toml
 - One package can't come both from a folder and from git in one build, such as `ui` by path and a git package that uses `ui` from its repository; that is an error naming both.
 - A package used from git can't have path dependencies, since its folders only exist on its author's machine; using one is an error. Path dependencies are for projects, examples inside a package's repository, and packages being developed together.
 
+**Packages of the SDK.** A framework installed into the SDK as an extension, such as the UI framework, can provide packages. A project uses one with `sdk`:
+
+```toml
+[dependencies]
+ui = { sdk = "ui", version = "0.3" }   # package:ui from the installed ui extension
+```
+
+- `version` is optional: the oldest release of the extension the project accepts. An older one stops the build, naming both versions; a newer one builds it.
+- Like the standard library, the package comes with the SDK: it is read from the extension's folder on every build, with no download, hash or checksum log, and `package.lock` records only its name. Packages from git may depend on it too. A missing extension is an error naming the package.
+
 ### Package layout and exports
 
 A package or app can keep its code in a `lib/` folder, as in Dart and Flutter, leaving the top folder for `package.toml`, docs, examples and tests:

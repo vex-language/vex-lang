@@ -6,8 +6,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/vex-language/vex-lang/compiler/extensions"
 	"github.com/vex-language/vex-lang/compiler/modules"
 )
 
@@ -25,21 +27,55 @@ With --lib it creates a package for other projects to import with
 import "package:<name>": <name>.vx holds a pub function and <name>_test.vx
 its test, with no main.
 
+With --template <name>, or the shorthand flag a template declares, such as
+--app for --template app, it creates the project from a template of an
+extension installed in the SDK (see vex help). Files ending in .tmpl lose
+the suffix, and {{name}} in file names and text becomes the package name,
+{{Name}} the same in title case with spaces (my_notes becomes My Notes), and
+{{<param>}} the value of each parameter the template declares, set with
+--<param> <value> or else its default.
+
 The folder may exist only when it is empty.
 
 Flags:
   --lib             create a package instead of a program
+  --template name   create the project from an extension's template
 `
 
 func runNew(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("new", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	lib := fs.Bool("lib", false, "create a package instead of a program")
-	fs.Usage = func() { fmt.Fprintln(stderr, "Usage: vex new [--lib] <name>") }
-	// Accept the flag after the name too: vex new mylib --lib.
+	template := fs.String("template", "", "create the project from an extension's template")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: vex new [--lib | --template name | --<template flag>] [--<param> value]... <name>")
+	}
+	// The installed extensions' template flags and params.
+	set := loadExtensions()
+	flags := map[string]*bool{}
+	params := map[string]bool{}
+	if set.Err() == nil {
+		for _, e := range set.List {
+			for _, t := range e.Templates {
+				if t.Flag != "" {
+					flags[t.Flag] = fs.Bool(t.Flag, false, t.Summary)
+				}
+				for _, p := range t.Params {
+					if !params[p.Name] {
+						params[p.Name] = true
+						fs.String(p.Name, "", p.Help)
+					}
+				}
+			}
+		}
+	}
+	// Accept the flags after the name too: vex new mylib --lib.
 	var names []string
 	for len(args) > 0 {
 		if err := fs.Parse(args); err != nil {
+			if set.Err() != nil {
+				reportExtensions(set, stderr)
+			}
 			return exitUsage
 		}
 		if fs.NArg() == 0 {
@@ -52,12 +88,69 @@ func runNew(args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return exitUsage
 	}
+	// The kind of project: a program, --lib, or a template.
+	var chosen []string
+	if *lib {
+		chosen = append(chosen, "--lib")
+	}
+	if *template != "" {
+		chosen = append(chosen, "--template "+*template)
+	}
+	for f, on := range flags {
+		if *on {
+			chosen = append(chosen, "--"+f)
+		}
+	}
+	if len(chosen) > 1 {
+		slices.Sort(chosen)
+		fmt.Fprintf(stderr, "vex: choose one kind of project, not %s\n", strings.Join(chosen, " and "))
+		return exitUsage
+	}
+	given := map[string]string{}
+	fs.Visit(func(f *flag.Flag) {
+		if params[f.Name] {
+			given[f.Name] = f.Value.String()
+		}
+	})
+	var ext *extensions.Extension
+	var tmpl *extensions.Template
+	switch {
+	case *template != "":
+		if set.Err() != nil {
+			return reportExtensions(set, stderr)
+		}
+		if ext, tmpl = set.Template(*template, false); tmpl == nil {
+			fmt.Fprintf(stderr, "vex: no installed extension has the template '%s'\nRun 'vex help new' for the templates.\n", *template)
+			return exitUsage
+		}
+	case len(chosen) == 1 && !*lib:
+		ext, tmpl = set.Template(strings.TrimPrefix(chosen[0], "--"), true)
+	}
+	if tmpl == nil {
+		for p := range given {
+			fmt.Fprintf(stderr, "vex: --%s belongs to an extension's template; choose the template too, as in vex help new\n", p)
+			return exitUsage
+		}
+	}
 	dir := filepath.Clean(names[0])
 	name := filepath.Base(dir)
 	if !modules.ValidPackageName(name) {
 		fmt.Fprintf(stderr, "vex: '%s' isn't a valid package name; use letters, digits and _, not starting with a digit or being a keyword, such as %s\n", name, suggestName(name))
 		return exitUsage
 	}
+	var vals map[string]string
+	if tmpl != nil {
+		if ext.Err != nil {
+			fmt.Fprintf(stderr, "vex: %v\n", ext.Err)
+			return exitError
+		}
+		var err error
+		if vals, err = tmpl.Values(name, given); err != nil {
+			fmt.Fprintf(stderr, "vex: %v\n", err)
+			return exitUsage
+		}
+	}
+	existed := false
 	if info, err := os.Stat(dir); err == nil {
 		if !info.IsDir() {
 			fmt.Fprintf(stderr, "vex: %s already exists and isn't a folder\n", dir)
@@ -67,13 +160,30 @@ func runNew(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "vex: %s already exists and isn't empty; choose another name\n", dir)
 			return exitError
 		}
+		existed = true
 	}
-	files := projectFiles(name, *lib)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
 	}
-	for _, f := range files {
+	if tmpl != nil {
+		if err := ext.Copy(tmpl, dir, vals); err != nil {
+			// Leave no half-made project behind.
+			if existed {
+				entries, _ := os.ReadDir(dir)
+				for _, e := range entries {
+					os.RemoveAll(filepath.Join(dir, e.Name()))
+				}
+			} else {
+				os.RemoveAll(dir)
+			}
+			fmt.Fprintf(stderr, "vex: %v\n", err)
+			return exitError
+		}
+		fmt.Fprintf(stdout, "Created %s in %s from the template '%s' of %s\n\n  cd %s\n  vex run\n", name, dir, tmpl.Name, ext.Name, dir)
+		return exitOK
+	}
+	for _, f := range projectFiles(name, *lib) {
 		if err := os.WriteFile(filepath.Join(dir, f.name), []byte(f.text), 0o644); err != nil {
 			fmt.Fprintf(stderr, "vex: %v\n", err)
 			return exitError

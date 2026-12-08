@@ -26,6 +26,9 @@ func TestMain(m *testing.M) {
 	if log := os.Getenv(fakeLogVar); log != "" && (name == "ssh" || name == "scp") {
 		os.Exit(fakeSSH(name, os.Args[1:], log))
 	}
+	if name == fakeExtensionName || name == "vex-hello" {
+		os.Exit(fakeExtension(name, os.Args[1:]))
+	}
 	// A copy of the test binary named vex acts as vex, for tools that run
 	// it, such as Xcode.
 	if name == "vex" {
