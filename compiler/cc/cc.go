@@ -228,6 +228,11 @@ type Options struct {
 	// package name; empty for "vex".
 	LogTag string
 
+	// Whether an Android library leaves its standard output and error
+	// alone instead of sending them to logcat, as a release build of an
+	// app does unless the app keeps its logs.
+	NoLogcat bool
+
 	// The oldest OS version an Apple target's program runs on, such as
 	// 18.0; empty for [DefaultIOSMinOS] on iOS and clang's default on
 	// macOS.
@@ -411,10 +416,10 @@ func (o Options) defines() []string {
 
 // Returns the logcat tag that the stdout and stderr of an Android library
 // built with [o] go to, or "" when they stay as they are: in a program,
-// which `adb shell` runs with a terminal, and outside Android. Release
-// builds log too, for now; this is where a setting would turn that off.
+// which `adb shell` runs with a terminal, with [Options.NoLogcat], and
+// outside Android.
 func (o Options) logcatTag() string {
-	if o.target().OS != "android" || o.Output == Program {
+	if o.target().OS != "android" || o.Output == Program || o.NoLogcat {
 		return ""
 	}
 	if o.LogTag == "" {
