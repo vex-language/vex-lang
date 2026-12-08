@@ -28,11 +28,16 @@ func (g *gen) eq(t types.Type, a, b string) string {
 		}
 	case *types.Handle, *types.Pointer:
 		return fmt.Sprintf("(%s == %s)", a, b)
+	case *types.Interface:
+		return fmt.Sprintf("((void *)(%s) == (void *)(%s))", a, b)
 	case *types.FuncType:
 		return fmt.Sprintf("vx_fn_same(%s, %s)", a, b)
 	case *types.Struct:
 		if f := t.Operator("=="); f != nil {
 			return fmt.Sprintf("%s(%s, %s)", funcName(f), a, b)
+		}
+		if t.IdentityEq() {
+			return fmt.Sprintf("((void *)(%s) == (void *)(%s))", a, b)
 		}
 	}
 	switch t {
@@ -154,6 +159,12 @@ func (g *gen) hashOf(t types.Type, x string) string {
 		if u := t.Underlying(); u != nil {
 			return g.hashOf(u, x)
 		}
+		if t.IdentityEq() {
+			return fmt.Sprintf("vx_mix((uint64_t)(uintptr_t)(%s))", x)
+		}
+	case *types.Interface:
+		// Objects never move, so an address hashes the same for life.
+		return fmt.Sprintf("vx_mix((uint64_t)(uintptr_t)(%s))", x)
 	}
 	switch t {
 	case types.Int, types.Bool:

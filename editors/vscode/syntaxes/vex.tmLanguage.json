@@ -558,7 +558,7 @@
         },
         {
           "name": "support.type.vex",
-          "match": "\\b(Bytes|Set|Future|Stream|StreamController|Channel|Iterable|Iterator|Range|Pointer|Error|Self|Equatable|Hashable|Comparable|Codable)\\b"
+          "match": "\\b(Bytes|Set|Future|Stream|StreamController|Channel|Iterable|Iterator|Range|Pointer|Error|Self|Equatable|Hashable|Comparable|Codable|Identity)\\b"
         },
         {
           "name": "variable.other.constant.vex",
