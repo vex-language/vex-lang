@@ -88,7 +88,7 @@ fn main() {
 
 When `count` changes, the view is rebuilt, compared with the previous one, and only the native widgets that changed are updated. This is a sketch, not final syntax.
 
-The UI framework will be a separate project, Vex UI, built once the language is complete, in the same way Flutter is built on Dart. The compiler has no UI keywords: the framework uses general features such as interfaces, generics and builder blocks. See [docs/design/architecture.md](docs/design/architecture.md).
+The UI framework is a separate project, [Vex UI](https://ui.vexlang.org), built on Vex in the same way Flutter is built on Dart. The compiler has no UI keywords: the framework uses general features such as interfaces, generics and builder blocks. See [docs/design/architecture.md](docs/design/architecture.md).
 
 ## How it works
 
