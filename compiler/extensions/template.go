@@ -40,7 +40,8 @@ func (t *Template) Values(name string, given map[string]string) (map[string]stri
 			return nil, fmt.Errorf("the template '%s' has no --%s", t.Name, key)
 		}
 	}
-	for _, p := range t.Params {
+	for i := range t.Params {
+		p := &t.Params[i]
 		v, ok := given[p.Name]
 		switch {
 		case ok:
@@ -49,9 +50,45 @@ func (t *Template) Values(name string, given map[string]string) (map[string]stri
 		default:
 			return nil, fmt.Errorf("the template '%s' needs --%s <value>: %s", t.Name, p.Name, p.Help)
 		}
+		if why := badValue(v); why != "" {
+			return nil, fmt.Errorf("--%s %q can't be used: %s", p.Name, v, why)
+		}
+		if p.Pattern != "" {
+			if p.re == nil && p.compile() != nil {
+				return nil, fmt.Errorf("the pattern of the param '%s' isn't a regular expression", p.Name)
+			}
+			if !p.re.MatchString(v) {
+				return nil, fmt.Errorf("--%s %q doesn't have the form the template '%s' needs: %s", p.Name, v, t.Name, p.Help)
+			}
+		}
 		vals[p.Name] = v
 	}
 	return vals, nil
+}
+
+// Returns why [v] can't be a param value, or "": it goes into file names
+// and into source files of several languages, so it can't hold folder
+// separators, `..`, quotes, characters that start interpolation or markup,
+// `{{`, or control characters.
+func badValue(v string) string {
+	switch {
+	case v == "":
+		return "it is empty"
+	case strings.ContainsAny(v, `/\`):
+		return "it holds a folder separator"
+	case strings.Contains(v, ".."):
+		return "it holds .."
+	case strings.Contains(v, "{{"):
+		return "it holds {{"
+	case strings.ContainsAny(v, "\"'`$<>&"):
+		return "it holds a quote or one of $ < > &"
+	}
+	for _, r := range v {
+		if r < 0x20 || r == 0x7f {
+			return "it holds a control character"
+		}
+	}
+	return ""
 }
 
 func (t *Template) hasParam(name string) bool {
@@ -100,10 +137,15 @@ func Substitute(s string, vals map[string]string) string {
 // are, keeping their permissions.
 func (e *Extension) Copy(t *Template, dst string, vals map[string]string) error {
 	src := filepath.Join(e.Dir, filepath.FromSlash(t.Path))
+	// The folder may be a symbolic link, which WalkDir wouldn't enter.
+	if real, err := filepath.EvalSymlinks(src); err == nil {
+		src = real
+	}
 	if info, err := os.Stat(src); err != nil || !info.IsDir() {
 		return fmt.Errorf("the template '%s' of the extension %s has no folder %s", t.Name, e.Name, src)
 	}
-	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+	files := 0
+	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -112,6 +154,9 @@ func (e *Extension) Copy(t *Template, dst string, vals map[string]string) error 
 			return nil
 		}
 		out := filepath.Join(dst, Substitute(strings.TrimSuffix(rel, TemplateSuffix), vals))
+		if r, err := filepath.Rel(dst, out); err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) || r == "." {
+			return fmt.Errorf("the template '%s' would write %s, outside the new project", t.Name, out)
+		}
 		info, err := d.Info()
 		if err != nil {
 			return err
@@ -132,6 +177,11 @@ func (e *Extension) Copy(t *Template, dst string, vals map[string]string) error 
 		if _, err := os.Stat(out); err == nil {
 			return fmt.Errorf("the template '%s' writes %s twice; rename one of its files", t.Name, out)
 		}
+		files++
 		return os.WriteFile(out, data, info.Mode().Perm()|0o200)
 	})
+	if err == nil && files == 0 {
+		err = fmt.Errorf("the template '%s' of the extension %s has no files in %s", t.Name, e.Name, src)
+	}
+	return err
 }

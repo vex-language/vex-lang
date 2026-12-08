@@ -268,6 +268,68 @@ func TestTemplates(t *testing.T) {
 	}
 }
 
+func TestTemplateSafety(t *testing.T) {
+	e, errs := Parse(filepath.Join(t.TempDir(), "ui", ManifestFile), uiManifest, reserved)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	tmpl := e.Templates[0]
+	tmpl.Params[0].Pattern = `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`
+	if _, err := tmpl.Values("x", map[string]string{"id": "Not An Id"}); err == nil || !strings.Contains(err.Error(), "doesn't have the form the template 'app' needs") {
+		t.Errorf("pattern: %v", err)
+	}
+	if _, err := tmpl.Values("x", map[string]string{"id": "com.acme.x"}); err != nil {
+		t.Errorf("pattern match: %v", err)
+	}
+	for _, v := range []string{"a/b", `a\b`, "..", "{{name}}", "a'b", "a$b", "a\nb", ""} {
+		if _, err := tmpl.Values("x", map[string]string{"id": v}); err == nil {
+			t.Errorf("%q accepted", v)
+		}
+	}
+	if _, errs := Parse("extension.toml", strings.Replace(uiManifest, `help = "the app id"`, "help = \"the app id\"\npattern = \"(\"", 1), reserved); len(errs) == 0 || !strings.Contains(errs[0].Error(), "isn't a regular expression") {
+		t.Errorf("bad pattern: %v", errs)
+	}
+
+	// No path leaves the new folder, whatever the values.
+	writeFiles(t, e.Dir, map[string]string{"templates/app/{{id}}/f": "x"})
+	dst := filepath.Join(t.TempDir(), "p")
+	os.Mkdir(dst, 0o755)
+	if err := e.Copy(tmpl, dst, map[string]string{"id": "../../out"}); err == nil || !strings.Contains(err.Error(), "outside the new project") {
+		t.Errorf("escape: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "..", "..", "out")); err == nil {
+		t.Errorf("wrote outside")
+	}
+
+	// An empty template is an error; a linked one is followed.
+	empty := &Template{Name: "empty", Path: "templates/empty"}
+	os.MkdirAll(filepath.Join(e.Dir, "templates", "empty"), 0o755)
+	if err := e.Copy(empty, t.TempDir(), nil); err == nil || !strings.Contains(err.Error(), "has no files") {
+		t.Errorf("empty: %v", err)
+	}
+	linked := &Template{Name: "linked", Path: "templates/linked"}
+	if os.Symlink(filepath.Join(e.Dir, "templates", "app"), filepath.Join(e.Dir, "templates", "linked")) == nil {
+		out := t.TempDir()
+		if err := e.Copy(linked, out, map[string]string{"id": "com.x"}); err != nil {
+			t.Errorf("linked: %v", err)
+		} else if _, err := os.Stat(filepath.Join(out, "com.x", "f")); err != nil {
+			t.Errorf("linked: %v", err)
+		}
+	}
+}
+
+func TestSymlinkedExtensionFolder(t *testing.T) {
+	elsewhere := newSDK(t, map[string]string{"ui": manifest("ui", "1.0.0", "")})
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, Folder), 0o755)
+	if err := os.Symlink(filepath.Join(elsewhere, Folder, "ui"), filepath.Join(root, Folder, "ui")); err != nil {
+		t.Skip("no symbolic links:", err)
+	}
+	if s := Load(root, "1.0.0", reserved); len(s.List) != 1 || s.Err() != nil {
+		t.Errorf("linked extension: %+v %v", s.List, s.Err())
+	}
+}
+
 func TestParseDoctor(t *testing.T) {
 	e, _ := Parse("extension.toml", uiManifest, reserved)
 	good := `{"id":"xcode","status":"ok","summary":"Xcode 26.1"}` + "\n" +

@@ -137,7 +137,7 @@ func Parse(file, src string, reserved Reserved) (*Extension, []error) {
 			if key == "default" {
 				param.HasDefault = true
 			}
-			dst = map[string]*string{"name": &param.Name, "default": &param.Default, "help": &param.Help}[key]
+			dst = map[string]*string{"name": &param.Name, "default": &param.Default, "help": &param.Help, "pattern": &param.Pattern}[key]
 		case "doctor":
 			dst = map[string]*string{"id": &check.ID, "title": &check.Title}[key]
 		case "packages":
@@ -237,6 +237,8 @@ func (e *Extension) check(file string, reserved Reserved) []error {
 			p := &t.Params[i]
 			pline := p.line
 			switch {
+			case p.Pattern != "" && p.compile() != nil:
+				fail(pline, "the pattern of the param '%s' isn't a regular expression: %v", p.Name, p.compile())
 			case !validName.MatchString(p.Name):
 				fail(pline, "the param '%s' needs a name of lowercase letters, digits and -", p.Name)
 			case p.Name == "name":

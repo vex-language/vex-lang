@@ -104,7 +104,19 @@ type Param struct {
 
 	Help string
 
+	// A regular expression every value must match, such as one for a
+	// reversed domain name, or "".
+	Pattern string
+	re      *regexp.Regexp
+
 	line int
+}
+
+// Compiles [Param.Pattern], returning the error when it isn't valid.
+func (p *Param) compile() error {
+	re, err := regexp.Compile(p.Pattern)
+	p.re = re
+	return err
 }
 
 // A check an extension adds to `vex doctor`.
@@ -173,7 +185,11 @@ func Load(root, version string, reserved Reserved) *Set {
 		return s
 	}
 	for _, e := range entries {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		// Stat follows a symbolic link to an extension folder.
+		if info, err := os.Stat(filepath.Join(dir, e.Name())); err != nil || !info.IsDir() {
 			continue
 		}
 		file := filepath.Join(dir, e.Name(), ManifestFile)
