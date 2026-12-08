@@ -1,6 +1,7 @@
 # Build output
 /vex
 /bin/
+/extensions/
 /dist/
 *.o
 *.out.bin
