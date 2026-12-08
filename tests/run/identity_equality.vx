@@ -1,0 +1,134 @@
+// Listing Identity makes == and hashing those of ===, so a struct holding
+// reference objects can derive its own == and stay cheap to compare.
+import "vex:isolate"
+import "vex:json"
+import "vex:runtime/reload"
+
+/// A piece of state shared by the views that hold it.
+struct State<T>: Identity {
+    value: T
+}
+
+/// A view of a [State] that can read and write it.
+struct Binding<T>: Identity, Hashable {
+    get: fn() -> T
+    set: fn(T)
+}
+
+interface AnyState: Identity {
+    fn describe() -> string
+}
+
+struct Cell<T>: AnyState {
+    held: T
+
+    fn describe() -> string => "cell {held}"
+}
+
+interface Watched: AnyState {}
+
+struct Watch: Watched {
+    fn describe() -> string => "watch"
+}
+
+struct Store: Codable, Identity {
+    name: string
+    count = 0
+}
+
+/// A view compared field by field, through the identities of its states.
+struct Counter: Equatable {
+    title: string
+    count: State<int>
+    picks: State<[string]>
+    cell: AnyState
+    store: Store?
+}
+
+struct Saved {
+    names: [State<int>: string]
+    key: State<int>
+}
+
+fn same<T: Equatable>(a: T, b: T) -> bool => a == b
+
+async fn main() {
+    let a = State(value: 1)
+    let b = State(value: 1)
+    println(a == a, a == b, a != b, (a == b) == (a === b))
+    let f = State(value: fn() {})
+    println(f == f)
+
+    // A derived == compares the states by identity, whatever they hold.
+    let picks = State<[string]>(value: [])
+    let cell = Cell(held: 2.5)
+    let store = Store(name: "s")
+    let v1 = Counter(title: "t", count: a, picks: picks, cell: cell, store: store)
+    var v2 = Counter(title: "t", count: a, picks: picks, cell: cell, store: store)
+    println(v1 == v2)
+    a.value = 5
+    println(v1 == v2, v1.count.value)
+    v2.count = b
+    println(v1 == v2)
+    v2.count = a
+    v2.store = Store(name: "s")
+    println(v1 == v2)
+
+    // Interface values that extend Identity compare and hash by identity.
+    let x: AnyState = cell
+    let y: AnyState = Cell(held: 2.5)
+    println(x == cell, x == y, x.describe())
+    let seen: Set<AnyState> = Set([x, y, x])
+    println(seen.len)
+    let w = Watch()
+    let watched: Watched = w
+    println(w == Watch(), watched == w, Set<AnyState>([w, watched, x]).len)
+
+    // Identity hashes, so states can be map keys and set items.
+    var names: [State<int>: string] = [a: "a"]
+    names[b] = "b"
+    println(names[a] ?? "?", names[State(value: 1)] ?? "none", names.len)
+    println(same(a, a), same(a, b), [a, b].contains(b), [a] == [a], [a] == [b])
+    println(sameObject(a, a), sameObject(a, b), sameObject(x, cell), hash(a) == hash(b))
+    let keys: [AnyHashable] = [a, b, AnyHashable(a)]
+    println(keys[0] == keys[2], keys[0] == keys[1], Set(keys).len)
+
+    let bound = Binding(get: fn() -> int => a.value, set: fn(n: int) { a.value = n })
+    var binds = Set([bound])
+    binds.insert(bound)
+    println(binds.len, binds.contains(bound))
+
+    // Freezing leaves a state alone, and a frozen set still finds it.
+    let frozen = freeze(Set([a]))
+    println(freeze(a) == a, frozen.contains(a), frozen.contains(b), frozen.isFrozen)
+
+    // JSON gives a new store, with an identity of its own.
+    let text = json.encode(store)
+    if let back = try? json.decode<Store>(text) {
+        println(text, back == store, back.name)
+    }
+
+    // A snapshot keeps the sharing inside it; the restored states are new
+    // objects, and maps holding them are rebuilt around their identities.
+    let shot = reload.snapshot(Saved(names: names, key: a))
+    if let bytes = shot, let r = reload.restore<Saved>(bytes) {
+        println(r.names[r.key] ?? "?", r.key == a, r.names[a] ?? "none", r.names.len)
+    }
+    await later()
+}
+
+async fn later() {
+    // A copy sent to an isolate is a new state.
+    let s = State(value: 3)
+    let keys = [s: "s"]
+    let (copy, found) = await isolate.run(fn() -> (State<int>, string) {
+        for k in keys.keys {
+            return (k, keys[k] ?? "?")
+        }
+        return (State(value: 0), "none")
+    })
+    println(copy == s, copy.value, found)
+}
+
+/// Tells whether [a] and [b] are one object, through `==`.
+fn sameObject<T: Identity>(a: T, b: T) -> bool => a == b && hash(a) == hash(b)

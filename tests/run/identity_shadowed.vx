@@ -1,0 +1,12 @@
+// An interface of your own named Identity hides the built-in one.
+interface Identity {
+    fn id() -> int
+}
+struct X: Identity {
+    n: int
+    fn id() -> int => n
+    operator ==(other: X) -> bool => n == other.n
+}
+fn main() {
+    println(X(n: 1) == X(n: 1))
+}

@@ -567,10 +567,12 @@ func TestErrors(t *testing.T) {
 		{"unknown interface method", "interface Shape {\n    fn area() -> float\n}\n", "let s: [Shape] = []\nprintln(s[0].perimeter())", "7:14", "Shape has no method 'perimeter'", ""},
 		{"unconstrained method call", "interface Shape {\n    fn area() -> float\n}\nfn f<T>(x: T) -> float => x.area()", "", "4:29", "T has no method 'area'", "require it: <T: Shape>"},
 		{"unmet interface constraint", "interface Shape {\n    fn area() -> float\n}\nstruct C {\n}\nfn f<T: Shape>(x: T) {\n}", "f(C())", "9:1", "f needs T to implement Shape, but C doesn't", "declare it: struct C: Shape"},
-		{"interface equality", "interface Shape {\n    fn area() -> float\n}\n", "let a: [Shape] = []\nprintln(a[0] == a[0])", "7:9", "values of type Shape can't be compared with ==", ""},
 		{"interface name taken", "interface Shape {\n    fn area() -> float\n}\ninterface Shape {\n}", "", "4:11", "'Shape' is already declared as an interface on line 1", ""},
 		{"conflicting defaults", "interface A {\n    fn n() -> int => 1\n}\ninterface B {\n    fn n() -> int => 2\n}\nstruct C: A, B {\n}", "", "7:8", "C gets a default 'n' from both A and B", "write its own fn n() -> int to choose"},
 		{"creating an interface", "interface Shape {\n    fn area() -> float\n}\n", "let s = Shape()", "6:9", "Shape is an interface, so it can't be created", "create a struct that implements it: struct Name: Shape"},
+		{"interface equality", "interface Shape {\n    fn area() -> float\n}\n", "let a: [Shape] = []\nprintln(a[0] == a[0])", "7:9", "values of type Shape can't be compared with ==", "compare them with ===, or make Shape extend Identity"},
+		{"identity interface as key", "interface Node: Identity {\n}\nstruct Leaf: Node {\n}", "let m: [Node: int] = [Leaf(): 1]\nlet k: [Leaf: int] = [Leaf(): 2]\nprintln(m.len + k.len, Leaf() == Leaf())\nlet x: int = Leaf()", "9:14", "expected int, found Leaf", ""},
+		{"unmet identity constraint", "fn same<T: Identity>(a: T, b: T) -> bool => a == b", "println(same(1, 1))", "3:9", "same needs T to be Identity, but int isn't", "Identity types are structs that list Identity or implement an interface that extends it, and those interfaces"},
 		{"interface listed twice", "interface Shape {\n    fn area() -> float\n}\nstruct C: Shape, Shape {\n    fn area() -> float => 1.0\n}", "", "4:18", "Shape is listed twice", ""},
 
 		// Generics.
@@ -584,7 +586,7 @@ func TestErrors(t *testing.T) {
 		{"generic type without arguments", "struct Box<T> {\n    v: T\n}", "let b: Box? = nil", "5:8", "Box is generic, so it needs type arguments", "write its type arguments, e.g. Box<int>"},
 		{"type arguments on plain type", "struct P {\n    v: int\n}", "let p: P<int>? = nil", "5:8", "'P' is not generic, so it takes no type arguments", ""},
 		{"type arguments on plain function", "fn f(x: int) {\n}", "f<int>(1)", "4:3", "'f' is not generic, so it takes no type arguments", "remove the <...>"},
-		{"unknown constraint", "fn f<T: Sortable>(x: T) {\n}", "", "1:9", "unknown constraint 'Sortable'", "use an interface, or Equatable (==), Comparable (< >), Hashable (map keys) or Codable (JSON)"},
+		{"unknown constraint", "fn f<T: Sortable>(x: T) {\n}", "", "1:9", "unknown constraint 'Sortable'", "use an interface, or Equatable (==), Comparable (< >), Hashable (map keys), Codable (JSON) or Identity (== as ===)"},
 		{"misspelled constraint", "fn f<T: Comparble>(x: T) {\n}", "", "1:9", "unknown constraint 'Comparble'", "did you mean 'Comparable'?"},
 		{"generic function as value", "fn id<T>(x: T) -> T => x", "let g = id", "3:9", "can't tell the type of T for generic function 'id'", "write its types: id<int>, or give the variable a function type"},
 		{"growing instances", "fn f<T>(x: T) {\n    f([x])\n}", "f(1)", "2:5", "generic 'f' is used with types nested too deeply", "make sure generic code doesn't call itself with ever larger types, such as [T], then [[T]]"},
