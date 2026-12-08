@@ -43,6 +43,7 @@ pub struct HostRequest<Req: Codable, Res: Codable> {
 pub struct Store: Identity {
     pub count: int = 0
     pub at: geo.Point? = nil
+    pub last = Ping(id: 0)
 
     /// The most screens open at once.
     pub static const maxScreens: int = 8

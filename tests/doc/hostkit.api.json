@@ -66,7 +66,7 @@
           "signature": "enum HostError",
           "location": {
             "file": "lib/hostkit.vx",
-            "line": 68,
+            "line": 69,
             "column": 5
           },
           "doc": "A failure while talking to the host.",
@@ -79,7 +79,7 @@
               "signature": "closed",
               "location": {
                 "file": "lib/hostkit.vx",
-                "line": 68,
+                "line": 69,
                 "column": 22
               }
             },
@@ -91,7 +91,7 @@
               "signature": "timeout(after: float)",
               "location": {
                 "file": "lib/hostkit.vx",
-                "line": 68,
+                "line": 69,
                 "column": 30
               },
               "payload": [
@@ -114,7 +114,7 @@
           "signature": "@nonExhaustive enum HostEvent: Codable",
           "location": {
             "file": "lib/hostkit.vx",
-            "line": 53,
+            "line": 54,
             "column": 5
           },
           "doc": "What happened on the host side.",
@@ -135,7 +135,7 @@
               "signature": "resumed",
               "location": {
                 "file": "lib/hostkit.vx",
-                "line": 55,
+                "line": 56,
                 "column": 5
               },
               "doc": "The app came to the front."
@@ -148,7 +148,7 @@
               "signature": "tapped(x: float, y: float)",
               "location": {
                 "file": "lib/hostkit.vx",
-                "line": 57,
+                "line": 58,
                 "column": 5
               },
               "doc": "A tap at a point.",
@@ -177,7 +177,7 @@
               "signature": "failed(code: int, message: string)",
               "location": {
                 "file": "lib/hostkit.vx",
-                "line": 58,
+                "line": 59,
                 "column": 5
               },
               "payload": [
@@ -293,7 +293,7 @@
           "signature": "enum Level: int",
           "location": {
             "file": "lib/hostkit.vx",
-            "line": 62,
+            "line": 63,
             "column": 5
           },
           "doc": "Raw codes for the C side.",
@@ -310,7 +310,7 @@
               "signature": "low = 1",
               "location": {
                 "file": "lib/hostkit.vx",
-                "line": 63,
+                "line": 64,
                 "column": 5
               },
               "rawValue": "1"
@@ -323,7 +323,7 @@
               "signature": "high = 2",
               "location": {
                 "file": "lib/hostkit.vx",
-                "line": 64,
+                "line": 65,
                 "column": 5
               },
               "rawValue": "2"
@@ -402,7 +402,7 @@
           "signature": "typedef Queue<T: Codable> = [ToHost<T>]",
           "location": {
             "file": "lib/hostkit.vx",
-            "line": 84,
+            "line": 85,
             "column": 5
           },
           "doc": "A list of pending messages.",
@@ -440,7 +440,7 @@
           "signature": "interface Receiver: Equatable",
           "location": {
             "file": "lib/hostkit.vx",
-            "line": 71,
+            "line": 72,
             "column": 5
           },
           "doc": "Something that can receive messages.",
@@ -459,7 +459,7 @@
               "signature": "fn receive(event: HostEvent) throws(HostError)",
               "location": {
                 "file": "lib/hostkit.vx",
-                "line": 73,
+                "line": 74,
                 "column": 5
               },
               "doc": "Handles one [HostEvent].",
@@ -499,7 +499,7 @@
           "signature": "extension type ScreenId(value: int): Equatable, Hashable",
           "location": {
             "file": "lib/hostkit.vx",
-            "line": 77,
+            "line": 78,
             "column": 5
           },
           "doc": "An identifier the host assigns.",
@@ -529,7 +529,7 @@
               "signature": "fn next() -> ScreenId",
               "location": {
                 "file": "lib/hostkit.vx",
-                "line": 78,
+                "line": 79,
                 "column": 9
               },
               "result": {
@@ -546,7 +546,7 @@
               "signature": "operator +(other: ScreenId) -> ScreenId",
               "location": {
                 "file": "lib/hostkit.vx",
-                "line": 80,
+                "line": 81,
                 "column": 9
               },
               "params": [
@@ -637,6 +637,26 @@
               "setter": "pub",
               "initParam": true,
               "default": "nil"
+            },
+            {
+              "kind": "field",
+              "name": "last",
+              "id": "Store.last",
+              "visibility": "pub",
+              "signature": "last = Ping(id: 0)",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 46,
+                "column": 9
+              },
+              "type": {
+                "kind": "named",
+                "module": "",
+                "name": "Ping"
+              },
+              "setter": "pub",
+              "initParam": true,
+              "default": "Ping(id: 0)"
             }
           ],
           "members": [
@@ -648,7 +668,7 @@
               "signature": "static const maxScreens: int = 8",
               "location": {
                 "file": "lib/hostkit.vx",
-                "line": 48,
+                "line": 49,
                 "column": 16
               },
               "doc": "The most screens open at once.",
@@ -905,7 +925,7 @@
           "signature": "extension string",
           "location": {
             "file": "lib/hostkit.vx",
-            "line": 113,
+            "line": 114,
             "column": 5
           },
           "doc": "Adds a greeting to every string.",
@@ -918,7 +938,7 @@
               "signature": "fn greet() -> string",
               "location": {
                 "file": "lib/hostkit.vx",
-                "line": 114,
+                "line": 115,
                 "column": 9
               },
               "result": {
@@ -940,7 +960,7 @@
           "signature": "fn first<T>(items: [T], test: fn(T) -> bool) -> T?",
           "location": {
             "file": "lib/hostkit.vx",
-            "line": 87,
+            "line": 88,
             "column": 5
           },
           "doc": "Returns the first of [items] that [test] accepts, or nil.",
@@ -1003,7 +1023,7 @@
           "signature": "fn heartbeat(last: Ping?) -> Ping",
           "location": {
             "file": "lib/hostkit.vx",
-            "line": 105,
+            "line": 106,
             "column": 5
           },
           "doc": "Answers a [Ping] with the next one.",
@@ -1044,7 +1064,7 @@
           "signature": "export fn hostkit_start(width: int32, height: int32) -> bool",
           "location": {
             "file": "lib/hostkit.vx",
-            "line": 108,
+            "line": 109,
             "column": 1
           },
           "doc": "Starts the screens; the host calls it as `hostkit_start`.",
@@ -1079,7 +1099,7 @@
           "signature": "fn open(name: string, options: [string: string] = [:], tags: (int, {string label})? = nil) throws(HostError) -> ScreenId",
           "location": {
             "file": "lib/hostkit.vx",
-            "line": 99,
+            "line": 100,
             "column": 5
           },
           "doc": "Opens the screen called [name] with [options].",
@@ -1161,7 +1181,7 @@
           "signature": "fn read(text: string, at: SourceLocation? = nil) throws(json.JsonError) -> json.Json",
           "location": {
             "file": "lib/hostkit.vx",
-            "line": 102,
+            "line": 103,
             "column": 5
           },
           "doc": "Reads a message the host wrote, with [Ping] as its fallback.",
@@ -1215,7 +1235,7 @@
           "signature": "fn show(name: string)",
           "location": {
             "file": "lib/hostkit.vx",
-            "line": 96,
+            "line": 97,
             "column": 5
           },
           "doc": "Opens a screen; use [open] instead.",

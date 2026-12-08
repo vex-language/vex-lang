@@ -12,6 +12,7 @@ import (
 
 	"github.com/vex-language/vex-lang/compiler/ast"
 	"github.com/vex-language/vex-lang/compiler/modules"
+	"github.com/vex-language/vex-lang/compiler/types"
 )
 
 // The version of the API description's format. It changes only when a
@@ -368,7 +369,7 @@ func (s *Set) apiDecl(m *Module, d *Decl) *APIDecl {
 	case *ast.FuncDecl:
 		s.apiFunc(x, d, n, t)
 	case *ast.Field:
-		s.apiField(x, n, t)
+		s.apiField(x, n, d.from, t)
 	case *ast.EnumCase:
 		x.Visibility = "pub"
 		for _, f := range n.Fields {
@@ -432,7 +433,7 @@ func (s *Set) apiFunc(x *APIDecl, d *Decl, n *ast.FuncDecl, t func(ast.TypeExpr)
 }
 
 // Fills in the parts of [x] that describe struct field [f].
-func (s *Set) apiField(x *APIDecl, f *ast.Field, t func(ast.TypeExpr) *APIType) {
+func (s *Set) apiField(x *APIDecl, f *ast.Field, from *builder, t func(ast.TypeExpr) *APIType) {
 	x.Visibility = visibility(f.Pub, f.Internal)
 	switch {
 	case f.Let:
@@ -449,10 +450,8 @@ func (s *Set) apiField(x *APIDecl, f *ast.Field, t func(ast.TypeExpr) *APIType) 
 	x.Bits = f.Bits
 	if f.Type != nil {
 		x.Type = t(f.Type)
-	} else if lt := literalType(f.Default); lt != "" {
-		x.Type = &APIType{Kind: "builtin", Name: lt}
 	} else if f.Default != nil {
-		x.Type = &APIType{Kind: "opaque", Text: exprString(f.Default)}
+		x.Type = from.inferred(f.Default)
 	}
 	if f.Default != nil {
 		v := exprString(f.Default)
@@ -481,7 +480,7 @@ func (s *Set) wireFields(d *Decl, n *ast.StructDecl, shown []*APIDecl, t func(as
 			Signature: fieldString(f),
 			Location:  APILocation{File: d.from.source, Line: f.Pos().Line, Column: f.Pos().Col},
 		}
-		s.apiField(x, f, t)
+		s.apiField(x, f, d.from, t)
 		out = append(out, x)
 	}
 	return out
@@ -603,7 +602,7 @@ func (s *Set) isParam(d *Decl, ref string) bool {
 var builtinTypes = map[string]bool{
 	"int": true, "float": true, "bool": true, "string": true, "void": true, "Error": true,
 	"Range": true, "Future": true, "Bytes": true, "Set": true, "AnyHashable": true, "Type": true,
-	"Pointer": true, "Codable": true, "Comparable": true, "Equatable": true, "Hashable": true,
+	"Pointer": true, "Channel": true, "Stream": true, "Codable": true, "Comparable": true, "Equatable": true, "Hashable": true,
 	"Identity": true, "Self": true,
 	"int8": true, "int16": true, "int32": true, "int64": true,
 	"uint8": true, "uint16": true, "uint32": true, "uint64": true, "float32": true, "float64": true,
@@ -781,17 +780,92 @@ func (b *builder) apiTypeParams(tps []*ast.TypeParam, scope map[string]bool) []*
 	return out
 }
 
-// Returns the type of constant or variable [k]: as written, the type of
-// its literal value, or the type the checker inferred, as text.
+// Returns the type of constant or variable [k]: as written, or as
+// inferred from its value.
 func (b *builder) constType(k *ast.ConstDecl, t func(ast.TypeExpr) *APIType) *APIType {
 	if k.Type != nil {
 		return t(k.Type)
 	}
-	if lt := literalType(k.Value); lt != "" {
+	if k.Value == nil {
+		return nil
+	}
+	return b.inferred(k.Value)
+}
+
+// Returns the type of [e], the value of a field or constant declared
+// without a type: that of its literal, or the one the checker found.
+func (b *builder) inferred(e ast.Expr) *APIType {
+	if lt := literalType(e); lt != "" {
 		return &APIType{Kind: "builtin", Name: lt}
 	}
-	if text := b.typeOf(k.Value); text != "" {
-		return &APIType{Kind: "opaque", Text: text}
+	if b.info != nil {
+		if t := b.info.Types[e]; t != nil && t != types.Invalid {
+			return checkedType(t)
+		}
 	}
-	return nil
+	return &APIType{Kind: "opaque", Text: exprString(e)}
+}
+
+// Returns a type the checker found as an [APIType].
+func checkedType(t types.Type) *APIType {
+	named := func(m *types.Module, name, base string, args []types.Type) *APIType {
+		if base != "" {
+			name = base
+		}
+		path := ""
+		if m != nil {
+			path = m.Path
+		}
+		return &APIType{Kind: "named", Module: &path, Name: name, Args: checkedTypes(args)}
+	}
+	switch t := t.(type) {
+	case *types.Basic:
+		return &APIType{Kind: "builtin", Name: t.String()}
+	case *types.TypeParam:
+		return &APIType{Kind: "typeParam", Name: t.Name}
+	case *types.Optional:
+		return &APIType{Kind: "optional", Wrapped: checkedType(t.Elem)}
+	case *types.List:
+		return &APIType{Kind: "list", Element: checkedType(t.Elem)}
+	case *types.Map:
+		return &APIType{Kind: "map", Key: checkedType(t.Key), Value: checkedType(t.Value)}
+	case *types.Set:
+		return &APIType{Kind: "builtin", Name: "Set", Args: []*APIType{checkedType(t.Elem)}}
+	case *types.Future:
+		return &APIType{Kind: "builtin", Name: "Future", Args: []*APIType{checkedType(t.Elem)}}
+	case *types.Channel:
+		return &APIType{Kind: "builtin", Name: "Channel", Args: []*APIType{checkedType(t.Elem)}}
+	case *types.Stream:
+		return &APIType{Kind: "builtin", Name: "Stream", Args: []*APIType{checkedType(t.Elem)}}
+	case *types.Record:
+		r := &APIType{Kind: "record", Positional: checkedTypes(t.Positional)}
+		for _, f := range t.Named {
+			r.Named = append(r.Named, &APIRecordItem{Name: f.Name, Type: checkedType(f.Type)})
+		}
+		return r
+	case *types.FuncType:
+		f := &APIType{Kind: "function", Async: t.Async, Params: checkedTypes(t.Params)}
+		if t.Result != nil && t.Result != types.Void {
+			f.Result = checkedType(t.Result)
+		}
+		if t.Throws != nil {
+			f.Throws = checkedType(t.Throws)
+		}
+		return f
+	case *types.Struct:
+		return named(t.Module, t.Name, t.Base, t.Args)
+	case *types.Enum:
+		return named(t.Module, t.Name, t.Base, t.Args)
+	case *types.Interface:
+		return named(t.Module, t.Name, "", nil)
+	}
+	return &APIType{Kind: "opaque", Text: t.String()}
+}
+
+func checkedTypes(list []types.Type) []*APIType {
+	var out []*APIType
+	for _, t := range list {
+		out = append(out, checkedType(t))
+	}
+	return out
 }
