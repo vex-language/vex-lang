@@ -10,6 +10,8 @@ import (
 
 // Writes vex_start, which a library has in place of a C main: it prepares
 // the runtime with the calling thread's stack and runs main, then returns.
+// Also writes vx_lib_autostart, which runs it from the first call of an
+// exported function when the host never called it.
 // An async main runs as the first task until it first waits, and the
 // host's calls of vex_poll run the rest; an error it throws later stops
 // the program from the vex_poll that finds it. [vars] and [consts] tell
@@ -55,6 +57,15 @@ func (g *gen) libraryStart(info *types.Info, vars, consts bool) {
 		g.line("    fn_main();")
 	}
 	g.line("    vx_lib_depth--;")
+	g.line("}")
+	g.line("")
+	// The first thread to call an exported function starts the program;
+	// one that comes while it starts fails the entry check.
+	g.line("VX_PFN void vx_lib_autostart(void) {")
+	g.line("    static bool starting;")
+	g.line("    if (vx_started || __atomic_exchange_n(&starting, true, __ATOMIC_ACQ_REL)) return;")
+	g.line("    vex_start();")
+	g.line("    __atomic_store_n(&starting, false, __ATOMIC_RELEASE);")
 	g.line("}")
 }
 
@@ -131,8 +142,14 @@ var apiName = regexp.MustCompile(`(?m)^[a-z0-9_]+ \*?(vex_[a-z0-9_]+)\(`)
 // The runtime's entry points, as the header declares them.
 const libraryAPI = `// Prepares the Vex runtime on the calling thread and runs the program's
 // main, then returns. Call it once, before anything else; Vex code runs
-// on this thread from then on.
+// on this thread from then on. Without it, the first call of an exported
+// function starts the program on its thread the same way.
 void vex_start(void);
+
+// Reports whether the program runs: vex_start, or the first call of an
+// exported function, started it and vex_stop hasn't ended it. It may be
+// called from any thread.
+bool vex_is_running(void);
 
 // Runs the tasks that are ready and the timers that are due. Returns the
 // milliseconds until the next timer, or -1 when nothing is pending.

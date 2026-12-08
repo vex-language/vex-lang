@@ -8794,6 +8794,14 @@ VX_FN inline int vx_lib_enter(void) { return ++vx_lib_depth; }
 VX_FN inline void vx_lib_leave(int *depth) { (void)depth; vx_lib_depth--; }
 #define VX_LIB_CALL(name) vx_entry_check(name); __attribute__((cleanup(vx_lib_leave), unused)) int vx_lib_call_ = vx_lib_enter()
 
+// Starts a library's program on the calling thread, as vex_start does,
+// when an exported function is called before the host started it. A
+// library defines it.
+VX_PFN void vx_lib_autostart(void);
+// Counts a call of an exported function of a library, starting the
+// program first if nothing has; a thread that runs Vex pays one test.
+#define VX_LIB_EXPORT(name) if (__builtin_expect(!vx_self, 0)) vx_lib_autostart(); VX_LIB_CALL(name)
+
 // Starts a test clock at [unix] seconds after 1970-01-01 UTC, for
 // time.testClock. Timers already set keep the time left until they are
 // due. Returns 0, or 1 when one is already running, 2 outside `vex test`
@@ -10957,16 +10965,142 @@ VX_FN void *vx_thread_stack_top(void *fallback) {
 // Set once Windows is prepared for a library.
 VX_DATA bool vx_windows_ready;
 
+// --- One runtime per process ---
+//
+// Every library exports vex_is_running. vex_start looks for it in the
+// other images the process has loaded and stops when another Vex runtime
+// already runs, since two would each keep their own heap, loop and
+// globals. A stopped one, such as the build hot reload replaced, doesn't
+// count.
+
+// Reports whether the program runs: vex_start, or the first call of an
+// exported function, started it and vex_stop hasn't ended it.
+VX_PUB bool vex_is_running(void) { return vx_started; }
+
+#if !defined(VX_FREESTANDING)
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#elif defined(__linux__)
+#include <link.h>
+#endif
+
+// Writes the path of the image that holds [addr] to [buf].
+VX_FN void vx_image_name(void *addr, char *buf, size_t cap) {
+    snprintf(buf, cap, "(unknown)");
+#ifdef _WIN32
+    HMODULE mod;
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)addr, &mod)) {
+        DWORD n = GetModuleFileNameA(mod, buf, (DWORD)cap);
+        if (n == 0 || n >= cap) snprintf(buf, cap, "(unknown)");
+    }
+#else
+    Dl_info info;
+    if (dladdr(addr, &info) && info.dli_fname) snprintf(buf, cap, "%s", info.dli_fname);
+#endif
+}
+
+// Reports whether [sym], a vex_is_running some image exports, belongs to
+// another runtime that runs, writing that image's path to [other].
+VX_FN bool vx_other_runtime(void *sym, char *other, size_t cap) {
+    if (!sym || sym == (void *)vex_is_running || !((bool (*)(void))sym)()) return false;
+    vx_image_name(sym, other, cap);
+    return true;
+}
+
+#if defined(__linux__) && !defined(_WIN32)
+// The names of the shared objects loaded, gathered before any is opened.
+typedef struct {
+    char **names;
+    size_t len, cap;
+} vx_image_list;
+
+VX_FN int vx_list_image(struct dl_phdr_info *info, size_t size, void *data) {
+    (void)size;
+    vx_image_list *l = (vx_image_list *)data;
+    if (!info->dlpi_name || !info->dlpi_name[0]) return 0;
+    if (l->len == l->cap) {
+        size_t cap = l->cap ? l->cap * 2 : 64;
+        char **names = (char **)realloc(l->names, cap * sizeof *names);
+        if (!names) return 1;
+        l->names = names;
+        l->cap = cap;
+    }
+    l->names[l->len] = strdup(info->dlpi_name);
+    if (l->names[l->len]) l->len++;
+    return 0;
+}
+#endif
+
+// Stops the process when another Vex runtime in it already runs, naming
+// both libraries.
+VX_FN void vx_check_only_runtime(void) {
+    char other[1024];
+    bool found = false;
+#ifdef _WIN32
+    typedef BOOL(WINAPI * enum_modules)(HANDLE, HMODULE *, DWORD, LPDWORD);
+    enum_modules list = (enum_modules)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "K32EnumProcessModules");
+    HMODULE mods[1024];
+    DWORD size = 0;
+    if (list && list(GetCurrentProcess(), mods, sizeof mods, &size)) {
+        size_t n = size / sizeof mods[0];
+        if (n > 1024) n = 1024;
+        for (size_t i = 0; i < n && !found; i++) found = vx_other_runtime((void *)GetProcAddress(mods[i], "vex_is_running"), other, sizeof other);
+    }
+#elif defined(__APPLE__)
+    uint32_t n = _dyld_image_count();
+    for (uint32_t i = 0; i < n && !found; i++) {
+        const char *name = _dyld_get_image_name(i);
+        // The system's own libraries hold no Vex code.
+        if (!name || strncmp(name, "/usr/lib/", 9) == 0 || strncmp(name, "/System/", 8) == 0 || strstr(name, "/RuntimeRoot/")) continue;
+        void *h = dlopen(name, RTLD_NOLOAD | RTLD_LAZY | RTLD_LOCAL);
+        if (!h) continue;
+        found = vx_other_runtime(dlsym(h, "vex_is_running"), other, sizeof other);
+        dlclose(h);
+    }
+#elif defined(__linux__)
+    // The program's handle finds what it and its global libraries export.
+    void *h = dlopen(NULL, RTLD_LAZY);
+    if (h) {
+        found = vx_other_runtime(dlsym(h, "vex_is_running"), other, sizeof other);
+        dlclose(h);
+    }
+    vx_image_list l = {0};
+    dl_iterate_phdr(vx_list_image, &l);
+    for (size_t i = 0; i < l.len; i++) {
+        if (!found && (h = dlopen(l.names[i], RTLD_NOLOAD | RTLD_LAZY | RTLD_LOCAL))) {
+            found = vx_other_runtime(dlsym(h, "vex_is_running"), other, sizeof other);
+            dlclose(h);
+        }
+        free(l.names[i]);
+    }
+    free(l.names);
+#endif
+    if (!found) return;
+    char self[1024];
+    vx_image_name((void *)vex_is_running, self, sizeof self);
+    fflush(stdout);
+    fprintf(stderr, "error: the Vex library %s can't start, since the Vex library %s already runs in this process; a process runs one Vex runtime, so build the Vex code of both into one library, or call vex_stop on the other first\n", self, other);
+    vx_logcat_drain();
+    _Exit(1);
+}
+#else
+VX_FN void vx_check_only_runtime(void) {}
+#endif
+
 // Prepares the runtime of a library on the thread calling vex_start. A
 // host owns the process, so its fault handlers are left alone.
 __attribute__((noinline, unused))
 VX_FN void vx_lib_init(void) {
     vx_logcat_start();
     if (vx_started) {
-        fputs("error: vex_start was called twice; call vex_stop before starting again\n", stderr);
+        fputs("error: vex_start was called while the program runs, started by an earlier vex_start or the first call of an exported function; call vex_stop before starting again\n", stderr);
         vx_logcat_drain();
         _Exit(1);
     }
+    vx_check_only_runtime();
 #ifdef _WIN32
     // Once per load of the library, since vex_stop leaves it be.
     if (!vx_windows_ready) vx_windows_init();
