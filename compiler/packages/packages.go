@@ -14,6 +14,12 @@ import (
 	"github.com/vex-language/vex-lang/compiler/sumdb"
 )
 
+// Finds the package [name] that an extension installed into the SDK
+// provides, for dependencies written `{ sdk = "<name>" }`, and returns its
+// folder, the extension's name and version. Set by the vex command; nil
+// means the SDK provides no packages.
+var FromSDK func(name string) (dir, ext, version string, err error)
+
 // Finds, downloads and checks versions of packages for one project.
 type resolver struct {
 	// The project folder.
@@ -164,6 +170,43 @@ func (r *resolver) local(d *dependency, owner string) (*fetched, error) {
 	return f, nil
 }
 
+// Returns the package of the SDK that dependency [d] names, read from the
+// installed extension that provides it with no download and no hash: the
+// SDK's own archive is checked when it is installed, and pins the
+// extension's version. [owner] is the package that lists it, or empty for
+// the project.
+func (r *resolver) fromSDK(d *dependency, owner string) (*fetched, error) {
+	key := d.src.id(r.root)
+	if f := r.fetched[key]; f != nil {
+		return f, nil
+	}
+	if owner == "" {
+		owner = modules.ProjectFile
+	}
+	if FromSDK == nil {
+		return nil, fmt.Errorf("%s depends on '%s' from the SDK, but this vex has no extensions", owner, d.key)
+	}
+	dir, ext, have, err := FromSDK(d.src.sdk)
+	if err != nil {
+		return nil, fmt.Errorf("%s depends on '%s' from the SDK: %v", owner, d.key, err)
+	}
+	if d.want != "" {
+		if v, ok := parseVersion(have); ok && v.Less(d.min) {
+			return nil, fmt.Errorf("%s needs %s %s or newer, but the installed extension %s is %s; install a newer release of it", owner, d.key, d.want, ext, have)
+		}
+	}
+	if info, err := os.Stat(filepath.Join(dir, modules.ProjectFile)); err != nil || info.IsDir() {
+		return nil, fmt.Errorf("the package '%s' of the extension %s has no %s in %s", d.src.sdk, ext, modules.ProjectFile, dir)
+	}
+	m, err := readManifest(dir)
+	if err != nil {
+		return nil, err
+	}
+	f := &fetched{src: d.src, dir: dir, manifest: m}
+	r.fetched[key] = f
+	return f, nil
+}
+
 // Keeps the source of every package of a build by the name it gives
 // itself, to stop one package coming both from a folder and from git.
 type sources map[string]source
@@ -176,12 +219,15 @@ func (seen sources) add(name string, s source, root string) error {
 		seen[name] = s
 		return nil
 	}
-	if old.id(root) == s.id(root) || old.local == "" && s.local == "" {
+	if old.id(root) == s.id(root) || old.local == "" && s.local == "" && old.sdk == "" && s.sdk == "" {
 		return nil
 	}
 	describe := func(s source) string {
-		if s.local != "" {
+		switch {
+		case s.local != "":
 			return "the folder " + s.local
+		case s.sdk != "":
+			return "the SDK"
 		}
 		return "the git repository " + s.String()
 	}
@@ -217,7 +263,7 @@ func (r *resolver) choose(m *manifest) ([]*fetched, error) {
 			order = append(order, id)
 			return nil
 		}
-		if d.src.local != "" {
+		if d.src.local != "" || d.src.sdk != "" {
 			return nil
 		}
 		if cur.min.Major != d.min.Major {
@@ -239,7 +285,7 @@ func (r *resolver) choose(m *manifest) ([]*fetched, error) {
 		changed = false
 		for i := 0; i < len(order); i++ {
 			req := reqs[order[i]]
-			if req.src.local != "" {
+			if req.src.local != "" || req.src.sdk != "" {
 				if chosen[order[i]] != nil {
 					continue
 				}
@@ -247,7 +293,11 @@ func (r *resolver) choose(m *manifest) ([]*fetched, error) {
 				if owner == modules.ProjectFile {
 					owner = ""
 				}
-				f, err := r.local(&dependency{key: req.key, src: req.src}, owner)
+				get := r.local
+				if req.src.sdk != "" {
+					get = r.fromSDK
+				}
+				f, err := get(&dependency{key: req.key, src: req.src, want: req.want, min: req.min}, owner)
 				if err != nil {
 					return nil, err
 				}
@@ -428,21 +478,25 @@ func Resolve(dir string, log io.Writer) (map[string]*modules.Package, error) {
 		out := map[string]*modules.Package{}
 		for _, d := range m.deps {
 			id := d.src.id(r.root)
-			if d.src.local != "" {
-				// Path dependencies need no lock entry: they are read
-				// from disk on every build.
+			if d.src.local != "" || d.src.sdk != "" {
+				// Path dependencies and packages of the SDK need no lock
+				// entry: they are read from disk on every build.
 				if p := pkgs[id]; p != nil {
 					out[d.key] = p
 					continue
 				}
-				f, err := r.local(d, owner)
+				get := r.local
+				if d.src.sdk != "" {
+					get = r.fromSDK
+				}
+				f, err := get(d, owner)
 				if err != nil {
 					return nil, err
 				}
 				if err := seen.add(f.manifest.name, f.src, r.root); err != nil {
 					return nil, err
 				}
-				p := &modules.Package{Name: f.manifest.name, Dir: f.dir, Local: true}
+				p := &modules.Package{Name: f.manifest.name, Dir: f.dir, Local: d.src.local != ""}
 				pkgs[id] = p
 				if p.Deps, err = deps(f.manifest, f.manifest.name); err != nil {
 					return nil, err

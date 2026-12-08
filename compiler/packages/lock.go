@@ -38,6 +38,11 @@ func readLock(dir, root string) (map[string]*lockEntry, error) {
 		if cur == nil {
 			return nil
 		}
+		if cur.src.sdk != "" {
+			// A package of the SDK, read from the installed extension.
+			entries[cur.src.id(root)] = cur
+			return nil
+		}
 		if cur.src.git == "" && cur.src.path != "" {
 			// A path dependency, read from its folder on every build.
 			cur.src.local = localDir(root, cur.src.path)
@@ -75,6 +80,8 @@ func readLock(dir, root string) (map[string]*lockEntry, error) {
 			cur.src.git = s
 		case "path":
 			cur.src.path = s
+		case "sdk":
+			cur.src.sdk = s
 		case "version":
 			cur.version, _ = parseVersion(s)
 		case "commit":
@@ -91,7 +98,8 @@ func readLock(dir, root string) (map[string]*lockEntry, error) {
 
 // Writes the lock file in [dir] with [entries], sorted by name and source.
 // A path dependency gets its folder relative to [dir] and no version or
-// hash, since its files are read from disk on every build.
+// hash, since its files are read from disk on every build, and a package
+// of the SDK only its name there, since the SDK pins its version.
 func writeLock(dir string, entries []*lockEntry) error {
 	sort.Slice(entries, func(i, j int) bool {
 		a, b := entries[i], entries[j]
@@ -114,6 +122,10 @@ func writeLock(dir string, entries []*lockEntry) error {
 				rel = e.src.local
 			}
 			fmt.Fprintf(&b, "\n[[package]]\nname = %s\npath = %s\n", quote(e.name), quote(filepath.ToSlash(rel)))
+			continue
+		}
+		if e.src.sdk != "" {
+			fmt.Fprintf(&b, "\n[[package]]\nname = %s\nsdk = %s\n", quote(e.name), quote(e.src.sdk))
 			continue
 		}
 		fmt.Fprintf(&b, "\n[[package]]\nname = %s\ngit = %s\n", quote(e.name), quote(e.src.git))

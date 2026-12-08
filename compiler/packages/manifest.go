@@ -81,16 +81,34 @@ func parseManifest(f *diag.File) (*manifest, error) {
 		}
 		seen[key] = i + 1
 		fields, ok := parseTable(val)
-		const form = `name = { git = "https://...", version = "1.0" } or name = { path = "../folder" }`
+		const form = `name = { git = "https://...", version = "1.0" }, name = { path = "../folder" } or name = { sdk = "name" }`
 		if !ok {
 			fail(form, "the dependency '%s' must be a table in braces", key)
 			continue
 		}
-		d := &dependency{key: key, src: source{git: fields["git"], path: fields["path"]}, want: fields["version"]}
+		d := &dependency{key: key, src: source{git: fields["git"], path: fields["path"], sdk: fields["sdk"]}, want: fields["version"]}
 		for k := range fields {
-			if k != "git" && k != "path" && k != "version" {
-				fail("a dependency has git, path and version", "unknown key '%s' in dependency '%s'", k, key)
+			if k != "git" && k != "path" && k != "version" && k != "sdk" {
+				fail("a dependency has git, path, sdk and version", "unknown key '%s' in dependency '%s'", k, key)
 			}
+		}
+		if _, ok := fields["sdk"]; ok {
+			if d.src.git != "" || d.src.path != "" {
+				fail(`write name = { sdk = "name", version = "1.0" }`, "the dependency '%s' comes from the SDK, so it takes no git or path", key)
+				continue
+			}
+			if !depKey.MatchString(d.src.sdk) {
+				fail(`write name = { sdk = "name", version = "1.0" }`, "'%s' isn't the name of a package of the SDK", d.src.sdk)
+				continue
+			}
+			if d.want != "" {
+				if d.min, ok = parseVersion(d.want); !ok {
+					fail(`write name = { sdk = "name", version = "1.0" }`, "the dependency '%s' needs a version such as \"1.0\" or \"0.3.1\"", key)
+					continue
+				}
+			}
+			m.deps = append(m.deps, d)
+			continue
 		}
 		if d.src.git == "" && d.src.path != "" {
 			if _, ok := fields["version"]; ok {
@@ -237,6 +255,14 @@ func (d *dependency) line() string {
 	var b strings.Builder
 	if d.src.local != "" {
 		fmt.Fprintf(&b, "%s = { path = %s }", d.key, quote(d.src.path))
+		return b.String()
+	}
+	if d.src.sdk != "" {
+		fmt.Fprintf(&b, "%s = { sdk = %s", d.key, quote(d.src.sdk))
+		if d.want != "" {
+			fmt.Fprintf(&b, ", version = %s", quote(d.want))
+		}
+		b.WriteString(" }")
 		return b.String()
 	}
 	fmt.Fprintf(&b, "%s = { git = %s", d.key, quote(d.src.git))
