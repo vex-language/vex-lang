@@ -1102,6 +1102,37 @@ take(State(7))                               // fn take(s: State<int?>): State<i
 let bad: State<float?> = State("x")          // error: expected State<float?>, found State<string>
 ```
 
+**Default type arguments.** A type parameter of a struct, enum, function or method can name a default after `=`, as in TypeScript and Rust. It is taken when nothing else tells the type: written type arguments come first, then the expected type and the arguments, and only then the default, so a call never fails with "can't tell the type" for a defaulted parameter:
+
+```swift
+/// The route of a stack that never pushes one.
+pub enum NoRoute: Hashable { none }
+
+pub struct NavigationStack<R: Hashable = NoRoute>: View {
+    pub path: [R] = []
+    pub destination: (fn(R) -> View)? = nil
+    pub content: fn() -> View
+}
+
+let one = NavigationStack { Home() }                    // NavigationStack<NoRoute>
+let routes = NavigationStack(path: ["a"]) { Home() }    // NavigationStack<string>, from the argument
+let typed: NavigationStack<int> = NavigationStack { Home() }   // from the expected type
+let held: NavigationStack = one                         // a type without arguments takes the defaults
+
+struct Pair<A, B = A> { ... }                           // a default can name earlier parameters
+let p = Pair<int>(a: 1)                                 // Pair<int, int>: written arguments, then defaults
+fn make<T = int>() -> [T] => []                         // make() gives [int]
+```
+
+- Parameters with defaults come after those without, as in Swift's and Kotlin's default arguments: `struct A<T = int, U>` is an error.
+- A default must meet the parameter's constraints, checked at the declaration: `<T: Hashable = [int]>` is an error there, not at a use.
+- A default can name the parameters before it, `<A, B = [A]>`, but not itself or those after it.
+- Written type arguments fill the parameters in order and the rest take their defaults, so `Pair<int>` and `Pair<int, string>` are both fine; more than all of them, or fewer than those without defaults, is an error (`E takes 1 to 2 type arguments, found 3`).
+- In a type, a generic type whose parameters all have defaults can be written without `< >`: `let s: NavigationStack = ...`.
+- A default of a `pub` declaration can't name a private type, as its constraints can't.
+- Interfaces, type aliases and extensions can't give defaults.
+- Vex has no `Never` type, so a parameter that a use never needs, such as the route of a stack with one screen, defaults to a small placeholder type declared next to it, as `NoRoute` above.
+
 - Generic code is checked once, with `T` standing for any type that meets its constraints, so `a > b` on a plain `T` is an error that names the missing constraint.
 - Each use with new types compiles to its own copy, specialised for those types. Generic code runs as fast as code written for one type.
 - Type arguments touch the name, in types too: `Box<int>`, and in a call they touch the `(` as well: `first<int>(xs)`. In an expression, `<` and `>` with spaces are comparisons.
@@ -4200,7 +4231,7 @@ $ vex doc --json ui                          # the same, beside the other forms 
 
 - The output starts with `"version": 1`, which changes only when an older reader could misread it; new fields can appear without it. It is indented, sorted and the same on every run and every computer, with file paths relative to the project as `#callerLocation` gives them, so it can be committed and diffed.
 - Modules come root first, then by path; declarations sorted by `id`, the fragment of their `vex doc` page. Fields and enum cases keep the order they are declared in, since that is the order of the memberwise constructor and of the JSON keys; methods, properties, operators and constants are sorted by `id`.
-- Types are trees, not text: `builtin` (`int`, `string`, `Codable`, `int32`, ...), `named` with the `module` path that lists the declaration (`""` for the root module, `vex:core` for the core module), `typeParam`, `optional`, `list`, `array`, `map`, `record`, `function`, and `opaque` with text for a type none of these fit. A field or constant declared without a type gets the one the checker inferred. A plain `throws` throws `{"kind": "builtin", "name": "Error"}`. The `signature` of each declaration is there for display.
+- Types are trees, not text: `builtin` (`int`, `string`, `Codable`, `int32`, ...), `named` with the `module` path that lists the declaration (`""` for the root module, `vex:core` for the core module), `typeParam`, `optional`, `list`, `array`, `map`, `record`, `function`, and `opaque` with text for a type none of these fit. Each of a declaration's `typeParams` has its `name`, its `constraints` and, when it has one, its `default` type. A field or constant declared without a type gets the one the checker inferred. A plain `throws` throws `{"kind": "builtin", "name": "Error"}`. The `signature` of each declaration is there for display.
 - A parameter's `name` is its argument label; a `default` is the value in source form, or `…` when it is long. `internal` parameters are left out, as `vex doc` leaves them out.
 - A re-exported declaration is listed in the module that exports it, with `reexportedFrom` naming the module that declares it, and types naming it point at the exporting module. Modules under `lib/src` aren't listed.
 - `internal` and private declarations are left out. Fields say who can read them (`visibility`), who can change them (`setter`: `pub`, `internal`, `private`, or `none` for `let`) and whether code outside the package passes them to the constructor (`initParam`), so a `pub(init)` field is `"visibility": "private", "initParam": true`. A struct that derives `Codable` lists all its fields, private and internal ones included, since each is a key of its JSON; `"codable": "derived"` or `"custom"` says which, and an enum's `rawType` and each case's `rawValue` and `payload` give its JSON form.

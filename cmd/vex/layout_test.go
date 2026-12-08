@@ -496,3 +496,25 @@ func TestIntegrationTestFolder(t *testing.T) {
 		t.Errorf("import from the package: code %d, stderr %q", code, errOut)
 	}
 }
+
+// A default type argument names a type of its own package, and code in
+// another package leaves it out (V-935).
+func TestTypeDefaultsAcrossPackages(t *testing.T) {
+	needCC(t)
+	useCache(t)
+	base := t.TempDir()
+	writeProject(t, base, map[string]string{
+		"ui/package.toml": "[package]\nname = \"ui\"\nversion = \"0.1.0\"\n",
+		"ui/lib/ui.vx":    "export \"src/nav\"\n",
+		"ui/lib/src/nav/nav.vx": "pub enum NoRoute: Hashable {\n    none\n}\n\npub interface View {\n    fn body() -> string\n}\n\n" +
+			"pub struct NavigationStack<R: Hashable = NoRoute>: View {\n    pub path: [R] = []\n    pub content: fn() -> View\n\n    fn body() -> string => \"{path.len} \" + content().body()\n}\n",
+		"app/package.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nui = { path = \"../ui\" }\n",
+		"app/main.vx": "import \"package:ui\"\n\nstruct Home: ui.View {\n    fn body() -> string => \"home\"\n}\n\n" +
+			"fn main() {\n    let s = ui.NavigationStack { Home() }\n    let t: ui.NavigationStack = s\n    let u = ui.NavigationStack(path: [1]) { Home() }\n" +
+			"    println(s.body(), t.runtimeType, u.runtimeType)\n}\n",
+	})
+	want := "0 home NavigationStack<NoRoute> NavigationStack<int>\n"
+	if code, out, errOut := runCLI("run", filepath.Join(base, "app")); code != exitOK || out != want {
+		t.Fatalf("run: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}

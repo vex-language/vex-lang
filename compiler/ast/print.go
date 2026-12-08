@@ -230,6 +230,9 @@ func typeParamsString(tps []*TypeParam) string {
 			}
 			parts[i] += sep + TypeString(c)
 		}
+		if tp.Default != nil {
+			parts[i] += " = " + TypeString(tp.Default)
+		}
 	}
 	return "<" + strings.Join(parts, ", ") + ">"
 }

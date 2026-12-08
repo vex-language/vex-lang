@@ -58,7 +58,8 @@
       "additionalProperties": false,
       "properties": {
         "name": {"type": "string"},
-        "constraints": {"type": "array", "items": {"$ref": "#/$defs/type"}}
+        "constraints": {"type": "array", "items": {"$ref": "#/$defs/type"}},
+        "default": {"$ref": "#/$defs/type"}
       }
     },
     "param": {

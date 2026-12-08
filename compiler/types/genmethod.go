@@ -42,7 +42,7 @@ func (c *checker) genericMethod(m *Func, abstractOwner, checkBody bool) bool {
 	if len(m.Decl.TypeParams) == 0 || m.Decl.Accessor != ast.Method {
 		return false
 	}
-	gm := &genericMethod{params: c.typeParams(m.Decl.TypeParams), insts: map[string]*Func{}}
+	gm := &genericMethod{params: c.defaultedTypeParams(m.Decl.TypeParams), insts: map[string]*Func{}}
 	m.gen, m.TypeArgs = gm, paramTypes(gm.params)
 	env := withParams(c.env, gm.params, m.TypeArgs)
 	gm.env = env

@@ -89,6 +89,9 @@ func typeParamsString(tps []*ast.TypeParam) string {
 			}
 			parts[i] += sep + ast.TypeString(c)
 		}
+		if tp.Default != nil {
+			parts[i] += " = " + ast.TypeString(tp.Default)
+		}
 	}
 	return "<" + strings.Join(parts, ", ") + ">"
 }

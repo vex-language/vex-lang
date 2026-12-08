@@ -268,12 +268,15 @@ type StructDecl struct {
 	Deprecated *Deprecation
 }
 
-// A type parameter of a generic function or struct: `T` or
-// `T: Comparable & Hashable`.
+// A type parameter of a generic function or struct: `T`,
+// `T: Comparable & Hashable` or `R: Hashable = NoRoute`.
 type TypeParam struct {
 	Span
 	Name        *Ident
 	Constraints []*NamedType
+
+	// The type taken when none is written or inferred, or nil.
+	Default TypeExpr
 }
 
 // An import at the top of a file: `import "vex:math"` or

@@ -267,6 +267,9 @@ func glued(a, b *elem) bool { return a != nil && b.newlines == 0 && b.gap == "" 
 // Sets the role of each token from the tokens around it.
 func (p *printer) classify() {
 	typeDepth := 0
+	// Set inside the type parameters of a declaration, which can give
+	// defaults: `struct Stack<R: Hashable = NoRoute>`.
+	declParams := false
 	var braces []*elem
 	for i, e := range p.elems {
 		if e.kind != token || e.role == opName {
@@ -274,15 +277,19 @@ func (p *printer) classify() {
 		}
 		prev := p.prevToken(i)
 		adjacent := glued(prev, e) && p.elems[i-1] == prev
-		if typeDepth > 0 && !inTypeArgs(e.tok.Kind) {
+		if typeDepth > 0 && !inTypeArgs(e.tok.Kind) && !(declParams && e.tok.Kind == lexer.Assign) {
 			typeDepth = 0
 		}
 		switch k := e.tok.Kind; k {
 		case lexer.Lt:
 			// Type arguments follow a name directly; the lexer and parser
 			// rely on that too.
-			if prev.is(lexer.Ident) && adjacent && p.closesTypeArgs(i) {
+			decl := typeDepth == 0 && prev.is(lexer.Ident) && p.declName(i-1)
+			if prev.is(lexer.Ident) && adjacent && p.closesTypeArgs(i, decl || declParams) {
 				e.role = typeOpen
+				if typeDepth == 0 {
+					declParams = decl
+				}
 				typeDepth++
 			} else {
 				e.role = binary
@@ -293,6 +300,7 @@ func (p *printer) classify() {
 			if typeDepth > 0 {
 				e.role = typeClose
 				typeDepth--
+				declParams = declParams && typeDepth > 0
 			} else {
 				e.role = binary
 			}
@@ -370,9 +378,16 @@ func (p *printer) operatorName(i int) {
 	}
 }
 
+// Reports whether the name at element [i] is the one a declaration with
+// type parameters declares.
+func (p *printer) declName(i int) bool {
+	k := p.prevToken(i)
+	return k.is(lexer.Struct) || k.is(lexer.Enum) || k.is(lexer.Fn) || k.is(lexer.Interface) || k.is(lexer.Typedef)
+}
+
 // Reports whether the `<` at element [i] is closed by a `>` with only
-// tokens that can be part of types in between.
-func (p *printer) closesTypeArgs(i int) bool {
+// tokens that can be part of types in between, and `=` if [defaults].
+func (p *printer) closesTypeArgs(i int, defaults bool) bool {
 	depth := 0
 	for _, e := range p.elems[i:] {
 		if e.kind != token {
@@ -386,6 +401,7 @@ func (p *printer) closesTypeArgs(i int) bool {
 			if depth == 0 {
 				return true
 			}
+		case k == lexer.Assign && defaults:
 		case !inTypeArgs(k):
 			return false
 		}
