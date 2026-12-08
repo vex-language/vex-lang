@@ -183,6 +183,12 @@ func init() {
 				"                    a running app replaces to reload the code, a static\n" +
 				"                    library of the [c] host sources, lib<name>-host.a, that\n" +
 				"                    the app links with -force_load, and the C header\n" +
+				"  --xcframework     with --archive or --shared, on a Mac with Xcode: build the\n" +
+				"                    library for ios-arm64, ios-sim-arm64 and ios-sim-x64,\n" +
+				"                    macos-arm64 and macos-x64, or the comma-separated\n" +
+				"                    --target list, and join them into <name>.xcframework\n" +
+				"                    with the header and a module map; --min-os sets the\n" +
+				"                    iOS slices' deployment target\n" +
 				"  --traces          list the calls that led to a runtime error; on with --debug\n" +
 				"  --target os-arch  the system to build for: linux-x64, linux-arm64,\n" +
 				"                    linux-armv7, macos-arm64, macos-x64, windows-x64,\n" +
