@@ -1,0 +1,370 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/vex-language/vex-lang/compiler/extensions"
+	"github.com/vex-language/vex-lang/compiler/modules"
+	"github.com/vex-language/vex-lang/compiler/packages"
+)
+
+// The variable set in the environment of every program an extension
+// runs for vex: the name of the extension. A vex started with it never
+// hands a command on, so the extension can call "$VEX" build without
+// coming back to itself.
+const extensionEnv = "VEX_EXTENSION"
+
+// How long an extension's doctor checks may take together.
+const extensionDoctorTimeout = 2 * time.Minute
+
+// Returns the folder of the SDK this vex belongs to, which holds the
+// extensions; a variable so tests can use another.
+var sdkRoot = modules.ToolchainRoot
+
+// The flags of the built-in `vex new`, which templates can't take.
+var newFlags = []string{"lib", "template", "h", "help"}
+
+func init() {
+	packages.FromSDK = func(name string) (string, string, string, error) {
+		set := loadExtensions()
+		if err := set.Err(); err != nil {
+			return "", "", "", err
+		}
+		e, dir := set.Package(name)
+		if e == nil {
+			return "", "", "", fmt.Errorf("no extension installed in %s provides the package '%s'", filepath.Join(set.Root, extensions.Folder), name)
+		}
+		if e.Err != nil {
+			return "", "", "", e.Err
+		}
+		return dir, e.Name, e.Version, nil
+	}
+}
+
+// Reads the extensions installed into this vex's SDK.
+func loadExtensions() *extensions.Set {
+	r := extensions.Reserved{NewFlags: newFlags}
+	for _, c := range commands {
+		r.Commands = append(r.Commands, c.name)
+	}
+	return extensions.Load(sdkRoot(), modules.Version(), r)
+}
+
+// Reports whether this vex was started by an extension, and so hands no
+// command on.
+func startedByExtension() bool { return os.Getenv(extensionEnv) != "" }
+
+// Prints the problems that stop the extensions from being used and
+// returns the exit code.
+func reportExtensions(set *extensions.Set, stderr io.Writer) int {
+	fmt.Fprintf(stderr, "vex: the extensions in %s can't be used:\n", filepath.Join(set.Root, extensions.Folder))
+	for _, err := range set.Errs {
+		fmt.Fprintf(stderr, "  %s\n", strings.ReplaceAll(err.Error(), "\n", "\n  "))
+	}
+	return exitError
+}
+
+// Runs the extension's executable with [args], as `<exec> <args>...`, in
+// the current folder, with `VEX`, `VEX_SDK` and `VEX_EXTENSION` set, and
+// returns its exit status.
+func handOff(set *extensions.Set, e *extensions.Extension, args []string, stdout, stderr io.Writer) int {
+	if e.Err != nil {
+		fmt.Fprintf(stderr, "vex: %v\n", e.Err)
+		return exitError
+	}
+	exe := e.Executable()
+	cmd := exec.Command(exe, args...)
+	cmd.Env = e.Environ(os.Environ(), vexPath(), set.Root)
+	return runChild(cmd, "the extension "+e.Name+" ("+exe+")", stdout, stderr)
+}
+
+// Runs [cmd] with this process's input and the writers [stdout] and
+// [stderr], passing on the signals that ask vex to stop, and returns its
+// exit status. [what] names the program in messages.
+func runChild(cmd *exec.Cmd, what string, stdout, stderr io.Writer) int {
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
+	err := runForwarding(cmd)
+	var exit *exec.ExitError
+	switch {
+	case errors.As(err, &exit):
+		if code := exit.ExitCode(); code > 0 {
+			return code
+		}
+		return exitError
+	case err != nil:
+		fmt.Fprintf(stderr, "vex: can't run %s: %v\n", what, err)
+		return exitError
+	}
+	return exitOK
+}
+
+// Returns the path of this vex, for the `VEX` variable.
+func vexPath() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return "vex"
+	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	return exe
+}
+
+// Hands the built-in command [name] with arguments [args] to the extension
+// that claims the project, when the project has the [extensions.ClaimTable]
+// table. Reports whether it did, with the exit status.
+func claimed(name string, args []string, stdout, stderr io.Writer) (int, bool) {
+	if startedByExtension() || !slices.Contains(extensions.ClaimableCommands, name) {
+		return 0, false
+	}
+	if name == "build" && slices.ContainsFunc(args, isToolFlag) {
+		return 0, false
+	}
+	dir, tables := claimTables(args)
+	if !extensions.Claimed(tables, extensions.ClaimTable) {
+		return 0, false
+	}
+	set := loadExtensions()
+	if set.Err() != nil {
+		return reportExtensions(set, stderr), true
+	}
+	e := set.Claimer(tables)
+	if e == nil {
+		fmt.Fprintf(stderr, "vex: %s has [%s], which makes the project an app of the app framework, but no extension\n"+
+			"installed in %s claims it, so vex %s can't build it.\n"+
+			"Install the Vex UI SDK, which is vex with the ui extension inside, and run its vex %s.\n",
+			filepath.Join(dir, modules.ProjectFile), extensions.ClaimTable, filepath.Join(set.Root, extensions.Folder), name, name)
+		return exitError, true
+	}
+	if !slices.Contains(e.Claim.Commands, name) {
+		return 0, false
+	}
+	return handOff(set, e, append([]string{name}, args...), stdout, stderr), true
+}
+
+// The flags of `vex build` that native build tools and the app framework
+// itself run in app projects, such as Xcode's build phases, which always
+// stay with the built-in.
+var toolFlags = []string{"--xcode", "--xcode-info-plist", "--xcode-embed", "--print-app-info"}
+
+// Reports whether [arg] is one of the [toolFlags], with one dash or two.
+func isToolFlag(arg string) bool {
+	if !strings.HasPrefix(arg, "--") {
+		arg = "-" + arg
+	}
+	return slices.Contains(toolFlags, arg)
+}
+
+// Returns the project a claimable command works on, with the tables of its
+// project file: the first argument before `--` that names a folder with a
+// project file, or else the current folder.
+func claimTables(args []string) (string, []string) {
+	dir := "."
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(a, modules.ProjectFile)); err == nil && !info.IsDir() {
+			dir = a
+			break
+		}
+	}
+	src, err := os.ReadFile(filepath.Join(dir, modules.ProjectFile))
+	if err != nil {
+		return dir, nil
+	}
+	return dir, extensions.Tables(string(src))
+}
+
+var commandName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
+// Runs [name], which isn't a built-in command: an extension's command, or
+// else a program named `vex-<name>` on the PATH. Returns the exit status.
+func runExternal(name string, args []string, stdout, stderr io.Writer) int {
+	unknown := func() int {
+		fmt.Fprintf(stderr, "vex: unknown command %q\nRun 'vex help' for a list of commands.\n", name)
+		return exitUsage
+	}
+	if !commandName.MatchString(name) {
+		return unknown()
+	}
+	if startedByExtension() {
+		code := unknown()
+		fmt.Fprintf(stderr, "This vex was started by %s (%s is set), so it runs only built-in commands.\n", os.Getenv(extensionEnv), extensionEnv)
+		return code
+	}
+	set := loadExtensions()
+	if e, _ := set.Command(name); e != nil {
+		if set.Err() != nil {
+			return reportExtensions(set, stderr)
+		}
+		return handOff(set, e, append([]string{name}, args...), stdout, stderr)
+	}
+	if path, err := exec.LookPath("vex-" + name); err == nil {
+		cmd := exec.Command(path, args...)
+		cmd.Env = extensions.SetEnv(os.Environ(), "VEX="+vexPath(), "VEX_SDK="+set.Root, extensionEnv+"=vex-"+name)
+		return runChild(cmd, path, stdout, stderr)
+	}
+	code := unknown()
+	if set.Err() != nil {
+		reportExtensions(set, stderr)
+	}
+	return code
+}
+
+// Prints the extension's help for its command or claimed command [name],
+// from `<exec> help <name>`, and returns the exit status.
+func extensionHelp(set *extensions.Set, e *extensions.Extension, name string, stdout, stderr io.Writer) int {
+	return handOff(set, e, []string{"help", name}, stdout, stderr)
+}
+
+// Writes the installed extensions' commands and templates for `vex help`.
+func printExtensions(w io.Writer) {
+	if startedByExtension() {
+		return
+	}
+	set := loadExtensions()
+	for _, e := range set.List {
+		fmt.Fprintf(w, "\n%s %s", e.Name, e.Version)
+		if e.Description != "" {
+			fmt.Fprintf(w, ": %s", e.Description)
+		}
+		fmt.Fprintln(w)
+		if e.Err != nil {
+			fmt.Fprintf(w, "  can't be used: %v\n", e.Err)
+			continue
+		}
+		for _, c := range e.Commands {
+			fmt.Fprintf(w, "  %-22s %s\n", c.Name, c.Summary)
+		}
+		if e.Claim != nil {
+			fmt.Fprintf(w, "  %-22s %s\n", strings.Join(e.Claim.Commands, ", "), "in projects with ["+e.Claim.Table+"] in "+modules.ProjectFile)
+		}
+		for _, t := range e.Templates {
+			fmt.Fprintf(w, "  %-22s %s\n", "new "+templateChoice(t), t.Summary)
+		}
+	}
+	if len(set.Errs) > 0 {
+		fmt.Fprintf(w, "\nThe extensions in %s can't be used:\n", filepath.Join(set.Root, extensions.Folder))
+		for _, err := range set.Errs {
+			fmt.Fprintf(w, "  %s\n", strings.ReplaceAll(err.Error(), "\n", "\n  "))
+		}
+	}
+}
+
+// Returns how `vex new` chooses template [t], such as "--app".
+func templateChoice(t *extensions.Template) string {
+	if t.Flag != "" {
+		return "--" + t.Flag
+	}
+	return "--template " + t.Name
+}
+
+// Writes the installed extensions' versions for `vex version`.
+func printExtensionVersions(w io.Writer) {
+	for _, e := range loadExtensions().List {
+		if e.Err != nil {
+			fmt.Fprintf(w, "%s %s (made for vex %s, so this vex can't use it)\n", e.Name, e.Version, e.Vex)
+			continue
+		}
+		fmt.Fprintf(w, "%s %s\n", e.Name, e.Version)
+	}
+}
+
+// Writes the templates of the installed extensions for `vex help new`.
+func printTemplates(w io.Writer) {
+	set := loadExtensions()
+	if len(set.List) == 0 || set.Err() != nil {
+		return
+	}
+	first := true
+	for _, e := range set.List {
+		for _, t := range e.Templates {
+			if first {
+				fmt.Fprint(w, "\nTemplates of the installed extensions:\n")
+				first = false
+			}
+			fmt.Fprintf(w, "  %-22s %s (%s)\n", templateChoice(t), t.Summary, e.Name)
+			for _, p := range t.Params {
+				help := p.Help
+				if p.HasDefault {
+					help += fmt.Sprintf(" (default %q)", p.Default)
+				}
+				fmt.Fprintf(w, "    --%-18s %s\n", p.Name+" value", help)
+			}
+		}
+	}
+}
+
+// Returns the doctor sections of the installed extensions' checks, from
+// running each extension's `<exec> doctor --json <id>...` once.
+func extensionSections() []*section {
+	if startedByExtension() {
+		return nil
+	}
+	set := loadExtensions()
+	var list []*section
+	if len(set.Errs) > 0 {
+		s := &section{title: "Extensions", required: true}
+		for _, err := range set.Errs {
+			s.fail(err.Error(), "")
+		}
+		list = append(list, s)
+	}
+	for _, e := range set.List {
+		if e.Err != nil {
+			s := &section{title: e.Name, summary: e.Version, required: true}
+			s.fail(e.Err.Error(), "")
+			list = append(list, s)
+			continue
+		}
+		if len(e.Checks) == 0 {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), extensionDoctorTimeout)
+		cmd := exec.CommandContext(ctx, e.Executable(), e.DoctorArgs()...)
+		cmd.Env = e.Environ(os.Environ(), vexPath(), set.Root)
+		out, err := cmd.Output()
+		cancel()
+		results := e.ParseDoctor(string(out))
+		for i, r := range results {
+			c := e.Checks[i]
+			if err != nil && r.Summary == "the extension printed no result for this check" {
+				r.Summary = fmt.Sprintf("%s doctor failed: %v", e.Executable(), err)
+			}
+			s := &section{title: e.Name + ": " + c.Title, summary: r.Summary, required: r.Status == "error"}
+			text := r.Details
+			if text == "" {
+				s.summary, text = "", r.Summary
+			}
+			if text == "" {
+				text = r.Status
+			}
+			switch r.Status {
+			case "ok":
+				s.ok("%s", text)
+			case "skipped":
+				s.ok("skipped: %s", text)
+			case "warning":
+				s.warn(text, r.Fix)
+			default:
+				s.fail(text, r.Fix)
+			}
+			list = append(list, s)
+		}
+	}
+	return list
+}

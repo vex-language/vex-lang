@@ -27,10 +27,17 @@ The C toolchain is needed to build programs, git to download packages with
 vex get, and Xcode (on macOS) and the Android SDK, NDK and a JDK only to
 build apps for phones, so problems with those are warnings.
 
+Then it runs the checks of the extensions installed in the SDK, shown under
+the extension's name: vex runs <exec> doctor --json <id>... once for each
+extension and reads one JSON object per line, with id, status (ok, warning,
+error or skipped), summary, details and fix. A line it can't read fails
+only the check it belongs to.
+
 Flags:
   -v, --verbose     show where each tool was found, and more details
 
-The exit status is 1 when Vex can't build programs, otherwise 0.
+The exit status is 1 when Vex can't build programs or an extension's check
+reports an error, otherwise 0.
 `
 
 // How long one probe of an outside tool may take before it counts as
@@ -54,7 +61,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	d := &doctor{sys: hostSystem{}, std: modules.StdModules()}
-	if !render(stdout, d.sections(), *verbose, useColor(stdout)) {
+	if !render(stdout, append(d.sections(), extensionSections()...), *verbose, useColor(stdout)) {
 		return exitError
 	}
 	return exitOK
