@@ -214,6 +214,7 @@ for i in 1..=5 { println(i) }              // 1 to 5
 for fruit in fruits { println(fruit) }
 for i, fruit in fruits { println("{i}: {fruit}") }
 for c in "héllo" { println(c) }           // each character, as a string
+for i, c in "héllo" { println("{i}: {c}") }   // with its index, counted in characters
 
 while running { tick() }
 

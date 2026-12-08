@@ -9,4 +9,6 @@
 /// in them changed shape since they were written. `reload.shapeOf<T>()`
 /// gives the fingerprint of a type's shape that the two compare.
 ///
-/// Only debug builds can import this module.
+/// It is meant for debug builds. A release build can import it, but
+/// `snapshot` and `restore` give nil there and `shapeOf` gives 0, so
+/// nothing is carried.
