@@ -134,13 +134,20 @@ func xcodeTargets(s xcodeSettings) ([]cc.Target, error) {
 // else the nearest folder holding a package.toml at or above [srcRoot],
 // else at or above the current folder.
 func xcodeProject(arg, srcRoot string) (string, error) {
+	return findProject(arg, srcRoot, "--xcode")
+}
+
+// Returns the project folder of a build that a host app's build tool runs
+// with `vex build [flag]`: [arg] when it is given, else the nearest folder
+// holding a package.toml at or above [start], else at or above the
+// current folder.
+func findProject(arg, start, flag string) (string, error) {
 	if arg != "" {
 		if info, err := os.Stat(arg); err != nil || !info.IsDir() {
-			return "", fmt.Errorf("%s isn't a project folder; vex build --xcode builds the folder holding the app's %s", arg, modules.ProjectFile)
+			return "", fmt.Errorf("%s isn't a project folder; vex build %s builds the folder holding the app's %s", arg, flag, modules.ProjectFile)
 		}
 		return filepath.Abs(arg)
 	}
-	start := srcRoot
 	if start == "" {
 		start = "."
 	}
@@ -158,7 +165,7 @@ func xcodeProject(arg, srcRoot string) (string, error) {
 		}
 		d = parent
 	}
-	return "", fmt.Errorf("no %s in %s or a folder above it; name the project folder: vex build --xcode <folder>", modules.ProjectFile, dir)
+	return "", fmt.Errorf("no %s in %s or a folder above it; name the project folder: vex build %s <folder>", modules.ProjectFile, dir, flag)
 }
 
 // Returns the folder `vex build --xcode` writes into: Vex in the Xcode

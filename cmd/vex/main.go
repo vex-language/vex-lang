@@ -116,6 +116,25 @@ package.toml that packages own (owns = ["assets"] in a package) are under
 --build-number replace the version here too.
 `
 
+// More about `vex build --gradle`.
+const gradleHelp = `
+Gradle: an Android app's build runs, for each variant, before it merges
+native libraries:
+  <vex> build --gradle [project folder] -o <jniLibs folder> --abis <list>
+      --min-os <minSdk> --build-type <name> [--lib-name name]
+It builds <jniLibs folder>/<abi>/lib<name>.so for each ABI in --abis, from
+arm64-v8a, armeabi-v7a and x86_64 (default: all three), for the API level
+--min-os gives (default: the android-min of the app's [platforms] and its
+packages', else 26). A build type named like debug builds as --debug does,
+with os.isDebug true and stack traces; others are release builds. A release
+build's stdout and stderr stay where they are unless the app's [app] table
+has release-logs = true; a debug build always sends them to logcat. The name
+is --lib-name, else the package name. The project is the folder given, else
+the nearest package.toml at or above the current folder. Only libraries that
+changed are rewritten, and those of ABIs no longer asked for are removed.
+--opt and --traces work as in other builds.
+`
+
 // More about `vex build --target`.
 const targetHelp = `
 Cross builds: os.target, os.arch and the [c.<target>] sections of
@@ -212,14 +231,16 @@ func init() {
 				"                    so Xcode relinks when it changes) or framework (an iOS\n" +
 				"                    App.framework, which a later phase running\n" +
 				"                    vex build --xcode-embed copies into the app and signs,\n" +
-				"                    so a .vx change relinks nothing)\n" + modeHelp +
+				"                    so a .vx change relinks nothing)\n" +
+				"  --gradle          build an Android app's lib<name>.so for each ABI into the\n" +
+				"                    jniLibs folder -o names, in a Gradle task (see below)\n" + modeHelp +
 				"  VEX_SYSROOT_LINUX_ARM64, VEX_SYSROOT_LINUX_ARMV7, VEX_SYSROOT_LINUX_X64\n" +
 				"                    the sysroot of a Linux target when --sysroot isn't given\n" +
 				"                    (default: the SDK's, in toolchain/sysroots)\n" +
 				"\nWith --debug, a debugger such as lldb or gdb shows the Vex source: set\nbreakpoints by .vx line (breakpoint set --file app.vx --line 12) and step from\nstatement to statement. The generated C is kept next to the program as\n<out>.c, for the code that comes from no statement, such as the runtime.\n" +
 				"\nRuntime errors show their source line. Stack traces, on for vex run and vex\ntest, cost time in programs made of many small calls, so a build leaves them\nout unless --traces or --debug is given.\n" +
 				"\nos.isDebug is true with --debug, as in vex run and vex test, and false\notherwise, so code in if os.isDebug { ... } is left out of the program.\n" +
-				"\nA library has no C main. Its host calls vex_start() once, which runs main on\nthe calling thread and returns, or else the first call of an export fn does\nthe same, then vex_poll() from its run loop, which runs\nthe tasks and timers that are ready, or vex_poll_until(deadline) to stop between\ntasks once a frame's time is up. The header declares them and the\nprogram's export fn functions, and vex_wake_fd(), a descriptor the host can\nsleep on until vex_poll has work, and vex_collect_idle(deadline), which\ncollects garbage between frames when the pause fits before the deadline.\nFor a static library, vex build prints the libraries the host links with it,\nsuch as -lm.\n" + xcodeHelp + targetHelp},
+				"\nA library has no C main. Its host calls vex_start() once, which runs main on\nthe calling thread and returns, or else the first call of an export fn does\nthe same, then vex_poll() from its run loop, which runs\nthe tasks and timers that are ready, or vex_poll_until(deadline) to stop between\ntasks once a frame's time is up. The header declares them and the\nprogram's export fn functions, and vex_wake_fd(), a descriptor the host can\nsleep on until vex_poll has work, and vex_collect_idle(deadline), which\ncollects garbage between frames when the pause fits before the deadline.\nFor a static library, vex build prints the libraries the host links with it,\nsuch as -lm.\n" + xcodeHelp + gradleHelp + targetHelp},
 		{"deploy", "[file or folder] [user@host[:dir]] [flags] [-- args]", "Run a program on a board over SSH", runDeploy, deployHelp},
 		{"flash", "[file or folder] [flags]", "Copy a program to a microcontroller over USB", runFlash, flashHelp},
 		{"monitor", "[--port path] [--baud n]", "Show a board's serial console", runMonitor, monitorHelp},

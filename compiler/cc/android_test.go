@@ -125,6 +125,7 @@ func TestLogcatTag(t *testing.T) {
 		{Options{Target: android, Output: Archive}, `-DVX_LOGCAT_TAG="vex"`},
 		{Options{Target: android, Output: Shared, LogTag: "my\"app"}, `-DVX_LOGCAT_TAG="my\"app"`},
 		{Options{Target: android, Output: Program, LogTag: "app"}, ""},
+		{Options{Target: android, Output: Shared, LogTag: "app", NoLogcat: true}, ""},
 		{Options{Target: Target{OS: "linux", Arch: "arm64"}, Output: Shared, LogTag: "app"}, ""},
 	} {
 		got := ""

@@ -146,7 +146,43 @@ The child runs in the current folder with the terminal's input and output and `V
 
 ### Claimed projects
 
-A project is claimed by the extension whose `[project]` lists, in `tables`, a table its `package.toml` has, or a table under it: `tables = ["app", "module"]` claims projects with `[app]`, `[app.ios]`, `[module]` or `[module.android]`. A claimed table is a top-level name of lowercase letters, digits, `_` and `-`, never one vex reads itself (`[package]`, `[c]`, `[deploy]`, `[dependencies]`, `[dev-dependencies]`, `[platforms]`), apart from `[app]`, which package.toml keeps for the app framework's settings (V-838). Two extensions that claim the same table are an error naming both. Tables other than `[app]` are ordinary package sections, so the extension's package declares them with `owns = ["module"]`, and built-ins that read the project, such as `check` and the Xcode and Gradle builds below, accept them in projects that depend on it. For such a project the built-in commands listed in `commands`, from `run`, `build`, `test` and `clean`, go to `<exec> <cmd> args...` with the whole command line unparsed. When no installed extension claims `[app]`, the command fails and says to install the Vex UI SDK; it never falls back to the built-in, which would build the app as a program. A project with no claimed table and no `[app]` uses the built-ins, whatever folders it has: `ios/` and `android/` folders mark nothing. Other built-ins, such as `check`, `fmt` and `doc`, never go to the extension, and neither do the builds that the build phases of Xcode and Gradle run for the host app: `vex build` with `--xcode`, `--xcode-info-plist`, `--xcode-embed`, `--print-app-info`, `--shared` or `--archive`, with or without `=value`. The project is the nearest folder with a `package.toml` at or above the first argument before `--` that names a file or folder (a file's folder), or else at or above the current folder, so `vex test` in `lib/` and `vex run app/lib/main.vx` are claimed too.
+A project is claimed by the extension whose `[project]` lists, in `tables`, a table its `package.toml` has, or a table under it: `tables = ["app", "module"]` claims projects with `[app]`, `[app.ios]`, `[module]` or `[module.android]`. A claimed table is a top-level name of lowercase letters, digits, `_` and `-`, never one vex reads itself (`[package]`, `[c]`, `[deploy]`, `[dependencies]`, `[dev-dependencies]`, `[platforms]`), apart from `[app]`, which package.toml keeps for the app framework's settings (V-838). Two extensions that claim the same table are an error naming both. Tables other than `[app]` are ordinary package sections, so the extension's package declares them with `owns = ["module"]`, and built-ins that read the project, such as `check` and the Xcode and Gradle builds below, accept them in projects that depend on it. For such a project the built-in commands listed in `commands`, from `run`, `build`, `test` and `clean`, go to `<exec> <cmd> args...` with the whole command line unparsed. When no installed extension claims `[app]`, the command fails and says to install the Vex UI SDK; it never falls back to the built-in, which would build the app as a program. A project with no claimed table and no `[app]` uses the built-ins, whatever folders it has: `ios/` and `android/` folders mark nothing. Other built-ins, such as `check`, `fmt` and `doc`, never go to the extension, and neither do the builds that the build phases of Xcode and Gradle run for the host app: `vex build` with `--xcode`, `--xcode-info-plist`, `--xcode-embed`, `--gradle`, `--print-app-info`, `--shared` or `--archive` (and so `--xcframework`, which needs one of them), with or without `=value`. The project is the nearest folder with a `package.toml` at or above the first argument before `--` that names a file or folder (a file's folder), or else at or above the current folder, so `vex test` in `lib/` and `vex run app/lib/main.vx` are claimed too.
+
+### The Gradle build
+
+An Android app's Gradle build runs `vex build --gradle` (V-408), as an Xcode app's build phase runs `vex build --xcode`. Gradle starts it without `VEX_EXTENSION`, so it stays with the built-in in a claimed project. Gradle hands nothing to a task's environment, so the interface is flags only, each from the variant Gradle is building:
+
+```
+<vex> build --gradle [project folder]
+    -o <jniLibs folder>          required: the variant's generated jniLibs folder
+    --abis <list>                Gradle's ABI names, comma separated: arm64-v8a, armeabi-v7a, x86_64 (default: all three)
+    --min-os <level>             the variant's minSdk (default: android-min of [platforms], else 26)
+    --build-type <name>          the variant's build type; a name containing "debug", in any case, is a debug build
+    [--lib-name <name>]          the library's name (default: the package name)
+    [--opt <0-3>] [--traces]
+```
+
+- It writes `<jniLibs folder>/<abi>/lib<name>.so` for each ABI, rewritten only when it changed, and removes `lib<name>.so` of ABIs no longer asked for, since Gradle packages every ABI folder it finds. ABIs map to `--target android-arm64`, `android-armv7` and `android-x64`; `x86` and other names are an error. The NDK is found as for `--target android-*` (`ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, `$ANDROID_HOME/ndk`, Android Studio's SDK).
+- A debug build type builds as `--debug` does: unoptimized, with debug information, `os.isDebug` true and stack traces. Other build types are release builds, optimized and stripped.
+- Standard output and error go to logcat in debug builds, tagged with the package name. In release builds they go nowhere unless the app's `[app]` table has `release-logs = true` (any other value than `true` or `false` is an error), so a store build doesn't log by default.
+- The project is the folder given, else the nearest folder with a `package.toml` at or above the current folder, which for a Gradle task is the module folder, such as `android/app`.
+- Messages are plain `vex:` lines and compiler diagnostics, which Gradle shows as the task's output; the exit status fails the task.
+
+The UI framework's Gradle plugin calls it from its build task, once per variant, in place of a `vex build --target … --shared` per ABI and the copying after it:
+
+```kotlin
+exec.exec {
+    executable = vex                          // <vex.sdk>/bin/vex, from android/vex.properties
+    args("build", "--gradle", appFolder,
+        "-o", outputDir.get().asFile.path,    // added with variant.sources.jniLibs.addGeneratedSourceDirectory
+        "--abis", abis.joinToString(","),     // android.injected.build.abi when Android Studio sets it, else all three
+        "--min-os", variant.minSdk.apiLevel.toString(),
+        "--build-type", variant.buildType ?: "release",
+        "--lib-name", "app")                  // System.loadLibrary("app") in the framework's activity
+}
+```
+
+`android/vex.properties` stays the extension's file: it holds what only the framework knows, the paths of the SDK (`vex.sdk`) and of `package:ui` (`vex.ui`), the NDK version and prebuilt test libraries. The version and API levels it copies from `package.toml` can instead come from `vex build --print-app-info --json` at configuration time (`versionName`, `buildNumber`, `androidMin`, `androidTarget`, `androidCompile`), so a version bump needs no `--config-only` run; that move is the framework's choice.
 
 ### Templates
 

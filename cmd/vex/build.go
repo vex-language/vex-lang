@@ -232,6 +232,10 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	var version versionFlags
 	fs.StringVar(&version.name, "build-name", "", "the app's version name, in place of package.toml's, such as 1.2.0")
 	fs.StringVar(&version.number, "build-number", "", "the app's build number, in place of the +N of package.toml's version")
+	gradle := fs.Bool("gradle", false, "build lib<name>.so for each ABI of an Android app into its jniLibs folder, in a Gradle task")
+	abis := fs.String("abis", "", "the Android ABIs, with --gradle, such as arm64-v8a,x86_64")
+	buildType := fs.String("build-type", "", "the Gradle build type, with --gradle, such as debug")
+	libName := fs.String("lib-name", "", "the library's name, with --gradle, in place of the package name")
 	printInfo := fs.Bool("print-app-info", false, "print the app's version and platforms, with --json, and build nothing")
 	jsonOut := fs.Bool("json", false, "print the app info as JSON")
 	mode := addModeFlags(fs)
@@ -240,6 +244,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "       vex build --xcode [project folder] [--platform name] [--archs list] [--configuration name] [--min-os version] [--reloadable] [--build-name version] [--build-number n] [--traces]")
 		fmt.Fprintln(stderr, "       vex build --xcode-info-plist [project folder] [--build-name version] [--build-number n]")
 		fmt.Fprintln(stderr, "       vex build --xcode-embed [project folder]")
+		fmt.Fprintln(stderr, "       vex build --gradle [project folder] -o jniLibs [--abis list] [--min-os level] [--build-type name] [--lib-name name] [--opt level] [--traces]")
 		fmt.Fprintln(stderr, "       vex build --print-app-info --json [project folder] [--build-name version] [--build-number n]")
 	}
 	// Accept the flag after the file name too: vex build app.vx -o app.
@@ -278,7 +283,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		return runXcodeEmbed(arg, os.Getenv, stdout, stderr)
 	}
 	if *infoPlist {
-		for _, name := range []string{"o", "archive", "shared", "reloadable", "xcframework", "target", "sysroot", "heap", "debug", "sanitize", "opt", "xcode", "platform", "archs", "configuration", "min-os", "traces", "print-app-info", "json"} {
+		for _, name := range []string{"o", "archive", "shared", "reloadable", "xcframework", "target", "sysroot", "heap", "debug", "sanitize", "opt", "xcode", "gradle", "platform", "archs", "configuration", "min-os", "traces", "print-app-info", "json"} {
 			if set[name] {
 				fmt.Fprintf(stderr, "vex: --xcode-info-plist only sets the version in the built Info.plist, so it takes only a project folder, --build-name and --build-number\n")
 				return exitUsage
@@ -295,7 +300,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "vex: --print-app-info prints JSON; give both --print-app-info and --json")
 			return exitUsage
 		}
-		for _, name := range []string{"o", "archive", "shared", "reloadable", "xcframework", "target", "sysroot", "heap", "debug", "sanitize", "opt", "xcode", "platform", "archs", "configuration", "min-os", "traces"} {
+		for _, name := range []string{"o", "archive", "shared", "reloadable", "xcframework", "target", "sysroot", "heap", "debug", "sanitize", "opt", "xcode", "gradle", "platform", "archs", "configuration", "min-os", "traces"} {
 			if set[name] {
 				fmt.Fprintf(stderr, "vex: --print-app-info builds nothing, so it takes only a project folder, --build-name and --build-number\n")
 				return exitUsage
@@ -303,12 +308,32 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		}
 		return printAppInfo(target(files), version, stdout, stderr)
 	}
+	if *gradle {
+		for _, name := range []string{"archive", "shared", "reloadable", "xcframework", "target", "sysroot", "heap", "debug", "sanitize", "xcode", "platform", "archs", "configuration", "build-name", "build-number"} {
+			if set[name] {
+				fmt.Fprintf(stderr, "vex: --gradle builds a shared library for each ABI Gradle asks for, debug or release by the build type, so --%s can't be given with it\n", name)
+				return exitUsage
+			}
+		}
+		arg := ""
+		if len(files) == 1 {
+			arg = files[0]
+		}
+		return runGradle(arg, gradleSettings{ABIs: *abis, MinSDK: *minOS, BuildType: *buildType, Output: *out,
+			LibName: *libName, Opt: *mode.opt, Traces: *traces}, stdout, stderr)
+	}
+	for _, name := range []string{"abis", "build-type", "lib-name"} {
+		if set[name] {
+			fmt.Fprintf(stderr, "vex: --%s is for a Gradle build; add --gradle\n", name)
+			return exitUsage
+		}
+	}
 	if *xcode {
 		if set["opt"] {
 			fmt.Fprintln(stderr, "vex: --xcode takes the optimization level from Xcode; set the VEX_OPT build setting instead of --opt")
 			return exitUsage
 		}
-		for _, name := range []string{"o", "archive", "shared", "xcframework", "target", "sysroot", "heap", "debug", "sanitize"} {
+		for _, name := range []string{"o", "archive", "shared", "xcframework", "target", "sysroot", "heap", "debug", "sanitize", "gradle"} {
 			if set[name] {
 				dash := "--"
 				if name == "o" {
