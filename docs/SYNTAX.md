@@ -1737,7 +1737,7 @@ fn main() throws {
 - Errors in a program of several modules are listed with the root module's first, then module by module in the order they are imported, and by position within each file.
 - `vex run` with no file runs the project in the current folder, and `vex run store` runs the one in `store/`. A single file can import too: `vex run hello.vx`. Outside a project, any file runs, with or without `.vx`: `vex run script`.
 - `vex check` checks a project or file for errors without building it. A package needn't have `main`; only `vex run` and `vex build` ask for it.
-- `vex new myapp` creates a project in `myapp/`: `package.toml`, a `main.vx` with `main`, a test in `main_test.vx`, a README and a `.gitignore` for what `vex build` writes. `vex new --lib mylib` creates a [package](#packages) instead: `mylib.vx` with a `pub` function and `mylib_test.vx` with its test. Either refuses a folder that already holds files.
+- `vex new myapp` creates a project in `myapp/`: `package.toml`, a `main.vx` with `main`, a test in `main_test.vx`, a README and a `.gitignore` for what `vex build` writes. `vex new --lib mylib` creates a [package](#packages) instead: `mylib.vx` with a `pub` function and `mylib_test.vx` with its test. Either refuses a folder that already holds files. The new folder is made a git repository with nothing committed, as `cargo new` does, unless git isn't installed, the folder is already inside a git repository, or `--no-git` is given; a template from an extension command ([design](design/sdk.md#frameworks-and-extension-commands)) keeps its own `.gitignore`, and one without gets a program's.
 
 ### Packages
 

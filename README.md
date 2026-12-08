@@ -173,7 +173,7 @@ Then run `vex doctor` to check the tools Vex builds with: the C compiler, git fo
 **Usage**
 
 ```sh
-vex new myapp               # create a project: package.toml, main.vx, a test, README, .gitignore
+vex new myapp               # create a project: package.toml, main.vx, a test, README, .gitignore, git repository
 vex new --lib mylib         # create a package for other projects to import
 vex new --app myapp         # with the Vex UI SDK: an app from the ui extension's template
 vex check hello.vx          # check for errors without building

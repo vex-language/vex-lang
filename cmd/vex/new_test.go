@@ -1,10 +1,16 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/vex-language/vex-lang/compiler/cc"
+	"github.com/vex-language/vex-lang/compiler/extensions"
+	"github.com/vex-language/vex-lang/compiler/modules"
 )
 
 // A new program runs, tests and builds as it is.
@@ -106,5 +112,115 @@ func TestNewManifest(t *testing.T) {
 		if got := newManifest("app", tt.version); got != tt.want {
 			t.Errorf("%s:\n%s", tt.version, got)
 		}
+	}
+}
+
+// Runs git with [args] in [dir] and returns its trimmed output.
+func gitOut(t *testing.T, dir string, args ...string) (string, error) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+// A new project is a git repository with nothing committed, unless
+// --no-git is given or it is inside a repository already.
+func TestNewGit(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git isn't installed")
+	}
+	t.Setenv(extensionEnv, "")
+	for _, k := range gitRepoEnv {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+	base := t.TempDir()
+	isRepo := func(dir string) bool {
+		_, err := os.Stat(filepath.Join(dir, ".git"))
+		return err == nil
+	}
+	for _, args := range [][]string{{"new"}, {"new", "--lib"}} {
+		dir := filepath.Join(base, fmt.Sprintf("p%d", len(args)))
+		if code, _, errOut := runCLI(append(args, dir)...); code != exitOK {
+			t.Fatalf("%v: %d %q", args, code, errOut)
+		}
+		if !isRepo(dir) {
+			t.Errorf("%v: no repository in %s", args, dir)
+		}
+		if _, err := gitOut(t, dir, "rev-parse", "--verify", "HEAD"); err == nil {
+			t.Errorf("%v: made a commit", args)
+		}
+		// The .gitignore leaves only the sources untracked after a build.
+		if _, err := cc.Command(); err == nil && len(args) == 1 {
+			if code, _, errOut := runCLI("build", dir, "-o", dir, "--debug"); code != exitOK {
+				t.Fatalf("build: %d %q", code, errOut)
+			}
+			status, _ := gitOut(t, dir, "status", "--porcelain", "--untracked-files=all")
+			want := "?? .gitignore\n?? README.md\n?? main.vx\n?? main_test.vx\n?? package.toml"
+			if status != want {
+				t.Errorf("status after build:\n%s\nwant:\n%s", status, want)
+			}
+		}
+	}
+	if code, _, errOut := runCLI("new", "--no-git", filepath.Join(base, "plain")); code != exitOK || isRepo(filepath.Join(base, "plain")) {
+		t.Errorf("--no-git: %d %q, repository %v", code, errOut, isRepo(filepath.Join(base, "plain")))
+	}
+	if _, err := os.Stat(filepath.Join(base, "plain", ".gitignore")); err != nil {
+		t.Errorf("--no-git: %v", err)
+	}
+
+	// Inside a repository the project is left to it, and the repository
+	// is untouched.
+	outer := filepath.Join(base, "outer")
+	if out, err := gitOut(t, base, "init", "--quiet", outer); err != nil {
+		t.Fatal(out)
+	}
+	before, _ := gitOut(t, outer, "status", "--porcelain")
+	if code, _, errOut := runCLI("new", filepath.Join(outer, "tools", "inner")); code != exitOK {
+		t.Fatalf("nested: %d %q", code, errOut)
+	}
+	if isRepo(filepath.Join(outer, "tools", "inner")) {
+		t.Error("nested: made a repository inside one")
+	}
+	if after, _ := gitOut(t, outer, "status", "--porcelain", "--untracked-files=no"); after != before {
+		t.Errorf("nested: outer status %q, was %q", after, before)
+	}
+	if _, err := gitOut(t, outer, "rev-parse", "--verify", "HEAD"); err == nil {
+		t.Error("nested: committed to the outer repository")
+	}
+
+	// Without git on PATH the project is made without a repository.
+	t.Run("no git", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		dir := filepath.Join(base, "nogit")
+		if code, _, errOut := runCLI("new", dir); code != exitOK || isRepo(dir) {
+			t.Errorf("%d %q, repository %v", code, errOut, isRepo(dir))
+		}
+	})
+
+	// A template's own .gitignore is kept; one without gets a program's.
+	root := fakeSDK(t, "ui", modules.Version(), "devices")
+	tmpl := filepath.Join(root, extensions.Folder, "ui", "templates", "app")
+	if code, _, errOut := runCLI("new", "--app", filepath.Join(base, "app_one")); code != exitOK {
+		t.Fatalf("new --app: %d %q", code, errOut)
+	}
+	if b, _ := os.ReadFile(filepath.Join(base, "app_one", ".gitignore")); !strings.Contains(string(b), "/app_one.exe\n") {
+		t.Errorf("template without .gitignore got:\n%s", b)
+	}
+	if !isRepo(filepath.Join(base, "app_one")) {
+		t.Error("new --app: no repository")
+	}
+	if err := os.WriteFile(filepath.Join(tmpl, ".gitignore"), []byte("/build/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCLI("new", "--app", "--no-git", filepath.Join(base, "app_two")); code != exitOK {
+		t.Fatalf("new --app: %d %q", code, errOut)
+	}
+	if b, _ := os.ReadFile(filepath.Join(base, "app_two", ".gitignore")); string(b) != "/build/\n" {
+		t.Errorf("template's .gitignore became:\n%s", b)
+	}
+	if isRepo(filepath.Join(base, "app_two")) {
+		t.Error("new --app --no-git: made a repository")
 	}
 }
