@@ -46,6 +46,7 @@ func (c *checker) markValueStructs() {
 		}
 	}
 	c.checkValueStructAttrs()
+	c.valueDebugFields()
 }
 
 // Returns why [s] can't be passed by value, or nil when it can be, given

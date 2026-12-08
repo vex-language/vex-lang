@@ -375,6 +375,11 @@ type Struct struct {
 	// and written through getters and setters. A union has no [Fields].
 	Members []*Field
 
+	// The `@debugOnly` fields, kept apart from [Fields]: they are stored
+	// only in debug builds and take no part in the constructor, `copy`,
+	// derived conformances, reflection or layouts shared with C.
+	DebugFields []*Field
+
 	// Where working out the types of fields declared without one stands.
 	inference inferState
 
@@ -394,9 +399,14 @@ type Struct struct {
 // Returns the struct's name.
 func (s *Struct) String() string { return typeName(s.Module, s.Name, s.Base, s.Args, s.generic != nil) }
 
-// Returns the field called [name], or nil.
+// Returns the field called [name], debug-only fields included, or nil.
 func (s *Struct) Field(name string) *Field {
 	for _, f := range s.Fields {
+		if f.Name == name {
+			return f
+		}
+	}
+	for _, f := range s.DebugFields {
 		if f.Name == name {
 			return f
 		}
@@ -599,6 +609,9 @@ type Field struct {
 
 	// Set when the type comes from the default value.
 	Inferred bool
+
+	// Set for a `@debugOnly` field, one of its owner's [Struct.DebugFields].
+	DebugOnly bool
 
 	// The C layout of a field of an extern struct; nil for other structs.
 	C *CLayout
@@ -952,6 +965,10 @@ type Call struct {
 
 	// The arguments in parameter (or field) order, with defaults filled in.
 	Args []ast.Expr
+
+	// For ConstructorCall: the values of the struct's debug-only fields, in
+	// order, which only debug builds store.
+	Debug []ast.Expr
 
 	// For CopyCall: set for each field of [Args] that isn't given, which
 	// keeps the receiver's value.

@@ -418,7 +418,7 @@ func GenerateUnits(info *types.Info, srcName string, opts Options) *Split {
 			g.line("    %s u;", cStructName(s))
 		}
 		var fields []string
-		for _, f := range s.Fields {
+		for _, f := range g.storedFields(s) {
 			fields = append(fields, decl(f.Type, "f_"+f.Name))
 			g.line("    %s;", fields[len(fields)-1])
 		}
@@ -439,7 +439,7 @@ func GenerateUnits(info *types.Info, srcName string, opts Options) *Split {
 	}
 	g.line("")
 	for _, s := range heapStructs(info) {
-		g.line("VX_PFN %s;", constructorSig(s))
+		g.line("VX_PFN %s;", g.constructorSig(s))
 	}
 	for _, e := range info.Enums {
 		for _, cs := range e.Cases {
@@ -1022,9 +1022,20 @@ func (g *gen) temp() string {
 
 // --- Declarations ---
 
-func constructorSig(s *types.Struct) string {
+// Returns the stored fields of [s]: its fields, then in debug builds its
+// debug-only fields.
+func (g *gen) storedFields(s *types.Struct) []*types.Field {
+	if !g.info.Debug || len(s.DebugFields) == 0 {
+		return s.Fields
+	}
+	return append(s.Fields[:len(s.Fields):len(s.Fields)], s.DebugFields...)
+}
+
+// Returns the C signature of the constructor of [s]. In debug builds the
+// values of the debug-only fields follow the fields.
+func (g *gen) constructorSig(s *types.Struct) string {
 	var params []string
-	for _, f := range s.Fields {
+	for _, f := range g.storedFields(s) {
 		if !f.ByInit {
 			params = append(params, decl(f.Type, "f_"+f.Name))
 		}
@@ -1037,10 +1048,10 @@ func constructorSig(s *types.Struct) string {
 
 func (g *gen) constructor(s *types.Struct) {
 	g.line("")
-	g.line("VX_PFN %s {", constructorSig(s))
+	g.line("VX_PFN %s {", g.constructorSig(s))
 	if s.ByValue() {
 		g.line("    %s o;", structName(s))
-		for _, f := range s.Fields {
+		for _, f := range g.storedFields(s) {
 			g.line("    o.f_%s = f_%s;", f.Name, f.Name)
 		}
 		g.line("    return o;")
@@ -1051,7 +1062,7 @@ func (g *gen) constructor(s *types.Struct) {
 	if len(s.Interfaces) > 0 {
 		g.line("    o->vx_t = &desc_%s;", structIdent(s))
 	}
-	for _, f := range s.Fields {
+	for _, f := range g.storedFields(s) {
 		if !f.ByInit {
 			g.line("    o->f_%s = f_%s;", f.Name, f.Name)
 		}
@@ -1182,6 +1193,13 @@ func (g *gen) function(f *types.Func) {
 	g.ind++
 	if f.Decl.Lazy {
 		g.lazyBody(f)
+		g.ind--
+		g.line("}")
+		return
+	}
+	if f.Decl.DebugOnly && !g.info.Debug {
+		// A release build skips the test, so its body, which may use
+		// debug-only fields, is left out.
 		g.ind--
 		g.line("}")
 		return
@@ -2947,7 +2965,7 @@ func (g *gen) callCode(e *ast.CallExpr) string {
 			return g.expr(c.Args[0])
 		}
 		return g.orderedBy(c.Args, rank, func(cs []string) string {
-			code := "new_" + structName(c.Struct) + "(" + strings.Join(cs, ", ") + ")"
+			code := "new_" + structName(c.Struct) + "(" + strings.Join(append(cs, g.debugArgs(c)...), ", ") + ")"
 			if c.Struct.Init != nil {
 				code = g.atLine(line, code)
 			}
@@ -3459,4 +3477,40 @@ func (g *gen) bindVar(v *types.Var, value string) {
 		return
 	}
 	g.line("%s = %s;", decl(v.Type, g.declare(v)), value)
+}
+
+// Returns C code for the values of the debug-only fields the constructor
+// call [c] passes in debug builds; none in release builds.
+func (g *gen) debugArgs(c *types.Call) []string {
+	if !g.info.Debug {
+		return nil
+	}
+	var out []string
+	for _, a := range c.Debug {
+		out = append(out, g.expr(a))
+	}
+	return out
+}
+
+// Returns C code for the defaults of the debug-only fields of [s], for a
+// value made without a call, as when decoding; none in release builds.
+func (g *gen) debugDefaults(s *types.Struct) []string {
+	if !g.info.Debug {
+		return nil
+	}
+	var out []string
+	for _, f := range s.DebugFields {
+		// Lines the value needs go inside it, since the caller may be
+		// building code outside a function body.
+		outer, ind := g.b, g.ind
+		var b strings.Builder
+		g.b, g.ind = &b, 0
+		v := g.expr(f.Default)
+		g.b, g.ind = outer, ind
+		if pre := strings.TrimSpace(b.String()); pre != "" {
+			v = fmt.Sprintf("({ %s %s; })", pre, v)
+		}
+		out = append(out, v)
+	}
+	return out
 }

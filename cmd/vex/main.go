@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
 	"github.com/vex-language/vex-lang/compiler/diag"
@@ -336,9 +337,14 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 				return exitOK
 			}
 			set := loadExtensions()
-			if e := set.Claimer([]string{extensions.ClaimTable}); e != nil && set.Err() == nil && e.Err == nil && slices.Contains(e.Claim.Commands, c.name) {
-				fmt.Fprintf(stdout, "\nIn a project with [%s] in %s, vex %s goes to the extension %s:\n\n", e.Claim.Table, modules.ProjectFile, c.name, e.Name)
-				return extensionHelp(set, e, c.name, stdout, stderr)
+			if set.Err() != nil {
+				return exitOK
+			}
+			for _, e := range set.List {
+				if e.Claim != nil && e.Err == nil && slices.Contains(e.Claim.Commands, c.name) {
+					fmt.Fprintf(stdout, "\nIn a project with [%s] in %s, vex %s goes to the extension %s:\n\n", strings.Join(e.Claim.Tables, "] or ["), modules.ProjectFile, c.name, e.Name)
+					return extensionHelp(set, e, c.name, stdout, stderr)
+				}
 			}
 			return exitOK
 		}

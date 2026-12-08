@@ -8,7 +8,11 @@ import (
 	"testing"
 )
 
-var reserved = Reserved{Commands: []string{"run", "build", "test", "clean", "new", "help"}, NewFlags: []string{"lib", "template", "h", "help"}}
+var reserved = Reserved{
+	Commands: []string{"run", "build", "test", "clean", "new", "help"},
+	NewFlags: []string{"lib", "template", "h", "help"},
+	Tables:   []string{"package", "c", "deploy", "dependencies", "dev-dependencies", "platforms", "app"},
+}
 
 const uiManifest = `# The UI framework.
 [extension]
@@ -23,7 +27,7 @@ name = "devices"
 summary = "List devices"
 
 [project]
-table = "app"
+tables = ["app", "module"]
 commands = ["run", "build", "test", "clean"]
 
 [[template]]
@@ -69,7 +73,7 @@ func TestParse(t *testing.T) {
 	if e.Name != "ui" || e.Version != "0.3.0" || e.Vex != "1.2.0" || e.Exec != "bin/vex-ui" || len(e.Commands) != 1 || e.Commands[0].Summary != "List devices" {
 		t.Errorf("extension %+v", e)
 	}
-	if e.Claim == nil || e.Claim.Table != "app" || len(e.Claim.Commands) != 4 {
+	if e.Claim == nil || strings.Join(e.Claim.Tables, ",") != "app,module" || len(e.Claim.Commands) != 4 {
 		t.Errorf("claim %+v", e.Claim)
 	}
 	if len(e.Templates) != 1 || e.Templates[0].Flag != "app" || len(e.Templates[0].Params) != 1 || !e.Templates[0].Params[0].HasDefault {
@@ -92,9 +96,14 @@ func TestParseErrors(t *testing.T) {
 		{head + "[[command]]\nname = \"run\"\n", "the command 'run' is built into vex and can't be replaced"},
 		{head + "[[command]]\nname = \"help\"\n", "the command 'help' is built into vex"},
 		{head + "[[command]]\nname = \"x\"\n[[command]]\nname = \"x\"\n", "the command 'x' is already added on line 6"},
-		{head + "[project]\ntable = \"ios\"\ncommands = [\"run\"]\n", `[project] needs table = "app"`},
-		{head + "[project]\ntable = \"app\"\ncommands = [\"fmt\"]\n", "[project] can't take over 'fmt'"},
-		{head + "[project]\ntable = \"app\"\n", "[project] needs 'commands'"},
+		{head + "[project]\ntable = \"app\"\ncommands = [\"run\"]\n", `[project] names its tables in a list: tables = ["app"]`},
+		{head + "[project]\ncommands = [\"run\"]\n", "[project] needs 'tables'"},
+		{head + "[project]\ntables = \"app\"\ncommands = [\"run\"]\n", `'tables' must be a list of strings, such as ["app", "module"]`},
+		{head + "[project]\ntables = [\"dependencies\"]\ncommands = [\"run\"]\n", "[project] can't claim the table [dependencies], which vex reads itself"},
+		{head + "[project]\ntables = [\"app.ios\"]\ncommands = [\"run\"]\n", "[project] can't claim the table 'app.ios'"},
+		{head + "[project]\ntables = [\"module\", \"module\"]\ncommands = [\"run\"]\n", "[project] claims the table [module] twice"},
+		{head + "[project]\ntables = [\"app\"]\ncommands = [\"fmt\"]\n", "[project] can't take over 'fmt'"},
+		{head + "[project]\ntables = [\"app\"]\n", "[project] needs 'commands'"},
 		{head + "[[template]]\nname = \"app\"\npath = \"t\"\nflag = \"lib\"\n", "the flag --lib of the template 'app' is a built-in flag of vex new"},
 		{head + "[[template]]\nname = \"app\"\npath = \"t\"\nflag = \"template\"\n", "the flag --template of the template 'app' is a built-in flag of vex new"},
 		{head + "[[template]]\nname = \"app\"\npath = \"t\"\n[[template.param]]\nname = \"lib\"\n", "the param 'lib' of the template 'app' is a built-in flag of vex new"},
@@ -172,7 +181,13 @@ func TestLoad(t *testing.T) {
 	if e := s.Claimer([]string{"package", "app.ios"}); e == nil || e.Name != "ui" {
 		t.Errorf("claim by [app.ios]: %v", e)
 	}
-	if e := s.Claimer([]string{"package", "application"}); e != nil {
+	if e := s.Claimer([]string{"package", "module"}); e == nil || e.Name != "ui" {
+		t.Errorf("claim by [module]: %v", e)
+	}
+	if e := s.Claimer([]string{"package", "module.android"}); e == nil || e.Name != "ui" {
+		t.Errorf("claim by [module.android]: %v", e)
+	}
+	if e := s.Claimer([]string{"package", "application", "modules"}); e != nil {
 		t.Errorf("claim by [application]: %v", e)
 	}
 	if empty := Load(t.TempDir(), "1.2.0", reserved); len(empty.List) != 0 || empty.Err() != nil {
@@ -181,7 +196,7 @@ func TestLoad(t *testing.T) {
 }
 
 func TestClashes(t *testing.T) {
-	body := "[[command]]\nname = \"devices\"\n[project]\ntable = \"app\"\ncommands = [\"run\"]\n" +
+	body := "[[command]]\nname = \"devices\"\n[project]\ntables = [\"app\"]\ncommands = [\"run\"]\n" +
 		"[[template]]\nname = \"app\"\npath = \"t\"\nflag = \"app\"\n[packages]\nui = \"package\"\n"
 	root := newSDK(t, map[string]string{"one": manifest("one", "1.0.0", body), "two": manifest("two", "1.0.0", body)})
 	err := Load(root, "1.0.0", reserved).Err()
@@ -195,6 +210,21 @@ func TestClashes(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("got %v, want %q", err, want)
 		}
+	}
+	// Extensions may claim different tables, but never the same one.
+	root = newSDK(t, map[string]string{
+		"one": manifest("one", "1.0.0", "[project]\ntables = [\"app\"]\ncommands = [\"run\"]\n"),
+		"two": manifest("two", "1.0.0", "[project]\ntables = [\"widget\"]\ncommands = [\"run\"]\n"),
+	})
+	if err := Load(root, "1.0.0", reserved).Err(); err != nil {
+		t.Errorf("different tables: %v", err)
+	}
+	root = newSDK(t, map[string]string{
+		"one": manifest("one", "1.0.0", "[project]\ntables = [\"app\", \"module\"]\ncommands = [\"run\"]\n"),
+		"two": manifest("two", "1.0.0", "[project]\ntables = [\"module\"]\ncommands = [\"build\"]\n"),
+	})
+	if err := Load(root, "1.0.0", reserved).Err(); err == nil || !strings.Contains(err.Error(), "the extensions one and two both add the projects with [module] in package.toml") {
+		t.Errorf("same table: %v", err)
 	}
 	// A param of one extension's template can't be another's flag.
 	root = newSDK(t, map[string]string{

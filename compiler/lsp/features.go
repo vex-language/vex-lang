@@ -115,6 +115,9 @@ func signature(s *symbol) string {
 		if o.Owner != nil {
 			owner = o.Owner.Name + "."
 		}
+		if o.DebugOnly {
+			kw = "@debugOnly " + kw
+		}
 		return kw + " " + owner + o.Name + ": " + o.Type.String()
 	case *types.Const:
 		kw := "const"

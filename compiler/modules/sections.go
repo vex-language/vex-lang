@@ -89,7 +89,7 @@ func (p *Project) checkSections(owners, known map[string]string) diag.List {
 		if _, ok := owners[name]; ok || slices.Contains(p.Owns, name) {
 			continue
 		}
-		hint := "use [" + strings.Join(builtinSections, "], [") + "], or a section a package you depend on owns"
+		hint := "use [" + strings.Join(BuiltinSections, "], [") + "], or a section a package you depend on owns"
 		if owner, ok := known[name]; ok {
 			hint = fmt.Sprintf("[%s] is owned by package:%s; add it as a dependency", name, owner)
 		}

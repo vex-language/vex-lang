@@ -1426,6 +1426,24 @@ func TestDebugOnly(t *testing.T) {
 	}
 }
 
+// `@debugOnly` marks a struct field, beside `@deprecated` and on its own
+// line.
+func TestDebugOnlyField(t *testing.T) {
+	f, errs := parse(t, "struct Cell {\n    held: int\n    @debugOnly internal origin: SourceLocation = #callerLocation\n    @debugOnly\n    @deprecated(\"old\") let n: int = 0\n    m: int = 0\n}\n")
+	if errs != nil {
+		t.Fatal(errs)
+	}
+	d := f.Decls[0].(*ast.StructDecl)
+	for i, want := range []bool{false, true, true, false} {
+		if fd := d.Fields[i]; fd.DebugOnly != want {
+			t.Errorf("field %s: DebugOnly %v", fd.Name.Name, fd.DebugOnly)
+		}
+	}
+	if d.Fields[2].Deprecated == nil || !d.Fields[2].Let {
+		t.Error("n lost @deprecated or let")
+	}
+}
+
 // `@valueStruct` marks the struct after it, `pub` or not, beside other
 // attributes.
 func TestValueStructAttr(t *testing.T) {

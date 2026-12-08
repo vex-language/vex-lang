@@ -65,7 +65,7 @@ func (g *gen) codec(t types.Type) string {
 		name := structName(t)
 		if t.ByValue() {
 			fmt.Fprintf(&rcv, "%s o;", name)
-			for _, f := range t.Fields {
+			for _, f := range g.storedFields(t) {
 				c := g.codec(f.Type)
 				fmt.Fprintf(&snd, " snd_%s(e, v.f_%s);", c, f.Name)
 				fmt.Fprintf(&rcv, " o.f_%s = rcv_%s(d);", f.Name, c)
@@ -83,7 +83,7 @@ func (g *gen) codec(t types.Type) string {
 			snd.WriteString(" vx_enc_put(e, &v->u, sizeof v->u);")
 			rcv.WriteString(" vx_dec_get(d, &o->u, sizeof o->u);")
 		}
-		for _, f := range t.Fields {
+		for _, f := range g.storedFields(t) {
 			c := g.codec(f.Type)
 			fmt.Fprintf(&snd, " snd_%s(e, v->f_%s);", c, f.Name)
 			fmt.Fprintf(&rcv, " o->f_%s = rcv_%s(d); vx_remember(o);", f.Name, c)
@@ -231,7 +231,7 @@ func holdsChannel(t types.Type, seen map[types.Type]bool) bool {
 			}
 		}
 	case *types.Struct:
-		for _, f := range t.Fields {
+		for _, f := range append(t.Fields[:len(t.Fields):len(t.Fields)], t.DebugFields...) {
 			if holdsChannel(f.Type, seen) {
 				return true
 			}
@@ -329,7 +329,7 @@ func (g *gen) mover(t types.Type) string {
 				}
 			}
 		}
-		for _, f := range t.Fields {
+		for _, f := range g.storedFields(t) {
 			walk(f.Type, "&"+obj+"f_"+f.Name)
 		}
 	case *types.Enum:

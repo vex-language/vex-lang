@@ -59,7 +59,7 @@ func init() {
 
 // Reads the extensions installed into this vex's SDK.
 func loadExtensions() *extensions.Set {
-	r := extensions.Reserved{NewFlags: newFlags}
+	r := extensions.Reserved{NewFlags: newFlags, Tables: modules.BuiltinSections}
 	for _, c := range commands {
 		r.Commands = append(r.Commands, c.name)
 	}
@@ -131,8 +131,9 @@ func vexPath() string {
 }
 
 // Hands the built-in command [name] with arguments [args] to the extension
-// that claims the project, when the project has the [extensions.ClaimTable]
-// table. Reports whether it did, with the exit status.
+// that claims the project, when the project has a table an extension
+// claims or the [extensions.ClaimTable] table. Reports whether it did, with
+// the exit status.
 func claimed(name string, args []string, stdout, stderr io.Writer) (int, bool) {
 	if startedByExtension() || !slices.Contains(extensions.ClaimableCommands, name) {
 		return 0, false
@@ -141,14 +142,23 @@ func claimed(name string, args []string, stdout, stderr io.Writer) (int, bool) {
 		return 0, false
 	}
 	dir, tables := claimTables(args)
-	if !extensions.Claimed(tables, extensions.ClaimTable) {
+	app := extensions.Claimed(tables, extensions.ClaimTable)
+	// A project with only the tables vex reads itself is never claimed, so
+	// it needs no extension manifests read.
+	if !app && !slices.ContainsFunc(tables, func(t string) bool {
+		top, _, _ := strings.Cut(t, ".")
+		return !slices.Contains(modules.BuiltinSections, top)
+	}) {
 		return 0, false
 	}
 	set := loadExtensions()
+	e := set.Claimer(tables)
+	if e == nil && !app {
+		return 0, false
+	}
 	if set.Err() != nil {
 		return reportExtensions(set, stderr), true
 	}
-	e := set.Claimer(tables)
 	if e == nil {
 		fmt.Fprintf(stderr, "vex: %s has [%s], which makes the project an app of the app framework, but no extension\n"+
 			"installed in %s claims it, so vex %s can't build it.\n"+
@@ -276,7 +286,7 @@ func printExtensions(w io.Writer) {
 			fmt.Fprintf(w, "  %-22s %s\n", c.Name, c.Summary)
 		}
 		if e.Claim != nil {
-			fmt.Fprintf(w, "  %-22s %s\n", strings.Join(e.Claim.Commands, ", "), "in projects with ["+e.Claim.Table+"] in "+modules.ProjectFile)
+			fmt.Fprintf(w, "  %-22s %s\n", strings.Join(e.Claim.Commands, ", "), "in projects with ["+strings.Join(e.Claim.Tables, "] or [")+"] in "+modules.ProjectFile)
 		}
 		for _, t := range e.Templates {
 			fmt.Fprintf(w, "  %-22s %s\n", "new "+templateChoice(t), t.Summary)

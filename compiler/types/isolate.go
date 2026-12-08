@@ -86,7 +86,9 @@ func unsendable(t Type, seen map[Type]bool) string {
 		}
 		return ""
 	case *Struct:
-		for _, f := range t.Fields {
+		// Debug-only fields count in every build, so a program that
+		// sends a struct builds both ways.
+		for _, f := range append(t.Fields[:len(t.Fields):len(t.Fields)], t.DebugFields...) {
 			if bad := unsendable(f.Type, seen); bad != "" {
 				return bad
 			}
