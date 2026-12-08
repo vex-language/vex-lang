@@ -165,7 +165,7 @@ func claimed(name string, args []string, stdout, stderr io.Writer) (int, bool) {
 // The flags of `vex build` that the build phases of Xcode and Gradle run
 // in app projects, for the library and settings the host app needs; they
 // always stay with the built-in.
-var toolFlags = []string{"--xcode", "--xcode-info-plist", "--xcode-embed", "--print-app-info", "--shared", "--archive"}
+var toolFlags = []string{"--xcode", "--xcode-info-plist", "--xcode-embed", "--gradle", "--print-app-info", "--shared", "--archive"}
 
 // Reports whether [arg] is one of the [toolFlags], with one dash or two
 // and with or without a value after `=`.

@@ -201,6 +201,7 @@ vex build --target ios-arm64 --archive app.vx  # libapp.a for iPhones; ios-sim-a
 vex build --target ios-sim-arm64 --reloadable  # libapp.dylib an app reloads while it runs, and libapp-host.a
 vex build --target android-arm64 --shared app.vx  # libapp.so for System.loadLibrary, built with the Android NDK
 vex build --xcode           # in an Xcode Run Script phase: ios/Vex/libapp.a, app.h and Generated.xcconfig
+vex build --gradle -o <jniLibs> --abis arm64-v8a --min-os 24 --build-type debug  # in a Gradle task: <jniLibs>/arm64-v8a/libapp.so
 vex deploy app.vx pi@raspberrypi.local -- --verbose  # build for a board, copy it there with scp, run it with ssh
 vex flash blink.vx --monitor  # build for a Pico, copy it to the board in BOOTSEL mode, show its console
 vex monitor --port /dev/ttyUSB0  # a serial console at 115200 baud; Ctrl-C or Ctrl-] quits
