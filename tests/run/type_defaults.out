@@ -1,0 +1,10 @@
+stack of 0: home 0 stack of 0: home
+NavigationStack<NoRoute> NavigationStack<NoRoute> Pair<int, int>
+["stack of 0: home", "stack of 2: home", "stack of 0: home", "stack of 0: home"]
+NavigationStack<string> NavigationStack<int> NavigationStack<bool>
+1 2 x
+Pair<int, int> Pair<int, int> Pair<int, string>
+true 0 0
+true
+Outcome<int, string>.failed(error: "bad") Outcome<int, string>.ok(value: 3) Outcome<int, string>.ok(value: 4)
+0 0 0 0 0

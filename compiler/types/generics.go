@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
@@ -43,9 +44,182 @@ type genericStruct struct {
 	identity bool
 }
 
+// Returns the type parameters of a struct, enum, function or method
+// declared by [tps], which may have defaults.
+func (c *checker) defaultedTypeParams(tps []*ast.TypeParam) []*TypeParam {
+	out := c.declareTypeParams(tps)
+	defaulted := ""
+	for n, tp := range tps {
+		if tp.Default == nil {
+			if defaulted != "" {
+				c.errorAt(tp, fmt.Sprintf("give it a default, or move it before %s", defaulted), "type parameter '%s' needs a default, since '%s' before it has one", tp.Name.Name, defaulted)
+			}
+			continue
+		}
+		if defaulted == "" {
+			defaulted = tp.Name.Name
+		}
+		c.typeDefault(out, n, tp)
+	}
+	return out
+}
+
+// Resolves the default of the type parameter [tp], the [n]th of [params],
+// once every type is declared, and checks its constraints once every
+// conformance is known.
+func (c *checker) typeDefault(params []*TypeParam, n int, tp *ast.TypeParam) {
+	p := params[n]
+	later := map[string]bool{}
+	for _, q := range params[n:] {
+		later[q.Name] = true
+	}
+	ok := true
+	ast.Inspect(tp.Default, func(x ast.Node) bool {
+		if nt, isNamed := x.(*ast.NamedType); isNamed && nt.Module == "" && later[nt.Name] && ok {
+			what := "type parameter '" + nt.Name + "', declared after it"
+			if nt.Name == p.Name {
+				what = "itself"
+			}
+			c.errorAt(nt, "use a type, or a type parameter declared before it", "the default of '%s' can't use %s", p.Name, what)
+			ok = false
+		}
+		return ok
+	})
+	if !ok {
+		return
+	}
+	env := map[string]Type{}
+	for k, t := range c.env {
+		env[k] = t
+	}
+	for _, q := range params[:n] {
+		env[q.Name] = q
+	}
+	for _, q := range params[n:] {
+		delete(env, q.Name)
+	}
+	u := c.unit
+	resolve := func() {
+		saved := c.unit
+		c.setUnit(u)
+		c.withEnv(env, func() { p.Default = c.resolveType(tp.Default) })
+		c.setUnit(saved)
+		if p.Default == Invalid {
+			return
+		}
+		check := func() {
+			if c.defaultsChecked[tp] {
+				return
+			}
+			c.defaultsChecked[tp] = true
+			saved := c.unit
+			c.setUnit(u)
+			c.meetsConstraints(p, p.Default, tp.Default, "the default", bindOf(params, paramTypes(params)))
+			c.setUnit(saved)
+		}
+		if c.conformed {
+			check()
+		} else {
+			c.defaultChecks = append(c.defaultChecks, check)
+		}
+	}
+	if c.typesDeclared {
+		resolve()
+	} else {
+		c.pendingDefaults = append(c.pendingDefaults, resolve)
+	}
+}
+
+// Resolves the type parameter defaults declared so far, now that every
+// type is declared.
+func (c *checker) resolveDefaults() {
+	c.typesDeclared = true
+	for _, f := range c.pendingDefaults {
+		f()
+	}
+	c.pendingDefaults = nil
+}
+
+// Returns how many of [params] must be written before the rest take
+// their defaults.
+func requiredParams(params []*TypeParam) int {
+	n := 0
+	for i, p := range params {
+		if p.Default == nil {
+			n = i + 1
+		}
+	}
+	return n
+}
+
+// Describes how many type arguments [params] take, such as "2 type
+// arguments" or "1 to 2 type arguments".
+func typeArgCount(params []*TypeParam) string {
+	need := requiredParams(params)
+	if need == len(params) {
+		return plural(need, "type argument")
+	}
+	return fmt.Sprintf("%d to %d type arguments", need, len(params))
+}
+
+// Returns [args], written for the first of [params], followed by the
+// defaults of the rest. Reports at [at], and returns nil, when too few or
+// too many are written for [callee].
+func (c *checker) withDefaults(params []*TypeParam, args []Type, at ast.Node, callee string) []Type {
+	if len(args) < requiredParams(params) || len(args) > len(params) {
+		c.errorAt(at, "", "%s takes %s, found %d", callee, typeArgCount(params), len(args))
+		return nil
+	}
+	out := slices.Clone(args)
+	for _, p := range params[len(args):] {
+		out = append(out, c.typeDefaultOf(p, bindOf(params, out)))
+	}
+	return out
+}
+
+// Reports whether the type arguments [args] of the type [te] meet the
+// constraints of [params], reporting the first that doesn't at the
+// argument written for it, or at [te] for a default.
+func (c *checker) argsMeet(te *ast.NamedType, params []*TypeParam, args []Type) bool {
+	for i, p := range params {
+		if args[i] == Invalid {
+			return false
+		}
+		var at ast.Node = te
+		if i < len(te.Args) {
+			at = te.Args[i]
+		}
+		if !c.meetsConstraints(p, args[i], at, te.Name, bindOf(params, args)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Returns the default of [p] with the type parameters before it replaced
+// by their arguments in [bound].
+func (c *checker) typeDefaultOf(p *TypeParam, bound map[*TypeParam]Type) Type {
+	if hasTypeParam(p.Default) {
+		return c.substType(p.Default, bound)
+	}
+	return p.Default
+}
+
+// Returns the type parameters declared by [tps], which can't have
+// defaults.
+func (c *checker) typeParams(tps []*ast.TypeParam) []*TypeParam {
+	for _, tp := range tps {
+		if tp.Default != nil {
+			c.errorAt(tp.Default, "remove the default", "only type parameters of structs, enums, functions and methods can have defaults")
+			break
+		}
+	}
+	return c.declareTypeParams(tps)
+}
+
 // Returns the type parameters declared by [tps], reporting bad names and
 // unknown constraints.
-func (c *checker) typeParams(tps []*ast.TypeParam) []*TypeParam {
+func (c *checker) declareTypeParams(tps []*ast.TypeParam) []*TypeParam {
 	var out []*TypeParam
 	seen := map[string]bool{}
 	env := map[string]Type{}
@@ -360,7 +534,7 @@ func (c *checker) declareGenericFunc(fd *ast.FuncDecl) {
 		return
 	}
 	g := &genericFunc{decl: fd, insts: map[string]*Func{}}
-	g.params = c.typeParams(fd.TypeParams)
+	g.params = c.defaultedTypeParams(fd.TypeParams)
 	c.genFuncs[name] = g
 }
 
@@ -370,7 +544,7 @@ func (c *checker) declareGenericStruct(sd *ast.StructDecl) {
 		return
 	}
 	g := &genericStruct{decl: sd, insts: map[string]*Struct{}, identity: c.listsIdentity(sd.Interfaces)}
-	g.params = c.typeParams(sd.TypeParams)
+	g.params = c.defaultedTypeParams(sd.TypeParams)
 	c.genStructs[name] = g
 }
 
@@ -717,13 +891,17 @@ func (c *checker) inferBound(e *ast.CallExpr, b *binding, slots []slot, result, 
 				open = append(open, p)
 			}
 		}
-		if len(args) != len(open) {
+		if args = c.withDefaults(open, args, e.TypeArgs[0], callee); args == nil {
 			c.checkArgs(e)
-			c.errorAt(e.TypeArgs[0], "", "%s takes %s, found %d", callee, plural(len(open), "type argument"), len(args))
 			return nil
 		}
 		for i, p := range open {
-			b.types[p] = args[i]
+			if i < len(e.TypeArgs) {
+				b.types[p] = args[i]
+			} else {
+				// Defaults may name the parameters bound before them.
+				b.types[p] = c.typeDefaultOf(p, b.types)
+			}
 		}
 	} else {
 		c.inferSeeded(e, b, slots, result, want)
@@ -748,6 +926,13 @@ func (c *checker) inferBound(e *ast.CallExpr, b *binding, slots []slot, result, 
 			b.unify(result, want)
 		}
 	}
+	for _, p := range params {
+		// Neither the arguments nor the expected type tell this one, so
+		// it takes its default.
+		if b.types[p] == nil && p.Default != nil {
+			b.types[p] = c.typeDefaultOf(p, b.types)
+		}
+	}
 	args := make([]Type, len(params))
 	for i, p := range params {
 		t := b.types[p]
@@ -770,8 +955,8 @@ func (c *checker) inferBound(e *ast.CallExpr, b *binding, slots []slot, result, 
 }
 
 func typeParamExample(params []*TypeParam) string {
-	parts := make([]string, len(params))
-	for i := range params {
+	parts := make([]string, max(requiredParams(params), 1))
+	for i := range parts {
 		parts[i] = "int"
 	}
 	return strings.Join(parts, ", ")
@@ -1231,6 +1416,9 @@ func (c *checker) genericFuncValue(id *ast.Ident, g *genericFunc, want Type) Typ
 	}
 	args := make([]Type, len(g.params))
 	for i, p := range g.params {
+		if b.types[p] == nil && p.Default != nil {
+			b.types[p] = c.typeDefaultOf(p, b.types)
+		}
 		if args[i] = b.types[p]; args[i] == nil || args[i] == Invalid {
 			c.errorAt(id, fmt.Sprintf("write its types: %s<%s>, or give the variable a function type", id.Name, typeParamExample(g.params)),
 				"can't tell the type of %s for generic function '%s'", p.Name, id.Name)
@@ -1278,12 +1466,15 @@ func (c *checker) typeArgsValue(e *ast.TypeArgsExpr, want Type) Type {
 	for _, te := range e.Args {
 		args = append(args, c.resolveType(te))
 	}
-	if len(args) != len(g.params) {
-		c.errorAt(e.Args[0], "", "%s takes %s, found %d", id.Name, plural(len(g.params), "type argument"), len(args))
+	if args = c.withDefaults(g.params, args, e.Args[0], id.Name); args == nil {
 		return Invalid
 	}
 	for i, p := range g.params {
-		if args[i] == Invalid || !c.meetsConstraints(p, args[i], e.Args[i], id.Name, bindOf(g.params, args)) {
+		var at ast.Node = e
+		if i < len(e.Args) {
+			at = e.Args[i]
+		}
+		if args[i] == Invalid || !c.meetsConstraints(p, args[i], at, id.Name, bindOf(g.params, args)) {
 			return Invalid
 		}
 	}

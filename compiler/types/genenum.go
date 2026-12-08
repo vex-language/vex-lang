@@ -20,7 +20,7 @@ func (c *checker) declareGenericEnum(ed *ast.EnumDecl) {
 		return
 	}
 	g := &genericEnum{decl: ed, insts: map[string]*Enum{}}
-	g.params = c.typeParams(ed.TypeParams)
+	g.params = c.defaultedTypeParams(ed.TypeParams)
 	c.genEnums[ed.Name.Name] = g
 }
 
@@ -78,17 +78,8 @@ func (c *checker) enumBodies(e *Enum) {
 
 // Returns the instance of [g] for [args], written as [te].
 func (c *checker) genericEnumInst(te *ast.NamedType, g *genericEnum, args []Type) Type {
-	if len(args) != len(g.params) {
-		c.errorAt(te, "", "%s takes %s, found %d", te.Name, plural(len(g.params), "type argument"), len(args))
+	if args = c.withDefaults(g.params, args, te, te.Name); args == nil || !c.argsMeet(te, g.params, args) {
 		return Invalid
-	}
-	for i, p := range g.params {
-		if args[i] == Invalid {
-			return Invalid
-		}
-		if !c.meetsConstraints(p, args[i], te.Args[i], te.Name, bindOf(g.params, args)) {
-			return Invalid
-		}
 	}
 	if e := c.instEnum(g, args, te); e != nil {
 		return e

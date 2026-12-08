@@ -463,7 +463,7 @@ func (c *checker) qualifiedType(te *ast.NamedType) Type {
 		if c.private(te, m, c.reach(g.decl.Pub, g.decl.Internal, m), kindName(g.decl)+" '"+te.Name+"'") {
 			return Invalid
 		}
-		if len(te.Args) == 0 {
+		if len(te.Args) == 0 && requiredParams(g.params) > 0 {
 			c.errorAt(te, fmt.Sprintf("write its type arguments, e.g. %s.%s<%s>", te.Module, te.Name, typeParamExample(g.params)), "%s.%s is generic, so it needs type arguments", te.Module, te.Name)
 			return Invalid
 		}
@@ -473,7 +473,7 @@ func (c *checker) qualifiedType(te *ast.NamedType) Type {
 		if c.private(te, m, c.reach(g.decl.Pub, g.decl.Internal, m), "enum '"+te.Name+"'") {
 			return Invalid
 		}
-		if len(te.Args) == 0 {
+		if len(te.Args) == 0 && requiredParams(g.params) > 0 {
 			c.errorAt(te, fmt.Sprintf("write its type arguments, e.g. %s.%s<%s>", te.Module, te.Name, typeParamExample(g.params)), "%s.%s is generic, so it needs type arguments", te.Module, te.Name)
 			return Invalid
 		}
