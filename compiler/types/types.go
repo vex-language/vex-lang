@@ -296,7 +296,7 @@ func (t *TypeParam) Has(constraint string) bool {
 		}
 	}
 	for _, c := range cs {
-		if c == constraint || constraint == "Equatable" && (c == "Comparable" || c == "Hashable") {
+		if gives(c, constraint) || constraint == "Equatable" && c == "Comparable" {
 			return true
 		}
 	}
@@ -383,6 +383,9 @@ type Struct struct {
 	// Set for instances whose arguments are type parameters. They are only
 	// used while checking generic code and are never compiled.
 	abstract bool
+
+	// Set when the struct lists the built-in `Identity`.
+	identity bool
 
 	// Set when the struct is passed by value; see [Struct.ByValue].
 	byValue bool
@@ -668,15 +671,21 @@ type Func struct {
 	// the parameters and the instances. [TypeArgs] is then the parameters.
 	gen *genericMethod
 
-	// Set for a method an interface extension adds whose body uses
-	// `Self`. Each implementing type gets its own copy, one of [Copies],
-	// and calls on interface values pick the copy for the value's type.
+	// Set for a method an interface extension adds, or an interface
+	// default, whose body uses `Self`. Each implementing type gets its own
+	// copy, one of [Copies], and calls on interface values pick the copy
+	// for the value's type.
 	PerType bool
 	Copies  []*Func
 	copies  map[Type]*Func
 
 	// Set for one of the [Copies] of a per-type method.
 	copied bool
+}
+
+// Returns the copy of the per-type method [f] for [t], or nil.
+func (f *Func) CopyFor(t Type) *Func {
+	return f.copies[t]
 }
 
 // Returns the signature, such as `fn add(a: int, b: int) -> int`.

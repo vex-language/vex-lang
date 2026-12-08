@@ -1,0 +1,58 @@
+struct Handle: Identity {
+    id: int
+    operator ==(other: Handle) -> bool => id == other.id
+    fn hash() -> int => id
+}
+
+interface Shared: Identity {}
+
+struct Owned: Shared {
+    operator ==(other: Owned) -> bool => true
+}
+
+enum Mode: Identity {
+    on
+    off
+}
+
+enum Kind: Shared {
+    one
+}
+
+extension type UserId(value: int): Identity
+
+@valueStruct
+struct Size: Identity {
+    let width: float
+}
+
+interface Plain {}
+
+struct Holder: Equatable {
+    plain: Plain
+}
+
+struct Keyed: Hashable {
+    shared: Shared
+}
+
+fn main() {
+    let p: Plain? = nil
+    let q: Plain? = nil
+    if let a = p, let b = q {
+        println(a == b)
+    }
+    let s: Shared = Owned()
+    println(s == Handle(id: 1))
+}
+
+// error: 3:14: Handle compares by identity, since it lists Identity, so it can't define operator ==
+// error: 4:8: Handle hashes by identity, since it lists Identity, so it can't define fn hash
+// error: 10:14: Owned compares by identity, since an interface it implements extends Identity, so it can't define operator ==
+// error: 13:12: enum Mode can't be Identity: an enum is a value, compared by its case and the values it carries
+// error: 18:6: enum Kind can't be Identity: an enum is a value, compared by its case and the values it carries
+// error: 22:36: an extension type can't be Identity: its values are the value it wraps, with no identity of their own
+// error: 25:8: Size can't be a value struct: it lists Identity, which compares by identity, and a value struct has none
+// error: 32:12: field 'plain' is Plain, which has no ==, so Holder can't be Equatable
+// error: 43:17: values of type Plain can't be compared with ==
+// error: 46:13: can't compare Shared with Handle

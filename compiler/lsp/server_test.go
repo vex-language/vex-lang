@@ -585,7 +585,7 @@ func TestCompletion(t *testing.T) {
 	// keywords; not locals declared below or in other functions.
 	c.change(uri, 7, shopMain)
 	items = labels(t, c.request("textDocument/completion", params(uri, at(t, shopMain, "    println(total", 0, 4))))
-	for _, w := range []string{"items", "first", "total", "main", "math", "models", "println", "let", "while", "int"} {
+	for _, w := range []string{"items", "first", "total", "main", "math", "models", "println", "let", "while", "int", "Identity"} {
 		if _, ok := items[w]; !ok {
 			t.Errorf("scope completion lacks %s", w)
 		}

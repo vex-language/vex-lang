@@ -51,6 +51,10 @@ func (c *checker) extensionMarkers(s *Struct) {
 		return
 	}
 	for _, te := range s.Decl.Interfaces {
+		if te.Module == "" && len(te.Args) == 0 && te.Name == "Identity" && c.interfaces[te.Name] == nil {
+			c.errorAt(te, "list Equatable to compare the values it wraps", "an extension type can't be Identity: its values are the value it wraps, with no identity of their own")
+			continue
+		}
 		if isMarker(te) || te.Module == "" && len(te.Args) == 0 && te.Name == "Comparable" {
 			continue
 		}

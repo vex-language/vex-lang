@@ -1,0 +1,110 @@
+// Self in the bodies of interface defaults.
+interface View {
+    fn body() -> View
+    fn unchanged(old: View) -> bool => false
+}
+
+interface Pure: View, Equatable {
+    fn unchanged(old: View) -> bool => if let o = old as? Self { o == self } else { false }
+    fn kind(old: View) -> string => if old is Self { "same" } else { "other" }
+
+    get isText -> bool {
+        let t: View = Text(content: "")
+        return t is Self
+    }
+
+    fn check(old: View) throws -> bool {
+        guard let o = old as? Self else { throw Error("not the same type") }
+        return o == self
+    }
+}
+
+interface Leaf: Pure {}
+
+interface Tagged: View {
+    fn tag() -> string
+    fn unchanged(old: View) -> bool => if let o = old as? Self { o.tag() == tag() } else { false }
+}
+
+struct Text: Leaf {
+    content: string
+    fn body() -> View => self
+    fn again(old: View) -> bool => unchanged(old)
+}
+
+struct Loud: Pure {
+    n: int
+    fn body() -> View => self
+    fn unchanged(old: View) -> bool => true
+}
+
+enum Icon: Pure {
+    star
+    heart
+    fn body() -> View => self
+}
+
+struct Box<T: Equatable>: Pure {
+    value: T
+    fn body() -> View => self
+    fn again(old: View) -> bool => unchanged(old)
+}
+
+struct Label: Tagged {
+    name: string
+    fn body() -> View => self
+    fn tag() -> string => name.lower()
+}
+
+struct Plain: View {
+    fn body() -> View => self
+}
+
+interface Holder<T> {
+    fn get() -> T
+    fn sameKind(other: Holder<T>) -> bool => other is Self
+}
+
+struct One: Holder<int> {
+    fn get() -> int => 1
+}
+
+struct Two: Holder<int> {
+    fn get() -> int => 2
+}
+
+interface Twin {
+    fn twin() -> Self
+    fn pairs() -> int {
+        let both: [Self] = [self, twin()]
+        return both.len
+    }
+}
+
+struct Step: Twin {
+    n: int
+    fn twin() -> Step => Step(n: n + 1)
+}
+
+fn fresh<T: Pure>(a: T, b: View) -> bool => a.unchanged(b)
+
+fn main() {
+    let views: [View] = [Text(content: "a"), Loud(n: 1), Icon.star, Box(value: 1), Label(name: "A"), Plain()]
+    for v in views {
+        println(v.unchanged(Text(content: "a")), v.unchanged(Icon.star), v.unchanged(Box(value: 1)), v.unchanged(Label(name: "a")))
+    }
+    println(Text(content: "x").unchanged(Text(content: "x")), Icon.heart.unchanged(Icon.star))
+    println(Text(content: "x").again(Text(content: "y")), fresh(Box(value: "s"), Box(value: "s")), Box(value: 1).again(Box(value: 1)))
+    let p: Pure = Box(value: 2)
+    println(p.kind(Box(value: 0)), p.kind(Box(value: "0")), p.isText, Text(content: "q").isText)
+    let f = p.unchanged
+    println(f(Box(value: 2)), f(Box(value: 3)))
+    println(try p.check(Box(value: 2)) catch { false })
+    println(try p.check(Text(content: "z")) catch e { e.message == "not the same type" })
+    let h: Holder<int> = One()
+    println(h.sameKind(One()), h.sameKind(Two()))
+
+    // A tear-off from a value of known type, and a call of a Self requirement.
+    let g = Text(content: "t").unchanged
+    println(g(Text(content: "t")), g(Icon.star), Step(n: 1).pairs())
+}

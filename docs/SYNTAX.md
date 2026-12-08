@@ -964,6 +964,30 @@ let grid: [(int, int): string] = [(0, 0): "origin"]
 - Records of key types are hashable, so they can be map keys without declaring anything.
 - Optionals of hashable types are hashable: `[int?: string]` and a `Hashable` struct with a `width: float?` field work, and `nil` hashes apart from every value. `hash(x)` takes them too.
 
+**Identity.** Listing `Identity` makes a struct's `==` and hash those of `===`: two values are equal when they are the same object, whatever their fields hold. It suits objects shared by reference, such as a piece of state, a store or a controller, so that a struct holding them can derive its own `==` and compare them cheaply:
+
+```swift
+struct State<T>: Identity {
+    value: T
+}
+
+struct Counter: Equatable {
+    title: string
+    count: State<int>                    // compared with ===
+}
+
+let s = State(value: 0)
+println(s == State(value: 0))           // false: another object
+println(Counter(title: "a", count: s) == Counter(title: "a", count: s))   // true
+var names = [s: "count"]                 // hashes by identity
+```
+
+- `T` needs no constraint, since the fields aren't compared. `Identity` gives `Equatable` and `Hashable`, so the struct works as a map key, in a `Set`, in `AnyHashable`, with `contains` and wherever `<T: Equatable>` or `<T: Hashable>` is asked for. `<T: Identity>` asks for it.
+- An interface can extend `Identity`: `interface AnyState: Identity { ... }`. Every struct that implements it, or an interface extending it, compares by identity, and values of the interface itself can be compared with `==`, with each other or with a struct that implements it, and used as map keys.
+- A struct that compares by identity can't write its own `operator ==` or `fn hash()`, which would contradict it. Enums, extension types and `@valueStruct` structs have no identity, so they can't list `Identity`; list `Equatable` instead.
+- A copy is a new object: a value decoded from JSON, restored from a hot reload snapshot or sent to another isolate is not `==` to the original. A snapshot keeps the sharing inside it, so a map keyed by its states still finds them. `freeze(x)` leaves such a struct alone.
+- An interface of your own named `Identity` hides the built-in one in its module.
+
 ## Field listings
 
 `Fields<T>` lists a struct's fields of type `T`, in the order they are declared. As with `Equatable` and `Hashable`, the compiler writes it: a struct that lists `Fields<Disposable>` gets `fn fields() -> [Disposable]`. An interface that extends `Fields<T>` gives the listing to every struct that implements it, without opting in:
@@ -1032,6 +1056,7 @@ A type parameter can require what the generic code needs from it: an [interface]
 | `Equatable` | `==`, `!=`, `list.contains` | int, float, bool, string, enums whose cases carry no values, structs and enums that define `operator ==`, structs and enums that list `Equatable` or `Hashable`, and lists, maps, optionals and records of these |
 | `Comparable` | `<`, `<=`, `>`, `>=`, and `==` | int, float, string, enums whose cases carry no values, structs that define `operator <` and `operator ==`, and enums that define `operator <` and have `==` |
 | `Hashable` | map keys, and `==` | int, bool, string, enums whose cases carry no values, records of these, and structs and enums that list `Hashable` |
+| `Identity` | `==` and map keys, by identity | structs that list `Identity` or implement an interface that extends it, and those interfaces |
 | an interface, such as `Shape` | its methods | structs that implement it, and the interface itself |
 
 ```swift
@@ -1148,9 +1173,17 @@ v.body()                                     // Leaf's default
 ```
 
 - The default's signature must match the requirement. Static, generic and `Self` requirements can't get one, as in their own interface.
+- A default's body can use `Self` for the type of the value it is called on, as in a method an extension adds (see below), while its signature can't. Each implementing type gets its own copy, where `Self` is that type, and a call on an interface value runs the copy for the value's type. A type can still write its own, and such a default can't be `async`:
+
+```swift
+interface Pure: View, Equatable {
+    fn unchanged(old: View) -> bool => if let o = old as? Self { o == self } else { false }
+}
+```
+
 - The most specific default wins: one from `Leaf` replaces one from `View`. A type that gets defaults from two interfaces where neither extends the other must write its own.
 
-An interface can also list `Equatable` or `Hashable` among those it extends. Each type that implements it gets `==`, and hashing for `Hashable`, as if it listed them itself, and a type parameter it constrains can be compared or used as a map key: `fn tally<K: Key>(keys: [K]) -> [K: int]` with `interface Key: Hashable { ... }`. Values of the interface itself still can't be compared with `==`; compare them through `Self` in an extension, as below.
+An interface can also list `Equatable` or `Hashable` among those it extends. Each type that implements it gets `==`, and hashing for `Hashable`, as if it listed them itself, and a type parameter it constrains can be compared or used as a map key: `fn tally<K: Key>(keys: [K]) -> [K: int]` with `interface Key: Hashable { ... }`. Values of the interface itself still can't be compared with `==`; compare them through `Self` in an extension, as below. An interface that extends [`Identity`](#equality-and-hashing) is the exception: its values compare and hash by identity.
 
 **Properties.** `get name -> T` requires a getter and `set name(value: T)` a setter. A struct can provide either with a getter or setter, or with a stored field of that type.
 
@@ -1236,7 +1269,7 @@ let points: [Point] = read(texts: ["1,2", "3,4"])
 Requirements can also have their own type parameters: `fn apply<U>(f: fn(int) -> U) -> [U]`.
 
 - An interface with a static requirement, a generic method, or a requirement that uses `Self` can only be a constraint, as in `<T: Parse>`. It can't be the type of a variable, parameter or list, since an interface value has no way to reach those members.
-- Those requirements can't have defaults, and the interface's defaults can't call them. Its other members work as usual.
+- Those requirements can't have defaults, and the interface's defaults can't call them, except a default whose body uses `Self`, which runs as each type's own method. Its other members work as usual.
 - Methods of structs and enums can also write `Self` for their own type: `static fn zero() -> Self`.
 
 **Extending interfaces.** `extension Shape { ... }` adds methods to every type that implements `Shape`, as in Swift. They work on interface values, in generic code and on the types themselves:
