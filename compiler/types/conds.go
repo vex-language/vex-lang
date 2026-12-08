@@ -46,6 +46,7 @@ func (c *checker) popN(n int) {
 // and makes the names it binds visible after it.
 func (c *checker) guardStmt(s *ast.GuardStmt) {
 	c.push()
+	c.markDebugChain(s.Conds())
 	vars, pushed := c.conds(s.Conds(), "guard")
 	c.popN(pushed)
 	c.pop()

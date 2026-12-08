@@ -328,6 +328,10 @@ type Field struct {
 	// The width of a C bitfield, `flags: uint32 : 3`; 0 for other fields.
 	Bits int
 
+	// Set by `@debugOnly`: the field exists only in builds where
+	// `os.isDebug` is true.
+	DebugOnly bool
+
 	// The `///` comment above the declaration, without the slashes.
 	Doc string
 

@@ -242,7 +242,7 @@ func (c *checker) ident(id *ast.Ident) Type {
 					"%s can't use field '%s'", c.staticCode(), id.Name)
 				return Invalid
 			}
-			if c.fieldPrivate(id, f) {
+			if c.fieldPrivate(id, f) || !c.debugFieldUse(id, f) {
 				return Invalid
 			}
 			c.info.Uses[id] = f
@@ -607,6 +607,10 @@ func (c *checker) binary(e *ast.BinaryExpr, want Type) Type {
 				// The right side runs only when the left holds.
 				c.pushNarrowed(e.X)
 				defer c.pop()
+				if c.debugChains[e] && c.impliesDebug(e.X) {
+					c.debugCode++
+					defer func() { c.debugCode-- }()
+				}
 			}
 			if t := c.expr(x, Bool); !Identical(t, Bool) {
 				c.errorAt(x, "", "'%s' needs bool on both sides, found %s", op, t)
@@ -1109,6 +1113,7 @@ func (c *checker) member(e *ast.MemberExpr) Type {
 	case *Struct:
 		if f := x.Field(name); f != nil {
 			c.fieldPrivate(e.Name, f)
+			c.debugFieldUse(e.Name, f)
 			c.info.Members[e] = &Member{Field: f}
 			c.inferFields(x)
 			return f.Type

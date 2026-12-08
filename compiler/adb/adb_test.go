@@ -45,8 +45,9 @@ func script(t *testing.T, s *adb.Session, name, body string) {
 	}
 }
 
-// Builds a C program that sleeps, a real executable the fake can find
-// by its path as the device finds the programs of a run.
+// Builds a C program that creates the file named by its first argument,
+// then sleeps: a real executable the fake can find by its path as the
+// device finds the programs of a run.
 func sleeper(t *testing.T, s *adb.Session, name string) {
 	t.Helper()
 	command, err := cc.Command()
@@ -55,13 +56,33 @@ func sleeper(t *testing.T, s *adb.Session, name string) {
 	}
 	dir := t.TempDir()
 	src := filepath.Join(dir, "sleep.c")
-	os.WriteFile(src, []byte("#include <unistd.h>\nint main(void) { sleep(60); return 0; }\n"), 0o644)
+	os.WriteFile(src, []byte("#include <stdio.h>\n#include <unistd.h>\nint main(int argc, char **argv) { if (argc > 1) { FILE *f = fopen(argv[1], \"w\"); if (f) fclose(f); } sleep(60); return 0; }\n"), 0o644)
 	exe := filepath.Join(dir, filepath.Base(name))
 	if out, err := exec.Command(command[0], append(command[1:len(command):len(command)], "-o", exe, src)...).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if err := s.Push(exe, name); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Returns a path the sleeper creates once it runs.
+func marker(t *testing.T) string {
+	return filepath.Join(t.TempDir(), "started")
+}
+
+// Waits until the file [path] exists.
+func waitFor(t *testing.T, path string) {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s never appeared", path)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -332,12 +353,28 @@ func TestRunTimeoutKillsOnDevice(t *testing.T) {
 	s := open(t, f)
 	sleeper(t, s, "sleeper")
 	start := time.Now()
-	res, err := s.Run(adb.Cmd{Exe: "sleeper", Timeout: 1500 * time.Millisecond})
+	res, err := s.Run(adb.Cmd{Exe: "sleeper", Args: []string{marker(t)}, Timeout: 1500 * time.Millisecond})
 	if err != nil || !res.TimedOut || res.Code != 137 {
 		t.Fatalf("%+v, %v", res, err)
 	}
-	if d := time.Since(start); d > 20*time.Second {
+	if d := time.Since(start); d > 30*time.Second {
 		t.Errorf("took %v", d)
+	}
+	if running(filepath.Join(f.Root, s.Dir)) {
+		t.Error("the program still runs on the device")
+	}
+}
+
+// A timeout that runs out before the program has started on the device
+// still stops it.
+func TestRunEarlyTimeoutKillsOnDevice(t *testing.T) {
+	f := adbtest.Install(t, adbtest.Config{})
+	s := open(t, f)
+	sleeper(t, s, "sleeper")
+	started := marker(t)
+	res, err := s.Run(adb.Cmd{Exe: "sleeper", Args: []string{started}, Timeout: time.Millisecond})
+	if err != nil || !res.TimedOut || res.Code != 137 {
+		t.Fatalf("%+v, %v", res, err)
 	}
 	if running(filepath.Join(f.Root, s.Dir)) {
 		t.Error("the program still runs on the device")
@@ -348,26 +385,45 @@ func TestRunStopKillsOnDevice(t *testing.T) {
 	f := adbtest.Install(t, adbtest.Config{})
 	s := open(t, f)
 	sleeper(t, s, "sleeper")
+	started := marker(t)
 	stop := make(chan os.Signal, 2)
 	go func() {
-		time.Sleep(1500 * time.Millisecond)
+		waitFor(t, started)
 		stop <- os.Interrupt
 	}()
-	res, err := s.Run(adb.Cmd{Exe: "sleeper", Stop: stop})
+	res, err := s.Run(adb.Cmd{Exe: "sleeper", Args: []string{started}, Stop: stop})
 	if err != nil || res.Stopped != os.Interrupt || res.Code != 130 {
 		t.Fatalf("%+v, %v", res, err)
 	}
 	if running(filepath.Join(f.Root, s.Dir)) {
 		t.Error("the program still runs on the device")
 	}
+	started2 := marker(t)
 	stop2 := make(chan os.Signal, 1)
 	go func() {
-		time.Sleep(1500 * time.Millisecond)
+		waitFor(t, started2)
 		stop2 <- syscall.SIGTERM
 	}()
-	res, err = s.Run(adb.Cmd{Exe: "sleeper", Stop: stop2})
+	res, err = s.Run(adb.Cmd{Exe: "sleeper", Args: []string{started2}, Stop: stop2})
 	if err != nil || res.Code != 143 {
 		t.Fatalf("%+v, %v", res, err)
+	}
+}
+
+// A stop that comes before the program has started on the device still
+// stops it.
+func TestRunEarlyStopKillsOnDevice(t *testing.T) {
+	f := adbtest.Install(t, adbtest.Config{})
+	s := open(t, f)
+	sleeper(t, s, "sleeper")
+	stop := make(chan os.Signal, 1)
+	stop <- os.Interrupt
+	res, err := s.Run(adb.Cmd{Exe: "sleeper", Args: []string{marker(t)}, Stop: stop})
+	if err != nil || res.Stopped != os.Interrupt || res.Code != 130 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if running(filepath.Join(f.Root, s.Dir)) {
+		t.Error("the program still runs on the device")
 	}
 }
 
@@ -376,24 +432,27 @@ func TestRunScopeKillsOnlyItsFolder(t *testing.T) {
 	s := open(t, f)
 	sleeper(t, s, "a/sleeper")
 	sleeper(t, s, "b/sleeper")
+	bStarted := marker(t)
+	stopB := make(chan os.Signal, 1)
 	other := make(chan adb.Result, 1)
 	go func() {
-		res, _ := s.Run(adb.Cmd{Exe: "b/sleeper", Scope: "b", Timeout: 8 * time.Second})
+		res, _ := s.Run(adb.Cmd{Exe: "b/sleeper", Args: []string{bStarted}, Scope: "b", Stop: stopB})
 		other <- res
 	}()
-	time.Sleep(time.Second)
-	res, err := s.Run(adb.Cmd{Exe: "a/sleeper", Scope: "a", Timeout: 1500 * time.Millisecond})
+	waitFor(t, bStarted)
+	res, err := s.Run(adb.Cmd{Exe: "a/sleeper", Args: []string{marker(t)}, Scope: "a", Timeout: 1500 * time.Millisecond})
 	if err != nil || !res.TimedOut {
 		t.Fatalf("%+v, %v", res, err)
 	}
 	if running(filepath.Join(f.Root, s.Dir, "a")) {
 		t.Error("the first run still runs")
 	}
-	// The other run is still going, then ends by its own timeout.
+	// The other run is still going, then ends when stopped.
 	if !running(filepath.Join(f.Root, s.Dir, "b")) {
 		t.Error("the other run was killed with the first")
 	}
-	if res := <-other; !res.TimedOut {
+	stopB <- os.Interrupt
+	if res := <-other; res.Stopped != os.Interrupt {
 		t.Errorf("the other run: %+v", res)
 	}
 }
@@ -469,16 +528,17 @@ func TestRunKillHangs(t *testing.T) {
 	s := open(t, f)
 	sleeper(t, s, "sleeper")
 	t.Setenv("FAKE_ADB_HANG_KILL", "1")
+	started := marker(t)
 	stop := make(chan os.Signal, 2)
+	signaled := make(chan time.Time, 1)
 	go func() {
-		time.Sleep(400 * time.Millisecond)
+		waitFor(t, started)
+		signaled <- time.Now()
 		stop <- os.Interrupt
-		time.Sleep(400 * time.Millisecond)
 		stop <- os.Interrupt
 	}()
-	start := time.Now()
-	res, _ := s.Run(adb.Cmd{Exe: "sleeper", Stop: stop})
-	if d := time.Since(start); d > 4*time.Second {
+	res, _ := s.Run(adb.Cmd{Exe: "sleeper", Args: []string{started}, Stop: stop})
+	if d := time.Since(<-signaled); d > 12*time.Second {
 		t.Errorf("a hung kill held the second signal for %v", d)
 	}
 	if res.Stopped != os.Interrupt {

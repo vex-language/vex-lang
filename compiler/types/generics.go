@@ -508,6 +508,7 @@ func (c *checker) structBodies(s *Struct) {
 			c.assignable(f.Type, c.expr(f.Default, f.Type), f.Default, "default of '"+f.Name+"'")
 		}
 	}
+	c.debugDefaults(s)
 	c.scope = nil
 	for _, m := range plainMethods(s.Methods) {
 		c.paramDefaults(m)
@@ -680,7 +681,7 @@ func (c *checker) genericStructCall(e *ast.CallExpr, g *genericStruct, want Type
 		c.checkArgs(e)
 		return Invalid
 	}
-	c.info.Calls[e] = &Call{Kind: ConstructorCall, Struct: s, Args: c.bind(e, c.ctorSlots(s), name)}
+	c.info.Calls[e] = c.construction(e, s, name)
 	return s
 }
 
