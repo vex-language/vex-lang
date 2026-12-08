@@ -248,6 +248,9 @@ func (x *index) fill() {
 		for _, f := range st.Fields {
 			x.symOf(f)
 		}
+		for _, f := range st.DebugFields {
+			x.symOf(f)
+		}
 	}
 	for _, e := range info.Enums {
 		if !asWritten(e.Args) {
