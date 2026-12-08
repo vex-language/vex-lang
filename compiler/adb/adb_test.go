@@ -440,3 +440,42 @@ func TestServerVersionMismatch(t *testing.T) {
 		}
 	}
 }
+
+func TestRunKillHangs(t *testing.T) {
+	f := adbtest.Install(t, adbtest.Config{})
+	s := open(t, f)
+	sleeper(t, s, "sleeper")
+	t.Setenv("FAKE_ADB_HANG_KILL", "1")
+	stop := make(chan os.Signal, 2)
+	go func() {
+		time.Sleep(400 * time.Millisecond)
+		stop <- os.Interrupt
+		time.Sleep(400 * time.Millisecond)
+		stop <- os.Interrupt
+	}()
+	start := time.Now()
+	res, _ := s.Run(adb.Cmd{Exe: "sleeper", Stop: stop})
+	if d := time.Since(start); d > 4*time.Second {
+		t.Errorf("a hung kill held the second signal for %v", d)
+	}
+	if res.Stopped != os.Interrupt {
+		t.Errorf("%+v", res)
+	}
+}
+
+func TestRunChecksStatusOnExitZero(t *testing.T) {
+	f := adbtest.Install(t, adbtest.Config{ExitZero: true})
+	s := open(t, f)
+	script(t, s, "p", "exit 3")
+	script(t, s, "ok", "exit 0")
+	if res, err := s.Run(adb.Cmd{Exe: "p"}); err != nil || res.Code != 3 {
+		t.Errorf("exit 3: %+v, %v", res, err)
+	}
+	if res, err := s.Run(adb.Cmd{Exe: "ok"}); err != nil || res.Code != 0 {
+		t.Errorf("exit 0: %+v, %v", res, err)
+	}
+	// A scope that doesn't exist can't hold the status file.
+	if _, err := s.Run(adb.Cmd{Exe: "ok", Scope: "nope"}); err == nil {
+		t.Error("a missing status passed")
+	}
+}

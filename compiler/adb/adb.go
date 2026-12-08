@@ -12,6 +12,7 @@
 package adb
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -299,6 +300,20 @@ func (s *Session) Close() error {
 	return err
 }
 
+// Removes the folder [rel] in the session's folder, and what still runs
+// from it. It removes nothing else.
+func (s *Session) Remove(rel string) error {
+	if !dirRE.MatchString(s.Dir) {
+		return fmt.Errorf("refusing to remove %q", s.Dir)
+	}
+	remote, err := s.remote(rel)
+	if err != nil {
+		return err
+	}
+	_, err = capture(s.ADB, s.Serial, "shell", "-T", killCommand(remote, "KILL")+"; rm -rf "+quote(remote))
+	return err
+}
+
 // Checks that [rel] names a place inside the session's folder.
 func (s *Session) remote(rel string) (string, error) {
 	if rel == "" || path.IsAbs(rel) || path.Clean(rel) != rel || rel == ".." || strings.HasPrefix(rel, "../") {
@@ -386,12 +401,16 @@ type Result struct {
 	Stopped os.Signal
 }
 
+// How long a command that kills what runs on the device may take.
+const killTimeout = 5 * time.Second
+
 var envKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // The script that runs the program on the device: its arguments are the
 // folder to run in, the file the exit status goes to, the program and
 // its arguments.
 const runScript = `w=$1; st=$2; x=$3; shift 3
+rm -f "$st"
 cd "$w" && chmod 755 "$x" || { echo 126 >"$st"; exit 126; }
 "$x" "$@"; s=$?; echo $s >"$st"; exit $s`
 
@@ -444,9 +463,13 @@ func (s *Session) Run(c Cmd) (Result, error) {
 	}
 	var res Result
 	var escalate <-chan time.Time
+	// A kill that hangs mustn't stop the loop from seeing more signals.
 	kill := func(sig string) {
-		k := exec.Command(s.ADB, "-s", s.Serial, "shell", "-T", killCommand(scope, sig))
-		k.Run()
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), killTimeout)
+			defer cancel()
+			exec.CommandContext(ctx, s.ADB, "-s", s.Serial, "shell", "-T", killCommand(scope, sig)).Run()
+		}()
 	}
 	for {
 		select {
@@ -479,8 +502,9 @@ func (s *Session) Run(c Cmd) (Result, error) {
 }
 
 // Returns how the run of adb ended with [err]: its exit status is the
-// program's, which the status file confirms when it isn't zero, since adb
-// uses 1 and 255 for its own failures.
+// program's, which the status file confirms, since adb uses 1 and 255 for
+// its own failures and an old adb client reports 0 whatever the program
+// did.
 func (s *Session) finish(res Result, err error, status string) (Result, error) {
 	var exit *exec.ExitError
 	switch {
