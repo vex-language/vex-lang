@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
 	"github.com/vex-language/vex-lang/compiler/diag"
+	"github.com/vex-language/vex-lang/compiler/extensions"
 	"github.com/vex-language/vex-lang/compiler/lexer"
 	"github.com/vex-language/vex-lang/compiler/modules"
 	"github.com/vex-language/vex-lang/compiler/parser"
@@ -165,7 +168,7 @@ var commands []command
 
 func init() {
 	commands = []command{
-		{"new", "[--lib] <name>", "Create a project", runNew, newHelp},
+		{"new", "[--lib | --template name] <name>", "Create a project", runNew, newHelp},
 		{"run", "[flags] [file or folder] [-- args]", "Compile and run a program", runRun,
 			"Flags, before the program:\n" + modeHelp + benchHelp},
 		{"build", "[file or folder] [-o out] [flags]", "Build a native executable or library", runBuild,
@@ -292,15 +295,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	for _, c := range commands {
 		if c.name == name {
+			if code, ok := claimed(name, args[1:], stdout, stderr); ok {
+				return code
+			}
 			return c.run(args[1:], stdout, stderr)
 		}
 	}
-	fmt.Fprintf(stderr, "vex: unknown command %q\nRun 'vex help' for a list of commands.\n", args[0])
-	return exitUsage
+	return runExternal(args[0], args[1:], stdout, stderr)
 }
 
 func runVersion(_ []string, stdout, _ io.Writer) int {
 	fmt.Fprintf(stdout, "vex %s\n", modules.Version())
+	printExtensionVersions(stdout)
 	return exitOK
 }
 
@@ -315,6 +321,27 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 			if c.help != "" {
 				fmt.Fprintf(stdout, "\n%s", c.help)
 			}
+			if c.name == "new" {
+				printTemplates(stdout)
+			}
+			if !slices.Contains(extensions.ClaimableCommands, c.name) || startedByExtension() {
+				return exitOK
+			}
+			set := loadExtensions()
+			if e := set.Claimer([]string{extensions.ClaimTable}); e != nil && set.Err() == nil && e.Err == nil && slices.Contains(e.Claim.Commands, c.name) {
+				fmt.Fprintf(stdout, "\nIn a project with [%s] in %s, vex %s goes to the extension %s:\n\n", e.Claim.Table, modules.ProjectFile, c.name, e.Name)
+				return extensionHelp(set, e, c.name, stdout, stderr)
+			}
+			return exitOK
+		}
+	}
+	if !startedByExtension() {
+		set := loadExtensions()
+		if e, _ := set.Command(args[0]); e != nil && set.Err() == nil {
+			return extensionHelp(set, e, args[0], stdout, stderr)
+		}
+		if path, err := exec.LookPath("vex-" + args[0]); err == nil && commandName.MatchString(args[0]) {
+			fmt.Fprintf(stdout, "vex %s runs %s, found on the PATH.\n", args[0], path)
 			return exitOK
 		}
 	}
@@ -327,7 +354,11 @@ func printUsage(w io.Writer) {
 	for _, c := range commands {
 		fmt.Fprintf(w, "  %-22s %s\n", c.name+" "+c.args, c.short)
 	}
-	fmt.Fprint(w, "\nRun 'vex help <command>' for details.\n")
+	printExtensions(w)
+	fmt.Fprint(w, "\nRun 'vex help <command>' for details. Extensions in the SDK's extensions\n"+
+		"folder add commands, vex new templates and doctor checks, and run vex run,\n"+
+		"build, test and clean in projects with [app] in package.toml; any other\n"+
+		"command runs a program named vex-<command> on the PATH.\n")
 }
 
 func runCheck(args []string, stdout, stderr io.Writer) int {

@@ -175,6 +175,7 @@ Then run `vex doctor` to check the tools Vex builds with: the C compiler, git fo
 ```sh
 vex new myapp               # create a project: package.toml, main.vx, a test, README, .gitignore
 vex new --lib mylib         # create a package for other projects to import
+vex new --app myapp         # with the Vex UI SDK: an app from the ui extension's template
 vex check hello.vx          # check for errors without building
 vex test                    # run the tests of the project in this folder
 vex test ./...              # run the tests of every project folder under this one
@@ -206,6 +207,7 @@ vex monitor --port /dev/ttyUSB0  # a serial console at 115200 baud; Ctrl-C or Ct
 vex run --sanitize=address,undefined app.vx  # stop at memory errors and undefined behaviour
 vex get https://github.com/ann/charts  # add a package from git and lock it in package.lock
 # a package in a folder needs no git: ui = { path = "../ui" } in package.toml
+# a package of an SDK extension: ui = { sdk = "ui", version = "0.3" } in package.toml
 # vex = ">=0.2.0" in [package] stops builds on an older toolchain, naming the package
 vex clean                   # empty the build cache and the package cache
 vex bind c sqlite3.h --prefix sqlite3_,SQLITE_ -o sqlite.vx  # Vex declarations for a C header

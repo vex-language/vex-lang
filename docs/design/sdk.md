@@ -93,14 +93,80 @@ What still differs is cost, not behaviour: 64-bit arithmetic is slower, about 3 
 
 Every command is a `vex` command (decided 2026-12-03). A framework built on Vex, such as the native UI framework, adds its commands to `vex` instead of shipping a tool of its own: `vex run` on a simulator, `vex devices`, store builds and app checks in `vex doctor` come from the framework, and the user only ever types `vex`. V-515 builds the hand-off; the framework's command names are designed with it (vex-ui U-109).
 
-The planned shape:
+Built in V-515 (2026-12-08), with the changes the UI framework asked for in vex-ui's `docs/design/tool.md`.
 
-- A framework is installed into the SDK as an extension folder, `<vex-sdk>/extensions/<name>/`, holding an `extension.toml` and its files. The framework's download is this SDK with the extension already inside, so one archive gives both, pinned together.
-- `extension.toml` lists the commands the extension adds, the templates it offers to `vex new` (such as an app template, chosen with `vex new --template app`), and the checks it adds to `vex doctor`.
-- `vex <cmd>` runs a built-in command when there is one; built-in commands can't be replaced. Otherwise it looks for `<cmd>` in the installed extensions' manifests, then for an executable named `vex-<cmd>` on `PATH`, as git and cargo do, and runs it with the remaining arguments. The child gets `VEX` (the path of this `vex`) and `VEX_SDK` (the SDK folder) in its environment, so it calls the same toolchain.
-- `vex help` lists extension commands under their extension's name, and `vex help <cmd>` asks the extension for its help text.
-- Two extensions that add the same command are an error naming both.
-- Anything a framework needs beyond the SDK, such as Xcode or Android Studio, stays the user's to install; its `vex doctor` checks say what is missing.
+### The extension folder
+
+A framework is installed into the SDK as an extension folder, `<vex-sdk>/extensions/<name>/`, holding `extension.toml` and its files. The framework's download is this SDK with the extension already inside, so one archive gives both, pinned together. Folders starting with `.`, and folders without `extension.toml`, are skipped; an extension folder or template folder may be a symbolic link.
+
+```toml
+[extension]
+name = "ui"                   # the folder's name; lowercase letters, digits and -
+version = "0.3.0"             # the extension's own version, listed by vex version
+vex = "0.9.4"                 # the vex it was released with; any other vex won't use it
+description = "Native iOS and Android apps"
+exec = "bin/vex-ui"           # runs every command; .exe is added on Windows when only that exists
+
+[[command]]                   # a command it adds: vex devices
+name = "devices"
+summary = "List and boot simulators, emulators and connected phones"
+
+[project]                     # the projects it claims
+table = "app"                 # package.toml's [app] table, or any [app.<name>]
+commands = ["run", "build", "test", "clean"]
+
+[[template]]                  # a vex new template
+name = "app"
+summary = "An app for iOS and Android"
+path = "templates/app"
+flag = "app"                  # vex new --app, the same as vex new --template app
+
+[[template.param]]
+name = "id"                   # set with --id <value>, written {{id}}
+default = "com.example.{{name}}"
+help = "the app id, reversed domain style"
+
+[[doctor]]
+id = "xcode"
+title = "Xcode, for iOS apps"
+
+[packages]
+ui = "package"                # package:ui is <extension>/package
+```
+
+Every path is inside the extension folder, written with `/`. A manifest with a problem, and two extensions that add the same command, template, template flag or package, or claim the same table, are errors naming the file or both extensions; any of them stops every extension from being used until it is fixed, while the built-in commands keep working outside claimed projects. An extension whose `vex` isn't this vex's version (build metadata after `+` aside) stays listed but every use of it fails with a message naming both versions, so a hand-copied extension from another release can't run half-working.
+
+### How a command is found
+
+1. A built-in command runs; built-ins can never be replaced. The one exception is a claimed project (below).
+2. Otherwise a command of an installed extension, run as `<exec> <cmd> args...`.
+3. Otherwise a program named `vex-<cmd>` on `PATH`, run as `vex-<cmd> args...`, as git and cargo do.
+
+The child runs in the current folder with the terminal's input and output and `VEX` (the path of this `vex`), `VEX_SDK` (the SDK folder) and `VEX_EXTENSION` (the extension's name, or `vex-<cmd>` for a program on `PATH`) added to its environment; its exit status is `vex`'s. A `vex` started with `VEX_EXTENSION` set never hands a command on: claimed built-ins run as built-ins and extension and `PATH` commands are unknown, so an extension calls `"$VEX" build ...` to compile without coming back to itself.
+
+### Claimed projects
+
+A project whose `package.toml` has the `[app]` table, or any `[app.<name>]` table, which package.toml keeps for the app framework's settings (V-838), is claimed by the extension whose `[project]` says `table = "app"`. For such a project the built-in commands listed in `commands`, from `run`, `build`, `test` and `clean`, go to `<exec> <cmd> args...` with the whole command line unparsed. When no installed extension claims `[app]`, the command fails and says to install the Vex UI SDK; it never falls back to the built-in, which would build the app as a program. A project without `[app]` uses the built-ins, whatever folders it has: `ios/` and `android/` folders mark nothing. Other built-ins, such as `check`, `fmt` and `doc`, never go to the extension, and neither do the builds that the build phases of Xcode and Gradle run for the host app: `vex build` with `--xcode`, `--xcode-info-plist`, `--xcode-embed`, `--print-app-info`, `--shared` or `--archive`, with or without `=value`. The project is the nearest folder with a `package.toml` at or above the first argument before `--` that names a file or folder (a file's folder), or else at or above the current folder, so `vex test` in `lib/` and `vex run app/lib/main.vx` are claimed too.
+
+### Templates
+
+`vex new --template <name> <dir>`, or `vex new --<flag> <dir>` for a template with a `flag`, copies the template's folder into the new project folder, which must not exist or be empty. Files ending in `.tmpl` lose the suffix, so the template's own `package.toml` and `.vx` files aren't read as a project. In file and folder names and in text files (valid UTF-8 without NUL bytes), `{{name}}` becomes the package name, `{{Name}}` the same in title case with spaces (`my_notes` becomes `My Notes`), and `{{<param>}}` each declared parameter, from `--<param> <value>` or else its default, in which `{{name}}` and `{{Name}}` are filled in. A parameter without a default must be given. A value can't be empty or hold `/`, `\`, `..`, `{{`, quotes, `$`, `<`, `>`, `&` or control characters, since it goes into file names and source files, and a parameter may declare `pattern`, a regular expression every value must match, such as one for a reversed domain name. No file is written outside the new folder, an empty template is an error, and a failed copy removes everything it wrote. Other `{{...}}` text is left alone, and file permissions are kept. A template flag or parameter named like a built-in flag of `vex new` (`lib`, `template`, `h`, `help`), or a parameter named `name`, is a manifest error, as is a parameter that is another template's flag.
+
+### Doctor checks
+
+`vex doctor` runs its own checks, then for each extension with `[[doctor]]` checks runs `<exec> doctor --json <id>...` once and reads one JSON object per line: `id`, `status` (`ok`, `warning`, `error` or `skipped`), `summary`, `details` and `fix`. Each check is shown as `<extension>: <title>`. A line that isn't JSON, has an unknown status or repeats a check, and a check with no line, fail only that check. An `error` result, a malformed one, or an extension that can't be used makes `vex doctor` exit with status 1, as a missing C compiler does; warnings don't.
+
+### Packages
+
+`[packages]` maps package names to folders inside the extension. A project uses one with the dependency source `ui = { sdk = "ui", version = "0.3" }`, where `version`, optional, is the oldest release of the extension it accepts: an older one stops the build with a message naming both versions, and a newer one builds it. Like the standard library, such a package comes with the SDK: it is read from the extension's folder on every build, with no download, no hash and no checksum log lookup, since the SDK archive is checked when it is downloaded and pins the extension. `package.lock` records it as `name` and `sdk` only, as it does path dependencies, so upgrading the SDK changes no lock file. Packages from git may depend on it too; one package can't come from both the SDK and another source.
+
+### Help and version
+
+`vex help` lists each extension under its name and version with its commands, the built-ins it takes over in claimed projects and its templates, and any problems with the extensions. `vex help <cmd>` runs `<exec> help <cmd>` for an extension's command; for a claimed built-in it prints the built-in's help and then the extension's. `vex help new` lists the templates and their parameters. `vex version` prints `vex <version>` and then `<extension> <version>` for each installed extension.
+
+### Names taken
+
+The UI framework's extension `ui` adds `devices` and `logs`, so no built-in command takes those names. Anything a framework needs beyond the SDK, such as Xcode or Android Studio, stays the user's to install; its `vex doctor` checks say what is missing.
 
 ## Releases
 

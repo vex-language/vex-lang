@@ -119,6 +119,8 @@ Built as described above, with these choices where the design left room:
 
 - **`lib/` layout and exports (V-623).** A project whose top folder has no `.vx` files besides `_test.vx` ones and has a `lib/` folder keeps its root module there: `lib/*.vx` is `package:name` and `lib/<dir>` is `package:name/<dir>`, as in Dart; folder imports stay inside `lib/`. Modules under `lib/src/` can only be imported by modules of the same package; `package:name/src/...` from elsewhere is an error naming the package. `export "src/core"` adds the `pub` names of a module to the exporting one, optionally narrowed with `show` or `hide`; the checker copies the entries of its name tables, so a name reached through several paths is one declaration, and clashes are reported at the `export`. See [Package layout and exports](../SYNTAX.md#package-layout-and-exports).
 
+- **Packages of the SDK (V-515).** `name = { sdk = "ui", version = "0.3" }` names a package that an extension installed into the SDK provides in its `[packages]` table. It is read from the extension's folder like the standard library, with no download, hash or checksum log lookup, and `package.lock` records only its `name` and `sdk`. `version`, optional, is the oldest extension release accepted. See [packages of extensions](sdk.md#packages).
+
 Not done yet: `[dev-dependencies]`.
 
 ## Order

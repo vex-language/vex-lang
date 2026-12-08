@@ -17,7 +17,8 @@ import (
 )
 
 // Where a package comes from: a git repository, and the folder inside it
-// for repositories that hold several packages, or a folder on disk.
+// for repositories that hold several packages, a folder on disk, or an
+// extension installed into the SDK.
 type source struct {
 	git  string
 	path string
@@ -25,6 +26,10 @@ type source struct {
 	// The absolute folder of a path dependency, whose [path] is the
 	// folder as written; empty for packages from git.
 	local string
+
+	// The name of a package an extension of the SDK provides, as
+	// [FromSDK] finds it; empty for other packages.
+	sdk string
 }
 
 // Returns the repository and folder without the URL scheme, such as
@@ -33,6 +38,9 @@ type source struct {
 func (s source) id(root string) string {
 	if s.local != "" {
 		return "path:" + filepath.ToSlash(s.local)
+	}
+	if s.sdk != "" {
+		return "sdk:" + s.sdk
 	}
 	repo := strings.TrimSuffix(strings.TrimRight(s.git, "/"), ".git")
 	if u, err := url.Parse(repo); err == nil && u.Scheme != "" && u.Scheme != "file" && u.Host != "" {
@@ -97,6 +105,9 @@ func (s source) tag(v version) string {
 func (s source) String() string {
 	if s.local != "" {
 		return s.local
+	}
+	if s.sdk != "" {
+		return "the SDK's package " + s.sdk
 	}
 	if s.path != "" {
 		return s.git + " (" + s.path + ")"
