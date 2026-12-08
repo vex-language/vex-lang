@@ -13,6 +13,7 @@ extension View {
     fn onChange<T: Equatable>(of: T, action: fn(T)) -> View => self
     fn keyed<K: Hashable>(k: K) -> int => 1
     fn make<T>() -> [T] => []
+    fn again<A>() => again()
 }
 
 extension View {
@@ -33,10 +34,11 @@ fn main() {
     t.onChange(of: 1, action: fn(s: string) {})
 }
 
-// error: 19:8: 'onChange' is already added to View on line 13
-// error: 24:8: 'keyed' is already added to every View by an extension
-// error: 29:5: onChange needs T to be Equatable, but fn() isn't
-// error: 30:5: keyed needs K to be Hashable, but Plain isn't
-// error: 31:5: can't tell the type of T in this call to make
-// error: 32:15: can't tell the type arguments of generic method 'onChange'
-// error: 33:31: argument 'action': expected fn(int), found fn(string)
+// error: 16:22: can't tell the type of A in this call to again
+// error: 20:8: 'onChange' is already added to View on line 13
+// error: 25:8: 'keyed' is already added to every View by an extension
+// error: 30:5: onChange needs T to be Equatable, but fn() isn't
+// error: 31:5: keyed needs K to be Hashable, but Plain isn't
+// error: 32:5: can't tell the type of T in this call to make
+// error: 33:15: can't tell the type arguments of generic method 'onChange'
+// error: 34:31: argument 'action': expected fn(int), found fn(string)

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("interface View{}extension View{fn e<A>()=>e()}")
