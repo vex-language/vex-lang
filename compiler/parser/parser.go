@@ -1967,6 +1967,11 @@ func (p *parser) typeParams() []*ast.TypeParam {
 				tp.Constraints = append(tp.Constraints, p.ifaceRef("a constraint after '&'"))
 			}
 		}
+		if p.at(lexer.Assign) {
+			p.next()
+			tp.Default = p.typeExpr()
+			p.splitGtEq()
+		}
 		tp.Span = p.span(tp.Name.Start)
 		params = append(params, tp)
 	})
