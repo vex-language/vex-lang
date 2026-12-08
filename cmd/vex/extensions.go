@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/vex-language/vex-lang/compiler/extensions"
@@ -26,6 +27,11 @@ const extensionEnv = "VEX_EXTENSION"
 
 // How long an extension's doctor checks may take together.
 const extensionDoctorTimeout = 2 * time.Minute
+
+// How long vex waits for the output of an extension's doctor checks once
+// the extension has exited or been stopped, in case a program it started
+// still holds its output open; a variable so tests can shorten it.
+var extensionWaitDelay = 5 * time.Second
 
 // Returns the folder of the SDK this vex belongs to, which holds the
 // extensions; a variable so tests can use another.
@@ -97,7 +103,11 @@ func runChild(cmd *exec.Cmd, what string, stdout, stderr io.Writer) int {
 	var exit *exec.ExitError
 	switch {
 	case errors.As(err, &exit):
-		if code := exit.ExitCode(); code > 0 {
+		// A program a signal stopped exits as shells report it.
+		if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			return 128 + int(ws.Signal())
+		}
+		if code := exit.ExitCode(); code != 0 && code != -1 {
 			return code
 		}
 		return exitError
@@ -152,13 +162,15 @@ func claimed(name string, args []string, stdout, stderr io.Writer) (int, bool) {
 	return handOff(set, e, append([]string{name}, args...), stdout, stderr), true
 }
 
-// The flags of `vex build` that native build tools and the app framework
-// itself run in app projects, such as Xcode's build phases, which always
-// stay with the built-in.
-var toolFlags = []string{"--xcode", "--xcode-info-plist", "--xcode-embed", "--print-app-info"}
+// The flags of `vex build` that the build phases of Xcode and Gradle run
+// in app projects, for the library and settings the host app needs; they
+// always stay with the built-in.
+var toolFlags = []string{"--xcode", "--xcode-info-plist", "--xcode-embed", "--print-app-info", "--shared", "--archive"}
 
-// Reports whether [arg] is one of the [toolFlags], with one dash or two.
+// Reports whether [arg] is one of the [toolFlags], with one dash or two
+// and with or without a value after `=`.
 func isToolFlag(arg string) bool {
+	arg, _, _ = strings.Cut(arg, "=")
 	if !strings.HasPrefix(arg, "--") {
 		arg = "-" + arg
 	}
@@ -166,10 +178,11 @@ func isToolFlag(arg string) bool {
 }
 
 // Returns the project a claimable command works on, with the tables of its
-// project file: the first argument before `--` that names a folder with a
-// project file, or else the current folder.
+// project file: the nearest folder with a project file at or above the
+// first argument before `--` that names a file or folder (the file's
+// folder), or else the current folder.
 func claimTables(args []string) (string, []string) {
-	dir := "."
+	start := "."
 	for _, a := range args {
 		if a == "--" {
 			break
@@ -177,16 +190,28 @@ func claimTables(args []string) (string, []string) {
 		if strings.HasPrefix(a, "-") {
 			continue
 		}
-		if info, err := os.Stat(filepath.Join(a, modules.ProjectFile)); err == nil && !info.IsDir() {
-			dir = a
+		if info, err := os.Stat(a); err == nil {
+			start = a
+			if !info.IsDir() {
+				start = filepath.Dir(a)
+			}
 			break
 		}
 	}
-	src, err := os.ReadFile(filepath.Join(dir, modules.ProjectFile))
+	dir, err := filepath.Abs(start)
 	if err != nil {
-		return dir, nil
+		return start, nil
 	}
-	return dir, extensions.Tables(string(src))
+	for {
+		if src, err := os.ReadFile(filepath.Join(dir, modules.ProjectFile)); err == nil {
+			return dir, extensions.Tables(string(src))
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return start, nil
+		}
+		dir = parent
+	}
 }
 
 var commandName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
@@ -337,6 +362,7 @@ func extensionSections() []*section {
 		ctx, cancel := context.WithTimeout(context.Background(), extensionDoctorTimeout)
 		cmd := exec.CommandContext(ctx, e.Executable(), e.DoctorArgs()...)
 		cmd.Env = e.Environ(os.Environ(), vexPath(), set.Root)
+		cmd.WaitDelay = extensionWaitDelay
 		out, err := cmd.Output()
 		cancel()
 		results := e.ParseDoctor(string(out))

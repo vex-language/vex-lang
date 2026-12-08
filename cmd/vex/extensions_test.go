@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/vex-language/vex-lang/compiler/extensions"
 	"github.com/vex-language/vex-lang/compiler/modules"
@@ -30,6 +33,13 @@ func fakeExtension(name string, args []string) int {
 	}
 	if len(args) > 2 && args[0] == "doctor" && args[1] == "--json" {
 		switch os.Getenv(fakeDoctorVar) {
+		case "orphan":
+			// A program left running with the output still open.
+			sleep := exec.Command("sleep", "20")
+			sleep.Stdout = os.Stdout
+			sleep.Start()
+			fmt.Println(`{"id":"xcode","status":"ok","summary":"Xcode 26.1"}`)
+			fmt.Println(`{"id":"devices","status":"ok"}`)
 		case "malformed":
 			fmt.Println(`{"id":"xcode","status":"great"}`)
 			fmt.Println(`{"id":"devices","status":"ok","summary":"2 phones"}`)
@@ -43,8 +53,13 @@ func fakeExtension(name string, args []string) int {
 	fmt.Printf("%s args=%s VEX_EXTENSION=%s VEX_SDK=%s VEX=%t cwd=%s\n", name, strings.Join(args, "|"),
 		os.Getenv("VEX_EXTENSION"), os.Getenv("VEX_SDK"), os.Getenv("VEX") != "", filepath.Base(wd))
 	for _, a := range args {
-		if a == "fail" {
+		switch a {
+		case "fail":
 			return 3
+		case "sigterm":
+			p, _ := os.FindProcess(os.Getpid())
+			p.Signal(syscall.SIGTERM)
+			time.Sleep(5 * time.Second)
 		}
 	}
 	return 0
@@ -163,6 +178,11 @@ func TestExtensionCommand(t *testing.T) {
 	if code, _, _ := runCLI("devices", "fail"); code != 3 {
 		t.Errorf("exit status: %d, want 3", code)
 	}
+	if runtime.GOOS != "windows" {
+		if code, _, _ := runCLI("devices", "sigterm"); code != 128+int(syscall.SIGTERM) {
+			t.Errorf("stopped by SIGTERM: %d, want %d", code, 128+int(syscall.SIGTERM))
+		}
+	}
 	if code, _, errOut := runCLI("nonesuch"); code != exitUsage || !strings.Contains(errOut, `unknown command "nonesuch"`) {
 		t.Errorf("unknown: %d %q", code, errOut)
 	}
@@ -187,10 +207,26 @@ func TestClaimedProjects(t *testing.T) {
 			t.Errorf("%s: code %d, output %q, stderr %q", cmd, code, out, errOut)
 		}
 	}
-	// Builds that Xcode and the framework run stay with the built-in.
+	// Builds that Xcode and Gradle run stay with the built-in.
 	if code, out, errOut := runCLI("build", "--print-app-info", "--json"); code != exitOK || !strings.Contains(out, `"ios":"26.0"`) {
 		t.Errorf("print-app-info: %d %q %q", code, out, errOut)
 	}
+	for _, flag := range []string{"--xcode=true", "--shared", "-archive", "--xcode-info-plist"} {
+		if _, out, _ := runCLI("build", flag, "--bogus"); strings.Contains(out, "vex-fake") {
+			t.Errorf("%s was handed on: %q", flag, out)
+		}
+	}
+	// So is a project's subfolder, and a file inside it.
+	writeTree(t, base, map[string]string{"app/lib/main.vx": "fn main() {}\n"})
+	chdir(t, filepath.Join(base, "app", "lib"))
+	if _, out, _ := runCLI("test"); !strings.Contains(out, "args=test VEX_EXTENSION=ui") {
+		t.Errorf("from lib: %q", out)
+	}
+	chdir(t, base)
+	if _, out, _ := runCLI("run", filepath.Join("app", "lib", "main.vx")); !strings.Contains(out, "args=run|"+filepath.Join("app", "lib", "main.vx")+" ") {
+		t.Errorf("file argument: %q", out)
+	}
+	chdir(t, filepath.Join(base, "app"))
 	// A folder named on the command line is the project, here one with
 	// only [app.ios].
 	chdir(t, base)
@@ -280,6 +316,18 @@ func TestExtensionDoctor(t *testing.T) {
 			t.Errorf("malformed: missing %q in\n%s", want, b.String())
 		}
 	}
+	// A program the extension leaves holding its output can't hang it.
+	if _, err := exec.LookPath("sleep"); err == nil {
+		old := extensionWaitDelay
+		extensionWaitDelay = 500 * time.Millisecond
+		defer func() { extensionWaitDelay = old }()
+		t.Setenv(fakeDoctorVar, "orphan")
+		start := time.Now()
+		b.Reset()
+		if !render(&b, extensionSections(), true, false) || time.Since(start) > 10*time.Second {
+			t.Errorf("orphan: took %v\n%s", time.Since(start), b.String())
+		}
+	}
 }
 
 func TestExtensionTemplates(t *testing.T) {
@@ -313,10 +361,37 @@ func TestExtensionTemplates(t *testing.T) {
 		{[]string{"new", "--lib", "--app", "both"}, "choose one kind of project, not --app and --lib"},
 		{[]string{"new", "--template", "web", "w"}, "no installed extension has the template 'web'"},
 		{[]string{"new", "--app", "my_notes"}, "already exists and isn't empty"},
+		{[]string{"new", "--app", "--id", "../../escaped", "esc"}, "it holds a folder separator"},
+		{[]string{"new", "--app", "--id", `a"b`, "quote"}, "it holds a quote"},
+		{[]string{"new", "--app", "--id", "a..b", "dots"}, "it holds .."},
 	} {
 		if code, _, errOut := runCLI(tt.args...); code == exitOK || !strings.Contains(errOut, tt.want) {
 			t.Errorf("%v: %d %q, want %q", tt.args, code, errOut, tt.want)
 		}
+	}
+	for _, name := range []string{"esc", "quote", "dots", "escaped", filepath.Join("..", "escaped")} {
+		if _, err := os.Stat(name); err == nil {
+			t.Errorf("%s was written", name)
+		}
+	}
+}
+
+func TestSymlinkedExtension(t *testing.T) {
+	t.Setenv(extensionEnv, "")
+	elsewhere := t.TempDir()
+	addExtension(t, elsewhere, "ui", modules.Version(), "devices")
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, extensions.Folder), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(elsewhere, extensions.Folder, "ui"), filepath.Join(root, extensions.Folder, "ui")); err != nil {
+		t.Skip("no symbolic links:", err)
+	}
+	old := sdkRoot
+	sdkRoot = func() string { return root }
+	t.Cleanup(func() { sdkRoot = old })
+	if code, out, errOut := runCLI("devices"); code != exitOK || !strings.Contains(out, "vex-fake args=devices") {
+		t.Errorf("code %d, output %q, stderr %q", code, out, errOut)
 	}
 }
 
