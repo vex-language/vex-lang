@@ -202,6 +202,38 @@ func TestInternalFieldsInInitializer(t *testing.T) {
 	}
 }
 
+// Structs with untyped internal fields implement their interfaces when
+// another struct's default infers those fields first, in the package, in
+// another of its modules and in the app using it (V-936).
+func TestInferredFieldsConformance(t *testing.T) {
+	needCC(t)
+	useCache(t)
+	base := t.TempDir()
+	writeProject(t, base, map[string]string{
+		"ui/package.toml": "[package]\nname = \"ui\"\nversion = \"0.1.0\"\n",
+		"ui/lib/ui.vx":    "export \"src/core\"\nexport \"src/w\"\n",
+		"ui/lib/src/core/core.vx": "pub struct Style {\n    pub v: int = 3\n}\n\n" +
+			"pub interface View {\n    fn body() -> string\n    get size -> int\n    fn show() -> string => body() + \"/{size}\"\n}\n\n" +
+			"pub fn describe(v: View) -> string => v.show()\n\n" +
+			"pub struct Holder {\n    pub text = describe(Core())\n}\n\n" +
+			"pub struct Core: View {\n    internal style = Style()\n    internal size = 2\n    fn body() -> string => \"core{style.v}\"\n}\n",
+		"ui/lib/src/w/w.vx": "import \"../core\"\n\n" +
+			"pub struct Screen {\n    pub child = Text(s: \"s\")\n    pub base = core.Core()\n}\n\n" +
+			"pub struct Text: core.View {\n    pub s: string\n    internal style = core.Style(v: 5)\n    internal size = 4\n    fn body() -> string => s + \"{style.v}\"\n}\n\n" +
+			"pub struct Pair<T> {\n    pub item: T\n    pub text: Text = Text(s: \"pair\")\n}\n",
+		"app/package.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nui = { path = \"../ui\" }\n",
+		"app/main.vx": "import \"package:ui\"\n\n" +
+			"struct App {\n    home = Home()\n    screen = ui.Screen()\n    pair = ui.Pair(item: Home())\n    shown = ui.describe(Home())\n}\n\n" +
+			"struct Home: ui.View {\n    internal style = ui.Style(v: 1)\n    internal size = 8\n    fn body() -> string => \"home{style.v}\"\n}\n\n" +
+			"fn main() {\n    let a = App()\n    let vs: [ui.View] = [a.home, a.screen.child, a.screen.base, a.pair.item, a.pair.text]\n" +
+			"    println(vs.map(fn(v) => v.show()), a.shown, ui.Holder().text)\n}\n",
+	})
+	want := "[\"home1/8\", \"s5/4\", \"core3/2\", \"home1/8\", \"pair5/4\"] home1/8 core3/2\n"
+	if code, out, errOut := runCLI("run", filepath.Join(base, "app")); code != exitOK || out != want {
+		t.Fatalf("run: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
 func TestInternalParameters(t *testing.T) {
 	needCC(t)
 	useCache(t)
