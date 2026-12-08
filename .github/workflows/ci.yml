@@ -272,15 +272,26 @@ jobs:
       - name: Fuzz the compiler
         run: go test ./tests -run '^$' -fuzz FuzzCompiler -fuzztime 90s
       - name: Fuzz generated C
+        if: ${{ !cancelled() }}
         run: go test ./tests -run '^$' -fuzz FuzzGeneratedC -fuzztime 90s
       - name: Fuzz the parser and formatter
+        if: ${{ !cancelled() }}
         run: go test ./tests -run '^$' -fuzz FuzzParseFormat -fuzztime 150s
       - name: Fuzz the type checker
+        if: ${{ !cancelled() }}
         run: go test ./tests -run '^$' -fuzz FuzzTypeCheck -fuzztime 150s
       - name: Fuzz code generation
+        if: ${{ !cancelled() }}
         run: go test ./tests -run '^$' -fuzz FuzzCodegen -fuzztime 120s
       - name: Fuzz JSON decoding
+        if: ${{ !cancelled() }}
         run: go test ./tests -run '^$' -fuzz FuzzJSONDecode -fuzztime 120s
+      - name: Upload failing fuzz inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-inputs
+          path: tests/testdata/fuzz/**
 
   generated:
     name: generated programs
