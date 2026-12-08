@@ -285,6 +285,7 @@ VX_DATA VX_TLS vx_trace_buf vx_thrown_trace;
 
 __attribute__((noreturn))
 VX_FN void vx_fatal(const char *msg, int line, bool has_line, const vx_trace_buf *trace, bool print_trace);
+VX_FN void vx_trace_collect(vx_trace_buf *b, vx_frame *f, int line);
 
 // Prints a runtime error with the source line and the calls that led to
 // it, and stops the program.
@@ -307,11 +308,24 @@ VX_FN void vx_fail(int line, const char *fmt, ...) {
             msg = big;
         }
     }
+    // Line 0 is an error raised inside the runtime, which has no line of
+    // its own. Its calls are traced from the innermost, and it is shown at
+    // the nearest call from the program's own code, or at none when calls
+    // aren't traced.
 #ifdef VX_TRACES
-    vx_fatal(msg, line, true, NULL, true);
+    bool traced = true;
 #else
-    vx_fatal(msg, line, true, NULL, false);
+    bool traced = false;
 #endif
+    if (line > 0) vx_fatal(msg, line, true, NULL, traced);
+    static vx_trace_buf trace;
+#ifdef VX_TRACES
+    vx_trace_collect(&trace, vx_top, vx_top ? vx_top->line : 0);
+#endif
+    for (vx_frame *f = vx_top; line == 0 && f; f = f->prev) {
+        if (f->line > 0 && strncmp(vx_files[f->line >> 20], "vex:", 4) != 0) line = f->line;
+    }
+    vx_fatal(msg, line, line > 0, &trace, traced);
 }
 
 // --- Memory ---

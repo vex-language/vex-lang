@@ -1,6 +1,6 @@
 [1.5,2.5]
 error: can't write inf as JSON: it isn't a finite number
- --> fatal/json_nonfinite.vx:0
-  at encode (fatal/json_nonfinite.vx)
+ --> fatal/json_nonfinite.vx:7
+  at encode (vex:json/json.vx:82)
   at main (fatal/json_nonfinite.vx:7)
 exit status 1
