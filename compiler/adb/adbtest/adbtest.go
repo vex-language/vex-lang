@@ -148,6 +148,9 @@ func Install(t testing.TB, c Config) *Fake {
 	if err := os.WriteFile(filepath.Join(bin, "adb"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(bin, "run-program"), []byte(runner), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if len(c.Devices) == 0 {
 		c.Devices = []string{"fake-1\tdevice"}
 	}
@@ -167,6 +170,7 @@ func Install(t testing.TB, c Config) *Fake {
 	ndk := cc.FindNDK()
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	NoSDK(t)
+	t.Setenv("FAKE_ADB_RUNNER", filepath.Join(bin, "run-program"))
 	t.Setenv("ANDROID_SERIAL", "")
 	t.Setenv("ANDROID_ADB_SERVER_ADDRESS", "127.0.0.1")
 	t.Setenv("ANDROID_ADB_SERVER_PORT", fmt.Sprint(port))
@@ -185,9 +189,22 @@ func Install(t testing.TB, c Config) *Fake {
 	return f
 }
 
+// Runs a program the fake was asked to run on the device, unless it is
+// built for Android: this computer may hand one to an emulator, such as
+// qemu through binfmt_misc on Linux, which then fails for lack of the
+// device's linker. It fails as a shell that can't execute it does.
+const runner = `#!/bin/sh
+if grep -qF /system/bin/linker "$1"; then
+	echo "$1: cannot execute an Android program on this computer" >&2
+	exit 126
+fi
+exec "$@"
+`
+
 // The fake. Paths under /data/local/tmp, and /proc where this computer
 // has none, are moved into the fake's folders; adb's own server
 // commands fail, so a test notices a call that would restart the server.
+// Programs run through the runner, which never executes Android ones.
 const script = `#!/bin/sh
 args=
 for a in "$@"; do args="$args[$a]"; done
@@ -229,7 +246,7 @@ shell)
 	"getprop ro.product.cpu.abilist") echo "$FAKE_ADB_ABIS"; exit 0;;
 	"getprop "*) exit 0;;
 	esac
-	line=$(remap "$line")
+	line=$(remap "$line" | sed 's#"\$x" "\$@"#"$FAKE_ADB_RUNNER" "$x" "$@"#')
 	case $line in
 	*readlink*)
 		[ -n "$FAKE_ADB_HANG_KILL" ] && exec sleep 30

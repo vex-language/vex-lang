@@ -98,8 +98,8 @@ func TestTestDeviceFlags(t *testing.T) {
 }
 
 // Builds the tests for Android and runs them through the fake adb. The
-// fake can't run an Android program, so the shell reports it can't
-// execute it; what matters is what was copied where, with which calls,
+// fake never runs an Android program, and fails it as a shell that
+// can't execute it does; what matters is what was copied where, with which calls,
 // and that nothing is left behind.
 func TestTestDeviceRun(t *testing.T) {
 	needNDK(t)
