@@ -277,6 +277,10 @@ type TypeParam struct {
 
 	// The interfaces the type must implement.
 	Ifaces []*Interface
+
+	// The type taken when none is written or inferred, or nil. It may
+	// name the type parameters declared before this one.
+	Default Type
 }
 
 // Returns the parameter's name.
@@ -382,6 +386,10 @@ type Struct struct {
 
 	// Where working out the types of fields declared without one stands.
 	inference inferState
+
+	// Set while checking the interfaces it lists waits for the types of
+	// its untyped fields.
+	conformLater bool
 
 	generic *genericStruct
 

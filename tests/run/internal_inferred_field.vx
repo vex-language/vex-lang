@@ -1,0 +1,22 @@
+// The reported case of V-936: an untyped internal field, and the same
+// struct inferred first by another struct's default.
+struct Default {}
+
+interface I {
+    fn f() -> string
+}
+
+struct Early {
+    s = S()
+}
+
+struct S: I {
+    internal x = Default()
+    fn f() -> string => "f"
+}
+
+fn main() {
+    let i: I = S()
+    let j: I = Early().s
+    println(i.f(), j.f())
+}

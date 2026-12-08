@@ -318,6 +318,8 @@ enum Result<T> {
 }
 fn wrap(b: Box<[Box<int>]>, m: [string: Pair<int, bool>]) {
 }
+struct Stack<R: Hashable = NoRoute, S = [R]> {}
+fn make<T = Box<int>>() {}
 `
 	f, errs := parse(t, src)
 	if errs != nil {
@@ -329,6 +331,8 @@ fn wrap(b: Box<[Box<int>]>, m: [string: Pair<int, bool>]) {
 		"(struct Box<T> field value: T (fn get -> T (=> value)))",
 		"(enum Result<T> (case ok value: T) (fn map<U> param f: fn(T) -> U -> Result<U> (=> (call .ok (call f value)))))",
 		"(fn wrap param b: Box<[Box<int>]> param m: [string: Pair<int, bool>] block)",
+		"struct Stack<R: Hashable = NoRoute, S = [R]>",
+		"(fn make<T = Box<int>> block)",
 	}
 	for i, d := range f.Decls {
 		if got := ast.Sexpr(d); got != want[i] {

@@ -98,6 +98,14 @@ type checker struct {
 	// Methods of interface extensions whose signatures aren't resolved yet.
 	pendingExts []*Func
 
+	// Type parameter defaults waiting for every type to be declared, and
+	// the checks of their constraints, which wait for conformances.
+	pendingDefaults []func()
+	defaultChecks   []func()
+	typesDeclared   bool
+	conformed       bool
+	defaultsChecked map[*ast.TypeParam]bool
+
 	// Set while resolving a constraint or an interface list, where an
 	// interface that can only be a constraint is allowed.
 	asConstraint bool
@@ -229,11 +237,12 @@ func Check(f *diag.File, file *ast.File) (info *Info, err error) {
 
 func newChecker() *checker {
 	return &checker{
-		chainOps:    map[ast.Node]string{},
-		view:        &viewer{},
-		units:       map[ast.Node]*unit{},
-		sourcePaths: map[*diag.File]string{},
-		callerOK:    map[*ast.CallerLocation]bool{},
+		chainOps:        map[ast.Node]string{},
+		defaultsChecked: map[*ast.TypeParam]bool{},
+		view:            &viewer{},
+		units:           map[ast.Node]*unit{},
+		sourcePaths:     map[*diag.File]string{},
+		callerOK:        map[*ast.CallerLocation]bool{},
 
 		extTargets: map[*ast.ExtensionDecl]ast.Decl{},
 		info: &Info{
@@ -530,6 +539,7 @@ func (c *checker) collect() {
 		}
 	})
 	c.reexport(false)
+	c.resolveDefaults()
 	each(func(d ast.Decl) {
 		if xd, ok := d.(*ast.ExtensionDecl); ok {
 			c.declareExtension(xd)
@@ -574,11 +584,13 @@ func (c *checker) collect() {
 	c.checkAliases()
 	c.declareStaticConsts()
 	for _, s := range append([]*Struct(nil), c.info.Structs...) {
-		if s.untyped() {
-			c.inferFields(s)
-			c.conformances(s)
-		}
+		c.inferFields(s)
 	}
+	c.conformed = true
+	for _, f := range c.defaultChecks {
+		f()
+	}
+	c.defaultChecks = nil
 	c.checkStructCycles()
 	c.checkExternCycles()
 	c.checkExtensionTypes()
@@ -721,7 +733,8 @@ func (c *checker) structMembers(s *Struct) {
 		}
 	}
 	if s.untyped() {
-		// Checked once the field types are known.
+		// Checked by [checker.inferFields] once the field types are known.
+		s.conformLater = true
 		return
 	}
 	c.conformances(s)
@@ -975,6 +988,12 @@ func (c *checker) typeOf(te ast.TypeExpr) Type {
 		if te.Name == "Future" && c.structs[te.Name] == nil && c.enums[te.Name] == nil && c.interfaces[te.Name] == nil && c.handles[te.Name] == nil {
 			c.errorAt(te, "write its value type, e.g. Future<int>, or Future<int, Error> when it can fail", "Future needs a type argument")
 			return Invalid
+		}
+		if g := c.genStructs[te.Name]; g != nil && requiredParams(g.params) == 0 {
+			return c.genericInst(te, g, nil)
+		}
+		if g := c.genEnums[te.Name]; g != nil && requiredParams(g.params) == 0 {
+			return c.genericEnumInst(te, g, nil)
 		}
 		if g := c.genStructs[te.Name]; g != nil {
 			c.errorAt(te, fmt.Sprintf("write its type arguments, e.g. %s<%s>", te.Name, typeParamExample(g.params)), "%s is generic, so it needs type arguments", te.Name)
@@ -1240,17 +1259,8 @@ func (c *checker) typeArgs(te *ast.NamedType) []Type {
 
 // Returns the instance of [g] for [args], written as [te].
 func (c *checker) genericInst(te *ast.NamedType, g *genericStruct, args []Type) Type {
-	if len(args) != len(g.params) {
-		c.errorAt(te, "", "%s takes %s, found %d", te.Name, plural(len(g.params), "type argument"), len(args))
+	if args = c.withDefaults(g.params, args, te, te.Name); args == nil || !c.argsMeet(te, g.params, args) {
 		return Invalid
-	}
-	for i, p := range g.params {
-		if args[i] == Invalid {
-			return Invalid
-		}
-		if !c.meetsConstraints(p, args[i], te.Args[i], te.Name, bindOf(g.params, args)) {
-			return Invalid
-		}
 	}
 	if s := c.instStruct(g, args, te); s != nil {
 		return s

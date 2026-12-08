@@ -1,0 +1,78 @@
+// Type parameters with defaults, taken when nothing written or inferred
+// gives the type (V-935).
+interface View {
+    fn body() -> string
+}
+
+struct Home: View {
+    fn body() -> string => "home"
+}
+
+/// The route of a stack that never pushes one.
+enum NoRoute: Hashable {
+    none
+}
+
+struct NavigationStack<R: Hashable = NoRoute>: View {
+    path: [R] = []
+    destination: (fn(R) -> View)? = nil
+    content: fn() -> View
+
+    fn body() -> string => "stack of {path.len}: " + content().body()
+}
+
+struct Pair<A, B = A> {
+    a: A
+    b: B? = nil
+
+    fn map<U, V = [U]>(f: fn(A) -> U) -> V? => nil
+    fn none<U = string>() -> [U] => []
+}
+
+enum Outcome<T, E = string> {
+    ok(value: T)
+    failed(error: E)
+}
+
+fn make<T = int>() -> [T] => []
+
+fn wrap<T, U = [T]>(x: T) -> U? => nil
+
+struct App {
+    stack = NavigationStack { Home() }
+    typed: NavigationStack = NavigationStack { Home() }
+}
+
+fn p0() -> Pair<int> => Pair(a: 0)
+
+fn main() {
+    // Nothing tells R, so it is NoRoute.
+    let one = NavigationStack { Home() }
+    println(one.body(), App().stack.path.len, App().typed.body())
+    println(one.runtimeType, App().typed.runtimeType, p0().runtimeType)
+    // The arguments, the expected type and written arguments win.
+    let routes = NavigationStack(path: ["a", "b"]) { Home() }
+    let wanted: NavigationStack<int> = NavigationStack { Home() }
+    let written = NavigationStack<bool> { Home() }
+    let views: [View] = [one, routes, wanted, written]
+    println(views.map(fn(v) => v.body()))
+    println(routes.runtimeType, wanted.runtimeType, written.runtimeType)
+
+    // A default can name the parameters before it.
+    let p = Pair(a: 1)
+    let q = Pair<int>(a: 1, b: 2)
+    let r = Pair<int, string>(a: 1, b: "x")
+    println(p.a, q.b ?? 0, r.b ?? "")
+    println(p.runtimeType, q.runtimeType, r.runtimeType)
+    println(p.map(fn(x) => "{x}") == nil, p.none().len, p.none<int>().len)
+    println(wrap(x: 2) == nil)
+
+    // Enums and functions too.
+    let o: Outcome<int> = .failed("bad")
+    println(o, Outcome.ok(3), Outcome<int>.ok(4))
+    let ints = make()
+    let strings: [string] = make()
+    let g = make
+    let h: fn() -> [float] = make
+    println(ints.len, strings.len, make<bool>().len, g().len, h().len)
+}

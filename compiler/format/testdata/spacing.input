@@ -44,3 +44,7 @@ struct Cell {
  pub (init)  private(set)  n:int
  @debugOnly   internal origin:SourceLocation=#callerLocation
 }
+struct Stack<R:Hashable=NoRoute ,  S = [R]>{
+  path:[R]=[]
+}
+fn make<T=Box<int>>()->[T]=>[]

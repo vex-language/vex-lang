@@ -142,6 +142,7 @@ func (c *checker) paramsExpose(list, scope []*ast.TypeParam, what, holder string
 		for _, k := range p.Constraints {
 			c.exposes(k, scope, what, holder)
 		}
+		c.exposes(p.Default, scope, what, holder)
 	}
 }
 

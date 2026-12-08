@@ -1,0 +1,42 @@
+// Type parameter defaults: their order, constraints and uses.
+struct A<T = int, U> {
+    t: T
+}
+
+struct B<T: Hashable = [int]> {
+    t: T
+}
+
+struct C<T = U, U = int> {
+    t: T
+}
+
+struct D<T = T> {
+    t: T
+}
+
+interface I<T = int> {
+    fn f() -> T
+}
+
+typedef L<T = int> = [T]
+
+struct E<T, U = string> {
+    t: T
+}
+
+fn main() {
+    let e = E<int, string, bool>(t: 1)
+    let f: E = E(t: 1)
+    let g: E<int, int, int>? = nil
+}
+
+// error: 2:19: type parameter 'U' needs a default, since 'T' before it has one
+// error: 6:24: the default needs T to be Hashable, but [int] isn't
+// error: 10:14: the default of 'T' can't use type parameter 'U', declared after it
+// error: 14:14: the default of 'T' can't use itself
+// error: 18:17: only type parameters of structs, enums, functions and methods can have defaults
+// error: 22:15: only type parameters of structs, enums, functions and methods can have defaults
+// error: 29:15: E takes 1 to 2 type arguments, found 3
+// error: 30:12: E is generic, so it needs type arguments
+// error: 31:12: E takes 1 to 2 type arguments, found 3

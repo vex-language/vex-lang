@@ -116,10 +116,12 @@ type APITarget struct {
 	ID     string `json:"id"`
 }
 
-// A type parameter and the interfaces it must implement.
+// A type parameter, the interfaces it must implement and the type it
+// takes when none is written or inferred.
 type APITypeParam struct {
 	Name        string     `json:"name"`
 	Constraints []*APIType `json:"constraints,omitempty"`
+	Default     *APIType   `json:"default,omitempty"`
 }
 
 // A parameter, enum case value or extension type representation.
@@ -222,6 +224,7 @@ func retarget(api *API) {
 			for _, c := range tp.Constraints {
 				visit(c)
 			}
+			visit(tp.Default)
 		}
 		for _, x := range d.Conformances {
 			visit(x)
@@ -774,6 +777,9 @@ func (b *builder) apiTypeParams(tps []*ast.TypeParam, scope map[string]bool) []*
 		x := &APITypeParam{Name: tp.Name.Name}
 		for _, c := range tp.Constraints {
 			x.Constraints = append(x.Constraints, b.apiType(c, scope))
+		}
+		if tp.Default != nil {
+			x.Default = b.apiType(tp.Default, scope)
 		}
 		out = append(out, x)
 	}

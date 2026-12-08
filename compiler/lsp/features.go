@@ -275,6 +275,9 @@ func declHeader(s *symbol) string {
 			}
 			text += ": " + strings.Join(parts, " & ")
 		}
+		if d.Default != nil {
+			text += " = " + ast.TypeString(d.Default)
+		}
 		return "(type parameter) " + text
 	case *ast.FuncDecl:
 		return "fn " + d.Name.Name
@@ -298,6 +301,9 @@ func typeParamList(tps []*ast.TypeParam) string {
 	names := make([]string, len(tps))
 	for i, tp := range tps {
 		names[i] = tp.Name.Name
+		if tp.Default != nil {
+			names[i] += " = " + ast.TypeString(tp.Default)
+		}
 	}
 	return "<" + strings.Join(names, ", ") + ">"
 }
