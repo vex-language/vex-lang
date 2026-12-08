@@ -41,6 +41,8 @@ func TestGradleBuildErrors(t *testing.T) {
 		{[]string{"--gradle", dir}, "name the jniLibs folder"},
 		{[]string{"--gradle", dir, "-o", out, "--abis", "x86"}, "not x86"},
 		{[]string{"--gradle", dir, "-o", out, "--min-os", "19"}, "from 21"},
+		{[]string{"--gradle", dir, "-o", out, "--min-os", "ios=16.0,macos=13.0"}, "Android API level"},
+		{[]string{"--gradle", dir, "-o", out, "--xcframework"}, "--xcframework can't be given"},
 		{[]string{"--gradle", dir, "-o", out, "--lib-name", "my/lib"}, "--lib-name takes"},
 		{[]string{"--gradle", dir, "-o", out, "--target", "android-arm64"}, "--target can't be given"},
 		{[]string{"--gradle", dir, "-o", out, "--debug"}, "--debug can't be given"},

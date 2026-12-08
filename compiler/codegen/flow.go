@@ -69,6 +69,14 @@ func (g *gen) stmtsIn(stmts []ast.Stmt, tail func()) {
 	g.frames = append(g.frames, f)
 	for _, s := range stmts {
 		g.stmt(s)
+		if gs, ok := s.(*ast.GuardStmt); ok && gs.Bind == nil && gs.Case == nil && len(gs.More) == 0 {
+			if v, known := g.info.Known[gs.Value]; known && !v {
+				// The else block always leaves, so the rest never runs,
+				// and after `guard os.isDebug` it may use debug-only
+				// fields that a release build doesn't have.
+				break
+			}
+		}
 	}
 	if tail != nil {
 		tail()

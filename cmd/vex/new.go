@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,6 +24,10 @@ vex run, vex test and vex build:
     README.md
     .gitignore        the program vex build writes, and doc/
 
+The folder becomes a git repository with nothing committed, as cargo new
+makes it, unless git isn't installed, the folder is already inside a git
+repository, or --no-git is given.
+
 With --lib it creates a package for other projects to import with
 import "package:<name>": <name>.vx holds a pub function and <name>_test.vx
 its test, with no main.
@@ -33,13 +38,15 @@ extension installed in the SDK (see vex help). Files ending in .tmpl lose
 the suffix, and {{name}} in file names and text becomes the package name,
 {{Name}} the same in title case with spaces (my_notes becomes My Notes), and
 {{<param>}} the value of each parameter the template declares, set with
---<param> <value> or else its default.
+--<param> <value> or else its default. A template without a .gitignore of
+its own gets the one a program has.
 
 The folder may exist only when it is empty.
 
 Flags:
   --lib             create a package instead of a program
   --template name   create the project from an extension's template
+  --no-git          don't make the project a git repository
 `
 
 func runNew(args []string, stdout, stderr io.Writer) int {
@@ -47,8 +54,9 @@ func runNew(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	lib := fs.Bool("lib", false, "create a package instead of a program")
 	template := fs.String("template", "", "create the project from an extension's template")
+	noGit := fs.Bool("no-git", false, "don't make the project a git repository")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: vex new [--lib | --template name | --<template flag>] [--<param> value]... <name>")
+		fmt.Fprintln(stderr, "Usage: vex new [--lib | --template name | --<template flag>] [--<param> value]... [--no-git] <name>")
 	}
 	// The installed extensions' template flags and params.
 	set := loadExtensions()
@@ -180,6 +188,16 @@ func runNew(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "vex: %v\n", err)
 			return exitError
 		}
+		ignore := filepath.Join(dir, ".gitignore")
+		if _, err := os.Lstat(ignore); os.IsNotExist(err) {
+			if err := os.WriteFile(ignore, []byte(programIgnore(name)), 0o644); err != nil {
+				fmt.Fprintf(stderr, "vex: %v\n", err)
+				return exitError
+			}
+		}
+		if !*noGit {
+			initGit(dir, stderr)
+		}
 		fmt.Fprintf(stdout, "Created %s in %s from the template '%s' of %s\n\n  cd %s\n  vex run\n", name, dir, tmpl.Name, ext.Name, dir)
 		return exitOK
 	}
@@ -188,6 +206,9 @@ func runNew(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "vex: %v\n", err)
 			return exitError
 		}
+	}
+	if !*noGit {
+		initGit(dir, stderr)
 	}
 	kind, next := "program", "vex run"
 	if *lib {
@@ -285,14 +306,63 @@ vex test     # run the tests
 vex build    # build the program %[1]s
 `+"```"+`
 `, name)},
-		{".gitignore", fmt.Sprintf(`# The program vex build writes, and with --debug its C and debug information
+		{".gitignore", programIgnore(name)},
+	}
+}
+
+// Returns the .gitignore of a new program named [name], naming what vex
+// build and vex doc write into the project.
+func programIgnore(name string) string {
+	return fmt.Sprintf(`# The program vex build writes, and with --debug its C and debug information
 /%[1]s
 /%[1]s.exe
 /%[1]s.c
 /%[1]s.dSYM/
 
+# Libraries vex build --shared and --archive write, with their headers
+/lib%[1]s.a
+/lib%[1]s-host.a
+/lib%[1]s.so
+/lib%[1]s.dylib
+/%[1]s.dll
+/%[1]s.h
+
 # Documentation written by vex doc
 /doc/
-`, name)},
+`, name)
+}
+
+// The variables that would point git at another repository than the one
+// [initGit] makes.
+var gitRepoEnv = []string{
+	"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE",
+}
+
+// Makes the new project in [dir] a git repository, as cargo new does,
+// unless git is missing or [dir] is already inside a repository. It never
+// commits; a failure is only a warning, since the project is made.
+func initGit(dir string, stderr io.Writer) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		return
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return
+	}
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(gitRepoEnv, name)
+	})
+	check := exec.Command(git, "rev-parse", "--git-dir")
+	check.Dir, check.Env = filepath.Dir(abs), env
+	if check.Run() == nil {
+		return
+	}
+	cmd := exec.Command(git, "init", "--quiet", abs)
+	cmd.Dir, cmd.Env = abs, env
+	if out, err := cmd.CombinedOutput(); err != nil {
+		fmt.Fprintf(stderr, "vex: warning: couldn't make %s a git repository: %s\n", dir, strings.TrimSpace(string(out)))
 	}
 }

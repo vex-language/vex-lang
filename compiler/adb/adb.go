@@ -463,12 +463,27 @@ func (s *Session) Run(c Cmd) (Result, error) {
 	}
 	var res Result
 	var escalate <-chan time.Time
+	over := make(chan struct{})
+	defer close(over)
 	// A kill that hangs mustn't stop the loop from seeing more signals.
+	// One that finds nothing to signal came before the program started on
+	// the device, so it's sent again until it finds the program or the
+	// run ends.
 	kill := func(sig string) {
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), killTimeout)
-			defer cancel()
-			exec.CommandContext(ctx, s.ADB, "-s", s.Serial, "shell", "-T", killCommand(scope, sig)).Run()
+			for {
+				ctx, cancel := context.WithTimeout(context.Background(), killTimeout)
+				out, _ := exec.CommandContext(ctx, s.ADB, "-s", s.Serial, "shell", "-T", killCommand(scope, sig)).Output()
+				cancel()
+				if n, err := strconv.Atoi(strings.TrimSpace(string(out))); err != nil || n > 0 {
+					return
+				}
+				select {
+				case <-over:
+					return
+				case <-time.After(100 * time.Millisecond):
+				}
+			}
 		}()
 	}
 	for {
@@ -574,9 +589,10 @@ func Crash(code int) string {
 }
 
 // Returns the command that sends signal [sig] to every process on the
-// device running a file under [scope], and nothing else.
+// device running a file under [scope], and nothing else. It prints how
+// many processes it signaled.
 func killCommand(scope, sig string) string {
-	const script = `for p in /proc/[0-9]*; do case "$(readlink "$p/exe" 2>/dev/null)" in "$1"/*) kill -"$2" "${p#/proc/}" 2>/dev/null;; esac; done; exit 0`
+	const script = `n=0; for p in /proc/[0-9]*; do case "$(readlink "$p/exe" 2>/dev/null)" in "$1"/*) kill -"$2" "${p#/proc/}" 2>/dev/null; n=$((n+1));; esac; done; echo $n; exit 0`
 	return "sh -c " + quote(script) + " sh " + quote(scope) + " " + sig
 }
 

@@ -25,9 +25,9 @@ const Folder = "extensions"
 // claims.
 var ClaimableCommands = []string{"run", "build", "test", "clean"}
 
-// The table of package.toml that marks a project an extension claims,
-// with its tables such as [app.ios]. package.toml keeps it for the app
-// framework's settings.
+// The table package.toml keeps for the app framework's settings. A
+// project with it, or a table under it such as [app.ios], needs the
+// extension that claims it.
 const ClaimTable = "app"
 
 // A framework installed into the SDK.
@@ -68,11 +68,10 @@ type Command struct {
 }
 
 // The projects an extension claims, from its `[project]` table: those
-// whose project file has the table [Table], which is always [ClaimTable],
-// or a table under it. The built-in [Commands] hand such projects to the
-// extension.
+// whose project file has one of the [Tables], or a table under one. The
+// built-in [Commands] hand such projects to the extension.
 type Claim struct {
-	Table    string
+	Tables   []string
 	Commands []string
 }
 
@@ -143,6 +142,10 @@ type Reserved struct {
 
 	// The flags of `vex new`, without dashes.
 	NewFlags []string
+
+	// The tables of package.toml that vex reads itself, which no
+	// extension can claim.
+	Tables []string
 }
 
 // The extensions installed into one SDK.
@@ -167,8 +170,9 @@ func (s *Set) Err() error {
 }
 
 var (
-	validName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
-	validPkg  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	validName  = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	validTable = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+	validPkg   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
 // Reads the extensions installed into the SDK in folder [root], checked
@@ -255,7 +259,9 @@ func (s *Set) checkClashes() {
 			take("package "+p.Name, "package:"+p.Name, e)
 		}
 		if e.Claim != nil {
-			take("claim "+e.Claim.Table, "the projects with ["+e.Claim.Table+"] in package.toml", e)
+			for _, t := range e.Claim.Tables {
+				take("claim "+t, "the projects with ["+t+"] in package.toml", e)
+			}
 		}
 	}
 	// A template flag is also taken by every template's params.
@@ -313,8 +319,13 @@ func (s *Set) Package(name string) (*Extension, string) {
 // tables [tables], or nil.
 func (s *Set) Claimer(tables []string) *Extension {
 	for _, e := range s.List {
-		if e.Claim != nil && Claimed(tables, e.Claim.Table) {
-			return e
+		if e.Claim == nil {
+			continue
+		}
+		for _, t := range e.Claim.Tables {
+			if Claimed(tables, t) {
+				return e
+			}
 		}
 	}
 	return nil

@@ -173,7 +173,7 @@ Then run `vex doctor` to check the tools Vex builds with: the C compiler, git fo
 **Usage**
 
 ```sh
-vex new myapp               # create a project: package.toml, main.vx, a test, README, .gitignore
+vex new myapp               # create a project: package.toml, main.vx, a test, README, .gitignore, git repository
 vex new --lib mylib         # create a package for other projects to import
 vex new --app myapp         # with the Vex UI SDK: an app from the ui extension's template
 vex check hello.vx          # check for errors without building
@@ -198,6 +198,7 @@ vex build --traces app.vx   # runtime errors list the calls that led to them
 vex build --target linux-arm64 --sysroot ~/sysroots/linux-arm64 app.vx  # build for another system
 vex build --archive app.vx  # libapp.a and app.h for an iOS, Android or C host; --shared for libapp.dylib or .so
 vex build --target ios-arm64 --archive app.vx  # libapp.a for iPhones; ios-sim-arm64 for the simulator
+vex build --archive --xcframework app.vx  # app.xcframework for iPhones, the simulator and the Mac
 vex build --target ios-sim-arm64 --reloadable  # libapp.dylib an app reloads while it runs, and libapp-host.a
 vex build --target android-arm64 --shared app.vx  # libapp.so for System.loadLibrary, built with the Android NDK
 vex build --xcode           # in an Xcode Run Script phase: ios/Vex/libapp.a, app.h and Generated.xcconfig
@@ -536,7 +537,7 @@ fn main() {
 
 A package can keep its code in `lib/`, with internals in `lib/src/` that other packages can't import, and pass them on with `export "src/core"` (or `show` / `hide` lists), as in Dart.
 
-**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, functions such as `printf` take `...`, C pointers get their own types, which can name the C function that releases them once unreachable or closed, `Pointer<int32>` reads and writes C buffers, `Bytes` reach C without a copy, C structs and unions pass by value, C enums, bitfields and `#define` constants have their own declarations, closures can be passed as callbacks, which C may call from its own threads as `async fn`, and C can call `export fn` functions. A project can build its own C and Objective-C files, and `vex build --archive` or `--shared` turns a program into a library with a C header, which a host app starts with `vex_start()` and drives from its run loop with `vex_poll()`, or `vex_poll_until(deadline)` to keep within a frame, sleeping on `vex_wake_fd()` until there is work, and calling `vex_collect_idle(deadline)` to move the collector's pause between frames.
+**C functions.** `extern fn` calls C directly: no header and no glue code. Strings and sized numbers convert on the way in and out, functions such as `printf` take `...`, C pointers get their own types, which can name the C function that releases them once unreachable or closed, `Pointer<int32>` reads and writes C buffers, `Bytes` reach C without a copy, C structs and unions pass by value, C enums, bitfields and `#define` constants have their own declarations, closures can be passed as callbacks, which C may call from its own threads as `async fn`, and C can call `export fn` functions. A project can build its own C and Objective-C files, and `vex build --archive` or `--shared` turns a program into a library with a C header, which a host app starts with `vex_start()`, or with its first call of an `export fn`, and drives from its run loop with `vex_poll()`, or `vex_poll_until(deadline)` to keep within a frame, sleeping on `vex_wake_fd()` until there is work, and calling `vex_collect_idle(deadline)` to move the collector's pause between frames.
 
 ```swift
 extern fn getenv(name: string) -> string?

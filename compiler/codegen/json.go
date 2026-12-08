@@ -300,7 +300,7 @@ func (g *gen) fromJSONFunc(t types.Type) string {
 		}
 		g.jsonFields(fields, "src", "c.f_", zero)
 		g.line("if (vx_json_dry) return %s;", zero)
-		g.line("return new_%s(%s);", structName(t), strings.Join(args, ", "))
+		g.line("return new_%s(%s);", structName(t), strings.Join(append(args, g.debugDefaults(t)...), ", "))
 	case *types.Enum:
 		g.jsonEnum(t)
 	default:
@@ -679,7 +679,7 @@ func (g *gen) readJSONBody(t types.Type) {
 		if t.Init != nil {
 			g.line("d->ran = true;")
 		}
-		g.line("*out = new_%s(%s);", structName(t), strings.Join(args, ", "))
+		g.line("*out = new_%s(%s);", structName(t), strings.Join(append(args, g.debugDefaults(t)...), ", "))
 		g.line("return true;")
 	case *types.Enum:
 		g.readJSONEnum(t)

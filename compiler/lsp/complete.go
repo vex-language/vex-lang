@@ -312,6 +312,9 @@ func valueCompletions(c *completions, a *analysis, t types.Type) {
 		for _, f := range t.Fields {
 			c.add(CompletionItem{Label: f.Name, Kind: kindField, Detail: f.Type.String(), Documentation: fieldDoc(f), SortText: "1"})
 		}
+		for _, f := range t.DebugFields {
+			c.add(CompletionItem{Label: f.Name, Kind: kindField, Detail: "@debugOnly " + f.Type.String(), Documentation: fieldDoc(f), SortText: "1"})
+		}
 		methods(t.Methods)
 		for _, i := range t.Interfaces {
 			for _, j := range i.All() {

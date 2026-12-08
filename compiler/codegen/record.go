@@ -67,7 +67,7 @@ func (g *gen) valueTypedefs() {
 			}
 			done[name] = true
 			var fields []string
-			for _, f := range t.Fields {
+			for _, f := range g.storedFields(t) {
 				emit(f.Type)
 				fields = append(fields, decl(f.Type, "f_"+f.Name))
 			}

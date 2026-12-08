@@ -118,6 +118,9 @@ func fieldString(f *ast.Field) string {
 	if f.PubInit {
 		s = "pub(init) " + s
 	}
+	if f.DebugOnly {
+		s = "@debugOnly " + s
+	}
 	if f.Type != nil {
 		s += ": " + ast.TypeString(f.Type)
 	}
@@ -222,6 +225,8 @@ func simpleExpr(e ast.Expr) (string, bool) {
 		return strconv.FormatBool(e.Value), true
 	case *ast.NilLit:
 		return "nil", true
+	case *ast.CallerLocation:
+		return "#callerLocation", true
 	case *ast.StringLit:
 		return quote(e.Value), true
 	case *ast.Ident:

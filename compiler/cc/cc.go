@@ -299,7 +299,11 @@ func (o Options) HostLinkArgs() []string {
 	case "windows":
 		out = append(out, "-lbcrypt")
 	case "android":
-		out = append(out, "-llog")
+		out = append(out, "-llog", "-ldl")
+	case "linux":
+		// dlopen, with which vex_start looks for another runtime; part of
+		// the C library itself since glibc 2.34.
+		out = append(out, "-ldl")
 	}
 	return out
 }
@@ -696,6 +700,10 @@ func CompileWith(src, out string, opts Options) error {
 	if target.OS == "windows" {
 		// BCryptGenRandom, for random seeds.
 		args = append(args, "-lbcrypt")
+	}
+	if (opts.Output == Shared || opts.Output == Reloadable) && (target.OS == "linux" || target.OS == "android") {
+		// dlopen, with which vex_start looks for another runtime.
+		args = append(args, "-ldl")
 	}
 	args = append(args, cross.back...)
 	if target.OS == "android" && !opts.Debug && len(opts.Sanitize) == 0 && opts.Output != Archive {
