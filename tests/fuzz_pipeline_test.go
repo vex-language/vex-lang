@@ -1,8 +1,10 @@
 package tests
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"testing"
 	"time"
 
@@ -15,8 +17,10 @@ import (
 	"github.com/vex-language/vex-lang/compiler/types"
 )
 
-// How long one fuzz input may spend in a single compiler phase.
-const phaseLimit = 20 * time.Second
+// How long one fuzz input may spend in a single compiler phase. The fuzz
+// engine kills a worker after 10s on one input without saying where it
+// was, so two phases must fit well inside that. Seeds take milliseconds.
+const phaseLimit = 4 * time.Second
 
 // Adds every program under tests/run and tests/errors to [f].
 func addSeeds(f *testing.F) {
@@ -33,13 +37,23 @@ func addSeeds(f *testing.F) {
 // Fails if [fn] takes longer than [phaseLimit].
 func withinLimit(t *testing.T, what string, fn func()) {
 	t.Helper()
-	done := make(chan struct{})
+	done := make(chan any, 1)
 	go func() {
-		defer close(done)
+		// A panic on this goroutine would kill the fuzz worker without
+		// saying where, so it is passed back to the test goroutine.
+		defer func() {
+			if r := recover(); r != nil {
+				done <- fmt.Sprintf("%v\n%s", r, debug.Stack())
+			}
+			close(done)
+		}()
 		fn()
 	}()
 	select {
-	case <-done:
+	case r := <-done:
+		if r != nil {
+			t.Fatalf("%s panicked: %v", what, r)
+		}
 	case <-time.After(phaseLimit):
 		t.Fatalf("%s did not finish within %v", what, phaseLimit)
 	}
