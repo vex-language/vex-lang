@@ -716,7 +716,7 @@ func (c *checker) fileTable() {
 		}
 	}
 	for _, s := range c.info.Structs {
-		for _, f := range s.Fields {
+		for _, f := range append(s.Fields[:len(s.Fields):len(s.Fields)], s.DebugFields...) {
 			if f.Default != nil && s.Decl != nil {
 				c.info.FileOf[f.Default] = c.info.FileOf[s.Decl]
 			}

@@ -34,10 +34,14 @@ type slot struct {
 	// outside the parameter's package. Such a slot isn't an argument, and
 	// always takes the parameter's default.
 	hiddenOf *Func
+
+	// The struct whose debug-only field this slot stands for. Such a slot
+	// is never a parameter, and takes the field's default, if any.
+	debugIn *Struct
 }
 
 // Reports whether the call can't set [s], so it takes its default.
-func (s slot) hidden() bool { return s.hiddenIn != nil || s.hiddenOf != nil }
+func (s slot) hidden() bool { return s.hiddenIn != nil || s.hiddenOf != nil || s.debugIn != nil }
 
 // The signature of a built-in list or string member.
 type memberSig struct {
@@ -117,7 +121,7 @@ func (c *checker) construct(e *ast.CallExpr, s *Struct) Type {
 		c.checkArgs(e)
 		return s
 	}
-	c.info.Calls[e] = &Call{Kind: ConstructorCall, Struct: s, Args: c.bind(e, c.ctorSlots(s), s.String())}
+	c.info.Calls[e] = c.construction(e, s, s.String())
 	return s
 }
 
@@ -139,6 +143,14 @@ func (c *checker) ctorSlots(s *Struct) []slot {
 // Reports that the field of the hidden slot [s] can't be set from here, at
 // the argument name [at] of a call of [callee], such as "the initializer".
 func (c *checker) hiddenArg(at ast.Node, s slot, callee string) {
+	if s.debugIn != nil {
+		hint := "leave it out: it always starts with its default"
+		if s.copy {
+			hint = "leave it out: a copy keeps the original's value"
+		}
+		c.errorAt(at, hint, "'%s' is a debug-only field of %s, so it isn't a parameter of %s", s.name, s.debugIn, callee)
+		return
+	}
 	if s.hiddenOf != nil {
 		c.errorAt(at, "leave it out: only code in its own package can pass it", "parameter '%s' of %s is internal to its package, so it isn't an argument here", s.name, qualifiedName(s.hiddenOf))
 		return
@@ -826,6 +838,7 @@ func (c *checker) bind(e *ast.CallExpr, slots []slot, callee string) []ast.Expr 
 		case set[i]:
 		case s.def != nil:
 			out[i] = c.defaultArg(e, s.def)
+		case s.debugIn != nil:
 		case s.hiddenOf != nil:
 			// The parameter's own declaration reports the missing default.
 			misplaced = true

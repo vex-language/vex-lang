@@ -119,7 +119,11 @@ func (b *outliner) decl(d ast.Decl) (documentSymbol, bool) {
 			return sym, false
 		}
 		for _, f := range d.Fields {
-			if c, ok := b.named(f.Name, b.typeText(f.Type), skField, f); ok {
+			detail := b.typeText(f.Type)
+			if f.DebugOnly {
+				detail = "@debugOnly " + detail
+			}
+			if c, ok := b.named(f.Name, detail, skField, f); ok {
 				sym.Children = append(sym.Children, c)
 			}
 		}

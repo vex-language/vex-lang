@@ -334,7 +334,12 @@ func (c *checker) conformances(s *Struct) {
 	c.conform(conformer{
 		name: s.Name, node: s.Decl.Name, kind: "struct", decls: decls,
 		ifaces: &s.Interfaces, methods: &s.Methods,
-		field: func(name string) *Field { return s.Field(name) },
+		field: func(name string) *Field {
+			if f := s.Field(name); f != nil && !f.DebugOnly {
+				return f
+			}
+			return nil
+		},
 		owns:  func(m *Func) bool { return m.Owner == s },
 		typ:   s,
 		mod:   s.Module,

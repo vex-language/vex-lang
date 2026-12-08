@@ -1,0 +1,23 @@
+// @debugOnly goes only before tests and struct fields.
+struct Cell {
+    held: int
+
+    @debugOnly fn helper() {}
+    @debugOnly static let shared = 1
+}
+
+enum Mode {
+    @debugOnly fast
+}
+
+@debugOnly
+let top = 1
+
+@debugOnly
+fn main() {}
+
+// error: 5:6: @debugOnly can't be used here
+// error: 6:6: @debugOnly can't be used here
+// error: 10:6: @debugOnly can't be used here
+// error: 13:2: @debugOnly can't be used here
+// error: 16:2: @debugOnly can't be used here

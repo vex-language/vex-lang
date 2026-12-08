@@ -128,6 +128,11 @@ func (g *gen) snapshotter(t types.Type) string {
 				fmt.Fprintf(&snp, " snp_%s(s, v.f_%s);", c, f.Name)
 				fmt.Fprintf(&rst, " o.f_%s = rst_%s(r);", f.Name, c)
 			}
+			// Debug-only fields aren't in snapshots or shapes; a restored
+			// value gets their defaults.
+			for i, v := range g.debugDefaults(t) {
+				fmt.Fprintf(&rst, " o.f_%s = %s;", t.DebugFields[i].Name, v)
+			}
 			rst.WriteString(" return o;")
 			break
 		}
@@ -141,6 +146,9 @@ func (g *gen) snapshotter(t types.Type) string {
 			c := g.snapshotter(f.Type)
 			fmt.Fprintf(&snp, " snp_%s(s, v->f_%s);", c, f.Name)
 			fmt.Fprintf(&rst, " o->f_%s = rst_%s(r); vx_remember(o);", f.Name, c)
+		}
+		for i, v := range g.debugDefaults(t) {
+			fmt.Fprintf(&rst, " o->f_%s = %s; vx_remember(o);", t.DebugFields[i].Name, v)
 		}
 		rst.WriteString(" return o;")
 	case *types.Enum:
