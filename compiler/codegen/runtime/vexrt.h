@@ -1,5 +1,11 @@
 // Runtime library compiled into every Vex program.
 
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+// glibc declares dladdr and dl_iterate_phdr only with _GNU_SOURCE, which
+// must come before the first system header.
+#define _GNU_SOURCE 1
+#endif
+
 #ifdef _WIN32
 // Windows 10 and later, and file sizes past 2 GB.
 #define _WIN32_WINNT 0x0A00
