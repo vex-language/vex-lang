@@ -4179,6 +4179,36 @@ $ vex doc vex:json Json        # the standard library too
 - `[Name]` refers to a declaration of the module, `[Type.member]` to a member, and `[module.Name]` to a declaration of another module of the project. Inside a type, `[member]` refers to its own members, and in a function `[param]` to a parameter. A reference that names nothing is shown as code, with a warning.
 - The pages are plain HTML and CSS, without scripts or anything loaded from elsewhere, and follow the system's light or dark appearance. Links keep only relative, `http`, `https` and `mailto` addresses; any other, such as `javascript:`, leaves just the link's text.
 
+**API description.** `vex build --emit-api api.json` writes the package's pub API as JSON, for tools that generate code from it, such as Swift and Kotlin wrappers for a library a host app embeds. It is built from what `vex doc` documents, so the two can't disagree, and its format is described by [docs/design/api.schema.json](design/api.schema.json).
+
+```text
+$ vex build --emit-api api.json              # the API alone; nothing is built
+$ vex build --emit-api api.json --archive    # the API and the library
+$ vex build --emit-api - ui                  # to standard output
+$ vex doc --json ui                          # the same, beside the other forms of the docs
+```
+
+```json
+{"kind": "function", "name": "open", "id": "open", "visibility": "pub",
+ "signature": "fn open(name: string, retries: int = 3) throws(HostError) -> ScreenId",
+ "location": {"file": "lib/hostkit.vx", "line": 12, "column": 5},
+ "params": [{"name": "name", "type": {"kind": "builtin", "name": "string"}},
+            {"name": "retries", "type": {"kind": "builtin", "name": "int"}, "default": "3"}],
+ "result": {"kind": "named", "module": "", "name": "ScreenId"},
+ "throws": {"kind": "named", "module": "", "name": "HostError"}}
+```
+
+- The output starts with `"version": 1`, which changes only when an older reader could misread it; new fields can appear without it. It is indented, sorted and the same on every run and every computer, with file paths relative to the project as `#callerLocation` gives them, so it can be committed and diffed.
+- Modules come root first, then by path; declarations sorted by `id`, the fragment of their `vex doc` page. Fields and enum cases keep the order they are declared in, since that is the order of the memberwise constructor and of the JSON keys; methods, properties, operators and constants are sorted by `id`.
+- Types are trees, not text: `builtin` (`int`, `string`, `Codable`, `int32`, ...), `named` with the `module` path that lists the declaration (`""` for the root module, `vex:core` for the core module), `typeParam`, `optional`, `list`, `array`, `map`, `record`, `function`, and `opaque` with text for a type none of these fit. A field or constant declared without a type gets the one the checker inferred. A plain `throws` throws `{"kind": "builtin", "name": "Error"}`. The `signature` of each declaration is there for display.
+- A parameter's `name` is its argument label; a `default` is the value in source form, or `…` when it is long. `internal` parameters are left out, as `vex doc` leaves them out.
+- A re-exported declaration is listed in the module that exports it, with `reexportedFrom` naming the module that declares it, and types naming it point at the exporting module. Modules under `lib/src` aren't listed.
+- `internal` and private declarations are left out. Fields say who can read them (`visibility`), who can change them (`setter`: `pub`, `internal`, `private`, or `none` for `let`) and whether code outside the package passes them to the constructor (`initParam`), so a `pub(init)` field is `"visibility": "private", "initParam": true`. A struct that derives `Codable` lists all its fields, private and internal ones included, since each is a key of its JSON; `"codable": "derived"` or `"custom"` says which, and an enum's `rawType` and each case's `rawValue` and `payload` give its JSON form.
+- `conformances` lists the interfaces the declaration's header names, as `vex doc` shows them: `Identity` appears as itself, and gives `Equatable` and `Hashable` by identity rather than by fields. `@deprecated` gives `"deprecated": {"message": "..."}`, `@nonExhaustive` `"nonExhaustive": true`; the `doc` is the comment as written, without the deprecation note `vex doc` adds.
+- An `export fn` is listed with `"export": true` and its C name in `cName`, `pub` or not, since C code calls it either way.
+- `[links]` in doc comments are listed in `links` with what each names: a `declaration` with its `target` module and `id`, a `parameter`, a `builtin`, or `unresolved`.
+- Unlike `vex doc`, it stops at a type error rather than describe a program whose types aren't known.
+
 ## Built-ins
 
 | Name | Description |

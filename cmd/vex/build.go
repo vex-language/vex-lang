@@ -238,6 +238,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	libName := fs.String("lib-name", "", "the library's name, with --gradle, in place of the package name")
 	printInfo := fs.Bool("print-app-info", false, "print the app's version and platforms, with --json, and build nothing")
 	jsonOut := fs.Bool("json", false, "print the app info as JSON")
+	emitAPI := fs.String("emit-api", "", "write the package's pub API as JSON to this file, or - for standard output")
 	mode := addModeFlags(fs)
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: vex build [file or folder] [-o output] [--archive | --shared | --reloadable] [--xcframework] [--target os-arch] [--min-os version] [--sysroot dir] [--heap size] [--traces] [--debug] [--opt level] [--sanitize=list]")
@@ -246,6 +247,7 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "       vex build --xcode-embed [project folder]")
 		fmt.Fprintln(stderr, "       vex build --gradle [project folder] -o jniLibs [--abis list] [--min-os level] [--build-type name] [--lib-name name] [--opt level] [--traces]")
 		fmt.Fprintln(stderr, "       vex build --print-app-info --json [project folder] [--build-name version] [--build-number n]")
+		fmt.Fprintln(stderr, "       vex build --emit-api file [file or folder] [build flags]")
 	}
 	// Accept the flag after the file name too: vex build app.vx -o app.
 	var files []string
@@ -268,6 +270,20 @@ func runBuild(args []string, stdout, stderr io.Writer) int {
 	if msg := version.check(); msg != "" {
 		fmt.Fprintf(stderr, "vex: %s\n", msg)
 		return exitUsage
+	}
+	if set["emit-api"] {
+		for _, name := range []string{"xcode-embed", "xcode-info-plist", "print-app-info"} {
+			if set[name] {
+				fmt.Fprintf(stderr, "vex: --emit-api can't be given with --%s\n", name)
+				return exitUsage
+			}
+		}
+		if code := emitAPIFile(target(files), *emitAPI, stdout, stderr); code != exitOK {
+			return code
+		}
+		if !slices.ContainsFunc([]string{"o", "archive", "shared", "reloadable", "xcframework", "xcode", "gradle"}, func(n string) bool { return set[n] }) {
+			return exitOK
+		}
 	}
 	if *embed {
 		for name := range set {

@@ -1,0 +1,7 @@
+/// Points on the screen.
+
+/// A point in logical pixels.
+pub struct Point: Equatable, Codable {
+    pub let x: float
+    pub let y: float
+}

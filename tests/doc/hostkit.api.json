@@ -1,0 +1,1337 @@
+{
+  "version": 1,
+  "package": "hostkit",
+  "modules": [
+    {
+      "name": "hostkit",
+      "path": "",
+      "doc": "Typed messages between a host app and its Vex screens.",
+      "declarations": [
+        {
+          "kind": "struct",
+          "name": "FromHost",
+          "id": "FromHost",
+          "visibility": "pub",
+          "signature": "struct FromHost<T: Codable>: Codable",
+          "location": {
+            "file": "lib/hostkit.vx",
+            "line": 32,
+            "column": 5
+          },
+          "doc": "A message the host sends to Vex.",
+          "typeParams": [
+            {
+              "name": "T",
+              "constraints": [
+                {
+                  "kind": "builtin",
+                  "name": "Codable"
+                }
+              ]
+            }
+          ],
+          "conformances": [
+            {
+              "kind": "builtin",
+              "name": "Codable"
+            }
+          ],
+          "codable": "derived",
+          "fields": [
+            {
+              "kind": "field",
+              "name": "body",
+              "id": "FromHost.body",
+              "visibility": "pub",
+              "signature": "let body: T",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 33,
+                "column": 9
+              },
+              "type": {
+                "kind": "typeParam",
+                "name": "T"
+              },
+              "setter": "none",
+              "initParam": true
+            }
+          ]
+        },
+        {
+          "kind": "enum",
+          "name": "HostError",
+          "id": "HostError",
+          "visibility": "pub",
+          "signature": "enum HostError",
+          "location": {
+            "file": "lib/hostkit.vx",
+            "line": 69,
+            "column": 5
+          },
+          "doc": "A failure while talking to the host.",
+          "cases": [
+            {
+              "kind": "case",
+              "name": "closed",
+              "id": "HostError.closed",
+              "visibility": "pub",
+              "signature": "closed",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 69,
+                "column": 22
+              }
+            },
+            {
+              "kind": "case",
+              "name": "timeout",
+              "id": "HostError.timeout",
+              "visibility": "pub",
+              "signature": "timeout(after: float)",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 69,
+                "column": 30
+              },
+              "payload": [
+                {
+                  "name": "after",
+                  "type": {
+                    "kind": "builtin",
+                    "name": "float"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "enum",
+          "name": "HostEvent",
+          "id": "HostEvent",
+          "visibility": "pub",
+          "signature": "@nonExhaustive enum HostEvent: Codable",
+          "location": {
+            "file": "lib/hostkit.vx",
+            "line": 54,
+            "column": 5
+          },
+          "doc": "What happened on the host side.",
+          "conformances": [
+            {
+              "kind": "builtin",
+              "name": "Codable"
+            }
+          ],
+          "codable": "derived",
+          "nonExhaustive": true,
+          "cases": [
+            {
+              "kind": "case",
+              "name": "resumed",
+              "id": "HostEvent.resumed",
+              "visibility": "pub",
+              "signature": "resumed",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 56,
+                "column": 5
+              },
+              "doc": "The app came to the front."
+            },
+            {
+              "kind": "case",
+              "name": "tapped",
+              "id": "HostEvent.tapped",
+              "visibility": "pub",
+              "signature": "tapped(x: float, y: float)",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 58,
+                "column": 5
+              },
+              "doc": "A tap at a point.",
+              "payload": [
+                {
+                  "name": "x",
+                  "type": {
+                    "kind": "builtin",
+                    "name": "float"
+                  }
+                },
+                {
+                  "name": "y",
+                  "type": {
+                    "kind": "builtin",
+                    "name": "float"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "case",
+              "name": "failed",
+              "id": "HostEvent.failed",
+              "visibility": "pub",
+              "signature": "failed(code: int, message: string)",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 59,
+                "column": 5
+              },
+              "payload": [
+                {
+                  "name": "code",
+                  "type": {
+                    "kind": "builtin",
+                    "name": "int"
+                  }
+                },
+                {
+                  "name": "message",
+                  "type": {
+                    "kind": "builtin",
+                    "name": "string"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "HostRequest",
+          "id": "HostRequest",
+          "visibility": "pub",
+          "signature": "struct HostRequest<Req: Codable, Res: Codable>",
+          "location": {
+            "file": "lib/hostkit.vx",
+            "line": 37,
+            "column": 5
+          },
+          "doc": "A request the host answers with a [Res].",
+          "links": [
+            {
+              "ref": "Res",
+              "kind": "parameter"
+            }
+          ],
+          "typeParams": [
+            {
+              "name": "Req",
+              "constraints": [
+                {
+                  "kind": "builtin",
+                  "name": "Codable"
+                }
+              ]
+            },
+            {
+              "name": "Res",
+              "constraints": [
+                {
+                  "kind": "builtin",
+                  "name": "Codable"
+                }
+              ]
+            }
+          ],
+          "fields": [
+            {
+              "kind": "field",
+              "name": "request",
+              "id": "HostRequest.request",
+              "visibility": "pub",
+              "signature": "let request: Req",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 38,
+                "column": 9
+              },
+              "type": {
+                "kind": "typeParam",
+                "name": "Req"
+              },
+              "setter": "none",
+              "initParam": true
+            },
+            {
+              "kind": "field",
+              "name": "reply",
+              "id": "HostRequest.reply",
+              "visibility": "pub",
+              "signature": "let reply: fn(Res) -> bool",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 39,
+                "column": 9
+              },
+              "type": {
+                "kind": "function",
+                "params": [
+                  {
+                    "kind": "typeParam",
+                    "name": "Res"
+                  }
+                ],
+                "result": {
+                  "kind": "builtin",
+                  "name": "bool"
+                }
+              },
+              "setter": "none",
+              "initParam": true
+            }
+          ]
+        },
+        {
+          "kind": "enum",
+          "name": "Level",
+          "id": "Level",
+          "visibility": "pub",
+          "signature": "enum Level: int",
+          "location": {
+            "file": "lib/hostkit.vx",
+            "line": 63,
+            "column": 5
+          },
+          "doc": "Raw codes for the C side.",
+          "rawType": {
+            "kind": "builtin",
+            "name": "int"
+          },
+          "cases": [
+            {
+              "kind": "case",
+              "name": "low",
+              "id": "Level.low",
+              "visibility": "pub",
+              "signature": "low = 1",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 64,
+                "column": 5
+              },
+              "rawValue": "1"
+            },
+            {
+              "kind": "case",
+              "name": "high",
+              "id": "Level.high",
+              "visibility": "pub",
+              "signature": "high = 2",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 65,
+                "column": 5
+              },
+              "rawValue": "2"
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "Ping",
+          "id": "Ping",
+          "visibility": "pub",
+          "signature": "struct Ping: Equatable, Codable",
+          "location": {
+            "file": "lib/src/messages/messages.vx",
+            "line": 2,
+            "column": 5
+          },
+          "doc": "A heartbeat sent both ways.",
+          "reexportedFrom": "src/messages",
+          "conformances": [
+            {
+              "kind": "builtin",
+              "name": "Equatable"
+            },
+            {
+              "kind": "builtin",
+              "name": "Codable"
+            }
+          ],
+          "codable": "derived",
+          "fields": [
+            {
+              "kind": "field",
+              "name": "id",
+              "id": "Ping.id",
+              "visibility": "pub",
+              "signature": "let id: int",
+              "location": {
+                "file": "lib/src/messages/messages.vx",
+                "line": 3,
+                "column": 9
+              },
+              "type": {
+                "kind": "builtin",
+                "name": "int"
+              },
+              "setter": "none",
+              "initParam": true
+            },
+            {
+              "kind": "field",
+              "name": "at",
+              "id": "Ping.at",
+              "visibility": "pub",
+              "signature": "let at: float = 0",
+              "location": {
+                "file": "lib/src/messages/messages.vx",
+                "line": 4,
+                "column": 9
+              },
+              "type": {
+                "kind": "builtin",
+                "name": "float"
+              },
+              "setter": "none",
+              "initParam": true,
+              "default": "0"
+            }
+          ]
+        },
+        {
+          "kind": "typedef",
+          "name": "Queue",
+          "id": "Queue",
+          "visibility": "pub",
+          "signature": "typedef Queue<T: Codable> = [ToHost<T>]",
+          "location": {
+            "file": "lib/hostkit.vx",
+            "line": 85,
+            "column": 5
+          },
+          "doc": "A list of pending messages.",
+          "typeParams": [
+            {
+              "name": "T",
+              "constraints": [
+                {
+                  "kind": "builtin",
+                  "name": "Codable"
+                }
+              ]
+            }
+          ],
+          "type": {
+            "kind": "list",
+            "element": {
+              "kind": "named",
+              "module": "",
+              "name": "ToHost",
+              "args": [
+                {
+                  "kind": "typeParam",
+                  "name": "T"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "kind": "interface",
+          "name": "Receiver",
+          "id": "Receiver",
+          "visibility": "pub",
+          "signature": "interface Receiver: Equatable",
+          "location": {
+            "file": "lib/hostkit.vx",
+            "line": 72,
+            "column": 5
+          },
+          "doc": "Something that can receive messages.",
+          "conformances": [
+            {
+              "kind": "builtin",
+              "name": "Equatable"
+            }
+          ],
+          "members": [
+            {
+              "kind": "method",
+              "name": "receive",
+              "id": "Receiver.receive",
+              "visibility": "pub",
+              "signature": "fn receive(event: HostEvent) throws(HostError)",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 74,
+                "column": 5
+              },
+              "doc": "Handles one [HostEvent].",
+              "links": [
+                {
+                  "ref": "HostEvent",
+                  "kind": "declaration",
+                  "target": {
+                    "module": "",
+                    "id": "HostEvent"
+                  }
+                }
+              ],
+              "params": [
+                {
+                  "name": "event",
+                  "type": {
+                    "kind": "named",
+                    "module": "",
+                    "name": "HostEvent"
+                  }
+                }
+              ],
+              "throws": {
+                "kind": "named",
+                "module": "",
+                "name": "HostError"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "extensionType",
+          "name": "ScreenId",
+          "id": "ScreenId",
+          "visibility": "pub",
+          "signature": "extension type ScreenId(value: int): Equatable, Hashable",
+          "location": {
+            "file": "lib/hostkit.vx",
+            "line": 78,
+            "column": 5
+          },
+          "doc": "An identifier the host assigns.",
+          "conformances": [
+            {
+              "kind": "builtin",
+              "name": "Equatable"
+            },
+            {
+              "kind": "builtin",
+              "name": "Hashable"
+            }
+          ],
+          "representation": {
+            "name": "value",
+            "type": {
+              "kind": "builtin",
+              "name": "int"
+            }
+          },
+          "members": [
+            {
+              "kind": "method",
+              "name": "next",
+              "id": "ScreenId.next",
+              "visibility": "pub",
+              "signature": "fn next() -> ScreenId",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 79,
+                "column": 9
+              },
+              "result": {
+                "kind": "named",
+                "module": "",
+                "name": "ScreenId"
+              }
+            },
+            {
+              "kind": "operator",
+              "name": "+",
+              "id": "ScreenId.plus",
+              "visibility": "pub",
+              "signature": "operator +(other: ScreenId) -> ScreenId",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 81,
+                "column": 9
+              },
+              "params": [
+                {
+                  "name": "other",
+                  "type": {
+                    "kind": "named",
+                    "module": "",
+                    "name": "ScreenId"
+                  }
+                }
+              ],
+              "result": {
+                "kind": "named",
+                "module": "",
+                "name": "ScreenId"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "Store",
+          "id": "Store",
+          "visibility": "pub",
+          "signature": "struct Store: Identity",
+          "location": {
+            "file": "lib/hostkit.vx",
+            "line": 43,
+            "column": 5
+          },
+          "doc": "A piece of shared state, compared by identity, at a [geo.Point].",
+          "links": [
+            {
+              "ref": "geo.Point",
+              "kind": "declaration",
+              "target": {
+                "module": "geo",
+                "id": "Point"
+              }
+            }
+          ],
+          "conformances": [
+            {
+              "kind": "builtin",
+              "name": "Identity"
+            }
+          ],
+          "fields": [
+            {
+              "kind": "field",
+              "name": "count",
+              "id": "Store.count",
+              "visibility": "pub",
+              "signature": "count: int = 0",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 44,
+                "column": 9
+              },
+              "type": {
+                "kind": "builtin",
+                "name": "int"
+              },
+              "setter": "pub",
+              "initParam": true,
+              "default": "0"
+            },
+            {
+              "kind": "field",
+              "name": "at",
+              "id": "Store.at",
+              "visibility": "pub",
+              "signature": "at: geo.Point? = nil",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 45,
+                "column": 9
+              },
+              "type": {
+                "kind": "optional",
+                "wrapped": {
+                  "kind": "named",
+                  "module": "geo",
+                  "name": "Point"
+                }
+              },
+              "setter": "pub",
+              "initParam": true,
+              "default": "nil"
+            },
+            {
+              "kind": "field",
+              "name": "last",
+              "id": "Store.last",
+              "visibility": "pub",
+              "signature": "last = Ping(id: 0)",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 46,
+                "column": 9
+              },
+              "type": {
+                "kind": "named",
+                "module": "",
+                "name": "Ping"
+              },
+              "setter": "pub",
+              "initParam": true,
+              "default": "Ping(id: 0)"
+            }
+          ],
+          "members": [
+            {
+              "kind": "constant",
+              "name": "maxScreens",
+              "id": "Store.maxScreens",
+              "visibility": "pub",
+              "signature": "static const maxScreens: int = 8",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 49,
+                "column": 16
+              },
+              "doc": "The most screens open at once.",
+              "static": true,
+              "type": {
+                "kind": "builtin",
+                "name": "int"
+              },
+              "value": "8"
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "ToHost",
+          "id": "ToHost",
+          "visibility": "pub",
+          "signature": "struct ToHost<T: Codable>: Codable",
+          "location": {
+            "file": "lib/hostkit.vx",
+            "line": 10,
+            "column": 5
+          },
+          "doc": "A message sent to the host, carrying a [T].\n\nSend one with [send]; the host answers through [FromHost].",
+          "links": [
+            {
+              "ref": "FromHost",
+              "kind": "declaration",
+              "target": {
+                "module": "",
+                "id": "FromHost"
+              }
+            },
+            {
+              "ref": "T",
+              "kind": "parameter"
+            },
+            {
+              "ref": "send",
+              "kind": "declaration",
+              "target": {
+                "module": "",
+                "id": "ToHost.send"
+              }
+            }
+          ],
+          "typeParams": [
+            {
+              "name": "T",
+              "constraints": [
+                {
+                  "kind": "builtin",
+                  "name": "Codable"
+                }
+              ]
+            }
+          ],
+          "conformances": [
+            {
+              "kind": "builtin",
+              "name": "Codable"
+            }
+          ],
+          "codable": "derived",
+          "fields": [
+            {
+              "kind": "field",
+              "name": "channel",
+              "id": "ToHost.channel",
+              "visibility": "pub",
+              "signature": "let channel: string",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 12,
+                "column": 9
+              },
+              "doc": "The channel the message goes to.",
+              "type": {
+                "kind": "builtin",
+                "name": "string"
+              },
+              "setter": "none",
+              "initParam": true
+            },
+            {
+              "kind": "field",
+              "name": "body",
+              "id": "ToHost.body",
+              "visibility": "pub",
+              "signature": "let body: T",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 15,
+                "column": 9
+              },
+              "doc": "The payload.",
+              "type": {
+                "kind": "typeParam",
+                "name": "T"
+              },
+              "setter": "none",
+              "initParam": true
+            },
+            {
+              "kind": "field",
+              "name": "retries",
+              "id": "ToHost.retries",
+              "visibility": "private",
+              "signature": "pub(init) retries: int = 3",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 18,
+                "column": 5
+              },
+              "doc": "Given when the message is created, but read only here.",
+              "type": {
+                "kind": "builtin",
+                "name": "int"
+              },
+              "setter": "private",
+              "initParam": true,
+              "default": "3"
+            },
+            {
+              "kind": "field",
+              "name": "sent",
+              "id": "ToHost.sent",
+              "visibility": "pub",
+              "signature": "private(set) sent: bool = false",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 20,
+                "column": 9
+              },
+              "type": {
+                "kind": "builtin",
+                "name": "bool"
+              },
+              "setter": "private",
+              "initParam": true,
+              "default": "false"
+            },
+            {
+              "kind": "field",
+              "name": "trace",
+              "id": "ToHost.trace",
+              "visibility": "internal",
+              "signature": "trace: int = 0",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 21,
+                "column": 14
+              },
+              "type": {
+                "kind": "builtin",
+                "name": "int"
+              },
+              "setter": "internal",
+              "default": "0"
+            },
+            {
+              "kind": "field",
+              "name": "hidden",
+              "id": "ToHost.hidden",
+              "visibility": "private",
+              "signature": "hidden: int = 0",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 22,
+                "column": 5
+              },
+              "type": {
+                "kind": "builtin",
+                "name": "int"
+              },
+              "setter": "private",
+              "default": "0"
+            }
+          ],
+          "members": [
+            {
+              "kind": "method",
+              "name": "send",
+              "id": "ToHost.send",
+              "visibility": "pub",
+              "signature": "async fn send(timeout: float = 1.5) throws -> bool",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 25,
+                "column": 9
+              },
+              "doc": "Sends the message, waiting at most [timeout] seconds.",
+              "links": [
+                {
+                  "ref": "timeout",
+                  "kind": "parameter"
+                }
+              ],
+              "async": true,
+              "params": [
+                {
+                  "name": "timeout",
+                  "type": {
+                    "kind": "builtin",
+                    "name": "float"
+                  },
+                  "default": "1.5"
+                }
+              ],
+              "result": {
+                "kind": "builtin",
+                "name": "bool"
+              },
+              "throws": {
+                "kind": "builtin",
+                "name": "Error"
+              }
+            },
+            {
+              "kind": "property",
+              "name": "size",
+              "id": "ToHost.size",
+              "visibility": "pub",
+              "signature": "get size -> int",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 28,
+                "column": 9
+              },
+              "doc": "The length of [channel].",
+              "links": [
+                {
+                  "ref": "channel",
+                  "kind": "declaration",
+                  "target": {
+                    "module": "",
+                    "id": "ToHost.channel"
+                  }
+                }
+              ],
+              "accessor": "get",
+              "result": {
+                "kind": "builtin",
+                "name": "int"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "extension",
+          "name": "string",
+          "id": "extension-string",
+          "visibility": "pub",
+          "signature": "extension string",
+          "location": {
+            "file": "lib/hostkit.vx",
+            "line": 114,
+            "column": 5
+          },
+          "doc": "Adds a greeting to every string.",
+          "members": [
+            {
+              "kind": "method",
+              "name": "greet",
+              "id": "extension-string.greet",
+              "visibility": "pub",
+              "signature": "fn greet() -> string",
+              "location": {
+                "file": "lib/hostkit.vx",
+                "line": 115,
+                "column": 9
+              },
+              "result": {
+                "kind": "builtin",
+                "name": "string"
+              }
+            }
+          ],
+          "type": {
+            "kind": "builtin",
+            "name": "string"
+          }
+        },
+        {
+          "kind": "function",
+          "name": "first",
+          "id": "first",
+          "visibility": "pub",
+          "signature": "fn first<T>(items: [T], test: fn(T) -> bool) -> T?",
+          "location": {
+            "file": "lib/hostkit.vx",
+            "line": 88,
+            "column": 5
+          },
+          "doc": "Returns the first of [items] that [test] accepts, or nil.",
+          "links": [
+            {
+              "ref": "items",
+              "kind": "parameter"
+            },
+            {
+              "ref": "test",
+              "kind": "parameter"
+            }
+          ],
+          "typeParams": [
+            {
+              "name": "T"
+            }
+          ],
+          "params": [
+            {
+              "name": "items",
+              "type": {
+                "kind": "list",
+                "element": {
+                  "kind": "typeParam",
+                  "name": "T"
+                }
+              }
+            },
+            {
+              "name": "test",
+              "type": {
+                "kind": "function",
+                "params": [
+                  {
+                    "kind": "typeParam",
+                    "name": "T"
+                  }
+                ],
+                "result": {
+                  "kind": "builtin",
+                  "name": "bool"
+                }
+              }
+            }
+          ],
+          "result": {
+            "kind": "optional",
+            "wrapped": {
+              "kind": "typeParam",
+              "name": "T"
+            }
+          }
+        },
+        {
+          "kind": "function",
+          "name": "heartbeat",
+          "id": "heartbeat",
+          "visibility": "pub",
+          "signature": "fn heartbeat(last: Ping?) -> Ping",
+          "location": {
+            "file": "lib/hostkit.vx",
+            "line": 106,
+            "column": 5
+          },
+          "doc": "Answers a [Ping] with the next one.",
+          "links": [
+            {
+              "ref": "Ping",
+              "kind": "declaration",
+              "target": {
+                "module": "",
+                "id": "Ping"
+              }
+            }
+          ],
+          "params": [
+            {
+              "name": "last",
+              "type": {
+                "kind": "optional",
+                "wrapped": {
+                  "kind": "named",
+                  "module": "",
+                  "name": "Ping"
+                }
+              }
+            }
+          ],
+          "result": {
+            "kind": "named",
+            "module": "",
+            "name": "Ping"
+          }
+        },
+        {
+          "kind": "function",
+          "name": "hostkit_start",
+          "id": "hostkit_start",
+          "visibility": "private",
+          "signature": "export fn hostkit_start(width: int32, height: int32) -> bool",
+          "location": {
+            "file": "lib/hostkit.vx",
+            "line": 109,
+            "column": 1
+          },
+          "doc": "Starts the screens; the host calls it as `hostkit_start`.",
+          "export": true,
+          "cName": "hostkit_start",
+          "params": [
+            {
+              "name": "width",
+              "type": {
+                "kind": "builtin",
+                "name": "int32"
+              }
+            },
+            {
+              "name": "height",
+              "type": {
+                "kind": "builtin",
+                "name": "int32"
+              }
+            }
+          ],
+          "result": {
+            "kind": "builtin",
+            "name": "bool"
+          }
+        },
+        {
+          "kind": "function",
+          "name": "open",
+          "id": "open",
+          "visibility": "pub",
+          "signature": "fn open(name: string, options: [string: string] = [:], tags: (int, {string label})? = nil) throws(HostError) -> ScreenId",
+          "location": {
+            "file": "lib/hostkit.vx",
+            "line": 100,
+            "column": 5
+          },
+          "doc": "Opens the screen called [name] with [options].",
+          "links": [
+            {
+              "ref": "name",
+              "kind": "parameter"
+            },
+            {
+              "ref": "options",
+              "kind": "parameter"
+            }
+          ],
+          "params": [
+            {
+              "name": "name",
+              "type": {
+                "kind": "builtin",
+                "name": "string"
+              }
+            },
+            {
+              "name": "options",
+              "type": {
+                "kind": "map",
+                "key": {
+                  "kind": "builtin",
+                  "name": "string"
+                },
+                "value": {
+                  "kind": "builtin",
+                  "name": "string"
+                }
+              },
+              "default": "[:]"
+            },
+            {
+              "name": "tags",
+              "type": {
+                "kind": "optional",
+                "wrapped": {
+                  "kind": "record",
+                  "positional": [
+                    {
+                      "kind": "builtin",
+                      "name": "int"
+                    }
+                  ],
+                  "named": [
+                    {
+                      "name": "label",
+                      "type": {
+                        "kind": "builtin",
+                        "name": "string"
+                      }
+                    }
+                  ]
+                }
+              },
+              "default": "nil"
+            }
+          ],
+          "result": {
+            "kind": "named",
+            "module": "",
+            "name": "ScreenId"
+          },
+          "throws": {
+            "kind": "named",
+            "module": "",
+            "name": "HostError"
+          }
+        },
+        {
+          "kind": "function",
+          "name": "read",
+          "id": "read",
+          "visibility": "pub",
+          "signature": "fn read(text: string, at: SourceLocation? = nil) throws(json.JsonError) -> json.Json",
+          "location": {
+            "file": "lib/hostkit.vx",
+            "line": 103,
+            "column": 5
+          },
+          "doc": "Reads a message the host wrote, with [Ping] as its fallback.",
+          "links": [
+            {
+              "ref": "Ping",
+              "kind": "declaration",
+              "target": {
+                "module": "",
+                "id": "Ping"
+              }
+            }
+          ],
+          "params": [
+            {
+              "name": "text",
+              "type": {
+                "kind": "builtin",
+                "name": "string"
+              }
+            },
+            {
+              "name": "at",
+              "type": {
+                "kind": "optional",
+                "wrapped": {
+                  "kind": "named",
+                  "module": "vex:core",
+                  "name": "SourceLocation"
+                }
+              },
+              "default": "nil"
+            }
+          ],
+          "result": {
+            "kind": "named",
+            "module": "vex:json",
+            "name": "Json"
+          },
+          "throws": {
+            "kind": "named",
+            "module": "vex:json",
+            "name": "JsonError"
+          }
+        },
+        {
+          "kind": "function",
+          "name": "show",
+          "id": "show",
+          "visibility": "pub",
+          "signature": "fn show(name: string)",
+          "location": {
+            "file": "lib/hostkit.vx",
+            "line": 97,
+            "column": 5
+          },
+          "doc": "Opens a screen; use [open] instead.",
+          "links": [
+            {
+              "ref": "open",
+              "kind": "declaration",
+              "target": {
+                "module": "",
+                "id": "open"
+              }
+            }
+          ],
+          "deprecated": {
+            "message": "use open"
+          },
+          "params": [
+            {
+              "name": "name",
+              "type": {
+                "kind": "builtin",
+                "name": "string"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "geo",
+      "path": "geo",
+      "doc": "Points on the screen.",
+      "declarations": [
+        {
+          "kind": "struct",
+          "name": "Point",
+          "id": "Point",
+          "visibility": "pub",
+          "signature": "struct Point: Equatable, Codable",
+          "location": {
+            "file": "lib/geo/geo.vx",
+            "line": 4,
+            "column": 5
+          },
+          "doc": "A point in logical pixels.",
+          "conformances": [
+            {
+              "kind": "builtin",
+              "name": "Equatable"
+            },
+            {
+              "kind": "builtin",
+              "name": "Codable"
+            }
+          ],
+          "codable": "derived",
+          "fields": [
+            {
+              "kind": "field",
+              "name": "x",
+              "id": "Point.x",
+              "visibility": "pub",
+              "signature": "let x: float",
+              "location": {
+                "file": "lib/geo/geo.vx",
+                "line": 5,
+                "column": 9
+              },
+              "type": {
+                "kind": "builtin",
+                "name": "float"
+              },
+              "setter": "none",
+              "initParam": true
+            },
+            {
+              "kind": "field",
+              "name": "y",
+              "id": "Point.y",
+              "visibility": "pub",
+              "signature": "let y: float",
+              "location": {
+                "file": "lib/geo/geo.vx",
+                "line": 6,
+                "column": 9
+              },
+              "type": {
+                "kind": "builtin",
+                "name": "float"
+              },
+              "setter": "none",
+              "initParam": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

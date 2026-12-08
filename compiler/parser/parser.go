@@ -35,6 +35,10 @@ type parser struct {
 	errs    diag.List
 	warns   diag.List
 
+	// The lines that start with an attribute, which may stand between a
+	// doc comment and its declaration.
+	attrLines map[int]bool
+
 	// Set while parsing an `if`, `while` or `for` header, where `{` starts
 	// the body instead of a trailing block.
 	noTrailing bool
@@ -89,10 +93,10 @@ func Parse(f *diag.File) (*ast.File, error) {
 		return nil, err
 	}
 	markInternal(toks)
-	p := &parser{file: f, toks: toks}
+	p := &parser{file: f, toks: toks, attrLines: map[int]bool{}}
 	file := p.parseFile()
 	file.Warnings = p.warns
-	attachDocs(file, docs, toks[0].Pos.Line)
+	attachDocs(file, docs, toks[0].Pos.Line, p.attrLines)
 	if len(p.errs) > 0 {
 		return file, p.errs
 	}
@@ -100,10 +104,11 @@ func Parse(f *diag.File) (*ast.File, error) {
 }
 
 // Sets the Doc of each declaration and member in [file] that starts on
-// the line after a doc comment in [docs], and the file's own Doc from a
-// comment before [firstLine], the line of the first token, that no
-// declaration takes.
-func attachDocs(file *ast.File, docs []lexer.Doc, firstLine int) {
+// the line after a doc comment in [docs], or after attributes on the
+// [attrLines] that follow it, and the file's own Doc from a comment
+// before [firstLine], the line of the first token, that no declaration
+// takes.
+func attachDocs(file *ast.File, docs []lexer.Doc, firstLine int, attrLines map[int]bool) {
 	if len(docs) == 0 {
 		return
 	}
@@ -115,6 +120,9 @@ func attachDocs(file *ast.File, docs []lexer.Doc, firstLine int) {
 		line := n.Pos().Line
 		if dep := ast.DeprecationOf(n); dep != nil {
 			line = dep.Pos().Line
+		}
+		for _, ok := byLine[line]; !ok && attrLines[line-1]; _, ok = byLine[line] {
+			line--
 		}
 		if text, ok := byLine[line]; ok {
 			*doc = text
@@ -3655,6 +3663,7 @@ func (p *parser) attributes() attrs {
 	var a attrs
 	for p.at(lexer.At) {
 		start := p.next().Pos
+		p.attrLines[start.Line] = true
 		name := p.tok()
 		if name.Kind == lexer.Ident && name.Pos.Offset != start.Offset+1 {
 			p.fail(name, "write @"+name.Text, "an attribute's name follows '@' without a space")

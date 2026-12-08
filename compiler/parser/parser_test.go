@@ -1352,6 +1352,30 @@ func TestDocCommentAboveFirstDeclIsNotModuleDoc(t *testing.T) {
 	}
 }
 
+func TestDocCommentAboveAttributes(t *testing.T) {
+	f, errs := parse(t, `/// Events.
+@nonExhaustive
+@deprecated("use Other")
+pub enum Event { a }
+
+/// A size.
+@valueStruct
+struct Size {
+    /// Debug only.
+    @debugOnly
+    pub let trace: int = 0
+}
+`)
+	if errs != nil {
+		t.Fatal(errs)
+	}
+	e := f.Decls[0].(*ast.EnumDecl)
+	s := f.Decls[1].(*ast.StructDecl)
+	if e.Doc != "Events." || s.Doc != "A size." || s.Fields[0].Doc != "Debug only." {
+		t.Errorf("docs %q, %q, %q", e.Doc, s.Doc, s.Fields[0].Doc)
+	}
+}
+
 func TestDeprecated(t *testing.T) {
 	f, errs := parse(t, `/// Old.
 @deprecated("use b()")

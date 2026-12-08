@@ -32,6 +32,10 @@ type Module struct {
 	// The name of the module's HTML page, set by [NewSet] so that no two
 	// pages of a set share a name.
 	page string
+
+	// The `export fn`s that aren't `pub`, which C code calls and so the
+	// API description lists, though the documentation doesn't.
+	exports []*Decl
 }
 
 // The kind of a documented declaration.
@@ -89,6 +93,16 @@ type Decl struct {
 	// The file and line the declaration starts on.
 	File string
 	Line int
+
+	// The column the declaration starts on.
+	col int
+
+	// The syntax tree node and doc comment the declaration comes from,
+	// and the builder state of its file, from which the API description
+	// reads types.
+	node    ast.Node
+	comment string
+	from    *builder
 }
 
 // Returns the fragment that identifies [d] on its module's page, such as
@@ -395,10 +409,14 @@ func FromModuleWith(m *modules.Module, all bool, info *types.Info) *Module {
 			dm.Doc = tree.Doc
 		}
 		b.file = m.Files[i].Name
+		b.source = m.SourcePath(m.Files[i])
 		b.imports = m.Imports[m.Files[i]]
+		b.self = &builder{mod: dm, file: b.file, source: b.source, all: all, info: info, src: m, imports: b.imports}
 		for _, d := range tree.Decls {
 			if x := b.decl(d); x != nil {
 				dm.Decls = append(dm.Decls, x)
+			} else if f, ok := d.(*ast.FuncDecl); ok && f.Export {
+				dm.exports = append(dm.exports, b.fn(f, nil))
 			}
 		}
 	}
@@ -409,7 +427,15 @@ func FromModuleWith(m *modules.Module, all bool, info *types.Info) *Module {
 type builder struct {
 	mod  *Module
 	file string
-	all  bool
+
+	// The file as [modules.Module.SourcePath] gives it.
+	source string
+	all    bool
+
+	// A copy of the builder's state for the file being read, which the
+	// declarations of the file keep.
+	self *builder
+
 	info *types.Info
 
 	// The module being documented, and the imports of the file being
@@ -473,7 +499,8 @@ func (b *builder) typeOf(e ast.Expr) string {
 }
 
 func (b *builder) new(kind Kind, name string, n ast.Node, doc string) *Decl {
-	d := &Decl{Kind: kind, Name: name, Doc: doc, Module: b.mod, File: b.file, Line: n.Pos().Line}
+	d := &Decl{Kind: kind, Name: name, Doc: doc, Module: b.mod, File: b.file, Line: n.Pos().Line,
+		col: n.Pos().Col, node: n, comment: doc, from: b.self}
 	if dep := ast.DeprecationOf(n); dep != nil {
 		msg := dep.Message
 		d.Deprecated = &msg
