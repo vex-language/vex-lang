@@ -77,7 +77,7 @@ name = "%s"
 summary = "List devices"
 
 [project]
-table = "app"
+tables = ["app", "module"]
 commands = ["run", "build", "test", "clean"]
 
 [[template]]
@@ -195,6 +195,9 @@ func TestClaimedProjects(t *testing.T) {
 	writeTree(t, base, map[string]string{
 		"app/package.toml":       "[package]\nname = \"app\"\n\n[app]\nios = \"26.0\"\n",
 		"sub/package.toml":       "[package]\nname = \"sub\"\n\n[app.ios]\nteam = \"X\"\n",
+		"module/package.toml":    "[package]\nname = \"module\"\n\n[module]\nid = \"m\"\n",
+		"android/package.toml":   "[package]\nname = \"android\"\n\n[module.android]\nnamespace = \"m\"\n",
+		"assets/package.toml":    "[package]\nname = \"assets\"\n\n[assets]\nicons = \"x\"\n",
 		"plain/package.toml":     "[package]\nname = \"plain\"\n",
 		"plain/main.vx":          "fn main() {}\n",
 		"plain/ios/Info.plist":   "",
@@ -233,6 +236,16 @@ func TestClaimedProjects(t *testing.T) {
 	if code, out, _ := runCLI("build", "--target", "ios", "sub"); code != exitOK || !strings.Contains(out, "args=build|--target|ios|sub ") || !strings.Contains(out, "cwd="+filepath.Base(base)) {
 		t.Errorf("project by argument: %d %q", code, out)
 	}
+	// Every table the extension claims marks a project, with its tables.
+	for _, dir := range []string{"module", "android"} {
+		if code, out, _ := runCLI("build", dir); code != exitOK || !strings.Contains(out, "args=build|"+dir+" VEX_EXTENSION=ui") {
+			t.Errorf("claimed by [%s]: %d %q", dir, code, out)
+		}
+	}
+	// A table no extension claims marks nothing.
+	if code, out, _ := runCLI("clean", "--bogus", "assets"); code != exitUsage || out != "" {
+		t.Errorf("[assets] was claimed: %d %q", code, out)
+	}
 	// Without [app] the built-ins run, even with ios/ and android/ folders.
 	chdir(t, filepath.Join(base, "plain"))
 	if code, out, errOut := runCLI("clean", "--bogus"); code != exitUsage || out != "" || !strings.Contains(errOut, "Usage: vex clean") {
@@ -258,6 +271,45 @@ func TestClaimedProjectWithoutExtension(t *testing.T) {
 		t.Errorf("code %d, output %q, stderr %q", code, out, errOut)
 	}
 }
+
+func TestClaimedTableWithoutExtension(t *testing.T) {
+	t.Setenv(extensionEnv, "")
+	root := t.TempDir()
+	old := sdkRoot
+	sdkRoot = func() string { return root }
+	t.Cleanup(func() { sdkRoot = old })
+	// Only [app] needs an extension; another table no installed extension
+	// claims leaves the project to the built-ins.
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{"package.toml": "[package]\nname = \"m\"\n\n[module]\n"})
+	chdir(t, dir)
+	if code, out, errOut := runCLI("clean", "--bogus"); code != exitUsage || out != "" || !strings.Contains(errOut, "Usage: vex clean") {
+		t.Errorf("code %d, output %q, stderr %q", code, out, errOut)
+	}
+	// Two extensions that claim one table stop every claimed command,
+	// naming both.
+	addExtension(t, root, "ui", modules.Version(), "devices")
+	addExtension(t, root, "kit", modules.Version(), "kit")
+	if err := os.WriteFile(filepath.Join(root, extensions.Folder, "kit", extensions.ManifestFile), []byte(fmt.Sprintf(fakeManifestTables, "kit", modules.Version())), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := "the extensions kit and ui both add the projects with [module] in package.toml"
+	if code, out, errOut := runCLI("run"); code != exitError || out != "" || !strings.Contains(errOut, want) {
+		t.Errorf("clash: code %d, output %q, stderr %q", code, out, errOut)
+	}
+}
+
+// A manifest that only claims projects, those with [module].
+const fakeManifestTables = `[extension]
+name = "%s"
+version = "1.0.0"
+vex = "%s"
+exec = "bin/vex-fake"
+
+[project]
+tables = ["module"]
+commands = ["run"]
+`
 
 func TestLoopGuard(t *testing.T) {
 	fakeSDK(t, "ui", modules.Version(), "devices")
@@ -462,7 +514,7 @@ func TestExtensionHelp(t *testing.T) {
 	t.Setenv(extensionEnv, "")
 	fakeSDK(t, "ui", modules.Version(), "devices")
 	code, out, _ := runCLI("help")
-	for _, want := range []string{"\nui 0.3.0: Native apps\n", "  devices                List devices\n", "in projects with [app] in package.toml", "new --app", "vex-<command> on the PATH"} {
+	for _, want := range []string{"\nui 0.3.0: Native apps\n", "  devices                List devices\n", "in projects with [app] or [module] in package.toml", "new --app", "vex-<command> on the PATH"} {
 		if code != exitOK || !strings.Contains(out, want) {
 			t.Errorf("help lacks %q:\n%s", want, out)
 		}
@@ -470,7 +522,7 @@ func TestExtensionHelp(t *testing.T) {
 	if code, out, _ := runCLI("help", "devices"); code != exitOK || out != "fake help for devices\n" {
 		t.Errorf("help devices: %d %q", code, out)
 	}
-	if code, out, _ := runCLI("help", "run"); code != exitOK || !strings.HasPrefix(out, "Usage: vex run") || !strings.HasSuffix(out, "In a project with [app] in package.toml, vex run goes to the extension ui:\n\nfake help for run\n") {
+	if code, out, _ := runCLI("help", "run"); code != exitOK || !strings.HasPrefix(out, "Usage: vex run") || !strings.HasSuffix(out, "In a project with [app] or [module] in package.toml, vex run goes to the extension ui:\n\nfake help for run\n") {
 		t.Errorf("help run: %d %q", code, out)
 	}
 	if code, out, _ := runCLI("help", "new"); code != exitOK || !strings.Contains(out, "--app") || !strings.Contains(out, `the app id (default "com.example.{{name}}")`) {
