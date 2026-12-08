@@ -479,3 +479,30 @@ func TestRunChecksStatusOnExitZero(t *testing.T) {
 		t.Error("a missing status passed")
 	}
 }
+
+func TestRemove(t *testing.T) {
+	f := adbtest.Install(t, adbtest.Config{})
+	s := open(t, f)
+	file := filepath.Join(t.TempDir(), "p")
+	os.WriteFile(file, []byte("x"), 0o644)
+	for _, rel := range []string{"a/p", "b/p"} {
+		if err := s.Push(file, rel); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Remove("a"); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(f.Tmp(), filepath.Base(s.Dir))
+	if _, err := os.Stat(filepath.Join(dir, "a")); err == nil {
+		t.Error("a is still there")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "b", "p")); err != nil {
+		t.Error("b went too")
+	}
+	for _, bad := range []string{"", "..", "/", "../x"} {
+		if s.Remove(bad) == nil {
+			t.Errorf("removed %q", bad)
+		}
+	}
+}

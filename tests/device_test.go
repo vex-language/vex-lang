@@ -80,12 +80,18 @@ func openDevice(t *testing.T, system cc.Target) *device {
 // like running it on this computer, and returns what it wrote to standard
 // output and error. It fails as a program that exits with an error does,
 // and when it runs longer than [programTimeout].
-func (d *device) run(exe string, stdin []byte, env []string) ([]byte, []byte, error) {
+func (d *device) run(exe string, stdin []byte, env []string) (_, _ []byte, err error) {
 	d.slots <- struct{}{}
 	defer func() { <-d.slots }()
 	n := <-d.next
 	d.next <- n + 1
 	rel := fmt.Sprintf("run%d", n)
+	// Each run's folder goes at once, so a long suite doesn't fill the device.
+	defer func() {
+		if rmErr := d.session.Remove(rel); rmErr != nil && err == nil {
+			err = rmErr
+		}
+	}()
 	name := filepath.Join(rel, "program")
 	if err := d.session.Push(exe, name); err != nil {
 		return nil, nil, err

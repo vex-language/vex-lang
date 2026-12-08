@@ -48,6 +48,12 @@ func TestDeviceRunner(t *testing.T) {
 	if left := f.Left(); len(left) != 0 {
 		t.Errorf("left %v on the device", left)
 	}
+	calls := strings.Join(f.Calls(), "\n")
+	for _, run := range []string{"run0", "run1"} {
+		if !strings.Contains(calls, "rm -rf '/data/local/tmp/") || !strings.Contains(calls, "/"+run+"'") {
+			t.Errorf("%s wasn't removed after its run:\n%s", run, calls)
+		}
+	}
 	for _, c := range f.Calls() {
 		if c != "[devices]" && c != "[version]" && !strings.HasPrefix(c, "[-s][fake-1][") {
 			t.Errorf("a call without -s: %s", c)

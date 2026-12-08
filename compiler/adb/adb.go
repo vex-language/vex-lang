@@ -509,6 +509,15 @@ func (s *Session) finish(res Result, err error, status string) (Result, error) {
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
+		out, serr := capture(s.ADB, s.Serial, "shell", "-T", "cat "+quote(status))
+		n, perr := strconv.Atoi(strings.TrimSpace(out))
+		if serr != nil || perr != nil {
+			if res.TimedOut || res.Stopped != nil {
+				return res, nil
+			}
+			return res, fmt.Errorf("adb ended the run on device %s without saying how the program ended: its exit status file is missing or unreadable", s.Serial)
+		}
+		res.Code = n
 		return res, nil
 	case !errors.As(err, &exit):
 		return res, err
