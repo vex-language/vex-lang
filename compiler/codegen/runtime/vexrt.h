@@ -46,8 +46,10 @@
 #include <shellapi.h>
 #else
 #include <fcntl.h>
+#include <paths.h>
 #include <poll.h>
 #include <pthread.h>
+#include <spawn.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
@@ -564,6 +566,9 @@ struct vx_task {
     struct vx_future *waiting;// the future it waits for, while it waits
     vx_task **parked;         // where it is kept while it waits on a stream
     vx_task *parent;          // the task that started it; cancelling one cancels the other
+    vx_task *kids;            // the tasks it started that are still live, newest first
+    vx_task *kid_prev, *kid_next;  // in its parent's list of live tasks
+    size_t slot;              // one more than its index in [vx_tasks], or 0
     struct vx_scope *scope;   // the task scope it was launched in, or NULL
     vx_task *scope_prev, *scope_next;  // in its scope's list of live tasks
     vx_frame *frames;         // its innermost call, while it isn't running
@@ -1001,12 +1006,11 @@ VX_FN inline bool vx_fatal_hooked(void) { return vx_fatal_hooks_len > 0 || vx_fa
 // The message of a stack overflow that ends the program.
 VX_DATA char vx_fatal_text[256];
 
-// Calls the hook for a crash caught in a signal or exception handler:
-// the fatal signal [sig] or Windows exception [code] with the message
-// [msg], or a stack overflow, [overflow] as in [vx_fatal_info]. Ends the
-// program when the hook fails again; otherwise returns, for the handler
-// to end it as it always does.
-VX_FN void vx_fatal_signal(const char *msg, int overflow, int sig, unsigned long code) {
+// Records a crash caught in a signal or exception handler as the fatal
+// error: the fatal signal [sig] or Windows exception [code] with the
+// message [msg], or a stack overflow, [overflow] as in [vx_fatal_info].
+// Ends the program when a hook fails this way.
+VX_FN void vx_fatal_signal_record(const char *msg, int overflow, int sig, unsigned long code) {
     VX_KEEP(msg);
     vx_fatal_claim();
     if (overflow) {
@@ -1025,6 +1029,13 @@ VX_FN void vx_fatal_signal(const char *msg, int overflow, int sig, unsigned long
     vx_fatal_info.sig = sig;
     vx_fatal_info.code = code;
     vx_fatal_trace(vx_top ? vx_top->line : 0);
+}
+
+// Calls the hooks for a crash caught in a signal or exception handler, as
+// [vx_fatal_signal_record] takes it. Ends the program when a hook fails
+// again; otherwise returns, for the handler to end it as it always does.
+VX_FN void vx_fatal_signal(const char *msg, int overflow, int sig, unsigned long code) {
+    vx_fatal_signal_record(msg, overflow, sig, code);
     vx_fatal_call_hooks();
 }
 
@@ -2799,14 +2810,97 @@ VX_DATA VX_TLS size_t vx_stack_limit;
 // The message of a fault that ends the program.
 VX_DATA char vx_fault_text[96];
 
+// The size of the stack the fatal error hooks run on after a fault, whose
+// lowest page is a guard.
+#define VX_HOOK_STACK ((size_t)256 << 10)
+
+// The stack the fatal error hooks run on after a fault, made on first use.
+VX_DATA VX_TLS char *vx_hook_stack;
+
+// Calls the hooks left, then ends the program with the first fatal error.
+__attribute__((noreturn))
+VX_FN void vx_fatal_resume(void) {
+    vx_fatal_call_hooks();
+    vx_fatal_finish();
+}
+
+// Makes the signal handler whose context is [ctx] return into
+// [vx_fatal_resume] at the top of the hook stack, rather than run the
+// hooks on the small, unguarded signal stack, where one that overflows
+// could only crash. Leaving the handler also lets a second fault, such as
+// an overflow of a hook, come back to it on the signal stack. Returns
+// false when the hook stack can't be made, on a CPU it doesn't know, and
+// under the address sanitizer, which would take the stack it doesn't know
+// for a bug.
+VX_FN bool vx_fatal_redirect(void *ctx) {
+#if defined(__SANITIZE_ADDRESS__)
+    (void)ctx;
+    return false;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+    (void)ctx;
+    return false;
+#endif
+#endif
+    if (!vx_hook_stack) {
+        char *p = mmap(NULL, VX_HOOK_STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (p == MAP_FAILED) return false;
+        mprotect(p, (size_t)getpagesize(), PROT_NONE);
+        vx_hook_stack = p;
+    }
+    uintptr_t top = ((uintptr_t)vx_hook_stack + VX_HOOK_STACK) & ~(uintptr_t)15;
+    uintptr_t fn = (uintptr_t)vx_fatal_resume;
+    ucontext_t *uc = ctx;
+#if defined(__APPLE__) && defined(__aarch64__)
+    __darwin_arm_thread_state64_set_pc_fptr(uc->uc_mcontext->__ss, (void *)fn);
+    __darwin_arm_thread_state64_set_lr_fptr(uc->uc_mcontext->__ss, NULL);
+    __darwin_arm_thread_state64_set_sp(uc->uc_mcontext->__ss, top);
+    __darwin_arm_thread_state64_set_fp(uc->uc_mcontext->__ss, 0);
+#elif defined(__APPLE__) && defined(__x86_64__)
+    // As after a call, which pushed the return address.
+    uc->uc_mcontext->__ss.__rip = fn;
+    uc->uc_mcontext->__ss.__rsp = top - 8;
+    uc->uc_mcontext->__ss.__rbp = 0;
+#elif defined(__linux__) && defined(__aarch64__)
+    uc->uc_mcontext.pc = fn;
+    uc->uc_mcontext.sp = top;
+    uc->uc_mcontext.regs[29] = 0;
+    uc->uc_mcontext.regs[30] = 0;
+#elif defined(__linux__) && defined(__x86_64__)
+    uc->uc_mcontext.gregs[REG_RIP] = (greg_t)fn;
+    uc->uc_mcontext.gregs[REG_RSP] = (greg_t)(top - 8);
+    uc->uc_mcontext.gregs[REG_RBP] = 0;
+#elif defined(__linux__) && defined(__arm__)
+    // The low bit of a Thumb function's address selects Thumb state.
+    uc->uc_mcontext.arm_pc = fn & ~(uintptr_t)1;
+    if (fn & 1) uc->uc_mcontext.arm_cpsr |= 0x20;
+    else uc->uc_mcontext.arm_cpsr &= ~(unsigned long)0x20;
+    uc->uc_mcontext.arm_sp = top;
+    uc->uc_mcontext.arm_lr = 0;
+    uc->uc_mcontext.arm_fp = 0;
+#else
+    (void)top;
+    (void)fn;
+    (void)uc;
+    return false;
+#endif
+    return true;
+}
+
 // Turns a crash just below the stack into a readable error: it means the
 // program ran out of stack, almost always through endless recursion.
+// A fault while the hooks run, as when one overflows the hook stack, ends
+// that hook, and the ones left run on a fresh hook stack.
 VX_FN void vx_on_fault(int sig, siginfo_t *info, void *ctx) {
-    (void)ctx;
+    if (vx_fatal_mine && vx_fatal_hooks_len > 0 && vx_fatal_redirect(ctx)) return;
     uintptr_t addr = (uintptr_t)info->si_addr, base = (uintptr_t)vx_stack_base;
     bool task_guard = vx_cur && vx_cur->stack && addr >= (uintptr_t)vx_cur->stack && addr < (uintptr_t)vx_cur->stack + VX_STACK_GUARD;
     if (task_guard || ((!vx_cur || vx_cur == &vx_main_task || vx_tstack_cur) && addr < base && base - addr <= vx_stack_limit + ((size_t)1 << 20))) {
-        if (vx_fatal_hooked()) vx_fatal_signal(NULL, task_guard ? 2 : 1, 0, 0);
+        if (vx_fatal_hooked()) {
+            vx_fatal_signal_record(NULL, task_guard ? 2 : 1, 0, 0);
+            if (vx_fatal_hooks_len > 0 && vx_fatal_redirect(ctx)) return;
+            vx_fatal_call_hooks();
+        }
         vx_overflow_report(task_guard);
         _exit(1);
     }
@@ -2818,7 +2912,9 @@ VX_FN void vx_on_fault(int sig, siginfo_t *info, void *ctx) {
                        sig, sig == SIGSEGV ? "segmentation fault" : "bus error");
     if (len > 0 && vx_fatal_hooked()) {
         snprintf(vx_fault_text, sizeof vx_fault_text, "%.*s", len - 8, msg + 7);
-        vx_fatal_signal(vx_fault_text, 0, sig, 0);
+        vx_fatal_signal_record(vx_fault_text, 0, sig, 0);
+        if (vx_fatal_hooks_len > 0 && vx_fatal_redirect(ctx)) return;
+        vx_fatal_call_hooks();
     }
     if (len > 0) {
         ssize_t n = write(STDERR_FILENO, msg, (size_t)len);
@@ -3119,6 +3215,27 @@ VX_FN inline int64_t vx_utf8_width(vx_str s, int64_t i) {
         if (((unsigned char)s.ptr[i + k] & 0xC0) != 0x80) return 1;
     }
     return n;
+}
+
+// Returns the length of the valid UTF-8 sequence starting at [p], of the
+// [n] bytes there, or 0 when none starts there: overlong forms, surrogates
+// and code points past U+10FFFF are rejected.
+VX_FN inline int vx_utf8_valid(const unsigned char *p, int64_t n) {
+    unsigned c = p[0];
+    if (c < 0x80) return 1;
+    int k;
+    uint32_t cp, min;
+    if (c >= 0xC2 && c < 0xE0) k = 1, cp = c & 0x1F, min = 0x80;
+    else if (c >= 0xE0 && c < 0xF0) k = 2, cp = c & 0x0F, min = 0x800;
+    else if (c >= 0xF0 && c < 0xF5) k = 3, cp = c & 0x07, min = 0x10000;
+    else return 0;
+    if (n <= k) return 0;
+    for (int j = 1; j <= k; j++) {
+        if ((p[j] & 0xC0) != 0x80) return 0;
+        cp = cp << 6 | (p[j] & 0x3F);
+    }
+    if (cp < min || cp > 0x10FFFF || (cp >= 0xD800 && cp < 0xE000)) return 0;
+    return k + 1;
 }
 
 // Returns the number of characters (code points) in [s].
@@ -4015,7 +4132,9 @@ VX_FN vx_list *vx_bytes_new(int64_t n, const void *items) { return vx_list_make(
 VX_FN vx_list *vx_bytes_count(int64_t n, int line) {
     if (n < 0) vx_fail(line, "Bytes(count:) needs a count of 0 or more, found %" PRId64, n);
     vx_list *b = vx_list_make(1, 0, n, NULL, 0);
-    memset(b->data, 0, (size_t)n);
+    // A large object comes zeroed from the system, which hands out its
+    // pages only once they are touched.
+    if ((size_t)b->cap <= VX_SMALL_MAX) memset(b->data, 0, (size_t)n);
     b->len = n;
     return b;
 }
@@ -4104,24 +4223,9 @@ VX_FN vx_str vx_bytes_utf8(vx_list *b) {
     const unsigned char *p = (const unsigned char *)b->data;
     int64_t n = b->len;
     for (int64_t i = 0; i < n;) {
-        unsigned c = p[i];
-        if (c < 0x80) {
-            i++;
-            continue;
-        }
-        int k;
-        uint32_t cp, min;
-        if (c >= 0xC2 && c < 0xE0) k = 1, cp = c & 0x1F, min = 0x80;
-        else if (c >= 0xE0 && c < 0xF0) k = 2, cp = c & 0x0F, min = 0x800;
-        else if (c >= 0xF0 && c < 0xF5) k = 3, cp = c & 0x07, min = 0x10000;
-        else return (vx_str){NULL, 0};
-        if (n - i <= k) return (vx_str){NULL, 0};
-        for (int j = 1; j <= k; j++) {
-            if ((p[i + j] & 0xC0) != 0x80) return (vx_str){NULL, 0};
-            cp = cp << 6 | (p[i + j] & 0x3F);
-        }
-        if (cp < min || cp > 0x10FFFF || (cp >= 0xD800 && cp < 0xE000)) return (vx_str){NULL, 0};
-        i += k + 1;
+        int w = vx_utf8_valid(p + i, n - i);
+        if (!w) return (vx_str){NULL, 0};
+        i += w;
     }
     return vx_str_new(b->data, n);
 }
@@ -5638,6 +5742,12 @@ VX_FN bool vx_json_string(const char *s, int64_t n, int64_t *i) {
     while (*i < n && s[*i] != '"') {
         unsigned char c = (unsigned char)s[*i];
         if (c < 0x20) return vx_json_fail(s, *i, "control character in a string");
+        if (c >= 0x80) {
+            int w = vx_utf8_valid((const unsigned char *)s + *i, n - *i);
+            if (!w) return vx_json_fail(s, *i, "invalid UTF-8 in a string");
+            *i += w;
+            continue;
+        }
         if (c == '\\') {
             (*i)++;
             if (*i >= n) break;
@@ -5949,13 +6059,14 @@ VX_FN inline int vx_jd_next(vx_jd *d, char close) {
 }
 
 // Returns the high bit of each of the 8 bytes of [w] that is a quote, a
-// backslash or a control character. Bits above the first may be wrong,
-// as a byte test borrows from the bytes after a match, but the first is
-// exact, and there is one whenever a byte matches.
+// backslash, a control character or not ASCII, which is checked as UTF-8.
+// Bits above the first may be wrong, as a byte test borrows from the
+// bytes after a match, but the first is exact, and there is one whenever
+// a byte matches.
 VX_FN inline uint64_t vx_jd_special8(uint64_t w) {
     const uint64_t ones = 0x0101010101010101ull, highs = 0x8080808080808080ull;
     uint64_t q = w ^ (ones * '"'), b = w ^ (ones * '\\');
-    return (((q - ones) & ~q) | ((b - ones) & ~b) | ((w - ones * 0x20) & ~w)) & highs;
+    return (((q - ones) & ~q) | ((b - ones) & ~b) | ((w - ones * 0x20) & ~w) | w) & highs;
 }
 
 // Returns how many bytes of 8 read from memory surely come before the
@@ -5989,6 +6100,12 @@ VX_FN inline bool vx_jd_strend(vx_jd *d, bool *esc) {
         unsigned char c = (unsigned char)*p;
         if (c == '"') break;
         if (c < 0x20) return false;
+        if (c >= 0x80) {
+            int n = vx_utf8_valid((const unsigned char *)p, end - p);
+            if (!n) return false;
+            p += n;
+            continue;
+        }
         if (c == '\\') {
             *esc = true;
             if (++p >= end) return false;
@@ -6312,7 +6429,8 @@ VX_FN inline void vx_jw_float(vx_jw *w, double v) {
 }
 
 // Writes [s] as a JSON string, escaping quotes, backslashes and control
-// characters.
+// characters. Each byte that isn't part of valid UTF-8, as text from the
+// system may hold, is written as U+FFFD, so the JSON is always valid.
 VX_FN void vx_jw_str(vx_jw *w, vx_str s) {
     const char *p = s.ptr, *end = s.ptr + s.len;
     char *o = vx_jw_room(w, s.len + 2);
@@ -6332,6 +6450,12 @@ VX_FN void vx_jw_str(vx_jw *w, vx_str s) {
         while (p < end) {
             unsigned char c = (unsigned char)*p;
             if (c == '"' || c == '\\' || c < 0x20) break;
+            if (c >= 0x80) {
+                int n = vx_utf8_valid((const unsigned char *)p, end - p);
+                if (!n) break;
+                p += n;
+                continue;
+            }
             p++;
         }
         memcpy(o, run, (size_t)(p - run));
@@ -6341,6 +6465,11 @@ VX_FN void vx_jw_str(vx_jw *w, vx_str s) {
         w->len = o - w->buf;
         o = vx_jw_room(w, (end - p) + 6 + 1);
         unsigned char c = (unsigned char)*p++;
+        if (c >= 0x80) {
+            memcpy(o, "\xEF\xBF\xBD", 3);
+            o += 3;
+            continue;
+        }
         *o++ = '\\';
         switch (c) {
         case '"': *o++ = '"'; break;
@@ -6454,6 +6583,157 @@ VX_FN int64_t vx_os_status(int status) {
 }
 #endif
 
+VX_DATA int64_t vx_os_last_status;
+
+#if !defined(_WIN32) && !defined(VX_FREESTANDING) && !defined(VX_IOS)
+// Starting programs, here and in vex:process, holds a lock, since macOS
+// can't make a pipe or socket that closes on exec in one step: a program
+// another isolate starts between the two would inherit it, and keep the
+// pipe open after the program it was made for ends. Hidden, so a library
+// doesn't export them.
+__attribute__((visibility("hidden"))) void vx_spawn_lock(void);
+__attribute__((visibility("hidden"))) void vx_spawn_unlock(void);
+#if VX_RT_BODY
+static pthread_mutex_t vx_spawn_mu = PTHREAD_MUTEX_INITIALIZER;
+void vx_spawn_lock(void) { pthread_mutex_lock(&vx_spawn_mu); }
+void vx_spawn_unlock(void) { pthread_mutex_unlock(&vx_spawn_mu); }
+#endif
+
+extern char **environ;
+
+// Starts [cmd] with the shell, with this program's standard streams, or
+// its stdout sent to [out] unless that is -1, and the default handling of
+// every signal. On macOS it inherits no other descriptor, even one not yet
+// marked to close on exec. Called with the spawn lock held. Returns its
+// process ID, or -1 with the reason in errno.
+VX_FN pid_t vx_os_spawn(const char *cmd, int out) {
+    char *argv[] = {"sh", "-c", (char *)cmd, NULL};
+#if defined(__ANDROID__) && __ANDROID_API__ < 28
+    // Android has posix_spawn from API level 28. Only async-signal-safe
+    // calls in the child.
+    pid_t pid = fork();
+    if (pid != 0) return pid;
+    struct sigaction dfl;
+    memset(&dfl, 0, sizeof dfl);
+    dfl.sa_handler = SIG_DFL;
+    sigaction(SIGINT, &dfl, NULL);
+    sigaction(SIGQUIT, &dfl, NULL);
+    sigaction(SIGPIPE, &dfl, NULL);
+    sigset_t none;
+    sigemptyset(&none);
+    sigprocmask(SIG_SETMASK, &none, NULL);
+    if (out >= 0 && dup2(out, 1) < 0) _exit(127);
+    execve(_PATH_BSHELL, argv, environ);
+    _exit(127);
+#else
+    posix_spawn_file_actions_t fa;
+    posix_spawnattr_t at;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawnattr_init(&at);
+    short flags = POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK;
+#ifdef __APPLE__
+    flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+    for (int i = 0; i < 3; i++) {
+        if (i != 1 || out < 0) posix_spawn_file_actions_addinherit_np(&fa, i);
+    }
+#endif
+    if (out >= 0) posix_spawn_file_actions_adddup2(&fa, out, 1);
+    sigset_t sigs;
+    sigemptyset(&sigs);
+    posix_spawnattr_setsigmask(&at, &sigs);
+    sigaddset(&sigs, SIGINT);
+    sigaddset(&sigs, SIGQUIT);
+    sigaddset(&sigs, SIGPIPE);
+    posix_spawnattr_setsigdefault(&at, &sigs);
+    posix_spawnattr_setflags(&at, flags);
+    pid_t pid;
+    int e = posix_spawn(&pid, _PATH_BSHELL, &fa, &at, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    posix_spawnattr_destroy(&at);
+    if (e) {
+        errno = e;
+        return -1;
+    }
+    return pid;
+#endif
+}
+
+// Waits for the child [pid] and returns its status, or -1.
+VX_FN int vx_os_reap(pid_t pid) {
+    int status;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    return status;
+}
+
+// Runs [cmd] with the shell; returns its exit status, or -1 if it couldn't
+// start. As with system(), Ctrl-C and Ctrl-\ stop the command but not
+// this program while it waits.
+VX_FN int64_t vx_os_run(const char *cmd) {
+    fflush(stdout);
+    struct sigaction ign, old_int, old_quit;
+    memset(&ign, 0, sizeof ign);
+    ign.sa_handler = SIG_IGN;
+    sigemptyset(&ign.sa_mask);
+    sigaction(SIGINT, &ign, &old_int);
+    sigaction(SIGQUIT, &ign, &old_quit);
+    vx_spawn_lock();
+    pid_t pid = vx_os_spawn(cmd, -1);
+    vx_spawn_unlock();
+    int status = pid < 0 ? -1 : vx_os_reap(pid);
+    int e = errno;
+    sigaction(SIGINT, &old_int, NULL);
+    sigaction(SIGQUIT, &old_quit, NULL);
+    if (status == -1) { vx_errno = e; return -1; }
+    return vx_os_status(status);
+}
+
+// Runs [cmd] with the shell and returns what it printed; its exit status
+// is left in vx_os_last_status.
+VX_FN const char *vx_os_output(const char *cmd) {
+    fflush(stdout);
+    int fds[2];
+    vx_spawn_lock();
+#ifdef __linux__
+    int made = pipe2(fds, O_CLOEXEC);
+#else
+    int made = pipe(fds);
+    if (made == 0) {
+        fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+        fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+    }
+#endif
+    pid_t pid = made < 0 ? -1 : vx_os_spawn(cmd, fds[1]);
+    vx_spawn_unlock();
+    if (pid < 0) {
+        vx_errno = errno;
+        if (made == 0) {
+            close(fds[0]);
+            close(fds[1]);
+        }
+        return NULL;
+    }
+    close(fds[1]);
+    size_t cap = 4096, len = 0;
+    char *buf = vx_alloc_atomic(cap);
+    for (;;) {
+        ssize_t n = read(fds[0], buf + len, cap - len - 1);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        len += (size_t)n;
+        if (cap - len < 2) {
+            buf = vx_realloc(buf, cap * 2, 1);
+            cap *= 2;
+        }
+    }
+    buf[len] = 0;
+    close(fds[0]);
+    int status = vx_os_reap(pid);
+    vx_os_last_status = status == -1 ? -1 : vx_os_status(status);
+    return buf;
+}
+#else
 // Runs [cmd] with the shell; returns its exit status, or -1 if it couldn't
 // start.
 VX_FN int64_t vx_os_run(const char *cmd) {
@@ -6468,8 +6748,6 @@ VX_FN int64_t vx_os_run(const char *cmd) {
     return vx_os_status(status);
 #endif
 }
-
-VX_DATA int64_t vx_os_last_status;
 
 // Runs [cmd] with the shell and returns what it printed; its exit status
 // is left in vx_os_last_status.
@@ -6496,6 +6774,7 @@ VX_FN const char *vx_os_output(const char *cmd) {
     vx_os_last_status = status == -1 ? -1 : vx_os_status(status);
     return buf;
 }
+#endif
 
 VX_FN int64_t vx_os_status_of_last(void) { return vx_os_last_status; }
 
@@ -7860,21 +8139,55 @@ VX_FN void vx_scope_unlink(vx_task *t) {
     }
 }
 
+// Makes [t] the newest child of [p].
+VX_FN void vx_task_adopt(vx_task *p, vx_task *t) {
+    t->parent = p;
+    t->kid_prev = NULL;
+    t->kid_next = p->kids;
+    if (p->kids) p->kids->kid_prev = t;
+    p->kids = t;
+}
+
+// Returns the oldest live child of [t], or NULL.
+VX_FN vx_task *vx_task_oldest(vx_task *t) {
+    vx_task *c = t->kids;
+    while (c && c->kid_next) c = c->kid_next;
+    return c;
+}
+
 VX_FN void vx_task_free(vx_task *t) {
-    for (size_t i = 0; i < vx_tasks_len; i++) {
-        if (vx_tasks[i] == t) {
-            vx_tasks[i] = vx_tasks[--vx_tasks_len];
-            break;
-        }
+    if (t->slot) {
+        vx_task *last = vx_tasks[--vx_tasks_len];
+        vx_tasks[t->slot - 1] = last;
+        last->slot = t->slot;
+        t->slot = 0;
     }
-    // Its children now belong to its own parent. Those of a scope's task
-    // join the scope, which can still cancel and wait for them.
-    for (size_t i = 0; i < vx_tasks_len; i++) {
-        vx_task *c = vx_tasks[i];
-        if (c->parent != t) continue;
-        c->parent = t->parent;
+    // Its children now belong to its own parent, in its place among the
+    // parent's. Those of a scope's task join the scope, which can still
+    // cancel and wait for them.
+    vx_task *p = t->parent;
+    for (vx_task *c = t->kids; c; c = c->kid_next) {
+        c->parent = p;
         if (t->scope && !c->scope) vx_scope_link(t->scope, c);
     }
+    if (p) {
+        vx_task *first = t->kids ? t->kids : t->kid_next, *last = t->kids;
+        while (last && last->kid_next) last = last->kid_next;
+        if (last) {
+            last->kid_next = t->kid_next;
+            if (t->kid_next) t->kid_next->kid_prev = last;
+        }
+        if (first) first->kid_prev = t->kid_prev;
+        if (t->kid_prev) t->kid_prev->kid_next = first;
+        else p->kids = first;
+    } else {
+        for (vx_task *c = t->kids, *next; c; c = next) {
+            next = c->kid_next;
+            c->kid_prev = c->kid_next = NULL;
+        }
+    }
+    t->kids = t->kid_prev = t->kid_next = NULL;
+    t->parent = NULL;
     if (t->scope) vx_scope_unlink(t);
     if (vx_spare_len < 64) {
 #ifdef VX_ASAN
@@ -7975,7 +8288,7 @@ VX_FN void vx_go_f(void (*entry)(void *), void *arg, struct vx_future *f) {
     }
     vx_task *t = vx_task_make(entry, arg);
     if (s) vx_scope_link(s, t);
-    else t->parent = vx_cur;
+    else if (vx_cur) vx_task_adopt(vx_cur, t);
 #ifdef VX_TRACES
     if (vx_top) {
         t->origin = vx_top->name;
@@ -7986,6 +8299,7 @@ VX_FN void vx_go_f(void (*entry)(void *), void *arg, struct vx_future *f) {
     if (f) vx_future_own(f, t);
     if (vx_tasks_len == vx_tasks_cap) vx_tasks = vx_grow(vx_tasks, &vx_tasks_cap, sizeof(vx_task *));
     vx_tasks[vx_tasks_len++] = t;
+    t->slot = vx_tasks_len;
     vx_resume(t);
 }
 
@@ -8000,6 +8314,7 @@ typedef struct vx_future {
     void *err;
     void *chan;               // the channel it waits on for a message, while it does
     uint64_t owner;           // the id of the task that asked the channel
+    size_t timer;             // one more than the index of its timer in the heap, or 0
     int64_t size;
     _Alignas(16) char value[];
 } vx_future;
@@ -8110,10 +8425,10 @@ VX_FN bool vx_chan_unwait(void *c, vx_future *f);
 VX_FN void vx_chan_unref(void *c);
 VX_FN bool vx_drain(void);
 
-// Cancels task [t] and the tasks it started: its future is cancelled now,
-// and the task stops at its next await. A waiting task wakes to stop.
-VX_FN void vx_task_cancel(vx_task *t) {
-    if (t->cancelled || t->done) return;
+// Cancels task [t] alone, as [vx_task_cancel] does, returning false when
+// it was already cancelled or done.
+VX_FN bool vx_task_cancel_one(vx_task *t) {
+    if (t->cancelled || t->done) return false;
     t->cancelled = true;
     if (t->future) vx_future_settle(t->future, 3);
     if (t->waiting) {
@@ -8137,8 +8452,25 @@ VX_FN void vx_task_cancel(vx_task *t) {
         }
         i++;
     }
-    for (size_t i = 0; i < vx_tasks_len; i++) {
-        if (vx_tasks[i]->parent == t) vx_task_cancel(vx_tasks[i]);
+    return true;
+}
+
+// Cancels task [t] and the tasks it started: its future is cancelled now,
+// and the task stops at its next await. A waiting task wakes to stop. The
+// tasks under it are cancelled each before its children, oldest first,
+// walking the tree rather than nesting a call per level. A task already
+// cancelled keeps the tasks it started since.
+VX_FN void vx_task_cancel(vx_task *t) {
+    if (!vx_task_cancel_one(t)) return;
+    vx_task *c = vx_task_oldest(t);
+    while (c) {
+        if (vx_task_cancel_one(c) && c->kids) {
+            c = vx_task_oldest(c);
+            continue;
+        }
+        while (c != t && !c->kid_prev) c = c->parent;
+        if (c == t) break;
+        c = c->kid_prev;
     }
 }
 
@@ -8323,47 +8655,57 @@ VX_FN bool vx_timer_before(const vx_timer *a, const vx_timer *b) {
     return a->at < b->at || (a->at == b->at && a->seq < b->seq);
 }
 
-VX_FN void vx_timer_push(vx_timer t) {
-    if (vx_timers_len == vx_timers_cap) vx_timers = vx_grow(vx_timers, &vx_timers_cap, sizeof(vx_timer));
-    size_t i = vx_timers_len++;
+// Puts [t] at index [i] of the heap, noting the index in its future.
+VX_FN void vx_timer_place(size_t i, vx_timer t) {
+    vx_timers[i] = t;
+    t.future->timer = i + 1;
+}
+
+// Moves [t], to go at index [i], up the heap as far as it belongs.
+VX_FN void vx_timer_up(size_t i, vx_timer t) {
     while (i > 0 && vx_timer_before(&t, &vx_timers[(i - 1) / 2])) {
-        vx_timers[i] = vx_timers[(i - 1) / 2];
+        vx_timer_place(i, vx_timers[(i - 1) / 2]);
         i = (i - 1) / 2;
     }
-    vx_timers[i] = t;
+    vx_timer_place(i, t);
 }
 
-// Takes the timer of [f] off the heap, if it has one.
-VX_FN void vx_timer_remove(vx_future *f) {
-    for (size_t i = 0; i < vx_timers_len; i++) {
-        if (vx_timers[i].future != f) continue;
-        size_t n = vx_timers_len;
-        vx_timer *old = malloc(n * sizeof(vx_timer));
-        if (!old) vx_out_of_memory();
-        memcpy(old, vx_timers, n * sizeof(vx_timer));
-        vx_timers_len = 0;
-        for (size_t j = 0; j < n; j++) {
-            if (j != i) vx_timer_push(old[j]);
-        }
-        free(old);
-        return;
-    }
-}
-
-VX_FN vx_timer vx_timer_pop(void) {
-    vx_timer top = vx_timers[0], last = vx_timers[--vx_timers_len];
-    size_t i = 0, n = vx_timers_len;
+// Moves [t], to go at index [i], down the heap as far as it belongs.
+VX_FN void vx_timer_down(size_t i, vx_timer t) {
+    size_t n = vx_timers_len;
     for (;;) {
         size_t c = 2 * i + 1;
         if (c >= n) break;
         if (c + 1 < n && vx_timer_before(&vx_timers[c + 1], &vx_timers[c])) c++;
-        if (!vx_timer_before(&vx_timers[c], &last)) break;
-        vx_timers[i] = vx_timers[c];
+        if (!vx_timer_before(&vx_timers[c], &t)) break;
+        vx_timer_place(i, vx_timers[c]);
         i = c;
     }
-    if (n > 0) vx_timers[i] = last;
-    return top;
+    vx_timer_place(i, t);
 }
+
+VX_FN void vx_timer_push(vx_timer t) {
+    if (vx_timers_len == vx_timers_cap) vx_timers = vx_grow(vx_timers, &vx_timers_cap, sizeof(vx_timer));
+    vx_timer_up(vx_timers_len++, t);
+}
+
+// Takes the timer at index [i] off the heap and returns it.
+VX_FN vx_timer vx_timer_take(size_t i) {
+    vx_timer t = vx_timers[i], last = vx_timers[--vx_timers_len];
+    t.future->timer = 0;
+    if (i < vx_timers_len) {
+        if (i > 0 && vx_timer_before(&last, &vx_timers[(i - 1) / 2])) vx_timer_up(i, last);
+        else vx_timer_down(i, last);
+    }
+    return t;
+}
+
+// Takes the timer of [f] off the heap, if it has one.
+VX_FN void vx_timer_remove(vx_future *f) {
+    if (f->timer) vx_timer_take(f->timer - 1);
+}
+
+VX_FN vx_timer vx_timer_pop(void) { return vx_timer_take(0); }
 
 // --- Generators ---
 
@@ -8825,6 +9167,8 @@ VX_FN int64_t vx_clock_start(int64_t start_unix) {
         int64_t left = vx_timers[i].at - real;
         vx_timers[i].at = left > INT64_MAX - vx_clock_ns ? INT64_MAX : vx_clock_ns + (left < 0 ? 0 : left);
     }
+    // Timers already due now fall due together, in the order they were set.
+    for (size_t i = vx_timers_len / 2; i-- > 0;) vx_timer_down(i, vx_timers[i]);
     vx_clock_on = true;
     return 0;
 #else
@@ -9200,17 +9544,28 @@ VX_FN void vx_cond_wait_ns(vx_cond *c, vx_mutex *m, int64_t ns) {
 // sender encodes them into bytes, and the receiver decodes them into its
 // own heap.
 
+typedef struct vx_enc vx_enc;
+
+// Writes the contents of an object whose writing was put off.
+typedef void (*vx_enc_body)(vx_enc *, void *);
+
 // A message being encoded. Objects sent before in the same message are
 // written as back references, so sharing and cycles survive the copy.
-// [chans] lists the channels it holds a reference to.
-typedef struct {
+// [chans] lists the channels it holds a reference to. An object that
+// holds other objects writes its contents later, in [work] order, so a
+// long chain of objects doesn't nest calls; [vx_dec] reads them back in
+// the same order.
+struct vx_enc {
     char *buf;
     size_t len, cap;
     struct { const void *p; int64_t id; } *seen;
     size_t seen_len, seen_cap;
     void **chans;
     size_t chans_len, chans_cap;
-} vx_enc;
+    struct { void *p; vx_enc_body fn; } *work;
+    size_t work_head, work_len, work_cap;
+    bool draining;
+};
 
 // The bytes before a message's contents: how many channels it holds and
 // where, after the contents, their list starts.
@@ -9275,6 +9630,33 @@ VX_FN bool vx_enc_ref(vx_enc *e, const void *p) {
     return id != 0;
 }
 
+// Puts off writing the contents of object [p] with [fn]. Outside of
+// another object's contents, writes everything put off until none is left.
+VX_FN void vx_enc_defer(vx_enc *e, void *p, vx_enc_body fn) {
+    if (e->work_len == e->work_cap) {
+        if (e->work_head > e->work_cap / 2) {
+            e->work_len -= e->work_head;
+            memmove(e->work, e->work + e->work_head, e->work_len * sizeof(*e->work));
+            e->work_head = 0;
+        } else {
+            e->work = vx_grow(e->work, &e->work_cap, sizeof(*e->work));
+        }
+    }
+    e->work[e->work_len].p = p;
+    e->work[e->work_len].fn = fn;
+    e->work_len++;
+    if (e->draining) return;
+    e->draining = true;
+    while (e->work_head < e->work_len) {
+        size_t i = e->work_head++;
+        e->work[i].fn(e, e->work[i].p);
+    }
+    free(e->work);
+    e->work = NULL;
+    e->work_head = e->work_len = e->work_cap = 0;
+    e->draining = false;
+}
+
 // Ends encoding and returns the message, which the caller frees with
 // [vx_msg_free] once read, or with [vx_msg_drop] unread.
 VX_FN char *vx_enc_done(vx_enc *e) {
@@ -9334,13 +9716,28 @@ VX_FN void vx_msg_drop(char *m) {
     free(base);
 }
 
+typedef struct vx_dec vx_dec;
+
+// Reads the contents of an object made before them.
+typedef void (*vx_dec_body)(vx_dec *, void *);
+
 // A message being decoded. [objs] lists the objects made so far, for back
 // references; it is in the collected heap, reachable from the stack.
-typedef struct {
+// [work] lists, by index in [objs], the objects whose contents come later,
+// in the order [vx_enc] wrote them. [pend] holds the entries of maps and
+// sets, three slots each (the map, the entry, the function that adds it),
+// whose keys hold objects still to be read, so their hashes come out
+// right once everything is read.
+struct vx_dec {
     const char *p;
     void **objs;
     int64_t len, cap;
-} vx_dec;
+    struct { int64_t id; vx_dec_body fn; } *work;
+    size_t work_head, work_len, work_cap;
+    bool draining;
+    void **pend;
+    int64_t pend_len, pend_cap;
+};
 
 VX_FN void vx_dec_get(vx_dec *d, void *out, size_t n) {
     memcpy(out, d->p, n);
@@ -9378,6 +9775,60 @@ VX_FN void vx_dec_obj(vx_dec *d, void *o) {
     }
     d->objs[d->len++] = o;
     vx_remember(d->objs);
+}
+
+// Adds the entry [cell] to the map or set [m] with [add] once the whole
+// value is read.
+VX_FN void vx_dec_pend(vx_dec *d, void *m, void *cell, void (*add)(void *, void *)) {
+    if (d->pend_len + 3 > d->pend_cap) {
+        int64_t cap = d->pend_cap ? d->pend_cap * 2 : 48;
+        void **pend = vx_alloc((size_t)cap * sizeof(void *));
+        if (d->pend_len) memcpy(pend, d->pend, (size_t)d->pend_len * sizeof(void *));
+        d->pend = pend;
+        d->pend_cap = cap;
+    }
+    d->pend[d->pend_len++] = m;
+    d->pend[d->pend_len++] = cell;
+    d->pend[d->pend_len++] = (void *)add;
+    vx_remember(d->pend);
+}
+
+// Puts off reading the contents of the object recorded last with [fn].
+// Outside of another object's contents, reads everything put off until
+// none is left, then adds the entries put off. Maps read later are inside
+// those read earlier, so the entries go in a map at a time from the last,
+// each map's in their order.
+VX_FN void vx_dec_defer(vx_dec *d, vx_dec_body fn) {
+    if (d->work_len == d->work_cap) {
+        if (d->work_head > d->work_cap / 2) {
+            d->work_len -= d->work_head;
+            memmove(d->work, d->work + d->work_head, d->work_len * sizeof(*d->work));
+            d->work_head = 0;
+        } else {
+            d->work = vx_grow(d->work, &d->work_cap, sizeof(*d->work));
+        }
+    }
+    d->work[d->work_len].id = d->len - 1;
+    d->work[d->work_len].fn = fn;
+    d->work_len++;
+    if (d->draining) return;
+    d->draining = true;
+    while (d->work_head < d->work_len) {
+        size_t i = d->work_head++;
+        d->work[i].fn(d, d->objs[d->work[i].id]);
+    }
+    free(d->work);
+    d->work = NULL;
+    d->work_head = d->work_len = d->work_cap = 0;
+    for (int64_t end = d->pend_len; end > 0;) {
+        int64_t start = end - 3;
+        while (start > 0 && d->pend[start - 3] == d->pend[end - 3]) start -= 3;
+        for (int64_t i = start; i < end; i += 3) ((void (*)(void *, void *))d->pend[i + 2])(d->pend[i], d->pend[i + 1]);
+        end = start;
+    }
+    d->pend = NULL;
+    d->pend_len = d->pend_cap = 0;
+    d->draining = false;
 }
 
 // --- Snapshots ---
@@ -10106,7 +10557,7 @@ typedef struct {
 
 __attribute__((noinline))
 VX_FN void vx_isolate_body(vx_start *s) {
-    vx_dec d = {s->buf, NULL, 0, 0};
+    vx_dec d = {.p = s->buf};
     s->entry(&d, s->parent, s->f);
     vx_loop();
     // Messages still to come for cancelled futures name this isolate's
@@ -10402,13 +10853,43 @@ typedef struct {
     vx_chan_core *core;
 } vx_moved_chan;
 
+typedef struct vx_mover vx_mover;
+
+// Walks the contents of an object whose walk was put off.
+typedef void (*vx_mov_body)(vx_mover *, void *);
+
 // A walk over a result about to move, done by the generated mov_
-// functions. [fail] is set when the result has to be copied instead.
-typedef struct {
+// functions. [fail] is set when the result has to be copied instead. The
+// contents of objects are walked later, from [work], so a long chain of
+// objects doesn't nest calls.
+struct vx_mover {
     bool fail;
     vx_moved_chan *chans;
     size_t chans_len, chans_cap;
-} vx_mover;
+    struct { void *p; vx_mov_body fn; } *work;
+    size_t work_len, work_cap;
+    bool draining;
+};
+
+// Puts off walking the contents of object [p] with [fn]. Outside of
+// another object's contents, walks everything put off until none is left
+// or the walk fails.
+VX_FN void vx_mov_defer(vx_mover *w, void *p, vx_mov_body fn) {
+    if (w->work_len == w->work_cap) w->work = vx_grow(w->work, &w->work_cap, sizeof(*w->work));
+    w->work[w->work_len].p = p;
+    w->work[w->work_len].fn = fn;
+    w->work_len++;
+    if (w->draining) return;
+    w->draining = true;
+    while (w->work_len > 0 && !w->fail) {
+        w->work_len--;
+        w->work[w->work_len].fn(w, w->work[w->work_len].p);
+    }
+    free(w->work);
+    w->work = NULL;
+    w->work_len = w->work_cap = 0;
+    w->draining = false;
+}
 
 // A heap on its way to another isolate, and the result it holds.
 typedef struct {
@@ -10672,6 +11153,7 @@ VX_FN bool vx_move_result(vx_inbox *to, vx_future *f, const void *value, size_t 
     vx_res_tab = NULL;
     vx_res_cap = vx_res_len = 0;
     // No task is left to wait for them.
+    for (size_t i = 0; i < vx_timers_len; i++) vx_timers[i].future->timer = 0;
     vx_timers_len = vx_fd_waiters_len = 0;
     vx_moved_take(mv);
     mv->chans = w.chans;

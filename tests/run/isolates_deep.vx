@@ -1,0 +1,152 @@
+// Values copied or moved between isolates may be long chains of objects:
+// each path walks them without nesting a call per object. VEX_DEEP_COUNT
+// sets the length, for slower builds such as sanitized ones.
+// stress: 400000
+import "vex:isolate"
+import "vex:os"
+
+struct Node {
+    v: int
+    next: Node?
+}
+
+struct Back {
+    next: Back?
+    tags: [string]
+    v: int
+}
+
+enum Chain {
+    link(next: Chain, v: int)
+    end
+}
+
+struct Tag: Hashable {
+    label: string
+}
+
+struct Key: Hashable {
+    let name: string
+    let tag: Tag
+}
+
+fn chain(n: int) -> Node? {
+    var h: Node? = nil
+    for i in 0..n {
+        h = Node(v: i, next: h)
+    }
+    return h
+}
+
+fn back(n: int) -> Back? {
+    var h: Back? = nil
+    for i in 0..n {
+        h = Back(next: h, tags: if i % 100000 == 0 { ["t{i}"] } else { [] }, v: i)
+    }
+    return h
+}
+
+fn links(n: int) -> Chain {
+    var h = Chain.end
+    for i in 0..n {
+        h = Chain.link(next: h, v: i)
+    }
+    return h
+}
+
+fn sum(n: Node?) -> int {
+    var s = 0
+    var c = n
+    while let x = c {
+        s += x.v
+        c = x.next
+    }
+    return s
+}
+
+fn sumBack(n: Back?) -> string {
+    var s = 0
+    var tags = 0
+    var c = n
+    while let x = c {
+        s += x.v
+        tags += x.tags.len
+        c = x.next
+    }
+    return "{s} with {tags} tags"
+}
+
+fn sumLinks(c: Chain) -> int {
+    var s = 0
+    var k = c
+    var going = true
+    while going {
+        match k {
+            link(next, v) => {
+                s += v
+                k = next
+            }
+            end => going = false
+        }
+    }
+    return s
+}
+
+async fn main() throws {
+    let count = int.parse(os.env("VEX_DEEP_COUNT") ?? "") ?? 1000000
+    let head = chain(count)
+    let b = back(count)
+    let c = links(count)
+    println("captured", await isolate.run(fn() -> string {
+        return "{sum(head)} {sumBack(b)} {sumLinks(c)}"
+    }))
+
+    let nodes = Channel<Node?>()
+    nodes.send(head)
+    if let got = nodes.receiveSync() {
+        println("sent", sum(got))
+    }
+    let chains = Channel<Chain>()
+    chains.send(c)
+    if let got = chains.receiveSync() {
+        println("sent", sumLinks(got))
+    }
+
+    println("result", sum(await isolate.run(fn() -> Node? { return chain(count) })))
+    println("result", sumBack(await isolate.run(fn() -> Back? { return back(count) })))
+    println("result", sumLinks(await isolate.run(fn() -> Chain { return links(count) })))
+
+    // Sharing and cycles survive: both fields name one chain, whose last
+    // node points back at its first.
+    let ring = chain(count) ?? Node(v: 0, next: nil)
+    var last = ring
+    while let n = last.next {
+        last = n
+    }
+    last.next = ring
+    let shared = [ring, ring]
+    let same = await isolate.run(fn() -> string {
+        var steps = 1
+        var n = shared[0].next
+        while let x = n, x !== shared[0] {
+            steps += 1
+            n = x.next
+        }
+        return "{shared[0] === shared[1]} {steps}"
+    })
+    println("ring", same)
+
+    // Keys whose contents arrive after the map are hashed once they have.
+    var keyed: [Key: [Back]] = [:]
+    for i in 0..3 {
+        keyed[Key(name: "k{i}", tag: Tag(label: "t{i}"))] = if i == 1 { [b ?? Back(next: nil, tags: [], v: 0)] } else { [] }
+    }
+    println("keyed", await isolate.run(fn() -> string {
+        var out = ""
+        for k, v in keyed {
+            let found = keyed[Key(name: k.name, tag: Tag(label: k.tag.label))] != nil
+            out += "{k.name} {k.tag.label} {found} {sumBack(v.first)}; "
+        }
+        return out
+    }))
+}

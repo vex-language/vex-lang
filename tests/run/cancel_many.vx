@@ -1,0 +1,41 @@
+// Cancelling many timers and tasks takes time in proportion to their
+// number: a timer leaves the heap at once, and a task's children are
+// found from its own list. TestCancelManyIsFast times it.
+// stress: 100000
+import "vex:time"
+
+async fn sleeper(n: int) -> int {
+    let _ = time.sleep(60000)
+    await time.sleep(60000)
+    return n
+}
+
+async fn main() {
+    let start = time.nanos()
+    var timers: [Future<void>] = []
+    for _ in 0..100000 {
+        timers.push(time.sleep(60000))
+    }
+    for t in timers {
+        t.cancel()
+    }
+    println(timers.filter(fn(t) => t.isCancelled).len, "timers cancelled")
+
+    // Each task starts a child, and both wait on timers.
+    let scope = TaskScope()
+    var tasks: [Future<int>] = []
+    for i in 0..10000 {
+        tasks.push(scope.launch {
+            let child = sleeper(i)
+            return await child
+        })
+    }
+    println(scope.taskCount, "tasks")
+    scope.cancel()
+    await scope.join()
+    println(tasks.filter(fn(t) => t.isCancelled).len, "tasks cancelled", scope.taskCount, "left")
+    let ms = (time.nanos() - start) / 1000000
+    if ms > 60000 {
+        println("took {ms} ms")
+    }
+}

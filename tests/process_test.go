@@ -90,3 +90,83 @@ async fn main() throws {
 		t.Errorf("got\n%s--- want\n%s", out.String(), want)
 	}
 }
+
+// os.run and os.output start the shell holding the lock vex:process holds
+// while it makes a child's pipes, so neither inherits the other's. On
+// macOS, which marks a new pipe close-on-exec only in a second step, the
+// shell also inherits nothing but the standard streams, such as the
+// descriptor 47 this program makes without close-on-exec. An interrupt
+// stops the command, not the program, as with system().
+func TestShellStartsClean(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("os.run uses the C library's system() on Windows")
+	}
+	if _, err := cc.Command(); err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "shell.vx")
+	src := `import "vex:isolate"
+import "vex:os"
+import "vex:process"
+
+extern fn dup2(fd: int32, to: int32) -> int32
+
+async fn main() throws {
+    println(dup2(1, 47))
+    let names = try os.output("ls /dev/fd").split("\n")
+    println(names.contains("47"))
+    println(try os.run("exit 3"), try os.output("printf hi"))
+    try os.output("echo hi; exit 4") catch e {
+        println(e)
+    }
+    println(try os.run("kill -INT $$"))
+    // Programs started at once from two isolates.
+    let other = isolate.run(fn() -> int {
+        var n = 0
+        for _ in 0..50 {
+            n += (try? os.run("true")) ?? 1
+        }
+        return n
+    })
+    for _ in 0..50 {
+        let p = try process.start(["cat"], stdin: .pipe, stdout: .pipe)
+        p.stdin.close()
+        let text = try await p.stdout.readAll()
+        await p.wait()
+        if text.len != 0 {
+            println("unexpected output")
+        }
+    }
+    println(await other)
+}
+`
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, opts, err := compileProgram(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(dir, "shell")
+	if err := cc.CompileWith(c, exe, opts); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd := exec.Command(exe)
+	cmd.Stderr = &stderr
+	out, err := output(cmd)
+	if err != nil {
+		t.Fatalf("%v\n%s%s", err, out, stderr.String())
+	}
+	inherited := "false"
+	if runtime.GOOS != "darwin" {
+		// Linux makes pipes close-on-exec in one step, and a descriptor
+		// made without it is meant to be inherited.
+		inherited = "true"
+	}
+	want := "47\n" + inherited + "\n3 hi\nError(message: \"'echo hi; exit 4' failed with exit status 4\")\n130\n0\n"
+	if string(out) != want {
+		t.Errorf("got\n%s--- want\n%s", out, want)
+	}
+}

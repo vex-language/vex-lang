@@ -39,7 +39,7 @@ func TestFatalHook(t *testing.T) {
 			if runtime.GOOS == "windows" && name == "crash" {
 				t.Skip("a crash ends a Windows program with an exception code, not a signal")
 			}
-			if name == "overflow" && strings.Contains(os.Getenv("VEX_CFLAGS"), "sanitize") {
+			if (name == "overflow" || name == "hook_overflow") && strings.Contains(os.Getenv("VEX_CFLAGS"), "sanitize") {
 				t.Skip("sanitizers report stack overflows themselves")
 			}
 			prog, err := modules.Load(path)

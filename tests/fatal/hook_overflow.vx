@@ -1,0 +1,21 @@
+// A hook that overflows the stack while the program ends for a stack
+// overflow stops, and the hooks left still run before the first message.
+import "vex:os"
+
+fn deep(n: int) -> int {
+    return deep(n + 1) + 1
+}
+
+fn main() {
+    os.onFatalError { e in
+        println("oldest hook: {e.message}")
+    }
+    os.onFatalError { e in
+        println("overflowing hook")
+        println(deep(0))
+    }
+    os.onFatalError { e in
+        println("newest hook")
+    }
+    println(deep(0))
+}

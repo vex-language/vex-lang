@@ -59,6 +59,13 @@ async fn main() throws {
     hung.stdout.close()
     println(await hung.wait())
 
+    // Closing stdout drops the rest of the output, so a program that
+    // prints more than the terminal holds still exits.
+    let dropped = try process.start(["sh", "-c", "head -c 100000 /dev/zero; exit 3"], pty: true)
+    println((try await dropped.stdout.read()).len > 0)
+    dropped.stdout.close()
+    println((await time.timeout(dropped.wait(), 20000))?.code ?? -1)
+
     // Output waits for the reader, also after the program exits, and more
     // than the terminal holds gets through.
     let late = try process.start(["sh", "-c", "echo late"], pty: true)

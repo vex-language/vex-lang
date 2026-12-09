@@ -1,0 +1,67 @@
+package tests
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/vex-language/vex-lang/compiler/cc"
+)
+
+// Runs run/isolates_deep.vx with every isolate.run result copied rather
+// than moved, which must print the same, and a shorter version built with
+// the address and undefined behaviour sanitizers, both ways.
+func TestIsolateDeepValues(t *testing.T) {
+	if _, err := cc.Command(); err != nil {
+		t.Skip(err)
+	}
+	path := "run/isolates_deep.vx"
+	src, opts, err := compileProgram(path)
+	if err != nil {
+		t.Fatalf("compile errors:\n%v", err)
+	}
+	want, err := os.ReadFile(strings.TrimSuffix(path, ".vx") + ".out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Returns what [exe] prints with [env] besides the environment.
+	run := func(exe string, env ...string) string {
+		t.Helper()
+		cmd := exec.Command(exe)
+		cmd.Env = append(os.Environ(), env...)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		got, err := output(cmd)
+		if err != nil {
+			t.Fatalf("%v with %v\n%s", err, env, stderr.String())
+		}
+		return string(got)
+	}
+	exe := filepath.Join(t.TempDir(), "deep")
+	if err := cc.CompileWith(src, exe, opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(exe, "VEX_ISOLATE_COPY=1"); got != string(want) {
+		t.Errorf("with results copied\n--- got\n%s--- want\n%s", got, want)
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+	opts.Sanitize = []string{"address", "undefined"}
+	sanitized := filepath.Join(t.TempDir(), "deep-sanitized")
+	if err := cc.CompileWith(src, sanitized, opts); err != nil {
+		t.Skipf("no sanitizers: %v", err)
+	}
+	moved := run(sanitized, "VEX_DEEP_COUNT=30000")
+	if !strings.Contains(moved, "ring true 30000\n") {
+		t.Errorf("sanitized build printed\n%s", moved)
+	}
+	if copied := run(sanitized, "VEX_DEEP_COUNT=30000", "VEX_ISOLATE_COPY=1"); copied != moved {
+		t.Errorf("sanitized build with results copied\n--- got\n%s--- want\n%s", copied, moved)
+	}
+}
