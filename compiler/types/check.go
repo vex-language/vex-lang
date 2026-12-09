@@ -506,6 +506,7 @@ func (c *checker) collect() {
 			back()
 		}
 	}
+	each(c.warnHiddenBuiltins)
 	each(func(d ast.Decl) {
 		switch d := d.(type) {
 		case *ast.InterfaceDecl:

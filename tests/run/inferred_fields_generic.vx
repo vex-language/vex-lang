@@ -1,0 +1,44 @@
+// Field defaults that pass a struct declared later, whose fields have no
+// type, to generic code.
+struct Root {
+    h = id(B())
+    m = Box(v: C())
+}
+
+fn id<T>(x: T) -> T => x
+
+struct Box<T> {
+    v: T
+}
+
+struct B {
+    kids = [1]
+    names = ["a": 1]
+    f = fn(x: int) -> int => x * 2
+    r = (a: 1, b: "x")
+    s = "v{1 + 1}"
+    o = Shape.circle(2)
+}
+
+struct C {
+    e: [string: int] = [:]
+    k: [string: int] = [:]
+    j = Box(v: [1])
+}
+
+enum Shape {
+    circle(r: int)
+    dot
+}
+
+fn main() {
+    let r = Root()
+    println(r.h.kids)
+    println(r.h.names)
+    println(r.h.f(4))
+    println(r.h.r.b)
+    println(r.h.s)
+    println(r.h.o)
+    println(r.m.v.k.len)
+    println(r.m.v.j.v)
+}

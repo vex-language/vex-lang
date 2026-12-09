@@ -1,0 +1,47 @@
+// guard let reusing the name of an optional parameter or local.
+struct User {
+    name: string
+}
+
+fn greet(name: string?) {
+    guard let name else {
+        println("no name")
+        return
+    }
+    println("hi {name.upper()}")
+}
+
+fn find(id: int) -> User? {
+    if id == 1 {
+        return User(name: "ann")
+    }
+    return nil
+}
+
+fn show(id: int) {
+    let user = find(id)
+    let early = fn() -> bool => user == nil
+    guard let user else {
+        println("no user {id}, {early()}")
+        return
+    }
+    let later = fn() -> string => user.name
+    println("{later()} {early()}")
+}
+
+fn parse(text: string) -> int {
+    let n: int? = if text.isEmpty { nil } else { text.len }
+    guard let n = n else {
+        return -1
+    }
+    return n * 2
+}
+
+fn main() {
+    greet("ann")
+    greet(nil)
+    show(1)
+    show(2)
+    println(parse("21"))
+    println(parse(""))
+}

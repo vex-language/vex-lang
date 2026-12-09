@@ -10,10 +10,12 @@ import (
 )
 
 const cleanHelp = `Flags:
-  --build           remove only the build cache
-  --packages        remove only the downloaded packages (also --cache)
+  --build           remove the whole build cache
+  --packages        remove all downloaded packages (also --cache)
 
-Without flags, both caches are removed.
+Without flags, nothing shared is removed: the caches below belong to
+every project and every running build, so they go only when asked for.
+In an app project the ui extension first removes the app's own outputs.
 
 The build cache keeps the C libraries of the standard library, such as
 SQLite and zlib, and the C code of packages, compiled once for each
@@ -50,7 +52,8 @@ func runClean(args []string, stdout, stderr io.Writer) int {
 	}
 	*pkgs = *pkgs || *cache
 	if !*build && !*pkgs {
-		*build, *pkgs = true, true
+		fmt.Fprintln(stdout, "Nothing to remove; --build empties the shared build cache and --packages the shared package cache")
+		return exitOK
 	}
 	if *build {
 		dir, err := cc.CleanBuildCache()

@@ -1,0 +1,19 @@
+// Mistakes with an enum that has no cases.
+// error: 9:18: Never has no case 'none'
+// error: 14:1: missing return: ends must return Never
+// error: 17:13: enums are created from one of their cases
+// error: 18:26: Never has no case 'first'
+enum Never {}
+
+fn make() -> Never {
+    return Never.none
+}
+
+fn ends() -> Never {
+    println("done")
+}
+
+fn main() {
+    let n = Never()
+    let r: Never = Never.first
+}

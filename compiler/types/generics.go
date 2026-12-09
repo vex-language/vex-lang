@@ -928,8 +928,9 @@ func (c *checker) inferBound(e *ast.CallExpr, b *binding, slots []slot, result, 
 	}
 	for _, p := range params {
 		// Neither the arguments nor the expected type tell this one, so
-		// it takes its default.
-		if b.types[p] == nil && p.Default != nil {
+		// it takes its default. A closure returning only nil binds it to
+		// void, which tells nothing either.
+		if (b.types[p] == nil || b.types[p] == Void) && p.Default != nil {
 			b.types[p] = c.typeDefaultOf(p, b.types)
 		}
 	}
