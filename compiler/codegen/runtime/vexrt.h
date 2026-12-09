@@ -2722,18 +2722,72 @@ VX_FN void vx_overflow_report(bool in_task) {
 #define VX_STACK_GUARD ((size_t)36 << 10)
 #define VX_GUARD_PAGE ((size_t)4 << 10)
 
+VX_FN char *vx_stack_new(size_t size);
+
+// The size of a stack the fatal error hooks run on after a stack overflow,
+// laid out like a task's.
+#define VX_HOOK_STACK ((size_t)256 << 10)
+
+// The hook stack in use on this thread, or NULL.
+VX_DATA VX_TLS char *vx_hook_stack;
+
+// Calls the hooks left, then ends the program with the first fatal error.
+__attribute__((noreturn))
+VX_FN void vx_fatal_resume(void) {
+    vx_fatal_call_hooks();
+    vx_fatal_finish();
+}
+
+// Makes the exception handler whose context is [c] continue in
+// [vx_fatal_resume] at the top of a new hook stack, which becomes the
+// thread's stack, rather than run the hooks in the little room left on the
+// stack that overflowed, where one that overflows again could only crash.
+// A hook that overflows its own stack comes back here and the ones left
+// get a fresh one; the old one stays, since the handler runs on it.
+// Returns false when the stack can't be made or the CPU isn't known.
+VX_FN bool vx_fatal_redirect(CONTEXT *c) {
+#if defined(__x86_64__)
+    char *p = vx_stack_new(VX_HOOK_STACK);
+    if (!p) return false;
+    vx_hook_stack = p;
+    // The stack bounds a switch to a task sets too: its base, its limit
+    // and where its memory starts.
+    NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
+    tib->StackBase = p + VX_HOOK_STACK;
+    tib->StackLimit = p + VX_STACK_GUARD;
+    *(void **)((char *)tib + 0x1478) = p;
+    // As after a call, which pushed the return address.
+    c->Rip = (DWORD64)(uintptr_t)vx_fatal_resume;
+    c->Rsp = (DWORD64)((((uintptr_t)p + VX_HOOK_STACK) & ~(uintptr_t)15) - 8);
+    c->Rbp = 0;
+    return true;
+#else
+    (void)c;
+    return false;
+#endif
+}
+
 // Turns running out of stack into a readable error: it means the program
 // ran out of stack, almost always through endless recursion. Windows
 // reports it for tasks too, since a switch to a task gives the thread its
-// stack bounds; touching a task's guard page is caught as well.
+// stack bounds; touching a task's or a hook stack's guard page is caught
+// as well. An overflow while the hooks run ends that hook, and the ones
+// left run on a fresh hook stack.
 VX_FN LONG WINAPI vx_on_fault(EXCEPTION_POINTERS *e) {
     DWORD code = e->ExceptionRecord->ExceptionCode;
     uintptr_t addr = (uintptr_t)e->ExceptionRecord->ExceptionInformation[1];
     uintptr_t guard = vx_cur && vx_cur->stack ? (uintptr_t)vx_cur->stack + VX_STACK_GUARD - VX_GUARD_PAGE : 0;
+    uintptr_t hook = vx_hook_stack ? (uintptr_t)vx_hook_stack + VX_STACK_GUARD - VX_GUARD_PAGE : 0;
     bool task_guard = code == STATUS_GUARD_PAGE_VIOLATION && guard && addr >= guard && addr < guard + VX_GUARD_PAGE;
-    if (code != EXCEPTION_STACK_OVERFLOW && !task_guard) return EXCEPTION_CONTINUE_SEARCH;
+    bool hook_guard = code == STATUS_GUARD_PAGE_VIOLATION && hook && addr >= hook && addr < hook + VX_GUARD_PAGE;
+    if (code != EXCEPTION_STACK_OVERFLOW && !task_guard && !hook_guard) return EXCEPTION_CONTINUE_SEARCH;
+    if (vx_fatal_mine && vx_fatal_hooks_len > 0 && vx_fatal_redirect(e->ContextRecord)) return EXCEPTION_CONTINUE_EXECUTION;
     bool in_task = vx_cur && vx_cur->stack && !vx_tstack_cur;
-    if (vx_fatal_hooked()) vx_fatal_signal(NULL, in_task ? 2 : 1, 0, 0);
+    if (vx_fatal_hooked()) {
+        vx_fatal_signal_record(NULL, in_task ? 2 : 1, 0, 0);
+        if (vx_fatal_hooks_len > 0 && vx_fatal_redirect(e->ContextRecord)) return EXCEPTION_CONTINUE_EXECUTION;
+        vx_fatal_call_hooks();
+    }
     vx_overflow_report(in_task);
     _exit(1);
 }
