@@ -150,8 +150,11 @@ func TestCleanCache(t *testing.T) {
 		t.Errorf("clean --build: code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 	fill()
-	if code, out, errOut := runCLI("clean"); code != exitOK || !strings.Contains(out, "build cache") || !strings.Contains(out, "packages") || !gone() {
+	if code, out, errOut := runCLI("clean"); code != exitOK || !strings.Contains(out, "Nothing to remove") || gone() {
 		t.Errorf("clean: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, errOut := runCLI("clean", "--build", "--packages"); code != exitOK || !strings.Contains(out, "build cache") || !strings.Contains(out, "packages") || !gone() {
+		t.Errorf("clean --build --packages: code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 	if code, _, errOut := runCLI("clean", "extra"); code != exitUsage || !strings.Contains(errOut, "Usage: vex clean [--build] [--packages]") {
 		t.Errorf("clean extra: code %d, stderr %q", code, errOut)

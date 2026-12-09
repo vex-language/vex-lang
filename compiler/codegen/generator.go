@@ -90,8 +90,9 @@ func (g *gen) iteratorDesc(iter *types.Interface, elem types.Type) {
 	fmt.Fprintf(b, "    %s;\n", decl(elem, "v"))
 	fmt.Fprintf(b, "    return vx_gen_next(self, &v) ? %s : %s;\n", wrapOpt(opt, "v"), none)
 	b.WriteString("}\n")
+	fmt.Fprintf(b, "VX_FN void gcl_%s(void *self) { vx_gen_close(self); }\n", id)
 	fmt.Fprintf(b, "VX_FN void wrv_gen_%s(vx_buf *b, void *v) { (void)v; %s }\n", id, writeLit("b", iter.String()))
-	fmt.Fprintf(b, "VX_DATA void *const itab_gen_%s[] VX_INIT({ %s });\n", id, tableOf(iter, map[string]string{"next": "gnx_" + id}))
+	fmt.Fprintf(b, "VX_DATA void *const itab_gen_%s[] VX_INIT({ %s });\n", id, tableOf(iter, map[string]string{"next": "gnx_" + id, "close": "gcl_" + id}))
 	fmt.Fprintf(b, "VX_DATA const vx_desc desc_gen_%s VX_INIT({ wrv_gen_%s, %s, { [%d] = itab_gen_%s } });\n", id, id, g.tyinfo(iter), iter.Index, id)
 }
 

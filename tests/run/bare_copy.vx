@@ -1,0 +1,40 @@
+// Calling copy(...) without self. inside methods and extensions.
+struct P {
+    x: int
+    y: int
+
+    fn movedX(by: int) -> P => copy(x: x + by)
+
+    fn mirrored() -> P {
+        let m = copy(x: y, y: x)
+        return m
+    }
+}
+
+struct Box<T> {
+    v: T
+    n: int = 0
+
+    fn bumped() -> Box<T> => copy(n: n + 1)
+}
+
+extension P {
+    fn atOrigin() -> P => copy(x: 0, y: 0)
+}
+
+struct Doc {
+    text: string
+
+    fn copy() -> string => "own copy of {text}"
+
+    fn twice() -> string => copy() + "!"
+}
+
+fn main() {
+    let p = P(x: 1, y: 2)
+    println(p.movedX(by: 5))
+    println(p.mirrored())
+    println(p.atOrigin())
+    println(Box(v: "a").bumped().bumped().n)
+    println(Doc(text: "t").twice())
+}

@@ -22,6 +22,40 @@ func builtinName(name string) bool {
 	return IsBuiltinName(name) || asyncBuiltins[name] || coreNames[name] || streamName(name) || cNumbers[name] != ""
 }
 
+// Names of built-in and core types that a type declared by a module
+// hides in that module.
+var hideableBuiltins = map[string]bool{
+	"Set": true, "Bytes": true, "Channel": true, "Future": true, "Pointer": true, "AnyHashable": true,
+	"Range": true, "Type": true, "Stream": true, "StreamController": true, "Identity": true,
+}
+
+// Warns at each type this module declares that hides a built-in type of
+// the same name.
+func (c *checker) warnHiddenBuiltins(d ast.Decl) {
+	if strings.HasPrefix(c.mod.Path, "vex:") {
+		return
+	}
+	var name *ast.Ident
+	what := ""
+	switch d := d.(type) {
+	case *ast.StructDecl:
+		name, what = d.Name, kindName(d)
+	case *ast.EnumDecl:
+		name, what = d.Name, "enum"
+	case *ast.InterfaceDecl:
+		name, what = d.Name, "interface"
+	case *ast.TypeAliasDecl:
+		name, what = d.Name, "typedef"
+	case *ast.ExternTypeDecl:
+		name, what = d.Name, "extern type"
+	}
+	if name == nil || !hideableBuiltins[name.Name] && !coreNames[name.Name] {
+		return
+	}
+	c.warnAt(name, fmt.Sprintf("rename it to use the built-in %s, which this module can't reach while it is hidden", name.Name),
+		"%s %s hides the built-in %s in this module", what, name.Name, name.Name)
+}
+
 // Reports whether [name], written alone, always means a built-in or core
 // declaration, so no import can give it.
 func BuiltinName(name string) bool { return builtinName(name) }
