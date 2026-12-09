@@ -564,6 +564,9 @@ struct vx_task {
     struct vx_future *waiting;// the future it waits for, while it waits
     vx_task **parked;         // where it is kept while it waits on a stream
     vx_task *parent;          // the task that started it; cancelling one cancels the other
+    vx_task *kids;            // the tasks it started that are still live, newest first
+    vx_task *kid_prev, *kid_next;  // in its parent's list of live tasks
+    size_t slot;              // one more than its index in [vx_tasks], or 0
     struct vx_scope *scope;   // the task scope it was launched in, or NULL
     vx_task *scope_prev, *scope_next;  // in its scope's list of live tasks
     vx_frame *frames;         // its innermost call, while it isn't running
@@ -7951,21 +7954,55 @@ VX_FN void vx_scope_unlink(vx_task *t) {
     }
 }
 
+// Makes [t] the newest child of [p].
+VX_FN void vx_task_adopt(vx_task *p, vx_task *t) {
+    t->parent = p;
+    t->kid_prev = NULL;
+    t->kid_next = p->kids;
+    if (p->kids) p->kids->kid_prev = t;
+    p->kids = t;
+}
+
+// Returns the oldest live child of [t], or NULL.
+VX_FN vx_task *vx_task_oldest(vx_task *t) {
+    vx_task *c = t->kids;
+    while (c && c->kid_next) c = c->kid_next;
+    return c;
+}
+
 VX_FN void vx_task_free(vx_task *t) {
-    for (size_t i = 0; i < vx_tasks_len; i++) {
-        if (vx_tasks[i] == t) {
-            vx_tasks[i] = vx_tasks[--vx_tasks_len];
-            break;
-        }
+    if (t->slot) {
+        vx_task *last = vx_tasks[--vx_tasks_len];
+        vx_tasks[t->slot - 1] = last;
+        last->slot = t->slot;
+        t->slot = 0;
     }
-    // Its children now belong to its own parent. Those of a scope's task
-    // join the scope, which can still cancel and wait for them.
-    for (size_t i = 0; i < vx_tasks_len; i++) {
-        vx_task *c = vx_tasks[i];
-        if (c->parent != t) continue;
-        c->parent = t->parent;
+    // Its children now belong to its own parent, in its place among the
+    // parent's. Those of a scope's task join the scope, which can still
+    // cancel and wait for them.
+    vx_task *p = t->parent;
+    for (vx_task *c = t->kids; c; c = c->kid_next) {
+        c->parent = p;
         if (t->scope && !c->scope) vx_scope_link(t->scope, c);
     }
+    if (p) {
+        vx_task *first = t->kids ? t->kids : t->kid_next, *last = t->kids;
+        while (last && last->kid_next) last = last->kid_next;
+        if (last) {
+            last->kid_next = t->kid_next;
+            if (t->kid_next) t->kid_next->kid_prev = last;
+        }
+        if (first) first->kid_prev = t->kid_prev;
+        if (t->kid_prev) t->kid_prev->kid_next = first;
+        else p->kids = first;
+    } else {
+        for (vx_task *c = t->kids, *next; c; c = next) {
+            next = c->kid_next;
+            c->kid_prev = c->kid_next = NULL;
+        }
+    }
+    t->kids = t->kid_prev = t->kid_next = NULL;
+    t->parent = NULL;
     if (t->scope) vx_scope_unlink(t);
     if (vx_spare_len < 64) {
 #ifdef VX_ASAN
@@ -8066,7 +8103,7 @@ VX_FN void vx_go_f(void (*entry)(void *), void *arg, struct vx_future *f) {
     }
     vx_task *t = vx_task_make(entry, arg);
     if (s) vx_scope_link(s, t);
-    else t->parent = vx_cur;
+    else if (vx_cur) vx_task_adopt(vx_cur, t);
 #ifdef VX_TRACES
     if (vx_top) {
         t->origin = vx_top->name;
@@ -8077,6 +8114,7 @@ VX_FN void vx_go_f(void (*entry)(void *), void *arg, struct vx_future *f) {
     if (f) vx_future_own(f, t);
     if (vx_tasks_len == vx_tasks_cap) vx_tasks = vx_grow(vx_tasks, &vx_tasks_cap, sizeof(vx_task *));
     vx_tasks[vx_tasks_len++] = t;
+    t->slot = vx_tasks_len;
     vx_resume(t);
 }
 
@@ -8091,6 +8129,7 @@ typedef struct vx_future {
     void *err;
     void *chan;               // the channel it waits on for a message, while it does
     uint64_t owner;           // the id of the task that asked the channel
+    size_t timer;             // one more than the index of its timer in the heap, or 0
     int64_t size;
     _Alignas(16) char value[];
 } vx_future;
@@ -8201,10 +8240,10 @@ VX_FN bool vx_chan_unwait(void *c, vx_future *f);
 VX_FN void vx_chan_unref(void *c);
 VX_FN bool vx_drain(void);
 
-// Cancels task [t] and the tasks it started: its future is cancelled now,
-// and the task stops at its next await. A waiting task wakes to stop.
-VX_FN void vx_task_cancel(vx_task *t) {
-    if (t->cancelled || t->done) return;
+// Cancels task [t] alone, as [vx_task_cancel] does, returning false when
+// it was already cancelled or done.
+VX_FN bool vx_task_cancel_one(vx_task *t) {
+    if (t->cancelled || t->done) return false;
     t->cancelled = true;
     if (t->future) vx_future_settle(t->future, 3);
     if (t->waiting) {
@@ -8228,8 +8267,25 @@ VX_FN void vx_task_cancel(vx_task *t) {
         }
         i++;
     }
-    for (size_t i = 0; i < vx_tasks_len; i++) {
-        if (vx_tasks[i]->parent == t) vx_task_cancel(vx_tasks[i]);
+    return true;
+}
+
+// Cancels task [t] and the tasks it started: its future is cancelled now,
+// and the task stops at its next await. A waiting task wakes to stop. The
+// tasks under it are cancelled each before its children, oldest first,
+// walking the tree rather than nesting a call per level. A task already
+// cancelled keeps the tasks it started since.
+VX_FN void vx_task_cancel(vx_task *t) {
+    if (!vx_task_cancel_one(t)) return;
+    vx_task *c = vx_task_oldest(t);
+    while (c) {
+        if (vx_task_cancel_one(c) && c->kids) {
+            c = vx_task_oldest(c);
+            continue;
+        }
+        while (c != t && !c->kid_prev) c = c->parent;
+        if (c == t) break;
+        c = c->kid_prev;
     }
 }
 
@@ -8414,47 +8470,57 @@ VX_FN bool vx_timer_before(const vx_timer *a, const vx_timer *b) {
     return a->at < b->at || (a->at == b->at && a->seq < b->seq);
 }
 
-VX_FN void vx_timer_push(vx_timer t) {
-    if (vx_timers_len == vx_timers_cap) vx_timers = vx_grow(vx_timers, &vx_timers_cap, sizeof(vx_timer));
-    size_t i = vx_timers_len++;
+// Puts [t] at index [i] of the heap, noting the index in its future.
+VX_FN void vx_timer_place(size_t i, vx_timer t) {
+    vx_timers[i] = t;
+    t.future->timer = i + 1;
+}
+
+// Moves [t], to go at index [i], up the heap as far as it belongs.
+VX_FN void vx_timer_up(size_t i, vx_timer t) {
     while (i > 0 && vx_timer_before(&t, &vx_timers[(i - 1) / 2])) {
-        vx_timers[i] = vx_timers[(i - 1) / 2];
+        vx_timer_place(i, vx_timers[(i - 1) / 2]);
         i = (i - 1) / 2;
     }
-    vx_timers[i] = t;
+    vx_timer_place(i, t);
 }
 
-// Takes the timer of [f] off the heap, if it has one.
-VX_FN void vx_timer_remove(vx_future *f) {
-    for (size_t i = 0; i < vx_timers_len; i++) {
-        if (vx_timers[i].future != f) continue;
-        size_t n = vx_timers_len;
-        vx_timer *old = malloc(n * sizeof(vx_timer));
-        if (!old) vx_out_of_memory();
-        memcpy(old, vx_timers, n * sizeof(vx_timer));
-        vx_timers_len = 0;
-        for (size_t j = 0; j < n; j++) {
-            if (j != i) vx_timer_push(old[j]);
-        }
-        free(old);
-        return;
-    }
-}
-
-VX_FN vx_timer vx_timer_pop(void) {
-    vx_timer top = vx_timers[0], last = vx_timers[--vx_timers_len];
-    size_t i = 0, n = vx_timers_len;
+// Moves [t], to go at index [i], down the heap as far as it belongs.
+VX_FN void vx_timer_down(size_t i, vx_timer t) {
+    size_t n = vx_timers_len;
     for (;;) {
         size_t c = 2 * i + 1;
         if (c >= n) break;
         if (c + 1 < n && vx_timer_before(&vx_timers[c + 1], &vx_timers[c])) c++;
-        if (!vx_timer_before(&vx_timers[c], &last)) break;
-        vx_timers[i] = vx_timers[c];
+        if (!vx_timer_before(&vx_timers[c], &t)) break;
+        vx_timer_place(i, vx_timers[c]);
         i = c;
     }
-    if (n > 0) vx_timers[i] = last;
-    return top;
+    vx_timer_place(i, t);
 }
+
+VX_FN void vx_timer_push(vx_timer t) {
+    if (vx_timers_len == vx_timers_cap) vx_timers = vx_grow(vx_timers, &vx_timers_cap, sizeof(vx_timer));
+    vx_timer_up(vx_timers_len++, t);
+}
+
+// Takes the timer at index [i] off the heap and returns it.
+VX_FN vx_timer vx_timer_take(size_t i) {
+    vx_timer t = vx_timers[i], last = vx_timers[--vx_timers_len];
+    t.future->timer = 0;
+    if (i < vx_timers_len) {
+        if (i > 0 && vx_timer_before(&last, &vx_timers[(i - 1) / 2])) vx_timer_up(i, last);
+        else vx_timer_down(i, last);
+    }
+    return t;
+}
+
+// Takes the timer of [f] off the heap, if it has one.
+VX_FN void vx_timer_remove(vx_future *f) {
+    if (f->timer) vx_timer_take(f->timer - 1);
+}
+
+VX_FN vx_timer vx_timer_pop(void) { return vx_timer_take(0); }
 
 // --- Generators ---
 
@@ -8916,6 +8982,8 @@ VX_FN int64_t vx_clock_start(int64_t start_unix) {
         int64_t left = vx_timers[i].at - real;
         vx_timers[i].at = left > INT64_MAX - vx_clock_ns ? INT64_MAX : vx_clock_ns + (left < 0 ? 0 : left);
     }
+    // Timers already due now fall due together, in the order they were set.
+    for (size_t i = vx_timers_len / 2; i-- > 0;) vx_timer_down(i, vx_timers[i]);
     vx_clock_on = true;
     return 0;
 #else
@@ -10900,6 +10968,7 @@ VX_FN bool vx_move_result(vx_inbox *to, vx_future *f, const void *value, size_t 
     vx_res_tab = NULL;
     vx_res_cap = vx_res_len = 0;
     // No task is left to wait for them.
+    for (size_t i = 0; i < vx_timers_len; i++) vx_timers[i].future->timer = 0;
     vx_timers_len = vx_fd_waiters_len = 0;
     vx_moved_take(mv);
     mv->chans = w.chans;
