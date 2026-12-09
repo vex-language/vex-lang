@@ -123,6 +123,106 @@ Built as described above, with these choices where the design left room:
 
 Not done yet: `[dev-dependencies]`.
 
+## Native dependencies (P3.19c)
+
+A package that wraps a native SDK, such as a maps or payments package, declares its iOS and Android code and libraries in `[native.ios]` and `[native.android]`. Any package may write them, not only apps or packages of the UI framework, and an app may write them for its own native code. vex checks the sections when it reads the project file, so `vex check`, `vex get` and every build report a mistake at its line, in the project or in a package it uses, and passes them on unchanged: `vex build --print-app-info --json` lists them for each package (below). vex builds no Swift, Kotlin or Java. The app framework's extension turns them into the app's Swift package, Gradle dependencies and manifests today, and `vex bind ios` (V-306) and `vex bind android` (V-405) will read the same keys when they land, so the keys have one home.
+
+```toml
+[package]
+name = "google_maps"
+version = "0.1.0"
+owns = ["google_maps"]
+
+[native.ios]
+swift-packages = [
+    { url = "https://github.com/googlemaps/ios-maps-sdk", version = "10.4.0", products = ["GoogleMaps"] },
+]
+sources = ["platform/ios/**/*.swift", "platform/ios/*.m", "platform/ios/include"]
+frameworks = ["CoreLocation"]
+register = "VXGoogleMapsRegister"
+min-ios = "16.0"
+licenses = ["platform/ios/NOTICE"]
+env = { GOOGLE_MAPS_IOS_KEY = "google_maps.ios-key" }
+
+[native.ios.info-plist]
+NSLocationWhenInUseUsageDescription = "Shows where you are on the map"
+
+[native.android]
+dependencies = [
+    { coordinate = "com.google.android.gms:play-services-maps", version = "19.2.0" },
+]
+sources = ["platform/android/kotlin"]
+proguard = ["platform/android/proguard-rules.pro"]
+register = "org.vexlang.google_maps.Registrant"
+min-sdk = 23
+licenses = ["platform/android/NOTICE"]
+
+[native.android.manifest]
+permissions = ["android.permission.ACCESS_FINE_LOCATION"]
+features = ["android.hardware.location.gps"]
+
+[native.android.manifest.meta-data]
+"com.google.android.geo.API_KEY" = "${mapsKey}"
+
+[native.android.placeholders]
+mapsKey = "google_maps.android-key"
+
+[native.android.env]
+GOOGLE_MAPS_ANDROID_KEY = "google_maps.android-key"
+```
+
+### `[native.ios]`
+
+| Key | Value |
+|---|---|
+| `swift-packages` | A list of `{ url, version, products }`: the repository URL (`https`, `http`, `ssh`, `git` or `file`), one exact version `major.minor.patch`, and the library products the code links, a non-empty list |
+| `sources` | Globs of `.swift`, `.m` and `.h` files, or folders holding them, relative to the package |
+| `frameworks` | System frameworks to link, without `-framework`, such as `"CoreLocation"` |
+| `info-plist` | A table merged into the app's `Info.plist`; values are strings, numbers, booleans, lists or tables |
+| `register` | The Objective-C function, or `@_cdecl` Swift function, the app calls at launch to register the package's native views |
+| `min-ios` | The oldest iOS the native code runs on, such as `"16.0"` |
+| `licenses` | Notice files of the native code and the SDKs it brings, relative to the package |
+| `env` | Environment variables and the keys of owned sections they replace (below) |
+
+### `[native.android]`
+
+| Key | Value |
+|---|---|
+| `dependencies` | A list of `{ coordinate, version }`: a Maven `"group:artifact"` and one exact version |
+| `sources` | Globs of `.kt` and `.java` files, or folders holding them, relative to the package |
+| `manifest` | `permissions` and `features`, lists of names such as `"android.permission.CAMERA"`, and `meta-data`, a table of names and values (strings, numbers or booleans) that may use `${placeholder}`s; merged into the app's `AndroidManifest.xml` |
+| `placeholders` | Each manifest placeholder and where its value comes from: a key of a section the package owns, `"google_maps.android-key"`, or an environment variable, `"$MAPS_KEY"` |
+| `proguard` | R8 keep rule files, relative to the package |
+| `register` | The Kotlin factory class the app calls at launch, with its package |
+| `min-sdk` | The oldest Android SDK level the native code runs on, a number |
+| `licenses` | As for iOS |
+| `env` | As for iOS |
+
+### Rules
+
+- **Exact versions.** Native libraries are pinned, as the package itself is in `package.lock`: `version` is one version, never a range. `^1.2.0`, `~1.2`, `>=1.0 <2.0`, Maven ranges such as `[1.0,2.0)`, dynamic versions such as `1.+` and `latest.release`, and for Swift packages anything but `major.minor.patch` are errors that say so. The extension passes them on as Swift Package Manager `exact:` and Gradle `strictly` versions, and Xcode's `Package.resolved` and Gradle's lock file pin what those bring in turn.
+- **Paths stay inside the package.** Sources, licenses and keep rules are relative paths written with `/`; an absolute path, `\`, a drive letter or a `..` segment is an error. `sources` are globs as Go's `path.Match` reads them, with `**` for any depth, and a file pattern must have one of the platform's extensions; `licenses` and `proguard` name single files.
+- **Names are checked.** URLs must parse with a host, coordinates must be `group:artifact` (a version written into the coordinate gets a hint to move it), `register` must be a C identifier on iOS and a dotted Kotlin class name on Android, and permission, feature, meta-data and placeholder names must be names. Every `${name}` in meta-data must be declared in `placeholders`. Unknown keys, sections such as `[native.web]` and a bare `[native]` are errors listing the known ones.
+- **Tables two ways.** `info-plist`, `env`, `manifest`, its `meta-data`, and `placeholders` may be written inline, `env = { KEY = "section.key" }`, or as their own section, `[native.ios.env]`, but not both. Keys containing dots, such as meta-data names, go in quotes.
+- **Configuration.** `env` maps an environment variable to a key of a section the package owns, written `"section.key"`, such as `GOOGLE_MAPS_IOS_KEY = "google_maps.ios-key"`. The app writes the key in that section of its own `package.toml`; when the variable is set it wins, so CI and local builds can use different keys without editing the file. A section the package doesn't own is an error, so `owns` lists it. Placeholders read the same keys, and so get the same precedence, or name a variable directly.
+- **Platforms.** `min-ios` and `min-sdk` say what the native code needs; `[platforms]` still says what the package's Vex code needs and is the only one vex resolves; the extension weighs the native minimums against the app's.
+- `native` is a section vex reads itself, so no package can own it and no extension can claim it.
+
+### What tools read
+
+`vex build --print-app-info --json` adds a `packages` array: every package of the build, directly or not, sorted by name, each with its `name`, `version` (the locked one for git, the project file's for path and SDK packages), absolute `folder`, `source` (`path`, `git` or `sdk`; there is no registry yet), `owns`, `native` with the keys above as checked (tables written either way look the same), and `sections`, the other sections its own project file writes, by name:
+
+```json
+{"versionName":"1.0.0","buildNumber":1,
+ "sections":{"google_maps":{"package":"google_maps","values":{"ios-key":"AIza..."}}},
+ "packages":[{"name":"google_maps","version":"0.1.0","folder":"/Users/ann/Library/Caches/vex/pkg/github.com/vex-language/vex-ui/packages/google_maps@0.1.0",
+   "source":"git","owns":["google_maps"],
+   "native":{"ios":{"swift-packages":[{"url":"https://github.com/googlemaps/ios-maps-sdk","version":"10.4.0","products":["GoogleMaps"]}],"register":"VXGoogleMapsRegister"},
+             "android":{"dependencies":[{"coordinate":"com.google.android.gms:play-services-maps","version":"19.2.0"}],"min-sdk":23}}}]}
+```
+
+The app's own values for owned sections stay under the top-level `sections`, with their owner, as before.
+
 ## Order
 
 1. V-105 modules: folders as modules, `import` of project folders and `vex:` libraries, `package.toml`. Done.
