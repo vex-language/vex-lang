@@ -27,7 +27,7 @@ func (c *checker) declareGenericEnum(ed *ast.EnumDecl) {
 // Returns [g] as seen by generic code, with its own type parameters.
 func (c *checker) enumTemplate(g *genericEnum) *Enum {
 	if g.tmpl == nil {
-		g.tmpl = c.instEnum(g, paramTypes(g.params), nil)
+		c.once(func() { g.tmpl = c.instEnum(g, paramTypes(g.params), nil) })
 	}
 	return g.tmpl
 }

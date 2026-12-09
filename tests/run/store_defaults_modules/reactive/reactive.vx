@@ -1,0 +1,26 @@
+pub interface Source {
+    get version -> int
+}
+
+pub interface Store {}
+
+pub struct Cell<T: Equatable>: Source {
+    pub(init) held: T
+    stamp: int = 0
+
+    pub get value -> T => held
+    pub get version -> int => stamp
+}
+
+pub struct State<T> {
+    pub(init) held: T
+
+    pub get value -> T => held
+}
+
+pub struct Pair<A, B> {
+    pub a: A
+    pub b: B
+}
+
+pub fn keep<T>(x: T) -> T => x

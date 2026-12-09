@@ -1,0 +1,8 @@
+pub fn keep<T>(x: T) -> T => x
+
+pub struct G<T> {
+    pub seed: T
+    pub let c = 1
+}
+
+// error: 5:13: fields of a generic struct need a type

@@ -219,6 +219,11 @@ type checker struct {
 	// can't drop them.
 	own     map[*Module]map[string]bool
 	clashes []diag.Diagnostic
+
+	// The errors found while building something that is built once and
+	// reused, such as the template of a generic, inside a speculative
+	// check that would drop them.
+	lasting []diag.Diagnostic
 }
 
 // A place in the source, such as where an extension member is used.
@@ -305,6 +310,7 @@ func (c *checker) run() (*Info, error) {
 		c.bodies()
 	})
 	c.errs = append(c.errs, c.clashes...)
+	c.errs = append(c.errs, c.lasting...)
 	untilTooMany(c.markValueStructs)
 	c.typeLocations()
 	c.fileTable()
