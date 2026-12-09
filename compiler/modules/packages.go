@@ -65,6 +65,13 @@ type Package struct {
 	// read-only copy in the package cache.
 	Local bool
 
+	// Where the package comes from: "path", "git" or "sdk".
+	Source string
+
+	// The version chosen from git, or "" for a path dependency or a
+	// package of the SDK, whose project file gives it.
+	Version string
+
 	// The packages its own `package:` imports name, by their key in its
 	// project file.
 	Deps map[string]*Package

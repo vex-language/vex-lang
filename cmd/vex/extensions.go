@@ -143,12 +143,7 @@ func claimed(name string, args []string, stdout, stderr io.Writer) (int, bool) {
 	}
 	dir, tables := claimTables(args)
 	app := extensions.Claimed(tables, extensions.ClaimTable)
-	// A project with only the tables vex reads itself is never claimed, so
-	// it needs no extension manifests read.
-	if !app && !slices.ContainsFunc(tables, func(t string) bool {
-		top, _, _ := strings.Cut(t, ".")
-		return !slices.Contains(modules.BuiltinSections, top)
-	}) {
+	if !mayBeClaimed(tables) {
 		return 0, false
 	}
 	set := loadExtensions()
@@ -170,6 +165,43 @@ func claimed(name string, args []string, stdout, stderr io.Writer) (int, bool) {
 		return 0, false
 	}
 	return handOff(set, e, append([]string{name}, args...), stdout, stderr), true
+}
+
+// Reports whether a project file with the tables [tables] may be claimed
+// by an extension. One with only the tables vex reads itself never is,
+// so it needs no extension manifests read.
+func mayBeClaimed(tables []string) bool {
+	return extensions.Claimed(tables, extensions.ClaimTable) || slices.ContainsFunc(tables, func(t string) bool {
+		top, _, _ := strings.Cut(t, ".")
+		return !slices.Contains(modules.BuiltinSections, top)
+	})
+}
+
+// Runs `<exec> prepare` in the project in the current folder when the
+// extension that claims it asks for it with `after-get` in its [hooks],
+// once `vex get` has succeeded. Returns the exit status, which is the
+// extension's when prepare fails.
+func afterGet(stdout, stderr io.Writer) int {
+	if startedByExtension() {
+		return exitOK
+	}
+	_, tables := claimTables(nil)
+	if !mayBeClaimed(tables) {
+		return exitOK
+	}
+	set := loadExtensions()
+	e := set.Claimer(tables)
+	if e == nil || !e.Hooks.AfterGet {
+		return exitOK
+	}
+	if set.Err() != nil {
+		return reportExtensions(set, stderr)
+	}
+	code := handOff(set, e, []string{"prepare"}, stdout, stderr)
+	if code != exitOK {
+		fmt.Fprintf(stderr, "vex: the extension %s failed to prepare the project after vex get (exit status %d)\n", e.Name, code)
+	}
+	return code
 }
 
 // The flags of `vex build` that the build phases of Xcode and Gradle run

@@ -50,6 +50,9 @@ id = "project"
 
 [packages]
 ui = "package"
+
+[hooks]
+after-get = true
 `
 
 func writeFiles(t *testing.T, dir string, files map[string]string) {
@@ -85,6 +88,9 @@ func TestParse(t *testing.T) {
 	if len(e.Packages) != 1 || e.Packages[0].Dir != filepath.Join("/sdk/extensions/ui", "package") {
 		t.Errorf("packages %+v", e.Packages)
 	}
+	if !e.Hooks.AfterGet {
+		t.Errorf("hooks %+v", e.Hooks)
+	}
 	if got := strings.Join(e.DoctorArgs(), " "); got != "doctor --json xcode project" {
 		t.Errorf("doctor args: %s", got)
 	}
@@ -114,6 +120,9 @@ func TestParseErrors(t *testing.T) {
 		{head + "[packages]\nui = \"../x\"\n", "the folder of package 'ui' must be a path inside the extension"},
 		{head + "[extension]\n", "[extension] is already given above"},
 		{head + "[tools]\n", "unknown table [tools]"},
+		{head + "[hooks]\nafter-get = \"yes\"\n", "the value of 'after-get' must be true or false"},
+		{head + "[hooks]\nbefore-build = true\n", "unknown key 'before-build' in [hooks]"},
+		{head + "[hooks]\n[hooks]\n", "[hooks] is already given above"},
 		{head + "[[command]]\nname = \"x\"\nalias = \"y\"\n", "unknown key 'alias' in [command]"},
 		{"[extension]\nname = \"ui\"\n", "[extension] needs 'version'"},
 		{"[extension]\nname = \"ui\"\nversion = \"1\"\nexec = \"bin/x\"\n", "[extension] needs 'vex'"},

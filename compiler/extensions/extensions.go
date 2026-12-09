@@ -55,6 +55,10 @@ type Extension struct {
 	// The packages it provides, sorted by name.
 	Packages []Package
 
+	// The commands vex runs for it at points of its own commands, from its
+	// [hooks] table.
+	Hooks Hooks
+
 	// Why the extension can't be used, such as a version mismatch, or nil.
 	Err error
 }
@@ -73,6 +77,13 @@ type Command struct {
 type Claim struct {
 	Tables   []string
 	Commands []string
+}
+
+// The points at which vex runs an extension's executable in the projects
+// it claims.
+type Hooks struct {
+	// Whether `vex get` runs `<exec> prepare` once it has succeeded.
+	AfterGet bool
 }
 
 // A project template for `vex new`.

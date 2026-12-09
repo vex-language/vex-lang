@@ -112,8 +112,12 @@ app's versionName, buildNumber, ios, androidMin, androidTarget and
 androidCompile as JSON, resolved from package.toml and its packages,
 leaving out what nothing sets, and builds nothing. The sections of
 package.toml that packages own (owns = ["assets"] in a package) are under
-"sections", by section name, with the owning package and the values. --build-name and
---build-number replace the version here too.
+"sections", by section name, with the owning package and the values.
+"packages" lists every package of the build, sorted by name, with its
+name, version, absolute folder, source (path, git or sdk), owns, its
+[native.ios] and [native.android] sections, and the other sections its
+own package.toml writes. --build-name and --build-number replace the
+version here too.
 `
 
 // More about `vex build --gradle`.
