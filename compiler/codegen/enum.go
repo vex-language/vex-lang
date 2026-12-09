@@ -151,6 +151,12 @@ func (g *gen) matchStmt(m *ast.MatchExpr) {
 		}
 		return
 	}
+	if len(m.Arms) == 0 {
+		// An enum without cases has no value to reach the match.
+		g.line("%s;", g.expr(m.Subject))
+		g.line("__builtin_unreachable();")
+		return
+	}
 	subject := g.temp()
 	g.line("{")
 	g.ind++
@@ -229,6 +235,13 @@ func (g *gen) matchExpr(m *ast.MatchExpr) string {
 		}
 		r := g.temp()
 		return fmt.Sprintf("({ %s = %s; %s; })", decl(t, r), x, r)
+	}
+	if len(m.Arms) == 0 {
+		if t == types.Void {
+			return "({ " + g.expr(m.Subject) + "; __builtin_unreachable(); })"
+		}
+		r := g.temp()
+		return fmt.Sprintf("({ %s; %s; __builtin_unreachable(); %s; })", g.expr(m.Subject), decl(t, r), r)
 	}
 	subject, result := g.temp(), g.temp()
 	var b strings.Builder
