@@ -4109,7 +4109,9 @@ VX_FN vx_list *vx_bytes_new(int64_t n, const void *items) { return vx_list_make(
 VX_FN vx_list *vx_bytes_count(int64_t n, int line) {
     if (n < 0) vx_fail(line, "Bytes(count:) needs a count of 0 or more, found %" PRId64, n);
     vx_list *b = vx_list_make(1, 0, n, NULL, 0);
-    memset(b->data, 0, (size_t)n);
+    // A large object comes zeroed from the system, which hands out its
+    // pages only once they are touched.
+    if ((size_t)b->cap <= VX_SMALL_MAX) memset(b->data, 0, (size_t)n);
     b->len = n;
     return b;
 }
