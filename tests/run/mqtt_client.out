@@ -12,7 +12,7 @@ raw: Bytes(4 bytes: 20 02 00 00)
 bad: ["Status.connected", "Status.disconnected"], connected: false
 bad publishes: the connection was lost: MQTT protocol error: PUBLISH to the topic "#", which isn't a topic name
 first ping after the keep-alive: true
-pinger log: ["connect pinger user -", "subscribe [(\"pinger/#\", 1)]"]
+rejoin log: ["connect rejoin user -", "subscribe [(\"rejoin/#\", 1)]"]
 resend log: ["connect resend user -", "publish sensors/r qos 1 retain false dup true"]
 subscriber acks: ["puback", "puback", "pubrec", "pubcomp", "puback", "puback"]
 publisher log:
@@ -28,7 +28,7 @@ publisher log:
   publish sensors/f qos 1 retain false dup false
   publish low/g qos 0 retain false dup false
   publish sensors/temp qos 1 retain true dup false
-  publish pinger/hello qos 1 retain false dup false
+  publish rejoin/hello qos 1 retain false dup false
 after disconnect: the client isn't connected
 sensors/temp 21 qos 1 retain true
 sensors/a zero qos 0 retain false
@@ -39,6 +39,7 @@ low/g still subscribed qos 0 retain false
 status/raw gone qos 1 retain false
 status/bad lost qos 1 retain false
 end
-pinger got: ["pinger/hello again qos 1 retain false", "end"]
 pinger status: ["Status.connected", "Status.reconnecting(attempt: 1, error: the connection was lost: no answer to a ping)", "Status.connected", "Status.disconnected"]
+rejoin got: ["rejoin/hello again qos 1 retain false", "end"]
+rejoin status: ["Status.connected", "Status.reconnecting(attempt: 1, error: the connection was lost: the broker closed the connection)", "Status.connected", "Status.disconnected"]
 done

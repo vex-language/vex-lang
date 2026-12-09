@@ -32,6 +32,18 @@ struct Broker {
     /// Client ids sent a malformed packet after they subscribe.
     corrupt: Set<string> = Set<string>()
 
+    /// Returns the newest session of the client [id].
+    fn latest(id: string) -> Session? {
+        var found: Session? = nil
+        for s in sessions {
+            if s.id == id {
+                found = s
+            }
+        }
+        return found
+    }
+
+    /// Returns the oldest session of the client [id].
     fn session(id: string) -> Session? {
         for s in sessions {
             if s.id == id {
@@ -323,36 +335,46 @@ async fn main() throws {
     await polite.disconnect()
     await polite.disconnect()
 
-    // Keep-alive pings, and a reconnect when they go unanswered, with
-    // the subscription made again on the new session.
+    // Keep-alive pings, and a reconnect when they go unanswered. The
+    // keep-alive is long enough that a ping answered late on a loaded
+    // machine doesn't count as lost. The wait has a lower bound only, as
+    // load can delay a ping but can't send it early. The client stops as
+    // soon as it is back, so no later ping races a slow broker.
     let pinger = mqtt.Client(host: "127.0.0.1", port: port, clientId: "pinger", keepAlive: 3)
     var pingStatus: [string] = []
     let pingWatch = statuses(pinger, pingStatus)
     try await pinger.connect()
-    var pingGot: [string] = []
-    let pingReading = collect(pinger, pingGot)
-    try await pinger.subscribe("pinger/#", qos: 1)
-    // The keep-alive is long enough that a ping answered late on a loaded
-    // machine doesn't count as lost. The wait has a lower bound only, as
-    // load can delay a ping but can't send it early.
-    let subscribed = time.nanos()
+    let connected = time.nanos()
     await until("the first ping") { (broker.session("pinger")?.pings ?? 0) >= 1 }
-    let pingDelay = (time.nanos() - subscribed) / 1000000
+    let pingDelay = (time.nanos() - connected) / 1000000
     println("first ping after the keep-alive: {pingDelay >= 2500}")
     broker.silent.insert("pinger")
     await until("the reconnect") { pingStatus.len >= 3 }
-    broker.silent.remove("pinger")
-    await until("the subscription made again") { broker.session("pinger")?.filters?.len == 1 }
-    try await publisher.publish("pinger/hello", "again".toBytes(), qos: 1)
-    await until("a message after the reconnect") { pingGot.len >= 1 }
-    if let log = broker.session("pinger")?.log {
-        println("pinger log: {log[0..2]}")
-    }
-    // Done with it before the slower steps below, so a ping answered late
-    // on a loaded machine can't add another reconnect.
     await pinger.disconnect()
-    await pingReading
     await pingWatch
+    broker.silent.remove("pinger")
+
+    // A reconnect after the broker drops the connection, with the
+    // subscription made again on the new session. The keep-alive is the
+    // default, far longer than these steps, so no ping is due meanwhile.
+    let rejoin = mqtt.Client(host: "127.0.0.1", port: port, clientId: "rejoin")
+    var rejoinStatus: [string] = []
+    let rejoinWatch = statuses(rejoin, rejoinStatus)
+    try await rejoin.connect()
+    var rejoinGot: [string] = []
+    let rejoinReading = collect(rejoin, rejoinGot)
+    try await rejoin.subscribe("rejoin/#", qos: 1)
+    let first = broker.session("rejoin")?.number ?? 0
+    broker.session("rejoin")?.socket?.close()
+    await until("the subscription made again") { broker.latest("rejoin")?.number != first && broker.latest("rejoin")?.filters?.len == 1 }
+    try await publisher.publish("rejoin/hello", "again".toBytes(), qos: 1)
+    await until("a message after the reconnect") { rejoinGot.len >= 1 }
+    if let log = broker.latest("rejoin")?.log {
+        println("rejoin log: {log[0..2]}")
+    }
+    await rejoin.disconnect()
+    await rejoinReading
+    await rejoinWatch
 
     // A QoS 1 publish whose connection drops is sent again, marked as a
     // duplicate, once the client has reconnected.
@@ -381,8 +403,9 @@ async fn main() throws {
     for line in got {
         println(line)
     }
-    println("pinger got: {pingGot}")
     println("pinger status: {pingStatus}")
+    println("rejoin got: {rejoinGot}")
+    println("rejoin status: {rejoinStatus}")
     broker.listener.close()
     await server
     println("done")
