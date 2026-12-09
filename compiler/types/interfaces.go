@@ -45,8 +45,10 @@ func (c *checker) ifaceParams(g *genericIface) []*TypeParam {
 // Returns [g] as seen by generic code, with its own type parameters.
 func (c *checker) ifaceTemplate(g *genericIface) *Interface {
 	if g.tmpl == nil {
-		params := c.ifaceParams(g)
-		g.tmpl = c.instIface(g, paramTypes(params), nil)
+		c.once(func() {
+			params := c.ifaceParams(g)
+			g.tmpl = c.instIface(g, paramTypes(params), nil)
+		})
 	}
 	return g.tmpl
 }
