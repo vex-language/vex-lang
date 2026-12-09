@@ -197,6 +197,9 @@ func (g *gen) iteratorInto(f *types.Func) {
 		for i, fd := range s.Fields {
 			fmt.Fprintf(&b, "out->f_%s = %s; ", fd.Name, cs[i])
 		}
+		for i, v := range g.debugArgs(c) {
+			fmt.Fprintf(&b, "out->f_%s = %s; ", s.DebugFields[i].Name, v)
+		}
 		b.WriteString("})")
 		return b.String()
 	})
