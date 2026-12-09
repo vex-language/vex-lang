@@ -59,13 +59,29 @@ func CleanBuildCache() (string, error) {
 	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 		return dir, nil
 	}
-	unlock, err := filelock.Lock(filepath.Join(dir, useLock))
+	lock := filepath.Join(dir, useLock)
+	unlock, err := filelock.Lock(lock)
 	if err != nil {
 		return "", err
 	}
 	defer unlock()
-	if err := os.RemoveAll(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
+	}
+	for _, e := range entries {
+		if e.Name() == useLock {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+	}
+	// Removed while held, so a build waiting for it takes the lock on the
+	// file made in its place. Windows keeps an open file, and the folder
+	// with it.
+	if os.Remove(lock) == nil {
+		os.Remove(dir)
 	}
 	return dir, nil
 }
@@ -97,7 +113,8 @@ func holdBuildCache() (release func()) {
 // build that needs an entry another is creating waits for it rather than
 // compiling it too, and returns the function that lets the others go on.
 func lockEntry(path string) func() {
-	unlock, err := filelock.Lock(strings.TrimSuffix(path, filepath.Ext(path)) + entryLockExt)
+	lock := strings.TrimSuffix(path, filepath.Ext(path)) + entryLockExt
+	unlock, err := filelock.Lock(lock)
 	if err != nil {
 		// Publishing stays safe without the lock.
 		return func() {}
