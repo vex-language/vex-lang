@@ -3215,6 +3215,27 @@ VX_FN inline int64_t vx_utf8_width(vx_str s, int64_t i) {
     return n;
 }
 
+// Returns the length of the valid UTF-8 sequence starting at [p], of the
+// [n] bytes there, or 0 when none starts there: overlong forms, surrogates
+// and code points past U+10FFFF are rejected.
+VX_FN inline int vx_utf8_valid(const unsigned char *p, int64_t n) {
+    unsigned c = p[0];
+    if (c < 0x80) return 1;
+    int k;
+    uint32_t cp, min;
+    if (c >= 0xC2 && c < 0xE0) k = 1, cp = c & 0x1F, min = 0x80;
+    else if (c >= 0xE0 && c < 0xF0) k = 2, cp = c & 0x0F, min = 0x800;
+    else if (c >= 0xF0 && c < 0xF5) k = 3, cp = c & 0x07, min = 0x10000;
+    else return 0;
+    if (n <= k) return 0;
+    for (int j = 1; j <= k; j++) {
+        if ((p[j] & 0xC0) != 0x80) return 0;
+        cp = cp << 6 | (p[j] & 0x3F);
+    }
+    if (cp < min || cp > 0x10FFFF || (cp >= 0xD800 && cp < 0xE000)) return 0;
+    return k + 1;
+}
+
 // Returns the number of characters (code points) in [s].
 VX_FN int64_t vx_str_len(vx_str s) {
     int64_t n = 0;
@@ -4200,24 +4221,9 @@ VX_FN vx_str vx_bytes_utf8(vx_list *b) {
     const unsigned char *p = (const unsigned char *)b->data;
     int64_t n = b->len;
     for (int64_t i = 0; i < n;) {
-        unsigned c = p[i];
-        if (c < 0x80) {
-            i++;
-            continue;
-        }
-        int k;
-        uint32_t cp, min;
-        if (c >= 0xC2 && c < 0xE0) k = 1, cp = c & 0x1F, min = 0x80;
-        else if (c >= 0xE0 && c < 0xF0) k = 2, cp = c & 0x0F, min = 0x800;
-        else if (c >= 0xF0 && c < 0xF5) k = 3, cp = c & 0x07, min = 0x10000;
-        else return (vx_str){NULL, 0};
-        if (n - i <= k) return (vx_str){NULL, 0};
-        for (int j = 1; j <= k; j++) {
-            if ((p[i + j] & 0xC0) != 0x80) return (vx_str){NULL, 0};
-            cp = cp << 6 | (p[i + j] & 0x3F);
-        }
-        if (cp < min || cp > 0x10FFFF || (cp >= 0xD800 && cp < 0xE000)) return (vx_str){NULL, 0};
-        i += k + 1;
+        int w = vx_utf8_valid(p + i, n - i);
+        if (!w) return (vx_str){NULL, 0};
+        i += w;
     }
     return vx_str_new(b->data, n);
 }
@@ -5734,6 +5740,12 @@ VX_FN bool vx_json_string(const char *s, int64_t n, int64_t *i) {
     while (*i < n && s[*i] != '"') {
         unsigned char c = (unsigned char)s[*i];
         if (c < 0x20) return vx_json_fail(s, *i, "control character in a string");
+        if (c >= 0x80) {
+            int w = vx_utf8_valid((const unsigned char *)s + *i, n - *i);
+            if (!w) return vx_json_fail(s, *i, "invalid UTF-8 in a string");
+            *i += w;
+            continue;
+        }
         if (c == '\\') {
             (*i)++;
             if (*i >= n) break;
@@ -6045,13 +6057,14 @@ VX_FN inline int vx_jd_next(vx_jd *d, char close) {
 }
 
 // Returns the high bit of each of the 8 bytes of [w] that is a quote, a
-// backslash or a control character. Bits above the first may be wrong,
-// as a byte test borrows from the bytes after a match, but the first is
-// exact, and there is one whenever a byte matches.
+// backslash, a control character or not ASCII, which is checked as UTF-8.
+// Bits above the first may be wrong, as a byte test borrows from the
+// bytes after a match, but the first is exact, and there is one whenever
+// a byte matches.
 VX_FN inline uint64_t vx_jd_special8(uint64_t w) {
     const uint64_t ones = 0x0101010101010101ull, highs = 0x8080808080808080ull;
     uint64_t q = w ^ (ones * '"'), b = w ^ (ones * '\\');
-    return (((q - ones) & ~q) | ((b - ones) & ~b) | ((w - ones * 0x20) & ~w)) & highs;
+    return (((q - ones) & ~q) | ((b - ones) & ~b) | ((w - ones * 0x20) & ~w) | w) & highs;
 }
 
 // Returns how many bytes of 8 read from memory surely come before the
@@ -6085,6 +6098,12 @@ VX_FN inline bool vx_jd_strend(vx_jd *d, bool *esc) {
         unsigned char c = (unsigned char)*p;
         if (c == '"') break;
         if (c < 0x20) return false;
+        if (c >= 0x80) {
+            int n = vx_utf8_valid((const unsigned char *)p, end - p);
+            if (!n) return false;
+            p += n;
+            continue;
+        }
         if (c == '\\') {
             *esc = true;
             if (++p >= end) return false;
@@ -6408,7 +6427,8 @@ VX_FN inline void vx_jw_float(vx_jw *w, double v) {
 }
 
 // Writes [s] as a JSON string, escaping quotes, backslashes and control
-// characters.
+// characters. Each byte that isn't part of valid UTF-8, as text from the
+// system may hold, is written as U+FFFD, so the JSON is always valid.
 VX_FN void vx_jw_str(vx_jw *w, vx_str s) {
     const char *p = s.ptr, *end = s.ptr + s.len;
     char *o = vx_jw_room(w, s.len + 2);
@@ -6428,6 +6448,12 @@ VX_FN void vx_jw_str(vx_jw *w, vx_str s) {
         while (p < end) {
             unsigned char c = (unsigned char)*p;
             if (c == '"' || c == '\\' || c < 0x20) break;
+            if (c >= 0x80) {
+                int n = vx_utf8_valid((const unsigned char *)p, end - p);
+                if (!n) break;
+                p += n;
+                continue;
+            }
             p++;
         }
         memcpy(o, run, (size_t)(p - run));
@@ -6437,6 +6463,11 @@ VX_FN void vx_jw_str(vx_jw *w, vx_str s) {
         w->len = o - w->buf;
         o = vx_jw_room(w, (end - p) + 6 + 1);
         unsigned char c = (unsigned char)*p++;
+        if (c >= 0x80) {
+            memcpy(o, "\xEF\xBF\xBD", 3);
+            o += 3;
+            continue;
+        }
         *o++ = '\\';
         switch (c) {
         case '"': *o++ = '"'; break;
