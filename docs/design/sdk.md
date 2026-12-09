@@ -132,6 +132,9 @@ title = "Xcode, for iOS apps"
 
 [packages]
 ui = "package"                # package:ui is <extension>/package
+
+[hooks]
+after-get = true              # vex get runs <exec> prepare in the projects it claims
 ```
 
 Every path is inside the extension folder, written with `/`. A manifest with a problem, and two extensions that add the same command, template, template flag or package, or claim the same table, are errors naming the file or both extensions; any of them stops every extension from being used until it is fixed, while the built-in commands keep working outside claimed projects. An extension whose `vex` isn't this vex's version (build metadata after `+` aside) stays listed but every use of it fails with a message naming both versions, so a hand-copied extension from another release can't run half-working.
@@ -183,6 +186,10 @@ exec.exec {
 ```
 
 `android/vex.properties` stays the extension's file: it holds what only the framework knows, the paths of the SDK (`vex.sdk`) and of `package:ui` (`vex.ui`), the NDK version and prebuilt test libraries. The version and API levels it copies from `package.toml` can instead come from `vex build --print-app-info --json` at configuration time (`versionName`, `buildNumber`, `androidMin`, `androidTarget`, `androidCompile`), so a version bump needs no `--config-only` run; that move is the framework's choice. Its `packages` array gives the folder, source and `[native.android]` section of every package of the build, so the Gradle plugin finds native sources, dependencies and registrants without reading lock files or the cache layout; see [native dependencies](packages.md#native-dependencies-p319c).
+
+### Hooks
+
+`[hooks]` asks vex to run the extension at points of its own commands, in the projects it claims; its one key is `after-get` (P3.19b). With `after-get = true`, `vex get` runs `<exec> prepare` in the project folder once it has written `package.lock`, with the environment of every hand-off, so the extension can regenerate what it derives from the packages, such as the app's local Swift package, before Xcode resolves it. A failing prepare fails `vex get` with the extension's own output and a line naming it and its exit status, which becomes `vex get`'s. Nothing runs in a project the extension doesn't claim, or when `VEX_EXTENSION` is set, so the extension can call `"$VEX" get` from prepare without coming back to itself. Values other than `true` and `false`, and other keys, are manifest errors.
 
 ### Templates
 

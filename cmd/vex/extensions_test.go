@@ -28,6 +28,9 @@ const fakeDoctorVar = "VEX_TEST_FAKE_DOCTOR"
 // vex clean.
 const fakeCleanVar = "VEX_TEST_FAKE_CLEAN"
 
+// The variable that makes the fake extension's prepare fail.
+const fakePrepareVar = "VEX_TEST_FAKE_PREPARE"
+
 // Acts as an extension's executable, or as the program vex-hello on the
 // PATH: prints its arguments and the variables vex sets, answers help and
 // doctor, and exits with status 3 when an argument is "fail".
@@ -53,6 +56,10 @@ func fakeExtension(name string, args []string) int {
 			fmt.Println(`{"id":"devices","status":"warning","summary":"a phone is locked","fix":"unlock it"}`)
 		}
 		return 0
+	}
+	if len(args) == 1 && args[0] == "prepare" && os.Getenv(fakePrepareVar) == "fail" {
+		fmt.Fprintln(os.Stderr, "prepare: can't write ios/Vex/Packages/Package.swift")
+		return 4
 	}
 	if len(args) > 0 && args[0] == "clean" && os.Getenv(fakeCleanVar) != "" {
 		os.RemoveAll("build")
@@ -319,6 +326,56 @@ exec = "bin/vex-fake"
 tables = ["module"]
 commands = ["run"]
 `
+
+// `vex get` runs the claiming extension's prepare when its manifest asks
+// for it, only in the projects it claims.
+func TestAfterGetHook(t *testing.T) {
+	t.Setenv(extensionEnv, "")
+	t.Setenv(fakePrepareVar, "")
+	root := fakeSDK(t, "ui", modules.Version(), "devices")
+	file := filepath.Join(root, extensions.Folder, "ui", extensions.ManifestFile)
+	src, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	writeTree(t, base, map[string]string{
+		"app/package.toml":   "[package]\nname = \"app\"\n\n[app]\n",
+		"plain/package.toml": "[package]\nname = \"plain\"\n",
+	})
+
+	// Without the hook, nothing runs.
+	chdir(t, filepath.Join(base, "app"))
+	if code, out, errOut := runCLI("get"); code != exitOK || strings.Contains(out, "vex-fake") {
+		t.Errorf("no hook: %d %q %q", code, out, errOut)
+	}
+
+	if err := os.WriteFile(file, append(src, "\n[hooks]\nafter-get = true\n"...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCLI("get")
+	if want := "vex-fake args=prepare VEX_EXTENSION=ui VEX_SDK=" + root + " VEX=true cwd=app"; code != exitOK || !strings.Contains(out, "Locked 0 packages") || !strings.Contains(out, want) {
+		t.Errorf("claimed: %d %q %q", code, out, errOut)
+	}
+	// A failing prepare fails vex get, with the extension's output.
+	t.Setenv(fakePrepareVar, "fail")
+	code, _, errOut = runCLI("get")
+	if code != 4 || !strings.Contains(errOut, "prepare: can't write ios/Vex/Packages/Package.swift") || !strings.Contains(errOut, "the extension ui failed to prepare the project after vex get (exit status 4)") {
+		t.Errorf("failing prepare: %d %q", code, errOut)
+	}
+	t.Setenv(fakePrepareVar, "")
+	// A vex the extension started doesn't come back to it.
+	t.Setenv(extensionEnv, "ui")
+	if code, out, errOut := runCLI("get"); code != exitOK || strings.Contains(out, "vex-fake") {
+		t.Errorf("started by the extension: %d %q %q", code, out, errOut)
+	}
+	t.Setenv(extensionEnv, "")
+	// A project no extension claims gets no prepare.
+	chdir(t, filepath.Join(base, "plain"))
+	if code, out, errOut := runCLI("get"); code != exitOK || strings.Contains(out, "vex-fake") {
+		t.Errorf("unclaimed: %d %q %q", code, out, errOut)
+	}
+}
 
 func TestLoopGuard(t *testing.T) {
 	fakeSDK(t, "ui", modules.Version(), "devices")
