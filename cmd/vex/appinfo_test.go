@@ -111,11 +111,12 @@ func TestAppInfoPackages(t *testing.T) {
 	base := t.TempDir()
 	writeProject(t, base, map[string]string{
 		"app/package.toml": "[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\nmaps = { path = \"../maps\" }\n" +
-			"loc = { git = \"" + locURL + "\", version = \"0.2\" }\n\n[maps]\nios-key = \"abc\"\n",
+			"loc = { git = \"" + locURL + "\", version = \"0.2\" }\n\n[maps]\nios-key = \"abc\"\nlocation-usage = \"Shows shops near you\"\n",
 		"app/main.vx": "fn main() {}\n",
 		"maps/package.toml": "[package]\nname = \"maps\"\nversion = \"0.1.0\"\nowns = [\"maps\"]\n\n[maps]\nzoom = 12\n\n[native.ios]\n" +
 			"swift-packages = [{ url = \"https://github.com/googlemaps/ios-maps-sdk\", version = \"10.4.0\", products = [\"GoogleMaps\"] }]\n" +
-			"sources = [\"platform/ios\"]\nregister = \"VXMapsRegister\"\nenv = { MAPS_IOS_KEY = \"maps.ios-key\" }\n",
+			"sources = [\"platform/ios\"]\nregister = \"VXMapsRegister\"\nenv = { MAPS_IOS_KEY = \"maps.ios-key\" }\n" +
+			"info-plist = { NSLocationWhenInUseUsageDescription = \"${location_usage}\" }\nplaceholders = { location_usage = \"maps.location-usage\" }\n",
 		"maps/maps.vx": "pub fn f() {}\n",
 	})
 	app := filepath.Join(base, "app")
@@ -151,13 +152,15 @@ func TestAppInfoPackages(t *testing.T) {
 		t.Errorf("path package: %v", maps)
 	}
 	rest, _ := json.Marshal(map[string]any{"owns": maps["owns"], "native": maps["native"], "sections": maps["sections"]})
-	if want := `{"native":{"ios":{"env":{"MAPS_IOS_KEY":"maps.ios-key"},"register":"VXMapsRegister","sources":["platform/ios"],` +
+	if want := `{"native":{"ios":{"env":{"MAPS_IOS_KEY":"maps.ios-key"},"info-plist":{"NSLocationWhenInUseUsageDescription":"${location_usage}"},` +
+		`"placeholders":{"location_usage":"maps.location-usage"},"register":"VXMapsRegister","sources":["platform/ios"],` +
 		`"swift-packages":[{"products":["GoogleMaps"],"url":"https://github.com/googlemaps/ios-maps-sdk","version":"10.4.0"}]}},` +
 		`"owns":["maps"],"sections":{"maps":{"zoom":12}}}`; string(rest) != want {
 		t.Errorf("path package sections:\n got %s\nwant %s", rest, want)
 	}
-	// The app's own section is still under sections, with its owner.
-	if !strings.Contains(out, `"sections":{"maps":{"package":"maps","values":{"ios-key":"abc"}}}`) {
+	// The app's own section is still under sections, with its owner, so
+	// the extension can resolve the placeholders from it.
+	if !strings.Contains(out, `"sections":{"maps":{"package":"maps","values":{"ios-key":"abc","location-usage":"Shows shops near you"}}}`) {
 		t.Errorf("app sections: %s", out)
 	}
 }

@@ -23,8 +23,13 @@ licenses = ["platform/ios/NOTICE"]
 env = { MAPS_IOS_KEY = "maps.ios-key" }
 
 [native.ios.info-plist]
-NSLocationWhenInUseUsageDescription = "Shows where you are"
+NSLocationWhenInUseUsageDescription = "${location_usage}"
 UIBackgroundModes = ["location"]
+GMSKeys = { list = ["${location_usage}", { inner = "${ci}" }] }
+
+[native.ios.placeholders]
+location_usage = "maps.location-usage"
+ci = "$CI_USAGE"
 
 [native.android]
 dependencies = [
@@ -56,8 +61,8 @@ MAPS_ANDROID_KEY = "maps.android-key"
 	data, _ := json.Marshal(p.Native)
 	want := `{"ios":{"swift-packages":[{"url":"https://github.com/googlemaps/ios-maps-sdk","version":"10.4.0","products":["GoogleMaps"]}],` +
 		`"sources":["platform/ios/**/*.swift","platform/ios/*.m","platform/ios/include"],"frameworks":["CoreLocation"],` +
-		`"info-plist":{"NSLocationWhenInUseUsageDescription":"Shows where you are","UIBackgroundModes":["location"]},` +
-		`"register":"VXMapsRegister","min-ios":"16.0","licenses":["platform/ios/NOTICE"],"env":{"MAPS_IOS_KEY":"maps.ios-key"}},` +
+		`"info-plist":{"GMSKeys":{"list":["${location_usage}",{"inner":"${ci}"}]},"NSLocationWhenInUseUsageDescription":"${location_usage}","UIBackgroundModes":["location"]},` +
+		`"register":"VXMapsRegister","placeholders":{"ci":"$CI_USAGE","location_usage":"maps.location-usage"},"min-ios":"16.0","licenses":["platform/ios/NOTICE"],"env":{"MAPS_IOS_KEY":"maps.ios-key"}},` +
 		`"android":{"dependencies":[{"coordinate":"com.google.android.gms:play-services-maps","version":"19.2.0"}],` +
 		`"sources":["platform/android/kotlin"],"manifest":{"permissions":["android.permission.ACCESS_FINE_LOCATION"],` +
 		`"features":["android.hardware.location.gps"],"meta-data":{"com.google.android.geo.API_KEY":"${mapsKey}"}},` +
@@ -115,6 +120,12 @@ func TestNativeErrors(t *testing.T) {
 		{"[native.android.manifest]\npermissions = [\"bad permission\"]\n", "'bad permission' isn't a permission name"},
 		{"[native.android.manifest.meta-data]\n\"a.key\" = \"${missing}\"\n", "6:12: the placeholder 'missing' isn't declared"},
 		{"[native.android.placeholders]\nk = \"other.key\"\n", "6:5: the package doesn't own [other]"},
+		{"[native.ios.placeholders]\nk = \"other.key\"\n", "6:5: the package doesn't own [other]"},
+		{"[native.ios.placeholders]\nk = \"$1BAD\"\n", "'$1BAD' isn't an environment variable"},
+		{"[native.ios.placeholders]\n\"bad-name\" = \"maps.k\"\n", "'bad-name' isn't a placeholder name"},
+		{"[native.ios.info-plist]\nNSCameraUsageDescription = \"${usage}\"\n", "6:29: the placeholder 'usage' isn't declared"},
+		{"[native.ios]\ninfo-plist = { A = [\"x\", { b = \"${deep}\" }] }\n", "the placeholder 'deep' isn't declared"},
+		{"[native.ios.info-plist]\nA = \"${k}\"\n\n[native.android.placeholders]\nk = \"maps.k\"\n", "6:6: the placeholder 'k' isn't declared"},
 		{"[native.android.placeholders]\nk = \"$1BAD\"\n", "'$1BAD' isn't an environment variable"},
 		{"[native.ios]\nenv = { KEY = \"nokey\" }\n", "'nokey' isn't a key of a section"},
 		{"[native.ios]\nenv = { \"BAD-NAME\" = \"maps.k\" }\n", "'BAD-NAME' isn't an environment variable name"},

@@ -39,6 +39,9 @@ type NativeIOS struct {
 	// The Objective-C or Swift function the app calls at launch.
 	Register string `json:"register,omitempty"`
 
+	// The placeholders the Info.plist values use, set as Android's are.
+	Placeholders map[string]string `json:"placeholders,omitempty"`
+
 	// The oldest iOS the native code runs on, such as "16.0".
 	MinIOS string `json:"min-ios,omitempty"`
 
@@ -110,6 +113,7 @@ var nativeSections = map[string]bool{
 	"native.ios":                        true,
 	"native.ios.info-plist":             true,
 	"native.ios.env":                    true,
+	"native.ios.placeholders":           true,
 	"native.android":                    true,
 	"native.android.manifest":           true,
 	"native.android.manifest.meta-data": true,
@@ -162,14 +166,15 @@ type nativeChecker struct {
 	// The sections the package owns, which env and placeholders may name.
 	owns []string
 
-	// The placeholders the manifest's meta-data uses, with where.
+	// The placeholders the Info.plist values and the manifest's meta-data
+	// use, with where.
 	used []nativeUse
 }
 
-// A `${name}` placeholder in a meta-data value.
+// A `${name}` placeholder in a value of [platform]'s section.
 type nativeUse struct {
-	name string
-	at   int
+	platform, name string
+	at             int
 }
 
 var (
@@ -223,17 +228,18 @@ func (p *Project) parseNative(f *diag.File) diag.List {
 		node.fields = append(node.fields, nativeField{key: e.key, at: e.keyAt, val: nativeValue{text: e.val, at: e.valAt, end: e.end}})
 	}
 	p.Native = &Native{}
-	var placeholders map[string]string
+	placeholders := map[string]map[string]string{}
 	if r := roots["ios"]; r != nil {
 		p.Native.IOS = c.ios(r)
+		placeholders["ios"] = p.Native.IOS.Placeholders
 	}
 	if r := roots["android"]; r != nil {
 		p.Native.Android = c.android(r)
-		placeholders = p.Native.Android.Placeholders
+		placeholders["android"] = p.Native.Android.Placeholders
 	}
 	for _, u := range c.used {
-		if _, ok := placeholders[u.name]; !ok {
-			c.fail(u.at, len(u.name)+3, fmt.Sprintf("declare it in [native.android.placeholders], such as %s = \"section.key\"", u.name), "the placeholder '%s' isn't declared", u.name)
+		if _, ok := placeholders[u.platform][u.name]; !ok {
+			c.fail(u.at, len(u.name)+3, fmt.Sprintf("declare it in [native.%s.placeholders], such as %s = \"section.key\"", u.platform, u.name), "the placeholder '%s' isn't declared", u.name)
 		}
 	}
 	return c.errs
@@ -444,7 +450,7 @@ func firstWord(s string) string {
 }
 
 func (c *nativeChecker) ios(v *nativeValue) *NativeIOS {
-	const known = "swift-packages, sources, frameworks, info-plist, register, min-ios, licenses and env"
+	const known = "swift-packages, sources, frameworks, info-plist, placeholders, register, min-ios, licenses and env"
 	out := &NativeIOS{}
 	for _, fd := range v.fields {
 		switch fd.key {
@@ -475,7 +481,10 @@ func (c *nativeChecker) ios(v *nativeValue) *NativeIOS {
 					continue
 				}
 				out.InfoPlist[k.key] = TOMLValue(k.val.text)
+				c.usePlaceholders("ios", k.val, out.InfoPlist[k.key])
 			}
+		case "placeholders":
+			out.Placeholders = c.placeholders(fd)
 		case "register":
 			if s, ok := c.str(fd.val, fd.key); ok {
 				if !cIdent.MatchString(s) {
@@ -584,30 +593,7 @@ func (c *nativeChecker) android(v *nativeValue) *NativeAndroid {
 		case "manifest":
 			out.Manifest = c.manifest(fd)
 		case "placeholders":
-			fields, ok := c.fields(fd.val, fd.key, `placeholders = { mapsKey = "google_maps.android-key" }`)
-			if !ok {
-				continue
-			}
-			out.Placeholders = map[string]string{}
-			for _, k := range fields {
-				if !cIdent.MatchString(k.key) {
-					c.fail(k.at, len(k.key), "use letters, digits and _", "'%s' isn't a placeholder name", k.key)
-					continue
-				}
-				s, ok := c.str(k.val, k.key)
-				if !ok {
-					continue
-				}
-				if name, isEnv := strings.CutPrefix(s, "$"); isEnv {
-					if !envName.MatchString(name) {
-						c.fail(k.val.at, len(k.val.text), `name an environment variable, such as "$MAPS_KEY"`, "'%s' isn't an environment variable", s)
-						continue
-					}
-				} else if !c.configKey(k.val, s) {
-					continue
-				}
-				out.Placeholders[k.key] = s
-			}
+			out.Placeholders = c.placeholders(fd)
 		case "proguard":
 			out.Proguard = c.strs(fd.val, fd.key, checkFile)
 		case "register":
@@ -747,7 +733,7 @@ func (c *nativeChecker) manifest(fd nativeField) *AndroidManifest {
 					if i := strings.Index(c.f.Src[e.val.at:min(e.val.end, len(c.f.Src))], "${"+name+"}"); i >= 0 {
 						at += i
 					}
-					c.used = append(c.used, nativeUse{name: name, at: at})
+					c.used = append(c.used, nativeUse{platform: "android", name: name, at: at})
 				}
 				out.MetaData[e.key] = s
 			}
@@ -756,6 +742,62 @@ func (c *nativeChecker) manifest(fd nativeField) *AndroidManifest {
 		}
 	}
 	return out
+}
+
+// Returns the placeholders table [fd]: each name and the key of an owned
+// section, "section.key", or the environment variable, "$NAME", it is
+// set from.
+func (c *nativeChecker) placeholders(fd nativeField) map[string]string {
+	fields, ok := c.fields(fd.val, fd.key, `placeholders = { mapsKey = "google_maps.android-key" }`)
+	if !ok {
+		return nil
+	}
+	out := map[string]string{}
+	for _, k := range fields {
+		if !cIdent.MatchString(k.key) {
+			c.fail(k.at, len(k.key), "use letters, digits and _", "'%s' isn't a placeholder name", k.key)
+			continue
+		}
+		s, ok := c.str(k.val, k.key)
+		if !ok {
+			continue
+		}
+		if name, isEnv := strings.CutPrefix(s, "$"); isEnv {
+			if !envName.MatchString(name) {
+				c.fail(k.val.at, len(k.val.text), `name an environment variable, such as "$MAPS_KEY"`, "'%s' isn't an environment variable", s)
+				continue
+			}
+		} else if !c.configKey(k.val, s) {
+			continue
+		}
+		out[k.key] = s
+	}
+	return out
+}
+
+// Records the `${name}` placeholders in the strings of the value [x],
+// read from [v], including those inside lists and tables, each at its
+// first place in [v].
+func (c *nativeChecker) usePlaceholders(platform string, v nativeValue, x any) {
+	var walk func(any)
+	walk = func(x any) {
+		switch x := x.(type) {
+		case string:
+			for _, m := range placeholderIn.FindAllStringSubmatch(x, -1) {
+				cursor := v.at
+				c.used = append(c.used, nativeUse{platform: platform, name: m[1], at: c.locate(v, &cursor, m[0])})
+			}
+		case []any:
+			for _, item := range x {
+				walk(item)
+			}
+		case map[string]any:
+			for _, item := range x {
+				walk(item)
+			}
+		}
+	}
+	walk(x)
 }
 
 // Returns the env table [fd]: environment variables and the keys of

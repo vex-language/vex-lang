@@ -145,7 +145,10 @@ licenses = ["platform/ios/NOTICE"]
 env = { GOOGLE_MAPS_IOS_KEY = "google_maps.ios-key" }
 
 [native.ios.info-plist]
-NSLocationWhenInUseUsageDescription = "Shows where you are on the map"
+NSLocationWhenInUseUsageDescription = "${location_usage}"
+
+[native.ios.placeholders]
+location_usage = "google_maps.location-usage"
 
 [native.android]
 dependencies = [
@@ -178,7 +181,8 @@ GOOGLE_MAPS_ANDROID_KEY = "google_maps.android-key"
 | `swift-packages` | A list of `{ url, version, products }`: the repository URL (`https`, `http`, `ssh`, `git` or `file`), one exact version `major.minor.patch`, and the library products the code links, a non-empty list |
 | `sources` | Globs of `.swift`, `.m` and `.h` files, or folders holding them, relative to the package |
 | `frameworks` | System frameworks to link, without `-framework`, such as `"CoreLocation"` |
-| `info-plist` | A table merged into the app's `Info.plist`; values are strings, numbers, booleans, lists or tables |
+| `info-plist` | A table merged into the app's `Info.plist`; values are strings, numbers, booleans, lists or tables, and strings, also inside lists and tables, may use `${placeholder}`s |
+| `placeholders` | Each `Info.plist` placeholder and where its value comes from, as on Android (below) |
 | `register` | The Objective-C function, or `@_cdecl` Swift function, the app calls at launch to register the package's native views |
 | `min-ios` | The oldest iOS the native code runs on, such as `"16.0"` |
 | `licenses` | Notice files of the native code and the SDKs it brings, relative to the package |
@@ -202,9 +206,10 @@ GOOGLE_MAPS_ANDROID_KEY = "google_maps.android-key"
 
 - **Exact versions.** Native libraries are pinned, as the package itself is in `package.lock`: `version` is one version, never a range. `^1.2.0`, `~1.2`, `>=1.0 <2.0`, Maven ranges such as `[1.0,2.0)`, dynamic versions such as `1.+` and `latest.release`, and for Swift packages anything but `major.minor.patch` are errors that say so. The extension passes them on as Swift Package Manager `exact:` and Gradle `strictly` versions, and Xcode's `Package.resolved` and Gradle's lock file pin what those bring in turn.
 - **Paths stay inside the package.** Sources, licenses and keep rules are relative paths written with `/`; an absolute path, `\`, a drive letter or a `..` segment is an error. `sources` are globs as Go's `path.Match` reads them, with `**` for any depth, and a file pattern must have one of the platform's extensions; `licenses` and `proguard` name single files.
-- **Names are checked.** URLs must parse with a host, coordinates must be `group:artifact` (a version written into the coordinate gets a hint to move it), `register` must be a C identifier on iOS and a dotted Kotlin class name on Android, and permission, feature, meta-data and placeholder names must be names. Every `${name}` in meta-data must be declared in `placeholders`. Unknown keys, sections such as `[native.web]` and a bare `[native]` are errors listing the known ones.
-- **Tables two ways.** `info-plist`, `env`, `manifest`, its `meta-data`, and `placeholders` may be written inline, `env = { KEY = "section.key" }`, or as their own section, `[native.ios.env]`, but not both. Keys containing dots, such as meta-data names, go in quotes.
+- **Names are checked.** URLs must parse with a host, coordinates must be `group:artifact` (a version written into the coordinate gets a hint to move it), `register` must be a C identifier on iOS and a dotted Kotlin class name on Android, and permission, feature, meta-data and placeholder names must be names. Every `${name}` in an `Info.plist` value must be declared in `[native.ios.placeholders]`, and every one in meta-data in `[native.android.placeholders]`. Unknown keys, sections such as `[native.web]` and a bare `[native]` are errors listing the known ones.
+- **Tables two ways.** `info-plist`, `env`, `manifest`, its `meta-data`, and `placeholders` may be written inline, `env = { KEY = "section.key" }`, or as their own section, `[native.ios.env]` or `[native.ios.placeholders]`, but not both. Keys containing dots, such as meta-data names, go in quotes.
 - **Configuration.** `env` maps an environment variable to a key of a section the package owns, written `"section.key"`, such as `GOOGLE_MAPS_IOS_KEY = "google_maps.ios-key"`. The app writes the key in that section of its own `package.toml`; when the variable is set it wins, so CI and local builds can use different keys without editing the file. A section the package doesn't own is an error, so `owns` lists it. Placeholders read the same keys, and so get the same precedence, or name a variable directly.
+- **Per-app values.** Some values belong to the app, not the package. App Review requires app-specific permission strings such as `NSLocationWhenInUseUsageDescription`, so the package declares `NSLocationWhenInUseUsageDescription = "${location_usage}"` with `location_usage = "google_maps.location-usage"` in `[native.ios.placeholders]`, and the app writes `[google_maps]` `location-usage = "Shows shops near you"`. vex resolves no placeholder: it checks that each is declared and passes the sections through unchanged. Placeholders are resolved at build time from the app's package.toml, with env winning; unset is a build error naming the key. The extension finds the package's `placeholders` and `env` under its entry in `packages`, and the app's values under the top-level `sections`, keyed by section with the owning package.
 - **Platforms.** `min-ios` and `min-sdk` say what the native code needs; `[platforms]` still says what the package's Vex code needs and is the only one vex resolves; the extension weighs the native minimums against the app's.
 - `native` is a section vex reads itself, so no package can own it and no extension can claim it.
 
