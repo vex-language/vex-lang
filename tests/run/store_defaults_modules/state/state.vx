@@ -1,0 +1,21 @@
+import "../reactive"
+
+pub struct S: reactive.Store {
+    pub let n = reactive.Cell(0)
+    pub let name = reactive.Cell("s")
+}
+
+pub struct G<T: Equatable>: reactive.Store {
+    pub(init) seed: T
+    pub let c: reactive.Cell<int> = reactive.Cell(1)
+    pub let k: reactive.Cell<string> = reactive.keep(reactive.Cell("g"))
+}
+
+pub struct Nest {
+    pub let inner = reactive.State(S())
+    pub let p = reactive.Pair(a: reactive.Cell(2), b: S())
+}
+
+pub struct Later {
+    pub let m = reactive.Cell(7)
+}

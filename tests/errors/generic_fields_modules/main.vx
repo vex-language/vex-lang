@@ -1,0 +1,9 @@
+import "store"
+
+struct V {
+    s = store.keep(store.G(seed: 3))
+}
+
+fn main() {
+    println(V().s.c)
+}

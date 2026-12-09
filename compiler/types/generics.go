@@ -661,16 +661,28 @@ func (c *checker) funcTemplate(g *genericFunc) *Func {
 	if g.tmpl == nil {
 		defer c.enter(g.decl)()
 		g.tmpl = &Func{Name: g.decl.Name.Name, Module: c.mod, Decl: g.decl, TypeArgs: paramTypes(g.params)}
-		c.withEnv(envOf(g.params, paramTypes(g.params)), func() { c.signature(g.tmpl) })
+		c.once(func() {
+			c.withEnv(envOf(g.params, paramTypes(g.params)), func() { c.signature(g.tmpl) })
+		})
 	}
 	return g.tmpl
 }
 
 func (c *checker) structTemplate(g *genericStruct) *Struct {
 	if g.tmpl == nil {
-		g.tmpl = c.instStruct(g, paramTypes(g.params), nil)
+		c.once(func() { g.tmpl = c.instStruct(g, paramTypes(g.params), nil) })
 	}
 	return g.tmpl
+}
+
+// Runs [f], which builds something that is kept and never built again,
+// keeping the errors it reports even inside a speculative check.
+func (c *checker) once(f func()) {
+	n := len(c.errs)
+	f()
+	if c.scratching > 0 && len(c.errs) > n {
+		c.lasting = append(c.lasting, c.errs[n:]...)
+	}
 }
 
 // Checks the field defaults and method bodies of [s].

@@ -1,0 +1,17 @@
+// A generic struct first met while checking a generic call.
+fn keep<T>(x: T) -> T => x
+
+struct V {
+    g = keep(G(seed: 3))
+}
+
+struct G<T> {
+    seed: T
+    c = 1
+}
+
+fn main() {
+    println(V().g.c)
+}
+
+// error: 10:5: fields of a generic struct need a type

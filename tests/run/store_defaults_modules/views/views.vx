@@ -1,0 +1,22 @@
+import "../reactive"
+import "../state"
+
+pub let shared = reactive.State(state.Later())
+
+pub struct V {
+    s = reactive.State(state.S())
+    g = reactive.State(state.G(seed: 3))
+    n = reactive.keep(state.Nest())
+    c = reactive.State(state.S().copy())
+
+    pub fn body() -> string => "{s.value.n.value} {s.value.name.value} {g.value.c.value} {g.value.k.value} {n.inner.value.n.value} {n.p.a.value} {n.p.b.name.value} {c.value.n.value}"
+}
+
+pub struct H<T> {
+    pub(init) t: T
+    h: reactive.State<state.S> = reactive.State(state.S())
+
+    pub fn body() -> string => "{h.value.name.value}"
+}
+
+pub fn arg(s: reactive.State<state.S> = reactive.State(state.S())) -> int => s.value.n.value

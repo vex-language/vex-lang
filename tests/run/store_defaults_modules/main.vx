@@ -1,0 +1,9 @@
+// Field defaults that pass a store from another module, whose fields have
+// no type, to generic code.
+import "views"
+
+fn main() {
+    println(views.V().body())
+    println(views.H(t: 1).body(), views.H(t: "x").body())
+    println(views.arg(), views.shared.value.m.value)
+}
