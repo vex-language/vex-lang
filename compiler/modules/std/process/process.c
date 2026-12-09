@@ -129,10 +129,12 @@ void vxh_proc_free(vxh_proc *p) {
     vxh_unref(p);
 }
 
-// Serializes making pipes and forking, so a child started by another
-// isolate between the two never inherits this child's pipes before they
-// are marked close-on-exec.
-static pthread_mutex_t vxh_spawn_mu = PTHREAD_MUTEX_INITIALIZER;
+// The runtime's lock on starting programs, held from making a child's
+// pipes until it has forked, so a program that another isolate starts,
+// here or with os.run and os.output, never inherits a pipe before it is
+// marked close-on-exec, which macOS can't do in one step.
+void vx_spawn_lock(void);
+void vx_spawn_unlock(void);
 
 // Moves [fd] above the standard streams, which a program that closed
 // them gets back first, so that setting up a child's streams never
@@ -162,7 +164,11 @@ static int vxh_pipe(int fds[2]) {
 // writer, a socket learns from poll that its peer was closed, on macOS as
 // well as Linux: it turns readable.
 static int vxh_socketpair(int fds[2]) {
+#ifdef SOCK_CLOEXEC
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) < 0) return -1;
+#else
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) < 0) return -1;
+#endif
     for (int i = 0; i < 2; i++) {
         fcntl(fds[i], F_SETFD, FD_CLOEXEC);
 #ifdef SO_NOSIGPIPE
@@ -324,11 +330,15 @@ static int vxh_stream(int i, int64_t mode, int *child, int *mine) {
 // [*slave] for the child's three streams, both closed on exec. Echo is
 // off, so what this side writes doesn't come back as output, and so is
 // turning `\n` into `\r\n`, so the output is the bytes the child wrote.
-// The size is 80 columns by 24 rows. Called with [vxh_spawn_mu] held,
+// The size is 80 columns by 24 rows. Called with the spawn lock held,
 // since ptsname isn't thread-safe.
 static int vxh_open_pty(int *master, int *slave) {
     *master = *slave = -1;
+#ifdef __linux__
+    int m = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+#else
     int m = posix_openpt(O_RDWR | O_NOCTTY);
+#endif
     if (m < 0) return -1;
     fcntl(m, F_SETFD, FD_CLOEXEC);
     m = vxh_high(m);
@@ -489,7 +499,7 @@ vxh_proc *vxh_proc_start(const char **argv, const char **env, bool clear, const 
     // it waits for a line on another isolate.
     fflush(stdout);
     fflush(stderr);
-    pthread_mutex_lock(&vxh_spawn_mu);
+    vx_spawn_lock();
     if (pty) {
         p->pty = p->at_line_start = true;
         if (vxh_open_pty(&master, &tty) < 0 || vxh_socketpair(relay) < 0 || vxh_pipe(ctl) < 0) {
@@ -517,7 +527,7 @@ vxh_proc *vxh_proc_start(const char **argv, const char **env, bool clear, const 
         if (pid == 0) vxh_child(report[1], child, tty, dir, file, (char **)argv, envp);
         if (pid < 0) e = errno;
     }
-    pthread_mutex_unlock(&vxh_spawn_mu);
+    vx_spawn_unlock();
     if (!pty) {
         for (int i = 0; i < 3; i++) vxh_close(&child[i]);
     }

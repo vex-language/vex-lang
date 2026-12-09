@@ -46,8 +46,10 @@
 #include <shellapi.h>
 #else
 #include <fcntl.h>
+#include <paths.h>
 #include <poll.h>
 #include <pthread.h>
+#include <spawn.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
@@ -6581,6 +6583,157 @@ VX_FN int64_t vx_os_status(int status) {
 }
 #endif
 
+VX_DATA int64_t vx_os_last_status;
+
+#if !defined(_WIN32) && !defined(VX_FREESTANDING) && !defined(VX_IOS)
+// Starting programs, here and in vex:process, holds a lock, since macOS
+// can't make a pipe or socket that closes on exec in one step: a program
+// another isolate starts between the two would inherit it, and keep the
+// pipe open after the program it was made for ends. Hidden, so a library
+// doesn't export them.
+__attribute__((visibility("hidden"))) void vx_spawn_lock(void);
+__attribute__((visibility("hidden"))) void vx_spawn_unlock(void);
+#if VX_RT_BODY
+static pthread_mutex_t vx_spawn_mu = PTHREAD_MUTEX_INITIALIZER;
+void vx_spawn_lock(void) { pthread_mutex_lock(&vx_spawn_mu); }
+void vx_spawn_unlock(void) { pthread_mutex_unlock(&vx_spawn_mu); }
+#endif
+
+extern char **environ;
+
+// Starts [cmd] with the shell, with this program's standard streams, or
+// its stdout sent to [out] unless that is -1, and the default handling of
+// every signal. On macOS it inherits no other descriptor, even one not yet
+// marked to close on exec. Called with the spawn lock held. Returns its
+// process ID, or -1 with the reason in errno.
+VX_FN pid_t vx_os_spawn(const char *cmd, int out) {
+    char *argv[] = {"sh", "-c", (char *)cmd, NULL};
+#if defined(__ANDROID__) && __ANDROID_API__ < 28
+    // Android has posix_spawn from API level 28. Only async-signal-safe
+    // calls in the child.
+    pid_t pid = fork();
+    if (pid != 0) return pid;
+    struct sigaction dfl;
+    memset(&dfl, 0, sizeof dfl);
+    dfl.sa_handler = SIG_DFL;
+    sigaction(SIGINT, &dfl, NULL);
+    sigaction(SIGQUIT, &dfl, NULL);
+    sigaction(SIGPIPE, &dfl, NULL);
+    sigset_t none;
+    sigemptyset(&none);
+    sigprocmask(SIG_SETMASK, &none, NULL);
+    if (out >= 0 && dup2(out, 1) < 0) _exit(127);
+    execve(_PATH_BSHELL, argv, environ);
+    _exit(127);
+#else
+    posix_spawn_file_actions_t fa;
+    posix_spawnattr_t at;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawnattr_init(&at);
+    short flags = POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK;
+#ifdef __APPLE__
+    flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+    for (int i = 0; i < 3; i++) {
+        if (i != 1 || out < 0) posix_spawn_file_actions_addinherit_np(&fa, i);
+    }
+#endif
+    if (out >= 0) posix_spawn_file_actions_adddup2(&fa, out, 1);
+    sigset_t sigs;
+    sigemptyset(&sigs);
+    posix_spawnattr_setsigmask(&at, &sigs);
+    sigaddset(&sigs, SIGINT);
+    sigaddset(&sigs, SIGQUIT);
+    sigaddset(&sigs, SIGPIPE);
+    posix_spawnattr_setsigdefault(&at, &sigs);
+    posix_spawnattr_setflags(&at, flags);
+    pid_t pid;
+    int e = posix_spawn(&pid, _PATH_BSHELL, &fa, &at, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    posix_spawnattr_destroy(&at);
+    if (e) {
+        errno = e;
+        return -1;
+    }
+    return pid;
+#endif
+}
+
+// Waits for the child [pid] and returns its status, or -1.
+VX_FN int vx_os_reap(pid_t pid) {
+    int status;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    return status;
+}
+
+// Runs [cmd] with the shell; returns its exit status, or -1 if it couldn't
+// start. As with system(), Ctrl-C and Ctrl-\ stop the command but not
+// this program while it waits.
+VX_FN int64_t vx_os_run(const char *cmd) {
+    fflush(stdout);
+    struct sigaction ign, old_int, old_quit;
+    memset(&ign, 0, sizeof ign);
+    ign.sa_handler = SIG_IGN;
+    sigemptyset(&ign.sa_mask);
+    sigaction(SIGINT, &ign, &old_int);
+    sigaction(SIGQUIT, &ign, &old_quit);
+    vx_spawn_lock();
+    pid_t pid = vx_os_spawn(cmd, -1);
+    vx_spawn_unlock();
+    int status = pid < 0 ? -1 : vx_os_reap(pid);
+    int e = errno;
+    sigaction(SIGINT, &old_int, NULL);
+    sigaction(SIGQUIT, &old_quit, NULL);
+    if (status == -1) { vx_errno = e; return -1; }
+    return vx_os_status(status);
+}
+
+// Runs [cmd] with the shell and returns what it printed; its exit status
+// is left in vx_os_last_status.
+VX_FN const char *vx_os_output(const char *cmd) {
+    fflush(stdout);
+    int fds[2];
+    vx_spawn_lock();
+#ifdef __linux__
+    int made = pipe2(fds, O_CLOEXEC);
+#else
+    int made = pipe(fds);
+    if (made == 0) {
+        fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+        fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+    }
+#endif
+    pid_t pid = made < 0 ? -1 : vx_os_spawn(cmd, fds[1]);
+    vx_spawn_unlock();
+    if (pid < 0) {
+        vx_errno = errno;
+        if (made == 0) {
+            close(fds[0]);
+            close(fds[1]);
+        }
+        return NULL;
+    }
+    close(fds[1]);
+    size_t cap = 4096, len = 0;
+    char *buf = vx_alloc_atomic(cap);
+    for (;;) {
+        ssize_t n = read(fds[0], buf + len, cap - len - 1);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        len += (size_t)n;
+        if (cap - len < 2) {
+            buf = vx_realloc(buf, cap * 2, 1);
+            cap *= 2;
+        }
+    }
+    buf[len] = 0;
+    close(fds[0]);
+    int status = vx_os_reap(pid);
+    vx_os_last_status = status == -1 ? -1 : vx_os_status(status);
+    return buf;
+}
+#else
 // Runs [cmd] with the shell; returns its exit status, or -1 if it couldn't
 // start.
 VX_FN int64_t vx_os_run(const char *cmd) {
@@ -6595,8 +6748,6 @@ VX_FN int64_t vx_os_run(const char *cmd) {
     return vx_os_status(status);
 #endif
 }
-
-VX_DATA int64_t vx_os_last_status;
 
 // Runs [cmd] with the shell and returns what it printed; its exit status
 // is left in vx_os_last_status.
@@ -6623,6 +6774,7 @@ VX_FN const char *vx_os_output(const char *cmd) {
     vx_os_last_status = status == -1 ? -1 : vx_os_status(status);
     return buf;
 }
+#endif
 
 VX_FN int64_t vx_os_status_of_last(void) { return vx_os_last_status; }
 
