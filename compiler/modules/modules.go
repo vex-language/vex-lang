@@ -18,6 +18,7 @@ import (
 	"github.com/vex-language/vex-lang/compiler/ast"
 	"github.com/vex-language/vex-lang/compiler/cc"
 	"github.com/vex-language/vex-lang/compiler/diag"
+	"github.com/vex-language/vex-lang/compiler/fsretry"
 	"github.com/vex-language/vex-lang/compiler/lexer"
 	"github.com/vex-language/vex-lang/compiler/parser"
 )
@@ -511,7 +512,8 @@ func LoadWith(target string, opts Options) (*Program, error) {
 		isDir = info.IsDir()
 	}
 	volume := filepath.VolumeName(abs) + string(filepath.Separator)
-	var fsys fs.FS = os.DirFS(volume)
+	// Another build may be replacing a generated file the program reads.
+	fsys := fsretry.FS(os.DirFS(volume))
 	if len(opts.Overlay) > 0 {
 		fsys = newOverlay(fsys, volume, opts.Overlay)
 	}

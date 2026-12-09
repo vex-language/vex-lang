@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vex-language/vex-lang/compiler/fsretry"
 	"github.com/vex-language/vex-lang/compiler/modules"
 )
 
@@ -81,7 +82,7 @@ func Update(dir string, proj *modules.Project, flags []string) ([]string, error)
 		if err != nil {
 			return wrote, err
 		}
-		if old, err := os.ReadFile(out); err == nil && bytes.Equal(old, res.Source) {
+		if old, err := fsretry.ReadFile(out); err == nil && bytes.Equal(old, res.Source) {
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
@@ -155,7 +156,7 @@ func writeFile(path string, data []byte) error {
 		werr = os.Chmod(tmp.Name(), 0o644)
 	}
 	if werr == nil {
-		werr = os.Rename(tmp.Name(), path)
+		werr = fsretry.Rename(tmp.Name(), path)
 	}
 	if werr != nil {
 		os.Remove(tmp.Name())

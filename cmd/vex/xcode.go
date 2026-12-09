@@ -18,6 +18,7 @@ import (
 	"github.com/vex-language/vex-lang/compiler/cc"
 	"github.com/vex-language/vex-lang/compiler/codegen"
 	"github.com/vex-language/vex-lang/compiler/diag"
+	"github.com/vex-language/vex-lang/compiler/fsretry"
 	"github.com/vex-language/vex-lang/compiler/modules"
 )
 
@@ -774,7 +775,7 @@ func hasStaleFlags(have string, old, links []string) bool {
 // doesn't relink an app whose library didn't change. Reports whether it
 // wrote the file.
 func writeIfChanged(path string, data []byte) (bool, error) {
-	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
+	if old, err := fsretry.ReadFile(path); err == nil && bytes.Equal(old, data) {
 		return false, nil
 	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".vex-")
@@ -789,7 +790,7 @@ func writeIfChanged(path string, data []byte) (bool, error) {
 		err = os.Chmod(f.Name(), 0o644)
 	}
 	if err == nil {
-		err = os.Rename(f.Name(), path)
+		err = fsretry.Rename(f.Name(), path)
 	}
 	if err != nil {
 		os.Remove(f.Name())
