@@ -1,0 +1,40 @@
+// An if/else as the value of a catch block.
+fn f(n: int) throws -> int {
+    if n < 0 {
+        throw Error("negative")
+    }
+    return n
+}
+
+fn name(n: int) throws -> string {
+    return "n{try f(n)}"
+}
+
+fn pick(n: int, c: bool) -> int {
+    let r = try f(n) catch e {
+        println("caught {e}")
+        if c { 7 } else if n < -5 { -1 } else { 0 }
+    }
+    return r
+}
+
+fn label(n: int) -> string {
+    return try name(n) catch {
+        if n < -5 {
+            "very low"
+        } else {
+            if n == -1 { "minus one" } else { "low" }
+        }
+    }
+}
+
+fn main() {
+    println(pick(3, true))
+    println(pick(-1, true))
+    println(pick(-1, false))
+    println(pick(-9, false))
+    println(label(2))
+    println(label(-1))
+    println(label(-2))
+    println(label(-9))
+}
