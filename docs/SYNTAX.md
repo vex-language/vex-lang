@@ -813,7 +813,7 @@ let older = ann.copy(age: 31)    // ann is unchanged
 let next = r.copy(high: 20)      // size is worked out again: 18
 ```
 
-The copy is shallow: a list field is shared by both. A struct that declares its own `copy` method uses that instead. From another module, `copy` can only change `pub` fields.
+The copy is shallow: a list field is shared by both. Inside the struct's methods, `copy(...)` works without `self.`, as other members do. A struct that declares its own `copy` method uses that instead. From another module, `copy` can only change `pub` fields.
 
 **Getters and setters.** A getter is read like a field and a setter runs when the property is assigned, as in Dart:
 
