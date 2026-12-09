@@ -2,6 +2,10 @@
 pub interface Iterator<T> {
     /// Returns the next value, or nil when there are no more.
     fn next() -> T?
+
+    /// Called when a `for` loop leaves the iterator before its end. An
+    /// iterator that wraps another passes the call on to it.
+    fn close() {}
 }
 
 /// A sequence of values that `for in` can loop over.
@@ -49,6 +53,8 @@ struct MappedIterator<T, U>: Iterator<U> {
     source: Iterator<T>
     transform: fn(T) -> U
 
+    fn close() { source.close() }
+
     fn next() -> U? {
         guard let x = source.next() else { return nil }
         return transform(x)
@@ -65,6 +71,8 @@ struct Filtered<T>: Iterable<T> {
 struct FilteredIterator<T>: Iterator<T> {
     source: Iterator<T>
     keep: fn(T) -> bool
+
+    fn close() { source.close() }
 
     fn next() -> T? {
         while let x = source.next() {
@@ -84,6 +92,8 @@ struct Taken<T>: Iterable<T> {
 struct TakenIterator<T>: Iterator<T> {
     source: Iterator<T>
     left: int
+
+    fn close() { source.close() }
 
     fn next() -> T? {
         if left <= 0 { return nil }
@@ -116,6 +126,8 @@ struct Enumerated<T>: Iterable<(int, T)> {
 struct EnumeratedIterator<T>: Iterator<(int, T)> {
     source: Iterator<T>
     index: int
+
+    fn close() { source.close() }
 
     fn next() -> (int, T)? {
         guard let x = source.next() else { return nil }
