@@ -1,6 +1,9 @@
 package types
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestByValue(t *testing.T) {
 	info, errs := checkMain(t, `
@@ -172,5 +175,15 @@ struct Outer {
 		if s.Name == "Full" && !s.ByValue() {
 			t.Error("Full, at exactly 64 bytes, isn't passed by value")
 		}
+	}
+}
+
+// Checks that a value struct error past the error limit ends the check
+// with the errors so far rather than a crash.
+func TestValueStructAttrAtErrorLimit(t *testing.T) {
+	src := "@valueStruct\nstruct A {\n    x: [int]\n}\nfn main() {\n" + strings.Repeat("    let _: int = \"\"\n", maxErrors) + "}\n"
+	_, errs := check(t, src)
+	if len(errs) < maxErrors {
+		t.Fatalf("got %d errors, want at least %d: %v", len(errs), maxErrors, errs)
 	}
 }
