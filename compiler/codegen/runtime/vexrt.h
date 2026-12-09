@@ -9200,17 +9200,28 @@ VX_FN void vx_cond_wait_ns(vx_cond *c, vx_mutex *m, int64_t ns) {
 // sender encodes them into bytes, and the receiver decodes them into its
 // own heap.
 
+typedef struct vx_enc vx_enc;
+
+// Writes the contents of an object whose writing was put off.
+typedef void (*vx_enc_body)(vx_enc *, void *);
+
 // A message being encoded. Objects sent before in the same message are
 // written as back references, so sharing and cycles survive the copy.
-// [chans] lists the channels it holds a reference to.
-typedef struct {
+// [chans] lists the channels it holds a reference to. An object that
+// holds other objects writes its contents later, in [work] order, so a
+// long chain of objects doesn't nest calls; [vx_dec] reads them back in
+// the same order.
+struct vx_enc {
     char *buf;
     size_t len, cap;
     struct { const void *p; int64_t id; } *seen;
     size_t seen_len, seen_cap;
     void **chans;
     size_t chans_len, chans_cap;
-} vx_enc;
+    struct { void *p; vx_enc_body fn; } *work;
+    size_t work_head, work_len, work_cap;
+    bool draining;
+};
 
 // The bytes before a message's contents: how many channels it holds and
 // where, after the contents, their list starts.
@@ -9275,6 +9286,33 @@ VX_FN bool vx_enc_ref(vx_enc *e, const void *p) {
     return id != 0;
 }
 
+// Puts off writing the contents of object [p] with [fn]. Outside of
+// another object's contents, writes everything put off until none is left.
+VX_FN void vx_enc_defer(vx_enc *e, void *p, vx_enc_body fn) {
+    if (e->work_len == e->work_cap) {
+        if (e->work_head > e->work_cap / 2) {
+            e->work_len -= e->work_head;
+            memmove(e->work, e->work + e->work_head, e->work_len * sizeof(*e->work));
+            e->work_head = 0;
+        } else {
+            e->work = vx_grow(e->work, &e->work_cap, sizeof(*e->work));
+        }
+    }
+    e->work[e->work_len].p = p;
+    e->work[e->work_len].fn = fn;
+    e->work_len++;
+    if (e->draining) return;
+    e->draining = true;
+    while (e->work_head < e->work_len) {
+        size_t i = e->work_head++;
+        e->work[i].fn(e, e->work[i].p);
+    }
+    free(e->work);
+    e->work = NULL;
+    e->work_head = e->work_len = e->work_cap = 0;
+    e->draining = false;
+}
+
 // Ends encoding and returns the message, which the caller frees with
 // [vx_msg_free] once read, or with [vx_msg_drop] unread.
 VX_FN char *vx_enc_done(vx_enc *e) {
@@ -9334,13 +9372,28 @@ VX_FN void vx_msg_drop(char *m) {
     free(base);
 }
 
+typedef struct vx_dec vx_dec;
+
+// Reads the contents of an object made before them.
+typedef void (*vx_dec_body)(vx_dec *, void *);
+
 // A message being decoded. [objs] lists the objects made so far, for back
 // references; it is in the collected heap, reachable from the stack.
-typedef struct {
+// [work] lists, by index in [objs], the objects whose contents come later,
+// in the order [vx_enc] wrote them. [pend] holds the entries of maps and
+// sets, three slots each (the map, the entry, the function that adds it),
+// whose keys hold objects still to be read, so their hashes come out
+// right once everything is read.
+struct vx_dec {
     const char *p;
     void **objs;
     int64_t len, cap;
-} vx_dec;
+    struct { int64_t id; vx_dec_body fn; } *work;
+    size_t work_head, work_len, work_cap;
+    bool draining;
+    void **pend;
+    int64_t pend_len, pend_cap;
+};
 
 VX_FN void vx_dec_get(vx_dec *d, void *out, size_t n) {
     memcpy(out, d->p, n);
@@ -9378,6 +9431,60 @@ VX_FN void vx_dec_obj(vx_dec *d, void *o) {
     }
     d->objs[d->len++] = o;
     vx_remember(d->objs);
+}
+
+// Adds the entry [cell] to the map or set [m] with [add] once the whole
+// value is read.
+VX_FN void vx_dec_pend(vx_dec *d, void *m, void *cell, void (*add)(void *, void *)) {
+    if (d->pend_len + 3 > d->pend_cap) {
+        int64_t cap = d->pend_cap ? d->pend_cap * 2 : 48;
+        void **pend = vx_alloc((size_t)cap * sizeof(void *));
+        if (d->pend_len) memcpy(pend, d->pend, (size_t)d->pend_len * sizeof(void *));
+        d->pend = pend;
+        d->pend_cap = cap;
+    }
+    d->pend[d->pend_len++] = m;
+    d->pend[d->pend_len++] = cell;
+    d->pend[d->pend_len++] = (void *)add;
+    vx_remember(d->pend);
+}
+
+// Puts off reading the contents of the object recorded last with [fn].
+// Outside of another object's contents, reads everything put off until
+// none is left, then adds the entries put off. Maps read later are inside
+// those read earlier, so the entries go in a map at a time from the last,
+// each map's in their order.
+VX_FN void vx_dec_defer(vx_dec *d, vx_dec_body fn) {
+    if (d->work_len == d->work_cap) {
+        if (d->work_head > d->work_cap / 2) {
+            d->work_len -= d->work_head;
+            memmove(d->work, d->work + d->work_head, d->work_len * sizeof(*d->work));
+            d->work_head = 0;
+        } else {
+            d->work = vx_grow(d->work, &d->work_cap, sizeof(*d->work));
+        }
+    }
+    d->work[d->work_len].id = d->len - 1;
+    d->work[d->work_len].fn = fn;
+    d->work_len++;
+    if (d->draining) return;
+    d->draining = true;
+    while (d->work_head < d->work_len) {
+        size_t i = d->work_head++;
+        d->work[i].fn(d, d->objs[d->work[i].id]);
+    }
+    free(d->work);
+    d->work = NULL;
+    d->work_head = d->work_len = d->work_cap = 0;
+    for (int64_t end = d->pend_len; end > 0;) {
+        int64_t start = end - 3;
+        while (start > 0 && d->pend[start - 3] == d->pend[end - 3]) start -= 3;
+        for (int64_t i = start; i < end; i += 3) ((void (*)(void *, void *))d->pend[i + 2])(d->pend[i], d->pend[i + 1]);
+        end = start;
+    }
+    d->pend = NULL;
+    d->pend_len = d->pend_cap = 0;
+    d->draining = false;
 }
 
 // --- Snapshots ---
@@ -10106,7 +10213,7 @@ typedef struct {
 
 __attribute__((noinline))
 VX_FN void vx_isolate_body(vx_start *s) {
-    vx_dec d = {s->buf, NULL, 0, 0};
+    vx_dec d = {.p = s->buf};
     s->entry(&d, s->parent, s->f);
     vx_loop();
     // Messages still to come for cancelled futures name this isolate's
@@ -10402,13 +10509,43 @@ typedef struct {
     vx_chan_core *core;
 } vx_moved_chan;
 
+typedef struct vx_mover vx_mover;
+
+// Walks the contents of an object whose walk was put off.
+typedef void (*vx_mov_body)(vx_mover *, void *);
+
 // A walk over a result about to move, done by the generated mov_
-// functions. [fail] is set when the result has to be copied instead.
-typedef struct {
+// functions. [fail] is set when the result has to be copied instead. The
+// contents of objects are walked later, from [work], so a long chain of
+// objects doesn't nest calls.
+struct vx_mover {
     bool fail;
     vx_moved_chan *chans;
     size_t chans_len, chans_cap;
-} vx_mover;
+    struct { void *p; vx_mov_body fn; } *work;
+    size_t work_len, work_cap;
+    bool draining;
+};
+
+// Puts off walking the contents of object [p] with [fn]. Outside of
+// another object's contents, walks everything put off until none is left
+// or the walk fails.
+VX_FN void vx_mov_defer(vx_mover *w, void *p, vx_mov_body fn) {
+    if (w->work_len == w->work_cap) w->work = vx_grow(w->work, &w->work_cap, sizeof(*w->work));
+    w->work[w->work_len].p = p;
+    w->work[w->work_len].fn = fn;
+    w->work_len++;
+    if (w->draining) return;
+    w->draining = true;
+    while (w->work_len > 0 && !w->fail) {
+        w->work_len--;
+        w->work[w->work_len].fn(w, w->work[w->work_len].p);
+    }
+    free(w->work);
+    w->work = NULL;
+    w->work_len = w->work_cap = 0;
+    w->draining = false;
+}
 
 // A heap on its way to another isolate, and the result it holds.
 typedef struct {
