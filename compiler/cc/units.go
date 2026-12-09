@@ -17,8 +17,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/vex-language/vex-lang/compiler/filelock"
 )
 
 // A program's generated C split into translation units that compile on
@@ -208,9 +206,6 @@ func compileUnits(command []string, origin Origin, target Target, args []string,
 	if opts.Stats != nil {
 		*opts.Stats = stats
 	}
-	if cache != "" && stats.Compiled > 0 {
-		trimUnits(cache, time.Now(), unitCacheLimit, unitCacheKeep)
-	}
 	return objs, nil
 }
 
@@ -225,6 +220,11 @@ func compileUnit(command, args []string, name, text, key string, lines func(stri
 	if info, err := os.Stat(obj); err == nil && info.Size() > 0 {
 		now := time.Now()
 		os.Chtimes(obj, now, now)
+		return obj, true, nil
+	}
+	defer lockEntry(obj)()
+	// Another build may have made it while this one waited.
+	if info, err := os.Stat(obj); err == nil && info.Size() > 0 {
 		return obj, true, nil
 	}
 	cfile := stem + ".c"
@@ -251,11 +251,7 @@ func compileUnit(command, args []string, name, text, key string, lines func(stri
 		}
 		return "", false, fmt.Errorf("running the C compiler (%s): %w", command[0], err)
 	}
-	if err := os.Rename(tmp.Name(), obj); err != nil {
-		// Another build may have put its copy there first.
-		if _, serr := os.Stat(obj); serr == nil {
-			return obj, false, nil
-		}
+	if err := publish(tmp.Name(), obj); err != nil {
 		return "", false, err
 	}
 	return obj, false, nil
@@ -270,6 +266,10 @@ func precompileRuntime(command, args []string, text, cache, key string) (string,
 	if info, err := os.Stat(pch); err == nil && info.Size() > 0 {
 		now := time.Now()
 		os.Chtimes(pch, now, now)
+		return pch, nil
+	}
+	defer lockEntry(pch)()
+	if info, err := os.Stat(pch); err == nil && info.Size() > 0 {
 		return pch, nil
 	}
 	// The header stays beside the precompiled one, which names it, and
@@ -290,17 +290,15 @@ func precompileRuntime(command, args []string, text, cache, key string) (string,
 	if out, err := exec.Command(command[0], cargs...).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("precompiling the runtime: %v\n%s", err, out)
 	}
-	if err := os.Rename(tmp.Name(), pch); err != nil {
-		if _, serr := os.Stat(pch); serr == nil {
-			return pch, nil
-		}
+	if err := publish(tmp.Name(), pch); err != nil {
 		return "", err
 	}
 	return pch, nil
 }
 
 // Writes [data] to [path] through a temporary file beside it, so readers
-// see the whole file or none.
+// see the whole file or none, unless a file is there already: a cache
+// entry never changes once written.
 func writeAtomic(path string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+"-*.tmp")
 	if err != nil {
@@ -314,7 +312,7 @@ func writeAtomic(path string, data []byte) error {
 		werr = os.Chmod(tmp.Name(), 0o644)
 	}
 	if werr == nil {
-		werr = os.Rename(tmp.Name(), path)
+		werr = publish(tmp.Name(), path)
 	}
 	if werr != nil {
 		os.Remove(tmp.Name())
@@ -371,13 +369,10 @@ func isClang(command []string) bool {
 // holds more than [limit] bytes, until it holds [keep], leaving those used
 // in the last [unitInUse] before [now]. An object goes with the C file
 // beside it, and a precompiled runtime with its header. Temporary files a
-// failed build left are removed after a day.
+// failed build left are removed after a day, and entry locks at once.
+// The caller holds the exclusive lock on the build cache's [useLock], so
+// no build is running.
 func trimUnits(dir string, now time.Time, limit, keep int64) {
-	unlock, err := filelock.Lock(filepath.Join(dir, "trim.lock"))
-	if err != nil {
-		return
-	}
-	defer unlock()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -396,6 +391,10 @@ func trimUnits(dir string, now time.Time, limit, keep int64) {
 		}
 		name := e.Name()
 		ext := filepath.Ext(name)
+		if ext == entryLockExt {
+			os.Remove(filepath.Join(dir, name))
+			continue
+		}
 		if ext == ".tmp" {
 			if now.Sub(info.ModTime()) > trimInterval {
 				os.Remove(filepath.Join(dir, name))

@@ -8,14 +8,30 @@ import (
 
 var lockFileEx = syscall.NewLazyDLL("kernel32.dll").NewProc("LockFileEx")
 
-// The LOCKFILE_EXCLUSIVE_LOCK flag of LockFileEx.
-const exclusiveLock = 2
+// The flags of LockFileEx.
+const (
+	failImmediately = 1
+	exclusiveLock   = 2
+)
 
-func lock(f *os.File) error {
-	var ol syscall.Overlapped
-	r, _, err := lockFileEx.Call(f.Fd(), exclusiveLock, 0, 1, 0, uintptr(unsafe.Pointer(&ol)))
-	if r == 0 {
-		return err
+// The error LockFileEx returns when it fails immediately.
+const errLockViolation syscall.Errno = 33
+
+func lock(f *os.File, m mode) (bool, error) {
+	var flags uintptr
+	switch m {
+	case exclusive:
+		flags = exclusiveLock
+	case try:
+		flags = exclusiveLock | failImmediately
 	}
-	return nil
+	var ol syscall.Overlapped
+	r, _, err := lockFileEx.Call(f.Fd(), flags, 0, 1, 0, uintptr(unsafe.Pointer(&ol)))
+	if r == 0 {
+		if err == errLockViolation {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }

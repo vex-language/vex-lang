@@ -87,7 +87,7 @@ func Update(dir string, proj *modules.Project, flags []string) ([]string, error)
 		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 			return wrote, err
 		}
-		if err := os.WriteFile(out, res.Source, 0o644); err != nil {
+		if err := writeFile(out, res.Source); err != nil {
 			return wrote, err
 		}
 		wrote = append(wrote, e.Out)
@@ -114,11 +114,15 @@ func UpdateCached(dir string, proj *modules.Project, flags []string, cache strin
 		}
 		sum := sha256.Sum256([]byte(file))
 		kept := filepath.Join(cache, "bind-"+hex.EncodeToString(sum[:])[:16]+"-"+filepath.Base(file))
+		var text []byte
 		if info, err := os.Stat(kept); err == nil && UpToDate(kept, opts) {
 			if now := time.Now(); now.Sub(info.ModTime()) > usedResolution {
 				os.Chtimes(kept, now, now)
 			}
-		} else {
+			// Trimming the cache may remove it meanwhile.
+			text, _ = os.ReadFile(kept)
+		}
+		if text == nil {
 			res, err := Generate(opts)
 			if err != nil {
 				return out, err
@@ -126,27 +130,35 @@ func UpdateCached(dir string, proj *modules.Project, flags []string, cache strin
 			if err := os.MkdirAll(cache, 0o755); err != nil {
 				return out, err
 			}
-			// Written next to its place and renamed there, so another
-			// build never reads half of it.
-			tmp, err := os.CreateTemp(cache, "bind-*.tmp")
-			if err != nil {
+			if err := writeFile(kept, res.Source); err != nil {
 				return out, err
 			}
-			_, werr := tmp.Write(res.Source)
-			tmp.Close()
-			if werr == nil {
-				werr = os.Rename(tmp.Name(), kept)
-			}
-			if werr != nil {
-				os.Remove(tmp.Name())
-				return out, werr
-			}
-		}
-		text, err := os.ReadFile(kept)
-		if err != nil {
-			return out, err
+			text = res.Source
 		}
 		out[file] = string(text)
 	}
 	return out, nil
+}
+
+// Writes [data] to [path] through a temporary file beside it, so a build
+// running alongside reads the old file or the new one, never half of it.
+func writeFile(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*.tmp")
+	if err != nil {
+		return err
+	}
+	_, werr := tmp.Write(data)
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Chmod(tmp.Name(), 0o644)
+	}
+	if werr == nil {
+		werr = os.Rename(tmp.Name(), path)
+	}
+	if werr != nil {
+		os.Remove(tmp.Name())
+	}
+	return werr
 }

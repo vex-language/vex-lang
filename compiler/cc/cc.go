@@ -446,6 +446,7 @@ func CompileWith(src, out string, opts Options) error {
 	if len(opts.Sanitize) > 0 {
 		opts.gcc = !isClang(command)
 	}
+	defer holdBuildCache()()
 	target := opts.target()
 	orig := opts
 	if opts.Output != Reloadable {

@@ -7,11 +7,24 @@ import (
 	"syscall"
 )
 
-func lock(f *os.File) error {
+func lock(f *os.File, m mode) (bool, error) {
+	how := syscall.LOCK_EX
+	switch m {
+	case shared:
+		how = syscall.LOCK_SH
+	case try:
+		how = syscall.LOCK_EX | syscall.LOCK_NB
+	}
 	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
-		if err != syscall.EINTR {
-			return err
+		err := syscall.Flock(int(f.Fd()), how)
+		switch err {
+		case nil:
+			return true, nil
+		case syscall.EWOULDBLOCK:
+			return false, nil
+		case syscall.EINTR:
+			continue
 		}
+		return false, err
 	}
 }

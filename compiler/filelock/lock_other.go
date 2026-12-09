@@ -5,4 +5,4 @@ package filelock
 import "os"
 
 // Systems without file locks rely on the atomic renames of their callers.
-func lock(*os.File) error { return nil }
+func lock(*os.File, mode) (bool, error) { return true, nil }

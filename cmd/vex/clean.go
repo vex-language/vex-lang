@@ -22,7 +22,8 @@ SQLite and zlib, and the C code of packages, compiled once for each
 compiler and target, and the declarations bound for packages from git
 whose own are missing or out of date. Builds
 compile what they need again, and remove objects no build has used for
-five days on their own, so it rarely needs clearing.
+five days on their own, so it rarely needs clearing. Builds running at
+once share it safely; clearing it waits for the running ones to finish.
 
 Packages in the package cache are read-only and shared by every project,
 so they are removed with this command rather than by hand. Projects
