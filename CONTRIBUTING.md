@@ -1,0 +1,64 @@
+# Contributing to Vex
+
+## Before writing code
+
+Language changes are designed before they are built. New syntax or semantics is first added to [docs/SYNTAX.md](docs/SYNTAX.md) or written up in `docs/design/`, and approved, before the compiler implements it. Open a proposal issue first if you aren't sure a change is wanted.
+
+Work is planned in [BACKLOG.md](BACKLOG.md). Each task has an ID such as `V-124`; pull requests name the tasks they complete and tick them (`[x]`) in the same branch.
+
+## Building
+
+You need Go (the version in `go.mod`) and a C compiler: clang on macOS (`xcode-select --install`), clang or gcc on Linux.
+
+```sh
+./build.sh          # builds bin/vex
+bin/vex doctor      # checks the tools Vex builds with
+```
+
+## Branches
+
+- `main` always works. Nothing is committed to it directly.
+- One branch per task: `feature/<name>`, `fix/<name>`, `docs/<name>` or `chore/<name>`.
+- A branch that builds on another unmerged branch starts from it, and its pull request targets that branch.
+- A pull request lists its backlog task IDs and the checks that ran. Changes asked for in review are new commits.
+- Pull requests are merged with merge commits, never squashed or rebased.
+
+## Commit messages
+
+- Imperative mood, capitalized, no trailing period, at most 50 characters: `Add default type arguments`.
+- A body only when the reason isn't obvious: a blank line after the subject, wrapped at 72 characters, saying why rather than what.
+- One logical change per commit. No prefixes, emoji, trailers or footers.
+
+## Checks
+
+Run them before every pull request; CI runs the same on Linux and macOS:
+
+```sh
+gofmt -l .          # lists nothing
+go vet ./...
+go test ./...
+```
+
+`go test` includes the golden tests: each program in `examples/` runs and its output is compared with the `.out` file next to it. Some tests need extra tools and skip without them, such as Xcode for iOS, the Android NDK for Android and lldb for the debugger.
+
+Speed is the first goal of Vex. A change to code generation, the runtime or the collector that may affect speed, allocations or binary size also runs the benchmarks against their Go equivalents:
+
+```sh
+bench/run.sh
+```
+
+and the pull request shows the table before and after. See [bench/README.md](bench/README.md).
+
+## Code style
+
+- Go code is formatted with `gofmt`, Vex code with `vex fmt`.
+- Doc comments are full sentences above declarations: `//` in Go and C, `///` in Vex.
+- Functions start with a third-person verb (`// Returns the type of [expr].`); types and fields with a noun phrase (`// A token from the lexer.`).
+- Identifiers are referenced in square brackets: `[Token]`, `[Parser.parseExpr]`.
+- The first sentence is a short summary; more lines only when they say something the code doesn't. No placeholder or TODO comments.
+
+## Reporting problems
+
+Bugs and proposals go in [issues](https://github.com/vex-language/vex-lang/issues/new/choose). Security problems are reported privately, as [SECURITY.md](SECURITY.md) describes.
+
+Everyone taking part follows the [code of conduct](https://github.com/vex-language/.github/blob/main/CODE_OF_CONDUCT.md).
