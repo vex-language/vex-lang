@@ -212,3 +212,47 @@ func TestPackageCDebug(t *testing.T) {
 		t.Errorf("objects: %q", objs)
 	}
 }
+
+// A package's object is compiled again when a file its C includes
+// changes, whatever the file's name or folder, and the program sees the
+// change.
+func TestPackageCIncludedFiles(t *testing.T) {
+	needCC(t)
+	useCache(t)
+	build := filepath.Join(t.TempDir(), "build")
+	t.Setenv("VEX_BUILD_CACHE", build)
+	base := t.TempDir()
+	files := map[string]string{
+		"table/package.toml": "[package]\nname = \"table\"\nversion = \"0.1.0\"\n\n[c]\nsources = [\"native/table.c\"]\n",
+		"table/native/table.c": "#include <stdint.h>\n#include \"include/sub/scale.h\"\n" +
+			"static const int64_t rows[] = {\n#include \"table.def\"\n};\n" +
+			"int64_t table_sum(void) {\n    int64_t s = 0;\n    for (unsigned i = 0; i < sizeof rows / sizeof rows[0]; i++) s += rows[i];\n    return s * SCALE + EXTRA;\n}\n" +
+			"#include \"extra.inc\"\n",
+		"table/native/table.def":           "1,\n2,\n",
+		"table/native/extra.inc":           "int64_t table_extra(void) { return 5; }\n",
+		"table/native/include/sub/scale.h": "#define SCALE 10\n#define EXTRA 0\n",
+		"table/table.vx":                   "extern fn table_sum() -> int\nextern fn table_extra() -> int\n\npub fn show() -> string => \"{table_sum()} {table_extra()}\"\n",
+		"app/package.toml":                 "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ntable = { path = \"../table\" }\n",
+		"app/main.vx":                      "import \"package:table\"\n\nfn main() {\n    println(table.show())\n}\n",
+	}
+	writeProject(t, base, files)
+	app := filepath.Join(base, "app")
+	steps := []struct{ file, text, want string }{
+		{"", "", "30 5\n"},
+		{"table/native/table.def", "1,\n2,\n4,\n", "70 5\n"},
+		{"table/native/extra.inc", "int64_t table_extra(void) { return 6; }\n", "70 6\n"},
+		{"table/native/include/sub/scale.h", "#define SCALE 100\n#define EXTRA 1\n", "701 6\n"},
+	}
+	for _, s := range steps {
+		if s.file != "" {
+			writeProject(t, base, map[string]string{s.file: s.text})
+		}
+		code, out, errOut := runCLI("run", app)
+		if code != exitOK || out != s.want {
+			t.Fatalf("after writing %q: code %d, stdout %q, stderr %q", s.file, code, out, errOut)
+		}
+	}
+	if objs := cached(t, build, "pkg-table-table-*.o"); len(objs) != len(steps) {
+		t.Errorf("objects %q", objs)
+	}
+}

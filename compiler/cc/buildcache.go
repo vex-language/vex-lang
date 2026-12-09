@@ -182,7 +182,7 @@ func trimBuildCache(dir string, now time.Time) {
 		}
 		age := now.Sub(info.ModTime())
 		switch {
-		case (strings.HasSuffix(e.Name(), ".o") || strings.HasSuffix(e.Name(), ".vx")) && age > unusedLimit:
+		case (strings.HasSuffix(e.Name(), ".o") || strings.HasSuffix(e.Name(), ".vx") || strings.HasSuffix(e.Name(), depsExt)) && age > unusedLimit:
 			os.Remove(filepath.Join(dir, e.Name()))
 		case strings.HasSuffix(e.Name(), ".tmp") && age > trimInterval:
 			os.Remove(filepath.Join(dir, e.Name()))

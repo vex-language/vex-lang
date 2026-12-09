@@ -300,6 +300,18 @@ func precompileRuntime(command, args []string, text, cache, key string) (string,
 // see the whole file or none, unless a file is there already: a cache
 // entry never changes once written.
 func writeAtomic(path string, data []byte) error {
+	return writeThrough(path, data, publish)
+}
+
+// Writes [data] to [path] through a temporary file beside it, replacing
+// the file there, for a record that names cache entries rather than one.
+func replaceAtomic(path string, data []byte) error {
+	return writeThrough(path, data, os.Rename)
+}
+
+// Writes [data] to a temporary file beside [path] and moves it there
+// with [place].
+func writeThrough(path string, data []byte, place func(tmp, path string) error) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+"-*.tmp")
 	if err != nil {
 		return err
@@ -312,7 +324,7 @@ func writeAtomic(path string, data []byte) error {
 		werr = os.Chmod(tmp.Name(), 0o644)
 	}
 	if werr == nil {
-		werr = publish(tmp.Name(), path)
+		werr = place(tmp.Name(), path)
 	}
 	if werr != nil {
 		os.Remove(tmp.Name())
