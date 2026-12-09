@@ -1,0 +1,72 @@
+import "vex:json"
+
+enum Never: Codable, Hashable {}
+
+enum Plain {}
+
+struct Box<T: Hashable> {
+    items: [T] = []
+}
+
+struct Holder: Codable, Equatable {
+    routes: [Never] = []
+    last: Never? = nil
+}
+
+struct Stack<R: Hashable = Never> {
+    path: [R] = []
+}
+
+fn unreachable() -> Never {
+    panic("cannot happen")
+}
+
+fn only(x: Never) -> int {
+    match x {}
+}
+
+fn describe(x: Never) -> string => match x {}
+
+fn same(a: Never, b: Never) -> bool => a == b
+
+fn main() throws {
+    let box = Box<Never>()
+    println(box.items.len)
+    println(box)
+
+    let s = Stack()
+    println(s.path.len)
+
+    let seen: Set<Never> = []
+    println(seen.len)
+    let byRoute: [Never: int] = [:]
+    println(byRoute.len)
+
+    println(Never.allCases.len)
+    println(Plain.allCases)
+
+    let h = Holder()
+    println(json.encode(h))
+    println(h == Holder())
+
+    let back = try json.decode<Holder>(r"""
+        {"routes": []}
+        """)
+    println(back.routes.len)
+
+    let bad = try json.decode<Holder>(r"""
+        {"routes": ["home"]}
+        """) catch { Holder(routes: [], last: nil) }
+    println(bad.routes.len)
+    let err = try? json.decode<Never>(r"""
+        "home"
+        """)
+    println(err == nil)
+    let _ = try json.decode<Never>(r"""
+        "home"
+        """) catch e {
+        println(e)
+        return
+    }
+    println("unreachable")
+}
