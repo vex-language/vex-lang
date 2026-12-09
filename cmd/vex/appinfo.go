@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -26,6 +27,32 @@ type appInfo struct {
 
 	// The sections of package.toml that packages own, by section name.
 	Sections map[string]ownedSection `json:"sections,omitempty"`
+
+	// Every package the project uses, directly or not, sorted by name.
+	Packages []appPackage `json:"packages,omitempty"`
+}
+
+// A package an app uses, with what its own project file declares for
+// the app framework's tools.
+type appPackage struct {
+	Name    string `json:"name"`
+	Version string `json:"version,omitempty"`
+
+	// The package's folder, absolute.
+	Folder string `json:"folder"`
+
+	// Where it comes from: "path", "git" or "sdk".
+	Source string `json:"source"`
+
+	// The sections it owns in the project files of projects that use it.
+	Owns []string `json:"owns,omitempty"`
+
+	// Its [native.ios] and [native.android] sections.
+	Native *modules.Native `json:"native,omitempty"`
+
+	// The other sections its project file writes, such as one it owns, by
+	// section name, with their values as JSON.
+	Sections map[string]map[string]any `json:"sections,omitempty"`
 }
 
 // A section of package.toml that a package owns, with its values as
@@ -96,6 +123,7 @@ func readAppInfo(dir string, v versionFlags, stderr io.Writer) (appInfo, []strin
 			}
 			info.Sections[s.Name] = ownedSection{Package: s.Package, Values: values}
 		}
+		info.Packages = appPackages(pkgs)
 	}
 	if v.name != "" {
 		info.VersionName = v.name
@@ -104,6 +132,56 @@ func readAppInfo(dir string, v versionFlags, stderr io.Writer) (appInfo, []strin
 		info.BuildNumber, _ = strconv.Atoi(v.number)
 	}
 	return info, notes, nil
+}
+
+// Returns the packages [pkgs] and every package they use, sorted by name
+// and folder.
+func appPackages(pkgs map[string]*modules.Package) []appPackage {
+	var out []appPackage
+	seen := map[*modules.Package]bool{}
+	var visit func(map[string]*modules.Package)
+	visit = func(deps map[string]*modules.Package) {
+		for _, p := range deps {
+			if p == nil || seen[p] {
+				continue
+			}
+			seen[p] = true
+			folder, err := filepath.Abs(p.Dir)
+			if err != nil {
+				folder = p.Dir
+			}
+			ap := appPackage{Name: p.Name, Version: p.Version, Folder: folder, Source: p.Source}
+			file := filepath.Join(p.Dir, modules.ProjectFile)
+			if src, err := os.ReadFile(file); err == nil {
+				// Errors in the file are reported when the package is resolved.
+				proj, _ := modules.ParseProjectUnchecked(diag.NewFile(file, string(src)))
+				if ap.Version == "" {
+					ap.Version = proj.VersionName
+				}
+				ap.Owns, ap.Native = proj.Owns, proj.Native
+				for _, s := range proj.Sections {
+					if ap.Sections == nil {
+						ap.Sections = map[string]map[string]any{}
+					}
+					values := map[string]any{}
+					for k, v := range s.Values {
+						values[modules.TOMLKey(k)] = modules.TOMLValue(v)
+					}
+					ap.Sections[s.Name] = values
+				}
+			}
+			out = append(out, ap)
+			visit(p.Deps)
+		}
+	}
+	visit(pkgs)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].Folder < out[j].Folder
+	})
+	return out
 }
 
 // Prints the app info of the project in [dir] as JSON, for tools.

@@ -182,7 +182,7 @@ exec.exec {
 }
 ```
 
-`android/vex.properties` stays the extension's file: it holds what only the framework knows, the paths of the SDK (`vex.sdk`) and of `package:ui` (`vex.ui`), the NDK version and prebuilt test libraries. The version and API levels it copies from `package.toml` can instead come from `vex build --print-app-info --json` at configuration time (`versionName`, `buildNumber`, `androidMin`, `androidTarget`, `androidCompile`), so a version bump needs no `--config-only` run; that move is the framework's choice.
+`android/vex.properties` stays the extension's file: it holds what only the framework knows, the paths of the SDK (`vex.sdk`) and of `package:ui` (`vex.ui`), the NDK version and prebuilt test libraries. The version and API levels it copies from `package.toml` can instead come from `vex build --print-app-info --json` at configuration time (`versionName`, `buildNumber`, `androidMin`, `androidTarget`, `androidCompile`), so a version bump needs no `--config-only` run; that move is the framework's choice. Its `packages` array gives the folder, source and `[native.android]` section of every package of the build, so the Gradle plugin finds native sources, dependencies and registrants without reading lock files or the cache layout; see [native dependencies](packages.md#native-dependencies-p319c).
 
 ### Templates
 
