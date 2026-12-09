@@ -24,10 +24,18 @@ const usedResolution = time.Hour
 // The file whose time records the last trim.
 const trimMarker = "trim.txt"
 
-// The file every build holds a shared lock on while it uses the build
-// cache. Trimming takes the exclusive lock, so it only removes objects
-// while no build is running, and is skipped while one is.
-const useLock = "use.lock"
+// The extension of the file beside the build cache that every build
+// holds a shared lock on while it uses the cache. Trimming takes the
+// exclusive lock, so it only removes objects while no build is running,
+// and is skipped while one is. It stays outside the cache, so cleaning
+// can remove the cache's folder while holding it, which Windows refuses
+// for a folder holding an open file.
+const useLockExt = ".lock"
+
+// Returns the path of the use lock of the build cache [dir].
+func useLock(dir string) string {
+	return filepath.Clean(dir) + useLockExt
+}
 
 // The extension of the files that lock one entry while a build creates
 // it, so builds running at once compile each object once.
@@ -59,29 +67,13 @@ func CleanBuildCache() (string, error) {
 	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 		return dir, nil
 	}
-	lock := filepath.Join(dir, useLock)
-	unlock, err := filelock.Lock(lock)
+	unlock, err := filelock.Lock(useLock(dir))
 	if err != nil {
 		return "", err
 	}
 	defer unlock()
-	entries, err := os.ReadDir(dir)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := os.RemoveAll(dir); err != nil {
 		return "", err
-	}
-	for _, e := range entries {
-		if e.Name() == useLock {
-			continue
-		}
-		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
-	}
-	// Removed while held, so a build waiting for it takes the lock on the
-	// file made in its place. Windows keeps an open file, and the folder
-	// with it.
-	if os.Remove(lock) == nil {
-		os.Remove(dir)
 	}
 	return dir, nil
 }
@@ -95,7 +87,7 @@ func holdBuildCache() (release func()) {
 	if dir == "" {
 		return func() {}
 	}
-	lock := filepath.Join(dir, useLock)
+	lock := useLock(dir)
 	if unlock, ok, err := filelock.TryLock(lock); err == nil && ok {
 		now := time.Now()
 		trimBuildCache(dir, now)
@@ -161,7 +153,7 @@ func markUsed(path string, info fs.FileInfo, now time.Time) {
 // version since replaced or a target no longer built for, and temporary
 // files and entry locks builds left. It does nothing when the last trim
 // was less than [trimInterval] before [now]. The caller holds the
-// exclusive lock on [useLock], so no build is running.
+// exclusive lock on the cache's [useLock], so no build is running.
 func trimBuildCache(dir string, now time.Time) {
 	marker := filepath.Join(dir, trimMarker)
 	if info, err := os.Stat(marker); err == nil && now.Sub(info.ModTime()) < trimInterval {
@@ -186,7 +178,7 @@ func trimBuildCache(dir string, now time.Time) {
 			os.Remove(filepath.Join(dir, e.Name()))
 		case strings.HasSuffix(e.Name(), ".tmp") && age > trimInterval:
 			os.Remove(filepath.Join(dir, e.Name()))
-		case strings.HasSuffix(e.Name(), entryLockExt) && e.Name() != useLock:
+		case strings.HasSuffix(e.Name(), entryLockExt):
 			os.Remove(filepath.Join(dir, e.Name()))
 		}
 	}
