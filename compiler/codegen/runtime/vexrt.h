@@ -1001,12 +1001,11 @@ VX_FN inline bool vx_fatal_hooked(void) { return vx_fatal_hooks_len > 0 || vx_fa
 // The message of a stack overflow that ends the program.
 VX_DATA char vx_fatal_text[256];
 
-// Calls the hook for a crash caught in a signal or exception handler:
-// the fatal signal [sig] or Windows exception [code] with the message
-// [msg], or a stack overflow, [overflow] as in [vx_fatal_info]. Ends the
-// program when the hook fails again; otherwise returns, for the handler
-// to end it as it always does.
-VX_FN void vx_fatal_signal(const char *msg, int overflow, int sig, unsigned long code) {
+// Records a crash caught in a signal or exception handler as the fatal
+// error: the fatal signal [sig] or Windows exception [code] with the
+// message [msg], or a stack overflow, [overflow] as in [vx_fatal_info].
+// Ends the program when a hook fails this way.
+VX_FN void vx_fatal_signal_record(const char *msg, int overflow, int sig, unsigned long code) {
     VX_KEEP(msg);
     vx_fatal_claim();
     if (overflow) {
@@ -1025,6 +1024,13 @@ VX_FN void vx_fatal_signal(const char *msg, int overflow, int sig, unsigned long
     vx_fatal_info.sig = sig;
     vx_fatal_info.code = code;
     vx_fatal_trace(vx_top ? vx_top->line : 0);
+}
+
+// Calls the hooks for a crash caught in a signal or exception handler, as
+// [vx_fatal_signal_record] takes it. Ends the program when a hook fails
+// again; otherwise returns, for the handler to end it as it always does.
+VX_FN void vx_fatal_signal(const char *msg, int overflow, int sig, unsigned long code) {
+    vx_fatal_signal_record(msg, overflow, sig, code);
     vx_fatal_call_hooks();
 }
 
@@ -2799,14 +2805,97 @@ VX_DATA VX_TLS size_t vx_stack_limit;
 // The message of a fault that ends the program.
 VX_DATA char vx_fault_text[96];
 
+// The size of the stack the fatal error hooks run on after a fault, whose
+// lowest page is a guard.
+#define VX_HOOK_STACK ((size_t)256 << 10)
+
+// The stack the fatal error hooks run on after a fault, made on first use.
+VX_DATA VX_TLS char *vx_hook_stack;
+
+// Calls the hooks left, then ends the program with the first fatal error.
+__attribute__((noreturn))
+VX_FN void vx_fatal_resume(void) {
+    vx_fatal_call_hooks();
+    vx_fatal_finish();
+}
+
+// Makes the signal handler whose context is [ctx] return into
+// [vx_fatal_resume] at the top of the hook stack, rather than run the
+// hooks on the small, unguarded signal stack, where one that overflows
+// could only crash. Leaving the handler also lets a second fault, such as
+// an overflow of a hook, come back to it on the signal stack. Returns
+// false when the hook stack can't be made, on a CPU it doesn't know, and
+// under the address sanitizer, which would take the stack it doesn't know
+// for a bug.
+VX_FN bool vx_fatal_redirect(void *ctx) {
+#if defined(__SANITIZE_ADDRESS__)
+    (void)ctx;
+    return false;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+    (void)ctx;
+    return false;
+#endif
+#endif
+    if (!vx_hook_stack) {
+        char *p = mmap(NULL, VX_HOOK_STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (p == MAP_FAILED) return false;
+        mprotect(p, (size_t)getpagesize(), PROT_NONE);
+        vx_hook_stack = p;
+    }
+    uintptr_t top = ((uintptr_t)vx_hook_stack + VX_HOOK_STACK) & ~(uintptr_t)15;
+    uintptr_t fn = (uintptr_t)vx_fatal_resume;
+    ucontext_t *uc = ctx;
+#if defined(__APPLE__) && defined(__aarch64__)
+    __darwin_arm_thread_state64_set_pc_fptr(uc->uc_mcontext->__ss, (void *)fn);
+    __darwin_arm_thread_state64_set_lr_fptr(uc->uc_mcontext->__ss, NULL);
+    __darwin_arm_thread_state64_set_sp(uc->uc_mcontext->__ss, top);
+    __darwin_arm_thread_state64_set_fp(uc->uc_mcontext->__ss, 0);
+#elif defined(__APPLE__) && defined(__x86_64__)
+    // As after a call, which pushed the return address.
+    uc->uc_mcontext->__ss.__rip = fn;
+    uc->uc_mcontext->__ss.__rsp = top - 8;
+    uc->uc_mcontext->__ss.__rbp = 0;
+#elif defined(__linux__) && defined(__aarch64__)
+    uc->uc_mcontext.pc = fn;
+    uc->uc_mcontext.sp = top;
+    uc->uc_mcontext.regs[29] = 0;
+    uc->uc_mcontext.regs[30] = 0;
+#elif defined(__linux__) && defined(__x86_64__)
+    uc->uc_mcontext.gregs[REG_RIP] = (greg_t)fn;
+    uc->uc_mcontext.gregs[REG_RSP] = (greg_t)(top - 8);
+    uc->uc_mcontext.gregs[REG_RBP] = 0;
+#elif defined(__linux__) && defined(__arm__)
+    // The low bit of a Thumb function's address selects Thumb state.
+    uc->uc_mcontext.arm_pc = fn & ~(uintptr_t)1;
+    if (fn & 1) uc->uc_mcontext.arm_cpsr |= 0x20;
+    else uc->uc_mcontext.arm_cpsr &= ~(unsigned long)0x20;
+    uc->uc_mcontext.arm_sp = top;
+    uc->uc_mcontext.arm_lr = 0;
+    uc->uc_mcontext.arm_fp = 0;
+#else
+    (void)top;
+    (void)fn;
+    (void)uc;
+    return false;
+#endif
+    return true;
+}
+
 // Turns a crash just below the stack into a readable error: it means the
 // program ran out of stack, almost always through endless recursion.
+// A fault while the hooks run, as when one overflows the hook stack, ends
+// that hook, and the ones left run on a fresh hook stack.
 VX_FN void vx_on_fault(int sig, siginfo_t *info, void *ctx) {
-    (void)ctx;
+    if (vx_fatal_mine && vx_fatal_hooks_len > 0 && vx_fatal_redirect(ctx)) return;
     uintptr_t addr = (uintptr_t)info->si_addr, base = (uintptr_t)vx_stack_base;
     bool task_guard = vx_cur && vx_cur->stack && addr >= (uintptr_t)vx_cur->stack && addr < (uintptr_t)vx_cur->stack + VX_STACK_GUARD;
     if (task_guard || ((!vx_cur || vx_cur == &vx_main_task || vx_tstack_cur) && addr < base && base - addr <= vx_stack_limit + ((size_t)1 << 20))) {
-        if (vx_fatal_hooked()) vx_fatal_signal(NULL, task_guard ? 2 : 1, 0, 0);
+        if (vx_fatal_hooked()) {
+            vx_fatal_signal_record(NULL, task_guard ? 2 : 1, 0, 0);
+            if (vx_fatal_hooks_len > 0 && vx_fatal_redirect(ctx)) return;
+            vx_fatal_call_hooks();
+        }
         vx_overflow_report(task_guard);
         _exit(1);
     }
@@ -2818,7 +2907,9 @@ VX_FN void vx_on_fault(int sig, siginfo_t *info, void *ctx) {
                        sig, sig == SIGSEGV ? "segmentation fault" : "bus error");
     if (len > 0 && vx_fatal_hooked()) {
         snprintf(vx_fault_text, sizeof vx_fault_text, "%.*s", len - 8, msg + 7);
-        vx_fatal_signal(vx_fault_text, 0, sig, 0);
+        vx_fatal_signal_record(vx_fault_text, 0, sig, 0);
+        if (vx_fatal_hooks_len > 0 && vx_fatal_redirect(ctx)) return;
+        vx_fatal_call_hooks();
     }
     if (len > 0) {
         ssize_t n = write(STDERR_FILENO, msg, (size_t)len);
