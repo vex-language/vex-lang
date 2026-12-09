@@ -1106,7 +1106,7 @@ let bad: State<float?> = State("x")          // error: expected State<float?>, f
 
 ```swift
 /// The route of a stack that never pushes one.
-pub enum NoRoute: Hashable { none }
+pub enum NoRoute: Hashable {}
 
 pub struct NavigationStack<R: Hashable = NoRoute>: View {
     pub path: [R] = []
@@ -1131,7 +1131,7 @@ fn make<T = int>() -> [T] => []                         // make() gives [int]
 - In a type, a generic type whose parameters all have defaults can be written without `< >`: `let s: NavigationStack = ...`.
 - A default of a `pub` declaration can't name a private type, as its constraints can't.
 - Interfaces, type aliases and extensions can't give defaults.
-- Vex has no `Never` type, so a parameter that a use never needs, such as the route of a stack with one screen, defaults to a small placeholder type declared next to it, as `NoRoute` above.
+- Vex has no built-in `Never` type, so a parameter that a use never needs, such as the route of a stack with one screen, defaults to an empty enum declared next to it, such as `pub enum NoRoute: Hashable {}`.
 
 - Generic code is checked once, with `T` standing for any type that meets its constraints, so `a > b` on a plain `T` is an error that names the missing constraint.
 - Each use with new types compiles to its own copy, specialised for those types. Generic code runs as fast as code written for one type.
@@ -3599,6 +3599,7 @@ for color in Color.allCases {      // every case, in the order declared
 - Inside the enum's methods, `rawValue` alone is `self.rawValue`.
 - A Codable enum with raw values is written to JSON as its raw value, `2` or `"H"`, rather than as its case's name.
 - `Type.allCases` lists the cases of any enum whose cases carry no values, with or without raw values.
+- An enum may have no cases, as Swift's `enum Never {}`: no value of it can exist, so `allCases` is `[]`, `match x {}` is exhaustive with no arms and ends the function that holds it, and a function returning it can't end without `panic(...)` or `throw`. It can be `Equatable`, `Hashable` and `Codable`; decoding it always fails with `unknown case 'x' of Name`.
 
 **match** picks the first arm whose pattern fits and runs it. It works on any value: enums, numbers, `bool`, `string`, records, structs and lists.
 

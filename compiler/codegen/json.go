@@ -839,6 +839,10 @@ func (g *gen) readJSONEnum(t *types.Enum) {
 	g.line("return false;")
 	g.ind--
 	g.line("}")
+	if len(t.Cases) == 0 {
+		g.line("return false;")
+		return
+	}
 	g.line("bool more;")
 	g.line("if (!vx_jd_open(d, '{', '}', &more) || !more || !vx_jd_key(d, &s)) return false;")
 	g.line("%s *v = NULL;", enumName(t))
