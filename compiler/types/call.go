@@ -287,6 +287,10 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 			c.errorAt(id, "", "'%s' is a field, not a method", name)
 			return Invalid
 		}
+		if name == "copy" && c.self != nil && owner.Property(name) == nil {
+			e.Fn = selfAccess(id)
+			return c.call(e, want)
+		}
 	}
 	if c.fn != nil && c.fn.Iface != nil && c.self != nil {
 		if _, m := ifaceMethod(c.fn.Iface, name); m != nil {

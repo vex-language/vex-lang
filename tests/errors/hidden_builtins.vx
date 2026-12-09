@@ -1,0 +1,31 @@
+// Types of a module's own that hide a built-in type get a warning, and win.
+struct Set {
+    items: [int]
+}
+
+enum Stream {
+    input
+    output
+}
+
+interface Future {
+    fn done() -> bool
+}
+
+typedef Bytes = [int]
+
+struct Job: Future {
+    fn done() -> bool => true
+}
+
+fn main() {
+    let s = Set(items: [1, 2])
+    let b: Bytes = [3]
+    let f: Future = Job()
+    println("{s.items.len} {Stream.output} {b} {f.done()}")
+}
+
+// warning: 2:8: struct Set hides the built-in Set in this module
+// warning: 6:6: enum Stream hides the built-in Stream in this module
+// warning: 11:11: interface Future hides the built-in Future in this module
+// warning: 15:9: typedef Bytes hides the built-in Bytes in this module

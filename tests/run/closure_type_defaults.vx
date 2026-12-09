@@ -1,0 +1,27 @@
+// Type parameter defaults used when a closure returning nil leaves them open.
+fn mp<U = string>(f: fn() -> U?) -> U? => f()
+
+struct S {
+    fn m<U = string>(f: fn() -> U?) -> U? => f()
+}
+
+fn main() {
+    let a = mp { nil }
+    println(a ?? "none")
+    let b = S().m { nil }
+    println(b ?? "none")
+    let c = mp { 3 }
+    println(c ?? 0)
+    later()
+}
+
+struct Lazy<T = int> {
+    make: fn() -> T?
+
+    fn get() -> T? => make()
+}
+
+fn later() {
+    let l = Lazy(make: fn() => nil)
+    println(l.get() ?? -1)
+}

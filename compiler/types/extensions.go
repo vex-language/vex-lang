@@ -379,6 +379,9 @@ func (c *checker) selfMember(name string) bool {
 	if slices.Contains(builtinMemberNames(c.self.Type), name) {
 		return true
 	}
+	if s, ok := c.self.Type.(*Struct); ok && name == "copy" && s.Field(name) == nil && s.Property(name) == nil && s.Method(name) == nil {
+		return true
+	}
 	for _, r := range c.visibleRecvs(name) {
 		if r.plain != nil && r.plain.Recv != nil && Identical(r.plain.Recv, c.self.Type) {
 			return true

@@ -151,6 +151,11 @@ func (c *checker) tryExpr(e *ast.TryExpr, want Type, stmt bool) Type {
 			c.stmts(body.Stmts)
 		} else {
 			last := len(body.Stmts) - 1
+			if last >= 0 {
+				if s, isIf := body.Stmts[last].(*ast.IfStmt); isIf && tailIf(s, true) {
+					body.Stmts[last] = &ast.ExprStmt{Span: s.Span, X: ifExpr(s)}
+				}
+			}
 			c.stmts(body.Stmts[:max(last, 0)])
 			es, ok := ast.Stmt(nil), false
 			if last >= 0 {

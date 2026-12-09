@@ -160,6 +160,13 @@ func (c *checker) genericCaseValue(x ast.Expr, g *genericEnum, name *ast.Ident, 
 	if cs := tmpl.Case(name.Name); cs == nil || len(cs.Fields) > 0 {
 		return c.caseValue(x, tmpl, name, g.decl.Name.Name+"."+name.Name)
 	}
+	if requiredParams(g.params) == 0 {
+		// Every type parameter has a default, so those give the type.
+		if inst := c.instEnum(g, c.withDefaults(g.params, nil, name, g.decl.Name.Name), name); inst != nil {
+			return c.caseValue(x, inst, name, g.decl.Name.Name+"."+name.Name)
+		}
+		return Invalid
+	}
 	c.errorAt(name, fmt.Sprintf("write it: %s<%s>.%s, or give the type", g.decl.Name.Name, typeParamExample(g.params), name.Name),
 		"can't tell the type of %s for %s.%s", g.params[0].Name, g.decl.Name.Name, name.Name)
 	return Invalid

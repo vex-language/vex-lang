@@ -496,7 +496,7 @@ let list = primes.toList()
 - Two sets are `==` when they hold the same items, whatever their order. `union`, `intersection` and `subtracting` keep the order of the set they are called on, with `union` adding the new items after.
 - Sets are shared references, like lists and maps. A constant or frozen set can't change; `copy()` gives one that can.
 - A set is Codable when its items are, and is written as a JSON list.
-- A struct, enum or interface called `Set` hides the built-in one in its module.
+- A struct, enum or interface called `Set` hides the built-in one in its module, with a warning; see [Built-in names](#built-in-names).
 
 ## Ranges
 
@@ -571,7 +571,7 @@ println(text)                              // Bytes(5 bytes: 48 65 6c 6c 6f)
 - Two `Bytes` are `==` when they hold the same bytes, and they can be map keys; don't change `Bytes` while they are a key. Printing shows the first 32 bytes in hex.
 - `Bytes` can be sent to other isolates, which get a copy, and are Codable: JSON holds them as a base64 string.
 - `vex:fs` reads and writes them with `fs.readBytes(path)`, `fs.writeBytes(path, data)` and `fs.appendBytes(path, data)`.
-- A struct, enum or interface called `Bytes` hides the built-in one in its module.
+- A struct, enum or interface called `Bytes` hides the built-in one in its module, with a warning; see [Built-in names](#built-in-names).
 
 ## Iterables and generators
 
@@ -813,7 +813,7 @@ let older = ann.copy(age: 31)    // ann is unchanged
 let next = r.copy(high: 20)      // size is worked out again: 18
 ```
 
-The copy is shallow: a list field is shared by both. A struct that declares its own `copy` method uses that instead. From another module, `copy` can only change `pub` fields.
+The copy is shallow: a list field is shared by both. Inside the struct's methods, `copy(...)` works without `self.`, as other members do. A struct that declares its own `copy` method uses that instead. From another module, `copy` can only change `pub` fields.
 
 **Getters and setters.** A getter is read like a field and a setter runs when the property is assigned, as in Dart:
 
@@ -1013,7 +1013,7 @@ var names = [s: "count"]                 // hashes by identity
 - An interface can extend `Identity`: `interface AnyState: Identity { ... }`. Every struct that implements it, or an interface extending it, compares by identity, and values of the interface itself can be compared with `==`, with each other or with a struct that implements it, and used as map keys.
 - A struct that compares by identity can't write its own `operator ==` or `fn hash()`, which would contradict it. Enums, extension types and `@valueStruct` structs have no identity, so they can't list `Identity`; list `Equatable` instead.
 - A copy is a new object: a value decoded from JSON, restored from a hot reload snapshot or sent to another isolate is not `==` to the original. A snapshot keeps the sharing inside it, so a map keyed by its states still finds them. `freeze(x)` leaves such a struct alone.
-- An interface of your own named `Identity` hides the built-in one in its module.
+- An interface of your own named `Identity` hides the built-in one in its module, with a warning; see [Built-in names](#built-in-names).
 
 ## Field listings
 
@@ -1655,7 +1655,7 @@ An import makes the `pub` names of the module usable in the file without a prefi
 - `import "util" as u` gives the names only through the prefix, as in Dart: `u.twice(4)`, and `twice` alone is unknown, with the hint `write u.twice` (the language server offers it as a quick fix).
 - An import whose path ends in a part that can't be a name, such as `import ".."`, `import "../.."` or `import "my-lib"`, needs no `as` and gives its names only without a prefix: `lib/testing/check.vx` can write `import ".."` and use the package root's `Point` and `origin()`. Writing the last part as a prefix, as in `my-lib.parse()`, is an error, `'my-lib' can't be used as a name in code`; give it one with `as` to write the names that way.
 - `show` keeps only the names listed and `hide` leaves the listed ones out, as for [exports](#package-layout-and-exports): `import "package:ui" show Text, Column`, `import "vex:math" as m hide pi`. The list narrows both ways of writing the names, so after `hide pi` neither `pi` nor `math.pi` works; each name in it must be a `pub` name of the module.
-- A name means, in order: a local variable or parameter, a member of the enclosing type, a declaration of this module (in any of its files, or exported by it), then a name an import gives. So a declaration of your own hides an imported one of the same name without a word. The built-in names, such as `print`, `str`, `Set`, `Future`, `Channel`, `Stream`, `Bytes`, `run` and `all`, and those of the core module, such as `Iterable`, always mean the built-in over a module's declarations: write `ui.Set` for a package's own `Set`. A local or a member may still hide a built-in function; see [Built-in names](#built-in-names).
+- A name means, in order: a local variable or parameter, a member of the enclosing type, a declaration of this module (in any of its files, or exported by it), then a name an import gives. So a declaration of your own hides an imported one of the same name without a word. The built-in names, such as `print`, `str`, `Set`, `Future`, `Channel`, `Stream`, `Bytes`, `run` and `all`, and those of the core module, such as `Iterable`, always mean the built-in over an imported name: write `ui.Set` for a package's own `Set`. A module's own declaration of a built-in type's name wins in that module, with a warning, and a local or a member may hide a built-in function; see [Built-in names](#built-in-names).
 - Two imports giving different declarations of one name is an error where the name is used alone, never at the imports, so unused clashes are fine. The same declaration reached through two imports, such as one exported by a package and imported from it as well, isn't a clash.
 
 ```text
@@ -3504,6 +3504,7 @@ for line in lines {
 - `when` after a `case` condition is the same as a comma condition after it: `x case circle(r) when r > 1, ok` and `x case circle(r), r > 1, ok` mean the same thing. `when` keeps the guard beside its pattern; it may use only the names bound so far.
 - A `case` condition doesn't have to cover every value, and leaves a later `match` on the same value checking every case as before.
 - The names a `guard` binds can't be used in its `else` block, which must leave.
+- `guard let name else { ... }` may reuse the name of an optional parameter or local in the same block, as in Swift: after it, `name` is the unwrapped value. Reusing a name whose type isn't optional is still an error.
 - `user.name` on a `User?` is an error. Use `user?.name`, `if let` or `guard let`.
 - `xs?[i]` is nil when `xs` is nil, and otherwise `xs[i]`: an index out of range still stops the program. On a map, `m?[k]` is nil when the map is nil or the key is missing.
 - `a?.b = c`, `a?.b.c = c`, `a?[i] = c` and compound forms such as `a?.n += 1` assign only when `a` isn't nil. `a` is read once, and when it is nil nothing happens and the right side isn't worked out, as in Swift. It means `if let t = a { t.b = c }`, so the usual rules apply to the assignment itself: the value must fit the field, a `let` field can't be changed, and `a` must be optional (`?.` on a plain value is an error: write `.`). With several links, as in `a?.b?.c = 1`, a nil at any of them stops the statement. `self` is never optional, so there is no `self?.x = ...`; a closure that holds an optional value writes `box?.x = ...` the same way.
@@ -4288,6 +4289,16 @@ error: 'str' is a string here: a variable hides the built-in function 'str'
 ```
 
 `panic` stays reserved everywhere, since a bare `panic(...)` ends a branch, as `return` does, and the compiler knows that from the name.
+
+A struct, enum, interface, typedef or extern type of your own named after a built-in type, such as `Set`, `Bytes`, `Channel`, `Future`, `Stream`, `StreamController`, `Pointer`, `Range`, `Type`, `AnyHashable` or `Identity`, or after a core one, such as `Iterable` or `TaskScope`, wins in its module, as your own `zip` and `freeze` functions do. The compiler warns at the declaration, since the module can no longer reach the built-in; other modules, including those that import it, still get the built-in when they write the name alone:
+
+```text
+warning: struct Set hides the built-in Set in this module
+ --> app.vx:1:8
+  |
+1 | struct Set {
+  |        ^^^ rename it to use the built-in Set, which this module can't reach while it is hidden
+```
 
 ## Types
 

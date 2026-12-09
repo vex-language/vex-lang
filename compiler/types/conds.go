@@ -62,6 +62,12 @@ func (c *checker) guardStmt(s *ast.GuardStmt) {
 	}
 	for _, v := range vars {
 		if prev, ok := c.scope.vars[v.Name]; ok && prev.Decl != nil {
+			if _, opt := prev.Type.(*Optional); opt {
+				// `guard let name else { ... }` unwraps an optional for the
+				// rest of the block, as in Swift.
+				c.scope.vars[v.Name] = v
+				continue
+			}
 			c.errorAt(v.Decl, "", "'%s' is already declared on line %d", v.Name, prev.Decl.Pos().Line)
 			continue
 		}

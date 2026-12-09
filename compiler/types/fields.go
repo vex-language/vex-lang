@@ -31,6 +31,10 @@ func (s *Struct) untyped() bool {
 func (c *checker) inferFields(s *Struct) {
 	switch s.inference {
 	case inferred:
+		if s.recheck && c.scratching == 0 {
+			s.recheck = false
+			c.fieldDefaults(s, func(f *Field) { c.expr(f.Default, nil) })
+		}
 		return
 	case inferring:
 		for _, f := range s.Fields {
@@ -46,16 +50,8 @@ func (c *checker) inferFields(s *Struct) {
 		return
 	}
 	s.inference = inferring
-	back := c.enter(s.Decl)
-	outer, fn, self, lits, owner := c.scope, c.fn, c.self, c.lits, c.defaultsOwner
-	c.scope, c.fn, c.self, c.lits, c.defaultsOwner = &scope{vars: map[string]*Var{}}, nil, nil, nil, s
-	for _, f := range s.Fields {
-		if f.Type != nil {
-			continue
-		}
-		c.inferring = f
+	c.fieldDefaults(s, func(f *Field) {
 		t := c.expr(f.Default, nil)
-		c.inferring = nil
 		if f.Type == nil {
 			// A cycle error may have set it already.
 			f.Type, f.Inferred = t, true
@@ -63,9 +59,8 @@ func (c *checker) inferFields(s *Struct) {
 		if f.DidSet != nil {
 			f.DidSet.Params[0].Type = f.Type
 		}
-	}
-	c.scope, c.fn, c.self, c.lits, c.defaultsOwner = outer, fn, self, lits, owner
-	back()
+	})
+	s.recheck = c.scratching > 0 && s.generic == nil && !s.abstract
 	s.inference = inferred
 	// Another struct's default may get here first, so the interfaces wait
 	// for this rather than for the declarations' order.
@@ -73,6 +68,27 @@ func (c *checker) inferFields(s *Struct) {
 		s.conformLater = false
 		c.conformances(s)
 	}
+}
+
+// Runs [check] on each field of [s] declared without a type, in the scope
+// its defaults are checked in.
+func (c *checker) fieldDefaults(s *Struct, check func(f *Field)) {
+	back := c.enter(s.Decl)
+	outer, fn, self, lits, owner, env := c.scope, c.fn, c.self, c.lits, c.defaultsOwner, c.env
+	c.scope, c.fn, c.self, c.lits, c.defaultsOwner = &scope{vars: map[string]*Var{}}, nil, nil, nil, s
+	if s.generic == nil {
+		c.env = nil
+	}
+	for _, f := range s.Fields {
+		if f.Type != nil && !f.Inferred {
+			continue
+		}
+		c.inferring = f
+		check(f)
+		c.inferring = nil
+	}
+	c.scope, c.fn, c.self, c.lits, c.defaultsOwner, c.env = outer, fn, self, lits, owner, env
+	back()
 }
 
 // Returns the hint for giving a type, with the example [decl] written for

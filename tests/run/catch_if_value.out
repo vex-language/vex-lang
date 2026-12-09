@@ -1,0 +1,11 @@
+3
+caught Error(message: "negative")
+7
+caught Error(message: "negative")
+0
+caught Error(message: "negative")
+-1
+n2
+minus one
+low
+very low
