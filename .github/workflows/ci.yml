@@ -128,8 +128,10 @@ jobs:
         run: ./build.sh
       - name: Vet
         run: go vet ./...
+      # ./cmd/vex and ./tests each take close to 10 minutes, go test's
+      # default limit.
       - name: Test
-        run: go test -count=1 ./...
+        run: go test -count=1 -timeout 20m ./...
       - name: Run 200 random programs with known output
         run: go test -count=1 ./tests -run TestGeneratedPrograms -programs 200
       - name: Run 100 random map programs against a model

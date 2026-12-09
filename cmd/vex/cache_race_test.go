@@ -30,7 +30,13 @@ func TestConcurrentBuildsShareCache(t *testing.T) {
 		t.Skip(err)
 	}
 	vex := vexCommand(t)
-	const projects, rounds = 8, 20
+	const projects = 8
+	rounds := 20
+	if runtime.GOOS == "windows" {
+		// Starting processes is slow there: 20 rounds take over ten
+		// minutes on a CI machine.
+		rounds = 4
+	}
 	for _, mode := range []string{"cold", "idle", "clean"} {
 		t.Run(mode, func(t *testing.T) {
 			base := t.TempDir()
