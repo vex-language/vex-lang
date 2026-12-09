@@ -597,6 +597,8 @@ struct CountdownIterator: Iterator<int> {
 for x in Countdown(from: 3) {}      // 3 2 1
 ```
 
+`Iterator<T>` also has `close()`, which does nothing unless an iterator writes its own. A `for` loop calls it when it leaves the iterator early, by `break`, `return` or an error, and after it ends, so an iterator that holds something, such as a file, can let go of it, as `IDisposable` does in C#. An iterator that wraps another, like the ones `map`, `filter`, `take`, `skip` and `enumerated` give, must pass `close()` on to it; the standard ones do, so leaving a loop over `nat().map(f)` ends `nat`'s generator and runs its deferred blocks. An iterator the program keeps and reads with `next()` itself is never closed.
+
 **Generators.** A function that returns `Iterable<T>` and uses `yield` is a generator, as in Python and C#. Its body runs lazily, a step for each value read, and pauses at each `yield`:
 
 ```swift

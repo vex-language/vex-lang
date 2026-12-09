@@ -1,0 +1,81 @@
+// A for loop that leaves a chain of lazy helpers early closes the
+// generator underneath, and an iterator written by the program can take
+// part.
+fn nat() -> Iterable<int> {
+    defer { println("nat closed") }
+    var i = 0
+    while true {
+        yield i
+        i += 1
+    }
+}
+
+struct Wrapped: Iterable<int> {
+    source: Iterable<int>
+
+    fn iterator() -> Iterator<int> => WrappedIterator(source: source.iterator())
+}
+
+struct WrappedIterator: Iterator<int> {
+    source: Iterator<int>
+
+    fn next() -> int? => source.next()
+
+    fn close() {
+        println("wrapped closed")
+        source.close()
+    }
+}
+
+struct Own: Iterable<int> {
+    fn iterator() -> Iterator<int> => OwnIterator(n: 0)
+}
+
+struct OwnIterator: Iterator<int> {
+    n: int
+
+    fn next() -> int? {
+        n += 1
+        return n
+    }
+
+    fn close() { println("own closed") }
+}
+
+fn firstBig() -> int {
+    for x in nat().filter(fn(v) => v > 2).map(fn(v) => v * 2) {
+        return x
+    }
+    return -1
+}
+
+fn main() {
+    for x in nat().map(fn(v) => v + 1) { if x == 2 { break } }
+    println("map")
+    for x in nat().filter(fn(v) => v % 2 == 1) { if x == 3 { break } }
+    println("filter")
+    for x in nat().take(5) { if x == 1 { break } }
+    println("take")
+    for x in nat().skip(2) { if x == 3 { break } }
+    println("skip")
+    for (i, x) in nat().enumerated() { if i == 1 { break } }
+    println("enumerated")
+    for x in nat().take(3) { println(x) }
+    println("take to the end")
+    for x in nat().map(fn(v) => v * 3).filter(fn(v) => v > 0).take(10).enumerated().map(fn(p) { let (_, v) = p; return v }) {
+        if x == 6 { break }
+    }
+    println("chain")
+    println(firstBig())
+    for x in Wrapped(source: nat()) { if x == 1 { break } }
+    println("wrapped")
+    for x in Wrapped(source: nat()).take(2) { println(x) }
+    println("wrapped take")
+    for x in Own() { if x == 2 { break } }
+    println("own")
+    for x in Own().map(fn(v) => v) { if x == 2 { break } }
+    println("own mapped")
+    let it = nat().take(2).iterator()
+    println(it.next() ?? -1)
+    println("kept")
+}
