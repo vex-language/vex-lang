@@ -140,15 +140,20 @@ func packageObject(command []string, origin Origin, target Target, base []string
 	stem := strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))
 	name := "pkg-" + unsafeName.ReplaceAllString(pkg.Name, "_") + "-" + unsafeName.ReplaceAllString(stem, "_")
 	obj := filepath.Join(cache, name+"-"+key+".o")
-	mu, _ := libraryLocks.LoadOrStore(obj, &sync.Mutex{})
-	mu.(*sync.Mutex).Lock()
-	defer mu.(*sync.Mutex).Unlock()
 	if info, err := os.Stat(obj); err == nil && info.Size() > 0 {
 		markUsed(obj, info, time.Now())
 		return obj, nil
 	}
-	// The object is written next to its place in the cache and renamed
-	// there, so another process never reads half of one.
+	mu, _ := libraryLocks.LoadOrStore(obj, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
+	defer lockEntry(obj)()
+	// Another build may have made it while this one waited.
+	if info, err := os.Stat(obj); err == nil && info.Size() > 0 {
+		return obj, nil
+	}
+	// The object is written next to its place in the cache and moved
+	// there once complete, so another process never reads half of one.
 	tmp, err := os.CreateTemp(cache, name+"-*.tmp")
 	if err != nil {
 		return "", err
@@ -160,10 +165,7 @@ func packageObject(command []string, origin Origin, target Target, base []string
 	if out, err := exec.Command(command[0], cargs...).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("the C compiler (%s) failed on %s of package '%s'; check its C code and the [c] section of its package.toml\n%s", command[0], src, pkg.Name, strings.TrimSpace(string(out)))
 	}
-	if err := os.Rename(tmp.Name(), obj); err != nil {
-		if _, serr := os.Stat(obj); serr == nil {
-			return obj, nil
-		}
+	if err := publish(tmp.Name(), obj); err != nil {
 		return "", err
 	}
 	return obj, nil

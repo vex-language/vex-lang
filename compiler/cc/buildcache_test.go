@@ -91,3 +91,51 @@ func TestCleanBuildCache(t *testing.T) {
 		t.Errorf("the cache is still there: %v", err)
 	}
 }
+
+// A build trims the cache only while no other build uses it, so an
+// object another build is about to link stays.
+func TestHoldBuildCache(t *testing.T) {
+	dir := t.TempDir()
+	saved := buildCache
+	buildCache = func() string { return dir }
+	defer func() { buildCache = saved }()
+	old := filepath.Join(dir, "pkg-ui-core-old.o")
+	put := func() {
+		os.WriteFile(old, []byte("x"), 0o644)
+		then := time.Now().Add(-6 * 24 * time.Hour)
+		os.Chtimes(old, then, then)
+		os.Remove(filepath.Join(dir, trimMarker))
+	}
+	put()
+	release := holdBuildCache()
+	put()
+	other := holdBuildCache()
+	if _, err := os.Stat(old); err != nil {
+		t.Errorf("trimmed while another build used the cache: %v", err)
+	}
+	other()
+	release()
+	holdBuildCache()()
+	if _, err := os.Stat(old); err == nil {
+		t.Error("an unused cache wasn't trimmed")
+	}
+}
+
+// Of two builds publishing the same entry, the first one's stays.
+func TestPublishKeepsFirst(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pkg-a-b-key.o")
+	for _, text := range []string{"first", "second"} {
+		tmp := filepath.Join(dir, text+".tmp")
+		os.WriteFile(tmp, []byte(text), 0o644)
+		if err := publish(tmp, path); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(tmp); err == nil {
+			t.Errorf("%s left its temporary file", text)
+		}
+	}
+	if got, _ := os.ReadFile(path); string(got) != "first" {
+		t.Errorf("entry %q", got)
+	}
+}

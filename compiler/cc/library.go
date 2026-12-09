@@ -39,7 +39,8 @@ type Library struct {
 }
 
 // Locks for the objects being compiled, so builds running at once in one
-// process compile each object once.
+// process compile each object once; [lockEntry] does the same across
+// processes.
 var libraryLocks sync.Map
 
 // Returns the path of the object for [lib] built by the compiler
@@ -58,11 +59,16 @@ func libraryObject(command []string, origin Origin, target Target, cross crossAr
 		dir = buildDir
 	}
 	obj := filepath.Join(dir, lib.Name+"-"+key+".o")
+	if info, err := os.Stat(obj); err == nil && info.Size() > 0 {
+		markUsed(obj, info, time.Now())
+		return obj, nil
+	}
 	mu, _ := libraryLocks.LoadOrStore(obj, &sync.Mutex{})
 	mu.(*sync.Mutex).Lock()
 	defer mu.(*sync.Mutex).Unlock()
+	defer lockEntry(obj)()
+	// Another build may have made it while this one waited.
 	if info, err := os.Stat(obj); err == nil && info.Size() > 0 {
-		markUsed(obj, info, time.Now())
 		return obj, nil
 	}
 
@@ -79,8 +85,8 @@ func libraryObject(command []string, origin Origin, target Target, cross crossAr
 			return "", err
 		}
 	}
-	// The object is written next to its place in the cache and renamed
-	// there, so another process never reads half of one.
+	// The object is written next to its place in the cache and moved
+	// there once complete, so another process never reads half of one.
 	tmp, err := os.CreateTemp(dir, lib.Name+"-*.tmp")
 	if err != nil {
 		return "", err
@@ -92,20 +98,14 @@ func libraryObject(command []string, origin Origin, target Target, cross crossAr
 	if out, err := exec.Command(command[0], cargs...).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("the C compiler (%s) failed on the %s library of the standard library\n%s", command[0], lib.Name, strings.TrimSpace(string(out)))
 	}
-	if err := os.Rename(tmp.Name(), obj); err != nil {
-		// Another process may have put its copy there first, and Windows
-		// doesn't replace a file in use.
-		if _, serr := os.Stat(obj); serr == nil {
-			return obj, nil
-		}
+	if err := publish(tmp.Name(), obj); err != nil {
 		return "", err
 	}
 	return obj, nil
 }
 
-// Returns the folder that keeps compiled libraries, creating it and
-// trimming it once a day, or "" when there is none to use; replaced in
-// tests.
+// Returns the folder that keeps compiled libraries, creating it, or ""
+// when there is none to use; replaced in tests.
 var buildCache = func() string {
 	dir, err := BuildCacheDir()
 	if err != nil {
@@ -114,7 +114,6 @@ var buildCache = func() string {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return ""
 	}
-	trimOnce.Do(func() { trimBuildCache(dir, time.Now()) })
 	return dir
 }
 
