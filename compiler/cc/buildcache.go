@@ -119,7 +119,13 @@ func lockEntry(path string) func() {
 		// Publishing stays safe without the lock.
 		return func() {}
 	}
-	return unlock
+	return func() {
+		// Removed while held, so a build waiting for it takes the lock
+		// on the file made in its place, and finds the entry there.
+		// Windows keeps an open file, which trimming removes later.
+		os.Remove(lock)
+		unlock()
+	}
 }
 
 // Puts the finished file [tmp] at [path] in the cache, unless another
