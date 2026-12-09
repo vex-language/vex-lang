@@ -23,6 +23,11 @@ const fakeExtensionName = "vex-fake"
 // The variable that tells the fake extension how to answer doctor.
 const fakeDoctorVar = "VEX_TEST_FAKE_DOCTOR"
 
+// The variable that makes the fake extension clean as the ui extension
+// does: it removes the project's build folder, then runs the built-in
+// vex clean.
+const fakeCleanVar = "VEX_TEST_FAKE_CLEAN"
+
 // Acts as an extension's executable, or as the program vex-hello on the
 // PATH: prints its arguments and the variables vex sets, answers help and
 // doctor, and exits with status 3 when an argument is "fail".
@@ -48,6 +53,10 @@ func fakeExtension(name string, args []string) int {
 			fmt.Println(`{"id":"devices","status":"warning","summary":"a phone is locked","fix":"unlock it"}`)
 		}
 		return 0
+	}
+	if len(args) > 0 && args[0] == "clean" && os.Getenv(fakeCleanVar) != "" {
+		os.RemoveAll("build")
+		return runClean(args[1:], os.Stdout, os.Stderr)
 	}
 	wd, _ := os.Getwd()
 	fmt.Printf("%s args=%s VEX_EXTENSION=%s VEX_SDK=%s VEX=%t cwd=%s\n", name, strings.Join(args, "|"),
