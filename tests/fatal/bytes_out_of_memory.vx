@@ -1,0 +1,11 @@
+// Bytes of a size no system can give stop the program with the runtime's
+// out of memory error, after its hooks.
+import "vex:os"
+
+fn main() {
+    os.onFatalError { e in
+        println("hook: {e.message}")
+    }
+    let b = Bytes(count: 1 << 50)
+    println(b.len)
+}

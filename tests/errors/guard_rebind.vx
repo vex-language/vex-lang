@@ -1,0 +1,15 @@
+// guard let reuses only names whose type is optional.
+fn other() -> string? => nil
+
+fn f(name: string) {
+    guard let name = other() else {
+        return
+    }
+    println(name)
+}
+
+fn main() {
+    f("a")
+}
+
+// error: 5:15: 'name' is already declared on line 4

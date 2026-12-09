@@ -807,7 +807,6 @@ func TestErrors(t *testing.T) {
 		{"literal type", "", "match 1 {\n    \"a\" => println(1)\n    _ => println(2)\n}", "3:5", "pattern: expected int, found string", "parse it with int(...)"},
 		{"change binding", shapeDecl, "let s = Shape.empty\nmatch s {\n    circle(r) => { r = 1.0 }\n    _ => println(0)\n}", "24:20", "can't change 'r': names bound by a match pattern can't be changed", "copy it first: var myR = r"},
 		{"compare data enums", shapeDecl, "let b = Shape.empty == Shape.empty", "22:9", "values of type Shape can't be compared with ==", ""},
-		{"empty enum", "enum E {}", "", "1:6", "enum 'E' has no cases", "add cases, e.g. enum E { first, second }"},
 		{"duplicate case", "enum E {\n a\n a\n}", "", "3:2", "case 'a' is already declared on line 2", ""},
 
 		// Built-ins.

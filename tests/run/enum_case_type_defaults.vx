@@ -1,0 +1,30 @@
+// Cases without values of generic enums whose type parameters have defaults.
+enum E<T = int> {
+    a(v: T)
+    b
+}
+
+enum Pair<K = string, V = [K]> {
+    both(k: K, v: V)
+    neither
+}
+
+fn show(e: E) -> string {
+    return match e {
+        a(v) => "a {v}"
+        b => "b"
+    }
+}
+
+fn main() {
+    let e = E.b
+    println(show(e))
+    var f = E.b
+    f = E.a(v: 3)
+    println(show(f))
+    let p = Pair.neither
+    match p {
+        both(k, v) => println("{k} {v.len}")
+        neither => println("neither")
+    }
+}

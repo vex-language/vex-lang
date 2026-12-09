@@ -91,6 +91,9 @@ typedef struct vxh_proc {
     // and the relay sees the end as soon as the child closes its streams,
     // which it may do before it exits.
     int hold;
+    // The writing end of a pipe of a pseudo-terminal's relay thread, which
+    // learns from its closing that this side closed stdin.
+    int ctl;
     pthread_mutex_t mu;
 #endif
     bool done;
@@ -118,6 +121,7 @@ static void vxh_close(int *fd) {
 void vxh_proc_free(vxh_proc *p) {
     if (!p) return;
     for (int i = 0; i < 3; i++) vxh_close(&p->fds[i]);
+    vxh_close(&p->ctl);
     vxh_close(&p->exit_fd);
     pthread_mutex_lock(&p->mu);
     vxh_close(&p->hold);
@@ -125,10 +129,12 @@ void vxh_proc_free(vxh_proc *p) {
     vxh_unref(p);
 }
 
-// Serializes making pipes and forking, so a child started by another
-// isolate between the two never inherits this child's pipes before they
-// are marked close-on-exec.
-static pthread_mutex_t vxh_spawn_mu = PTHREAD_MUTEX_INITIALIZER;
+// The runtime's lock on starting programs, held from making a child's
+// pipes until it has forked, so a program that another isolate starts,
+// here or with os.run and os.output, never inherits a pipe before it is
+// marked close-on-exec, which macOS can't do in one step.
+void vx_spawn_lock(void);
+void vx_spawn_unlock(void);
 
 // Moves [fd] above the standard streams, which a program that closed
 // them gets back first, so that setting up a child's streams never
@@ -158,7 +164,11 @@ static int vxh_pipe(int fds[2]) {
 // writer, a socket learns from poll that its peer was closed, on macOS as
 // well as Linux: it turns readable.
 static int vxh_socketpair(int fds[2]) {
+#ifdef SOCK_CLOEXEC
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) < 0) return -1;
+#else
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) < 0) return -1;
+#endif
     for (int i = 0; i < 2; i++) {
         fcntl(fds[i], F_SETFD, FD_CLOEXEC);
 #ifdef SO_NOSIGPIPE
@@ -320,11 +330,15 @@ static int vxh_stream(int i, int64_t mode, int *child, int *mine) {
 // [*slave] for the child's three streams, both closed on exec. Echo is
 // off, so what this side writes doesn't come back as output, and so is
 // turning `\n` into `\r\n`, so the output is the bytes the child wrote.
-// The size is 80 columns by 24 rows. Called with [vxh_spawn_mu] held,
+// The size is 80 columns by 24 rows. Called with the spawn lock held,
 // since ptsname isn't thread-safe.
 static int vxh_open_pty(int *master, int *slave) {
     *master = *slave = -1;
+#ifdef __linux__
+    int m = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+#else
     int m = posix_openpt(O_RDWR | O_NOCTTY);
+#endif
     if (m < 0) return -1;
     fcntl(m, F_SETFD, FD_CLOEXEC);
     m = vxh_high(m);
@@ -352,36 +366,43 @@ fail:;
     return -1;
 }
 
-// The two ends a relay thread copies between.
+// The ends a relay thread copies between, and the reading end of the
+// pipe whose closing tells it that this side closed stdin.
 typedef struct {
-    int from, to;
+    int from, to, ctl;
 } vxh_relay_fds;
 
 // Copies what the child prints to its pseudo-terminal into the socket
 // this side reads, until the terminal's last other user closes it or this
-// side closes the socket. Reading at once matters: macOS doesn't let a child
-// leading its session finish exiting while its output is unread, and drops
-// what is left once it does, and Linux fails reads with EIO rather than
-// giving the end. Through the socket, the output reads and ends as a
-// piped stream's does.
+// side closes both stdout and stdin. Reading at once matters: macOS
+// doesn't let a child leading its session finish exiting while its output
+// is unread, and drops what is left once it does, and Linux fails reads
+// with EIO rather than giving the end. Through the socket, the output
+// reads and ends as a piped stream's does. Once this side closes stdout
+// the output is read and dropped, so the child can still exit, until it
+// closes stdin too, which hangs up the terminal.
 static void *vxh_relay(void *arg) {
     vxh_relay_fds fds = *(vxh_relay_fds *)arg;
     free(arg);
     char buf[16384];
+    bool out = true, in = true;
     for (;;) {
-        // Nothing is ever sent the other way, so the socket turns readable
-        // only once this side has closed it.
-        struct pollfd pf[2] = {{.fd = fds.from, .events = POLLIN}, {.fd = fds.to, .events = POLLIN}};
-        if (poll(pf, 2, -1) < 0) {
+        // Nothing is ever sent the other way, so the socket and the pipe
+        // turn readable only once this side has closed them.
+        struct pollfd pf[3] = {{.fd = fds.from, .events = POLLIN}, {.fd = out ? fds.to : -1, .events = POLLIN},
+                               {.fd = in ? fds.ctl : -1, .events = POLLIN}};
+        if (poll(pf, 3, -1) < 0) {
             if (errno == EINTR) continue;
             break;
         }
-        if (pf[1].revents) break;
+        if (pf[1].revents) out = false;
+        if (pf[2].revents) in = false;
+        if (!out && !in) break;
         if (!pf[0].revents) continue;
         ssize_t n = read(fds.from, buf, sizeof buf);
         if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
         if (n <= 0) break;
-        ssize_t off = 0;
+        ssize_t off = out ? 0 : n;
         while (off < n) {
 #ifdef MSG_NOSIGNAL
             ssize_t w = send(fds.to, buf + off, (size_t)(n - off), MSG_NOSIGNAL);
@@ -389,13 +410,16 @@ static void *vxh_relay(void *arg) {
             ssize_t w = write(fds.to, buf + off, (size_t)(n - off));
 #endif
             if (w < 0 && errno == EINTR) continue;
-            if (w < 0) goto done;
+            if (w < 0) {
+                out = false;
+                break;
+            }
             off += w;
         }
     }
-done:
     close(fds.from);
     close(fds.to);
+    close(fds.ctl);
     return NULL;
 }
 
@@ -463,10 +487,10 @@ vxh_proc *vxh_proc_start(const char **argv, const char **env, bool clear, const 
         vxh_fail(VXH_P_OTHER, "out of memory");
         return NULL;
     }
-    p->fds[0] = p->fds[1] = p->fds[2] = p->exit_fd = p->exit_w = p->hold = -1;
+    p->fds[0] = p->fds[1] = p->fds[2] = p->exit_fd = p->exit_w = p->hold = p->ctl = -1;
     pthread_mutex_init(&p->mu, NULL);
     atomic_init(&p->refs, 1);
-    int child[3] = {-1, -1, -1}, report[2] = {-1, -1}, exits[2] = {-1, -1}, tty = -1, master = -1, relay[2] = {-1, -1};
+    int child[3] = {-1, -1, -1}, report[2] = {-1, -1}, exits[2] = {-1, -1}, tty = -1, master = -1, relay[2] = {-1, -1}, ctl[2] = {-1, -1};
     int64_t modes[3] = {in, out, err};
     int e = 0;
     pid_t pid = -1;
@@ -475,10 +499,10 @@ vxh_proc *vxh_proc_start(const char **argv, const char **env, bool clear, const 
     // it waits for a line on another isolate.
     fflush(stdout);
     fflush(stderr);
-    pthread_mutex_lock(&vxh_spawn_mu);
+    vx_spawn_lock();
     if (pty) {
         p->pty = p->at_line_start = true;
-        if (vxh_open_pty(&master, &tty) < 0 || vxh_socketpair(relay) < 0) {
+        if (vxh_open_pty(&master, &tty) < 0 || vxh_socketpair(relay) < 0 || vxh_pipe(ctl) < 0) {
             e = errno;
         } else {
             // A descriptor of its own for writing, so closing stdin leaves
@@ -488,6 +512,8 @@ vxh_proc *vxh_proc_start(const char **argv, const char **env, bool clear, const 
             if (p->fds[0] < 0 || p->hold < 0) e = errno;
             p->fds[1] = relay[0];
             relay[0] = -1;
+            p->ctl = ctl[1];
+            ctl[1] = -1;
             vxh_nonblock(p->fds[1]);
             child[0] = child[1] = child[2] = tty;
         }
@@ -501,7 +527,7 @@ vxh_proc *vxh_proc_start(const char **argv, const char **env, bool clear, const 
         if (pid == 0) vxh_child(report[1], child, tty, dir, file, (char **)argv, envp);
         if (pid < 0) e = errno;
     }
-    pthread_mutex_unlock(&vxh_spawn_mu);
+    vx_spawn_unlock();
     if (!pty) {
         for (int i = 0; i < 3; i++) vxh_close(&child[i]);
     }
@@ -541,7 +567,7 @@ vxh_proc *vxh_proc_start(const char **argv, const char **env, bool clear, const 
         pthread_attr_init(&attr);
         pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
         pthread_attr_setstacksize(&attr, 64 * 1024);
-        if (r) *r = (vxh_relay_fds){master, relay[1]};
+        if (r) *r = (vxh_relay_fds){master, relay[1], ctl[0]};
         if (!r || pthread_create(&t, &attr, vxh_relay, r) != 0) {
             free(r);
             kill(pid, SIGKILL);
@@ -549,12 +575,14 @@ vxh_proc *vxh_proc_start(const char **argv, const char **env, bool clear, const 
             vxh_fail(VXH_P_OTHER, "can't start a thread for the terminal");
             e = -1;
         } else {
-            master = relay[1] = -1;
+            master = relay[1] = ctl[0] = -1;
         }
         pthread_attr_destroy(&attr);
     }
     vxh_close(&master);
     vxh_close(&relay[1]);
+    vxh_close(&ctl[0]);
+    vxh_close(&ctl[1]);
     if (e) {
         vxh_close(&exits[0]);
         vxh_close(&exits[1]);
@@ -586,13 +614,15 @@ int64_t vxh_proc_fd(vxh_proc *p, int64_t i) { return p->fds[i]; }
 // Closes stream [i] of [p]. Closing the input of a pseudo-terminal sends
 // the end-of-file character, after another to end a line left open, as
 // pressing Ctrl-D at a terminal does, since the child reads the end only
-// once the whole terminal is closed otherwise.
+// once the whole terminal is closed otherwise. Closing its output leaves
+// the relay dropping what the child prints, until stdin closes too.
 void vxh_proc_close(vxh_proc *p, int64_t i) {
     if (p->pty && i == 0 && p->fds[0] >= 0) {
         struct termios t;
         char eof[2];
         eof[0] = eof[1] = tcgetattr(p->fds[0], &t) == 0 ? (char)t.c_cc[VEOF] : 4;
         (void)!write(p->fds[0], eof, p->at_line_start ? 1 : 2);
+        vxh_close(&p->ctl);
     }
     if (p->pty && i == 1) {
         pthread_mutex_lock(&p->mu);

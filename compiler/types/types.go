@@ -387,6 +387,11 @@ type Struct struct {
 	// Where working out the types of fields declared without one stands.
 	inference inferState
 
+	// Set when the untyped fields were worked out while trying out code,
+	// whose findings are thrown away, so their defaults must be checked
+	// again for the code generator.
+	recheck bool
+
 	// Set while checking the interfaces it lists waits for the types of
 	// its untyped fields.
 	conformLater bool

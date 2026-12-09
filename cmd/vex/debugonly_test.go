@@ -108,3 +108,48 @@ fn main() {
 		}
 	}
 }
+
+// A struct that a loop keeps on the stack as its iterator still gets its
+// debug-only fields in debug builds.
+func TestDebugOnlyFieldsOfStackIterator(t *testing.T) {
+	needCC(t)
+	useCache(t)
+	path := writeFile(t, `import "vex:os"
+
+struct Count: Iterable<int> {
+    fn iterator() -> Iterator<int> => It(n: 2)
+}
+
+struct It: Iterator<int> {
+    n: int
+    @debugOnly made: SourceLocation = #callerLocation
+
+    fn next() -> int? {
+        if os.isDebug { println("made at {made.line}") }
+        if n == 0 { return nil }
+        n -= 1
+        return n
+    }
+}
+
+fn main() {
+    for x in Count() {
+        println(x)
+    }
+}
+`)
+	debug := "made at 4\n1\nmade at 4\n0\nmade at 4\n"
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{nil, debug},
+		{[]string{"--debug"}, debug},
+		{[]string{"--debug", "--sanitize=address,undefined"}, debug},
+	} {
+		args := append(append([]string{"run"}, tt.args...), path)
+		if code, out, errOut := runCLI(args...); code != exitOK || out != tt.want {
+			t.Errorf("run %v: code %d, stdout %q, stderr %q", tt.args, code, out, errOut)
+		}
+	}
+}

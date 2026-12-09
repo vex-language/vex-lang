@@ -53,9 +53,6 @@ func (c *checker) enumMembers(e *Enum) {
 		}
 		e.Cases = append(e.Cases, cs)
 	}
-	if len(e.Cases) == 0 {
-		c.errorAt(e.Decl.Name, "add cases, e.g. enum "+e.Name+" { first, second }", "enum '%s' has no cases", e.Name)
-	}
 	c.rawValues(e)
 	for _, md := range e.Decl.Methods {
 		m := &Func{Name: md.Name.Name, Decl: md, Enum: e, Static: md.Static, Ext: c.extModule(md)}
@@ -523,7 +520,7 @@ func matchTerminates(m *ast.MatchExpr) bool {
 			return false
 		}
 	}
-	return len(m.Arms) > 0
+	return true
 }
 
 // Checks a match and returns its type: the arms' common type, or void when

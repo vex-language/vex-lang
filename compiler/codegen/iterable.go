@@ -25,6 +25,7 @@ func (g *gen) iterableLoop(s *ast.ForStmt, it *types.Interface) {
 	g.ind++
 	direct := directIterator(g.info.Types[s.Iter])
 	closing := true
+	closeCall := func() string { return g.memberCall(iter.Method("close"), iter, itv) + ";" }
 	nextCall := func() string { return g.memberCall(next, iter, itv) }
 	switch {
 	case direct == nil:
@@ -35,6 +36,10 @@ func (g *gen) iterableLoop(s *ast.ForStmt, it *types.Interface) {
 		g.line("%s %s; void *%s = &%s;", structName(st), buf, itv, buf)
 		g.line("%s;", g.atLine(g.lineOf(s), fmt.Sprintf("%s(%s, &%s)", intoName(direct), g.expr(s.Iter), buf)))
 		closing = false
+		if cf := st.Method("close"); hasBody(cf) {
+			closing = true
+			closeCall = func() string { return funcName(cf) + "(" + itv + ");" }
+		}
 		nextFn := st.Method("next")
 		nextCall = func() string { return funcName(nextFn) + "(" + itv + ")" }
 	default:
@@ -54,7 +59,7 @@ func (g *gen) iterableLoop(s *ast.ForStmt, it *types.Interface) {
 	g.ind--
 	leave := ""
 	if closing {
-		leave = "vx_gen_close(" + itv + ");"
+		leave = closeCall()
 	}
 	g.loopOf(s.Body).leave = leave
 	g.body(s.Body)
@@ -112,11 +117,22 @@ func (g *gen) stackIterator(m *types.Func) *types.Struct {
 			return nil
 		}
 	}
+	if cf := s.Method("close"); hasBody(cf) && !g.selfStays(cf) {
+		return nil
+	}
 	next := s.Method("next")
 	if next == nil || next.Owner != s || next.Decl == nil || next.Async || next.Generates() || !g.selfStays(next) {
 		return nil
 	}
 	return s
+}
+
+// Reports whether [f] is a method with a body that does something.
+func hasBody(f *types.Func) bool {
+	if f == nil || f.Decl == nil {
+		return false
+	}
+	return f.Decl.ExprBody != nil || f.Decl.Body != nil && len(f.Decl.Body.Stmts) > 0
 }
 
 // Reports whether the method [f] only reads and writes fields of `self`,
@@ -196,6 +212,9 @@ func (g *gen) iteratorInto(f *types.Func) {
 		b.WriteString("({ out->vx_t = &desc_" + structIdent(s) + "; ")
 		for i, fd := range s.Fields {
 			fmt.Fprintf(&b, "out->f_%s = %s; ", fd.Name, cs[i])
+		}
+		for i, v := range g.debugArgs(c) {
+			fmt.Fprintf(&b, "out->f_%s = %s; ", s.DebugFields[i].Name, v)
 		}
 		b.WriteString("})")
 		return b.String()

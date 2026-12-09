@@ -26,6 +26,16 @@ func (g *gen) codec(t types.Type) string {
 	fmt.Fprintf(&g.codecDecls, "VX_FN void snd_%s(vx_enc *e, %s);\n", m, decl(t, "v"))
 	fmt.Fprintf(&g.codecDecls, "VX_FN %s rcv_%s(vx_dec *d);\n", ct, m)
 	var snd, rcv strings.Builder
+	// The contents of an object that holds other objects are put off with
+	// vx_enc_defer and vx_dec_defer and written by sndb_ and read by rcvb_,
+	// so a long chain of objects doesn't nest calls.
+	var sndb, rcvb strings.Builder
+	deferred := false
+	later := func(sndHead, rcvHead string) {
+		deferred = true
+		fmt.Fprintf(&snd, "%s vx_enc_defer(e, (void *)v, sndb_%s);", sndHead, m)
+		fmt.Fprintf(&rcv, "%s vx_dec_defer(d, rcvb_%s); return o;", rcvHead, m)
+	}
 	switch t := t.(type) {
 	case *types.Optional:
 		e := g.codec(t.Elem)
@@ -33,26 +43,57 @@ func (g *gen) codec(t types.Type) string {
 		fmt.Fprintf(&rcv, "%s r = {0}; bool has = false; vx_dec_get(d, &has, 1); if (has) r = %s; return r;", ct, wrapOpt(t, "rcv_"+e+"(d)"))
 	case *types.List:
 		e := g.codec(t.Elem)
-		fmt.Fprintf(&snd, "if (vx_enc_ref(e, v)) return; vx_enc_i64(e, v->len); "+
-			"for (int64_t i = 0; i < v->len; i++) snd_%s(e, ((%s *)v->data)[i]);", e, ctype(t.Elem))
-		fmt.Fprintf(&rcv, "vx_list *o = vx_dec_ref(d); if (o) return o; int64_t n = vx_dec_i64(d); "+
-			"o = %s; vx_dec_obj(d, o); "+
-			"for (int64_t i = 0; i < n; i++) { %s = rcv_%s(d); vx_list_push(o, &x); } return o;", newList(t.Elem, "0", "n", "NULL"), decl(t.Elem, "x"), e)
+		items := fmt.Sprintf("for (int64_t i = 0; i < v->len; i++) snd_%s(e, ((%s *)v->data)[i]);", e, ctype(t.Elem))
+		fill := fmt.Sprintf("for (int64_t i = 0; i < n; i++) { %s = rcv_%s(d); vx_list_push(o, &x); }", decl(t.Elem, "x"), e)
+		head := fmt.Sprintf("vx_list *o = vx_dec_ref(d); if (o) return o; int64_t n = vx_dec_i64(d); o = %s; vx_dec_obj(d, o);", newList(t.Elem, "0", "n", "NULL"))
+		if !needsWalk(t.Elem) {
+			fmt.Fprintf(&snd, "if (vx_enc_ref(e, v)) return; vx_enc_i64(e, v->len); %s", items)
+			fmt.Fprintf(&rcv, "%s %s return o;", head, fill)
+			break
+		}
+		// The count is written again with the items, which are read after
+		// the list is made with room for them.
+		later("if (vx_enc_ref(e, v)) return; vx_enc_i64(e, v->len);", head)
+		fmt.Fprintf(&sndb, "vx_list *v = p; vx_enc_i64(e, v->len); %s", items)
+		fmt.Fprintf(&rcvb, "vx_list *o = p; int64_t n = vx_dec_i64(d); %s", fill)
 	case *types.Set:
 		x := g.codec(t.Elem)
-		fmt.Fprintf(&snd, "if (vx_enc_ref(e, v)) return; vx_enc_i64(e, v->len); vx_map_iter it = vx_map_iter_new(v); "+
+		items := fmt.Sprintf("vx_enc_i64(e, v->len); vx_map_iter it = vx_map_iter_new(v); "+
 			"for (char *en; (en = vx_map_next(v, &it));) snd_%s(e, *(%s *)(en + VX_MAP_KEY));", x, ctype(t.Elem))
-		fmt.Fprintf(&rcv, "vx_map *o = vx_dec_ref(d); if (o) return o; int64_t n = vx_dec_i64(d); o = %s; vx_dec_obj(d, o); "+
-			"for (int64_t i = 0; i < n; i++) { %s = rcv_%s(d); vx_map_set(o, &k); } return o;",
-			g.newSet(t), decl(t.Elem, "k"), x)
+		add := "vx_map_set(o, &k);"
+		if needsWalk(t.Elem) {
+			add = g.pendEntry(t.Elem, nil, m)
+		}
+		fill := fmt.Sprintf("int64_t n = vx_dec_i64(d); for (int64_t i = 0; i < n; i++) { %s = rcv_%s(d); %s }", decl(t.Elem, "k"), x, add)
+		head := fmt.Sprintf("vx_map *o = vx_dec_ref(d); if (o) return o; o = %s; vx_dec_obj(d, o);", g.newSet(t))
+		if !needsWalk(t.Elem) {
+			fmt.Fprintf(&snd, "if (vx_enc_ref(e, v)) return; %s", items)
+			fmt.Fprintf(&rcv, "%s %s return o;", head, fill)
+			break
+		}
+		later("if (vx_enc_ref(e, v)) return;", head)
+		fmt.Fprintf(&sndb, "vx_map *v = p; %s", items)
+		fmt.Fprintf(&rcvb, "vx_map *o = p; %s", fill)
 	case *types.Map:
 		k, v := g.codec(t.Key), g.codec(t.Value)
-		fmt.Fprintf(&snd, "if (vx_enc_ref(e, v)) return; vx_enc_i64(e, v->len); vx_map_iter it = vx_map_iter_new(v); "+
+		items := fmt.Sprintf("vx_enc_i64(e, v->len); vx_map_iter it = vx_map_iter_new(v); "+
 			"for (char *en; (en = vx_map_next(v, &it));) { snd_%s(e, *(%s *)(en + VX_MAP_KEY)); snd_%s(e, *(%s *)(en + v->voff)); }",
 			k, ctype(t.Key), v, ctype(t.Value))
-		fmt.Fprintf(&rcv, "vx_map *o = vx_dec_ref(d); if (o) return o; int64_t n = vx_dec_i64(d); o = %s; vx_dec_obj(d, o); "+
-			"for (int64_t i = 0; i < n; i++) { %s = rcv_%s(d); %s = rcv_%s(d); *(%s *)vx_map_set(o, &k) = x; } return o;",
-			g.newMap(t), decl(t.Key, "k"), k, decl(t.Value, "x"), v, ctype(t.Value))
+		add := fmt.Sprintf("*(%s *)vx_map_set(o, &k) = x;", ctype(t.Value))
+		if needsWalk(t.Key) {
+			add = g.pendEntry(t.Key, t.Value, m)
+		}
+		fill := fmt.Sprintf("int64_t n = vx_dec_i64(d); for (int64_t i = 0; i < n; i++) { %s = rcv_%s(d); %s = rcv_%s(d); %s }",
+			decl(t.Key, "k"), k, decl(t.Value, "x"), v, add)
+		head := fmt.Sprintf("vx_map *o = vx_dec_ref(d); if (o) return o; o = %s; vx_dec_obj(d, o);", g.newMap(t))
+		if !needsWalk(t.Key) && !needsWalk(t.Value) {
+			fmt.Fprintf(&snd, "if (vx_enc_ref(e, v)) return; %s", items)
+			fmt.Fprintf(&rcv, "%s %s return o;", head, fill)
+			break
+		}
+		later("if (vx_enc_ref(e, v)) return;", head)
+		fmt.Fprintf(&sndb, "vx_map *v = p; %s", items)
+		fmt.Fprintf(&rcvb, "vx_map *o = p; %s", fill)
 	case *types.Record:
 		fmt.Fprintf(&rcv, "%s r;", ct)
 		for i, ft := range t.FieldTypes() {
@@ -73,25 +114,34 @@ func (g *gen) codec(t types.Type) string {
 			rcv.WriteString(" return o;")
 			break
 		}
-		snd.WriteString("if (vx_enc_ref(e, v)) return;")
-		fmt.Fprintf(&rcv, "%s *o = vx_dec_ref(d); if (o) return o; o = vx_alloc_obj(sizeof(%s), VXPM_%s); ", name, name, name)
+		head := fmt.Sprintf("%s *o = vx_dec_ref(d); if (o) return o; o = vx_alloc_obj(sizeof(%s), VXPM_%s); ", name, name, name)
 		if len(t.Interfaces) > 0 {
-			fmt.Fprintf(&rcv, "o->vx_t = &desc_%s; ", structIdent(t))
+			head += fmt.Sprintf("o->vx_t = &desc_%s; ", structIdent(t))
 		}
-		rcv.WriteString("vx_dec_obj(d, o);")
+		head += "vx_dec_obj(d, o);"
+		var sb, rb strings.Builder
 		if types.IsExternUnion(t) {
-			snd.WriteString(" vx_enc_put(e, &v->u, sizeof v->u);")
-			rcv.WriteString(" vx_dec_get(d, &o->u, sizeof o->u);")
+			sb.WriteString(" vx_enc_put(e, &v->u, sizeof v->u);")
+			rb.WriteString(" vx_dec_get(d, &o->u, sizeof o->u);")
 		}
+		walk := false
 		for _, f := range g.storedFields(t) {
 			c := g.codec(f.Type)
-			fmt.Fprintf(&snd, " snd_%s(e, v->f_%s);", c, f.Name)
-			fmt.Fprintf(&rcv, " o->f_%s = rcv_%s(d); vx_remember(o);", f.Name, c)
+			walk = walk || needsWalk(f.Type)
+			fmt.Fprintf(&sb, " snd_%s(e, v->f_%s);", c, f.Name)
+			fmt.Fprintf(&rb, " o->f_%s = rcv_%s(d); vx_remember(o);", f.Name, c)
 		}
-		rcv.WriteString(" return o;")
+		if !walk {
+			fmt.Fprintf(&snd, "if (vx_enc_ref(e, v)) return;%s", sb.String())
+			fmt.Fprintf(&rcv, "%s%s return o;", head, rb.String())
+			break
+		}
+		later("if (vx_enc_ref(e, v)) return;", head)
+		fmt.Fprintf(&sndb, "%s *v = p;%s", name, sb.String())
+		fmt.Fprintf(&rcvb, "%s *o = p;%s", name, rb.String())
 	case *types.Enum:
 		name := enumName(t)
-		snd.WriteString("if (vx_enc_ref(e, v)) return; vx_enc_put(e, &v->tag, 4); switch (v->tag) {")
+		snd.WriteString("if (vx_enc_ref(e, v)) return; vx_enc_put(e, &v->tag, 4);")
 		// A case without values decodes to its static object.
 		fmt.Fprintf(&rcv, "%s *o = vx_dec_ref(d); if (o) return o; int32_t tag; vx_dec_get(d, &tag, 4); switch (tag) {", name)
 		for _, cs := range t.Cases {
@@ -103,23 +153,39 @@ func (g *gen) codec(t types.Type) string {
 		if len(t.Interfaces) > 0 {
 			fmt.Fprintf(&rcv, "o->vx_t = &desc_%s; ", name)
 		}
-		rcv.WriteString("vx_dec_obj(d, o); o->tag = tag; switch (o->tag) {")
+		rcv.WriteString("vx_dec_obj(d, o); o->tag = tag;")
+		var sb, rb strings.Builder
+		sb.WriteString(" switch (v->tag) {")
+		rb.WriteString(" switch (o->tag) {")
+		walk := false
 		for _, cs := range t.Cases {
 			if len(cs.Fields) == 0 {
 				continue
 			}
-			fmt.Fprintf(&snd, " case %d:", cs.Index)
-			fmt.Fprintf(&rcv, " case %d:", cs.Index)
+			fmt.Fprintf(&sb, " case %d:", cs.Index)
+			fmt.Fprintf(&rb, " case %d:", cs.Index)
 			for _, f := range cs.Fields {
 				c := g.codec(f.Type)
-				fmt.Fprintf(&snd, " snd_%s(e, v->u.c_%s.f_%s);", c, cs.Name, f.Name)
-				fmt.Fprintf(&rcv, " o->u.c_%s.f_%s = rcv_%s(d); vx_remember(o);", cs.Name, f.Name, c)
+				walk = walk || needsWalk(f.Type)
+				fmt.Fprintf(&sb, " snd_%s(e, v->u.c_%s.f_%s);", c, cs.Name, f.Name)
+				fmt.Fprintf(&rb, " o->u.c_%s.f_%s = rcv_%s(d); vx_remember(o);", cs.Name, f.Name, c)
 			}
-			snd.WriteString(" break;")
-			rcv.WriteString(" break;")
+			sb.WriteString(" break;")
+			rb.WriteString(" break;")
 		}
-		snd.WriteString(" }")
-		rcv.WriteString(" } return o;")
+		sb.WriteString(" }")
+		rb.WriteString(" }")
+		if !walk {
+			snd.WriteString(sb.String())
+			fmt.Fprintf(&rcv, "%s return o;", rb.String())
+			break
+		}
+		// A case without values writes nothing later, as it reads nothing.
+		deferred = true
+		fmt.Fprintf(&snd, " vx_enc_defer(e, (void *)v, sndb_%s);", m)
+		fmt.Fprintf(&rcv, " vx_dec_defer(d, rcvb_%s); return o;", m)
+		fmt.Fprintf(&sndb, "%s *v = p;%s", name, sb.String())
+		fmt.Fprintf(&rcvb, "%s *o = p;%s", name, rb.String())
 	default:
 		if t == types.String {
 			snd.WriteString("vx_enc_str(e, v);")
@@ -137,9 +203,33 @@ func (g *gen) codec(t types.Type) string {
 			fmt.Fprintf(&rcv, "%s v; vx_dec_get(d, &v, sizeof v); return v;", ct)
 		}
 	}
+	if deferred {
+		fmt.Fprintf(&g.codecDecls, "VX_FN void sndb_%s(vx_enc *e, void *p);\nVX_FN void rcvb_%s(vx_dec *d, void *p);\n", m, m)
+		fmt.Fprintf(&g.codecDefs, "VX_FN void sndb_%s(vx_enc *e, void *p) { %s }\n", m, sndb.String())
+		fmt.Fprintf(&g.codecDefs, "VX_FN void rcvb_%s(vx_dec *d, void *p) { %s }\n", m, rcvb.String())
+	}
 	fmt.Fprintf(&g.codecDefs, "VX_FN void snd_%s(vx_enc *e, %s) { %s }\n", m, decl(t, "v"), snd.String())
 	fmt.Fprintf(&g.codecDefs, "VX_FN %s rcv_%s(vx_dec *d) { %s }\n", ct, m, rcv.String())
 	return m
+}
+
+// Returns C code that puts off adding the entry with key k, and value x
+// when [value] isn't nil, to o, a map or set of mangled name [m] whose key
+// type [key] holds objects whose contents may still be unread.
+func (g *gen) pendEntry(key, value types.Type, m string) string {
+	cell := decl(key, "k") + ";"
+	set := "vx_map_set(m, &c->k);"
+	if value != nil {
+		cell += " " + decl(value, "x") + ";"
+		set = fmt.Sprintf("*(%s *)vx_map_set(m, &c->k) = c->x;", ctype(value))
+	}
+	fmt.Fprintf(&g.codecDecls, "typedef struct { %s } pnd_%s;\n", cell, m)
+	fmt.Fprintf(&g.codecDefs, "VX_FN void add_%s(void *m, void *p) { pnd_%s *c = p; %s }\n", m, m, set)
+	put := "c->k = k;"
+	if value != nil {
+		put += " c->x = x;"
+	}
+	return fmt.Sprintf("pnd_%s *c = vx_alloc(sizeof(pnd_%s)); %s vx_remember(c); vx_dec_pend(d, o, c, add_%s);", m, m, put, m)
 }
 
 // Returns the name of the function that decodes a message holding a
@@ -155,10 +245,10 @@ func (g *gen) filler(t types.Type, opt bool) string {
 	}
 	g.codecs[name] = true
 	if opt {
-		fmt.Fprintf(&g.codecDefs, "VX_FN void %s(const char *buf, void *out) { vx_dec d = {buf, NULL, 0, 0}; %s = rcv_%s(&d); "+
+		fmt.Fprintf(&g.codecDefs, "VX_FN void %s(const char *buf, void *out) { vx_dec d = {.p = buf}; %s = rcv_%s(&d); "+
 			"*(%s *)out = %s; vx_remember(out); }\n", name, decl(t, "v"), m, ctype(&types.Optional{Elem: t}), wrapOpt(&types.Optional{Elem: t}, "v"))
 	} else {
-		fmt.Fprintf(&g.codecDefs, "VX_FN void %s(const char *buf, void *out) { vx_dec d = {buf, NULL, 0, 0}; *(%s *)out = rcv_%s(&d); vx_remember(out); }\n",
+		fmt.Fprintf(&g.codecDefs, "VX_FN void %s(const char *buf, void *out) { vx_dec d = {.p = buf}; *(%s *)out = rcv_%s(&d); vx_remember(out); }\n",
 			name, ctype(t), m)
 	}
 	return name
@@ -268,11 +358,13 @@ func (g *gen) mover(t types.Type) string {
 	}
 	g.codecs[name] = true
 	fmt.Fprintf(&g.codecDecls, "VX_FN void %s(vx_mover *w, void *p);\n", name)
-	var b strings.Builder
+	// The contents of an object are walked by a movb_ function put off
+	// with vx_mov_defer, so a long chain of objects doesn't nest calls.
+	var b, body strings.Builder
 	fmt.Fprintf(&b, "%s *v = p;", ctype(t))
-	walk := func(ft types.Type, addr string) {
+	walk := func(to *strings.Builder, ft types.Type, addr string) {
 		if m := g.mover(ft); m != "NULL" {
-			fmt.Fprintf(&b, " %s(w, %s);", m, addr)
+			fmt.Fprintf(to, " %s(w, %s);", m, addr)
 		}
 	}
 	entries := func(key, value types.Type) {
@@ -291,22 +383,22 @@ func (g *gen) mover(t types.Type) string {
 			}
 		}
 		if inner.Len() > 0 {
-			fmt.Fprintf(&b, " for (int64_t i = 0; i < m->used && !w->fail; i++) { char *e = VX_MAP_ENTRY(m, i); if (VX_MAP_SEQ(e) == 0) continue;%s }", inner.String())
+			fmt.Fprintf(&body, " vx_map *m = p; for (int64_t i = 0; i < m->used && !w->fail; i++) { char *e = VX_MAP_ENTRY(m, i); if (VX_MAP_SEQ(e) == 0) continue;%s }", inner.String())
 		}
 	}
 	switch t := t.(type) {
 	case *types.Optional:
 		if nullable(t) {
 			b.WriteString(" if (*v)")
-			walk(t.Elem, "v")
+			walk(&b, t.Elem, "v")
 		} else {
 			b.WriteString(" if (v->has)")
-			walk(t.Elem, "&v->v")
+			walk(&b, t.Elem, "&v->v")
 		}
 	case *types.List:
 		b.WriteString(" vx_list *l = *v; if (!vx_mov_list(w, l)) return;")
 		if m := g.mover(t.Elem); m != "NULL" {
-			fmt.Fprintf(&b, " for (int64_t i = 0; i < l->len && !w->fail; i++) %s(w, (%s *)l->data + i);", m, ctype(t.Elem))
+			fmt.Fprintf(&body, " vx_list *l = p; for (int64_t i = 0; i < l->len && !w->fail; i++) %s(w, (%s *)l->data + i);", m, ctype(t.Elem))
 		}
 	case *types.Set:
 		entries(t.Elem, nil)
@@ -316,39 +408,57 @@ func (g *gen) mover(t types.Type) string {
 		b.WriteString(" vx_mov_chan(w, v);")
 	case *types.Record:
 		for i, ft := range t.FieldTypes() {
-			walk(ft, "&v->"+recordFields(t)[i])
+			walk(&b, ft, "&v->"+recordFields(t)[i])
 		}
 	case *types.Struct:
-		obj := "v->"
-		if !t.ByValue() {
-			fmt.Fprintf(&b, " %s *o = *v; if (!vx_mov_obj(w, o)) return;", structName(t))
-			obj = "o->"
-			for _, m := range t.Methods {
-				if m.Decl != nil && m.Decl.Lazy {
-					fmt.Fprintf(&b, " o->lz_%s = 0; memset(&o->lzv_%s, 0, sizeof o->lzv_%s);", m.Name, m.Name, m.Name)
-				}
+		if t.ByValue() {
+			for _, f := range g.storedFields(t) {
+				walk(&b, f.Type, "&v->f_"+f.Name)
+			}
+			break
+		}
+		fmt.Fprintf(&b, " %s *o = *v; if (!vx_mov_obj(w, o)) return;", structName(t))
+		for _, m := range t.Methods {
+			if m.Decl != nil && m.Decl.Lazy {
+				fmt.Fprintf(&b, " o->lz_%s = 0; memset(&o->lzv_%s, 0, sizeof o->lzv_%s);", m.Name, m.Name, m.Name)
 			}
 		}
+		var inner strings.Builder
 		for _, f := range g.storedFields(t) {
-			walk(f.Type, "&"+obj+"f_"+f.Name)
+			walk(&inner, f.Type, "&o->f_"+f.Name)
+		}
+		if inner.Len() > 0 {
+			fmt.Fprintf(&body, " %s *o = p;%s", structName(t), inner.String())
 		}
 	case *types.Enum:
 		// A case without values is a static object that never moves.
 		fmt.Fprintf(&b, " %s *o = *v; switch (o->tag) {", enumName(t))
+		var inner strings.Builder
 		for _, cs := range t.Cases {
 			if len(cs.Fields) == 0 {
 				continue
 			}
-			fmt.Fprintf(&b, " case %d: if (!vx_mov_obj(w, o)) return;", cs.Index)
+			fmt.Fprintf(&b, " case %d:", cs.Index)
+			var fields strings.Builder
 			for _, f := range cs.Fields {
-				walk(f.Type, fmt.Sprintf("&o->u.c_%s.f_%s", cs.Name, f.Name))
+				walk(&fields, f.Type, fmt.Sprintf("&o->u.c_%s.f_%s", cs.Name, f.Name))
 			}
-			b.WriteString(" break;")
+			if fields.Len() > 0 {
+				fmt.Fprintf(&inner, " case %d:%s break;", cs.Index, fields.String())
+			}
 		}
-		b.WriteString(" default: break; }")
+		b.WriteString(" if (!vx_mov_obj(w, o)) return; break; default: return; }")
+		if inner.Len() > 0 {
+			fmt.Fprintf(&body, " %s *o = p; switch (o->tag) {%s default: break; }", enumName(t), inner.String())
+		}
 	default:
 		// Bytes
 		b.WriteString(" vx_mov_list(w, *v);")
+	}
+	if body.Len() > 0 {
+		fmt.Fprintf(&g.codecDecls, "VX_FN void movb_%s(vx_mover *w, void *p);\n", mangle(t))
+		fmt.Fprintf(&g.codecDefs, "VX_FN void movb_%s(vx_mover *w, void *p) {%s }\n", mangle(t), body.String())
+		fmt.Fprintf(&b, " vx_mov_defer(w, *v, movb_%s);", mangle(t))
 	}
 	fmt.Fprintf(&g.codecDefs, "VX_FN void %s(vx_mover *w, void *p) {%s }\n", name, b.String())
 	return name

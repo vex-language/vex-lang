@@ -496,7 +496,7 @@ let list = primes.toList()
 - Two sets are `==` when they hold the same items, whatever their order. `union`, `intersection` and `subtracting` keep the order of the set they are called on, with `union` adding the new items after.
 - Sets are shared references, like lists and maps. A constant or frozen set can't change; `copy()` gives one that can.
 - A set is Codable when its items are, and is written as a JSON list.
-- A struct, enum or interface called `Set` hides the built-in one in its module.
+- A struct, enum or interface called `Set` hides the built-in one in its module, with a warning; see [Built-in names](#built-in-names).
 
 ## Ranges
 
@@ -571,7 +571,7 @@ println(text)                              // Bytes(5 bytes: 48 65 6c 6c 6f)
 - Two `Bytes` are `==` when they hold the same bytes, and they can be map keys; don't change `Bytes` while they are a key. Printing shows the first 32 bytes in hex.
 - `Bytes` can be sent to other isolates, which get a copy, and are Codable: JSON holds them as a base64 string.
 - `vex:fs` reads and writes them with `fs.readBytes(path)`, `fs.writeBytes(path, data)` and `fs.appendBytes(path, data)`.
-- A struct, enum or interface called `Bytes` hides the built-in one in its module.
+- A struct, enum or interface called `Bytes` hides the built-in one in its module, with a warning; see [Built-in names](#built-in-names).
 
 ## Iterables and generators
 
@@ -596,6 +596,8 @@ struct CountdownIterator: Iterator<int> {
 
 for x in Countdown(from: 3) {}      // 3 2 1
 ```
+
+`Iterator<T>` also has `close()`, which does nothing unless an iterator writes its own. A `for` loop calls it when it leaves the iterator early, by `break`, `return` or an error, and after it ends, so an iterator that holds something, such as a file, can let go of it, as `IDisposable` does in C#. An iterator that wraps another, like the ones `map`, `filter`, `take`, `skip` and `enumerated` give, must pass `close()` on to it; the standard ones do, so leaving a loop over `nat().map(f)` ends `nat`'s generator and runs its deferred blocks. An iterator the program keeps and reads with `next()` itself is never closed.
 
 **Generators.** A function that returns `Iterable<T>` and uses `yield` is a generator, as in Python and C#. Its body runs lazily, a step for each value read, and pauses at each `yield`:
 
@@ -813,7 +815,7 @@ let older = ann.copy(age: 31)    // ann is unchanged
 let next = r.copy(high: 20)      // size is worked out again: 18
 ```
 
-The copy is shallow: a list field is shared by both. A struct that declares its own `copy` method uses that instead. From another module, `copy` can only change `pub` fields.
+The copy is shallow: a list field is shared by both. Inside the struct's methods, `copy(...)` works without `self.`, as other members do. A struct that declares its own `copy` method uses that instead. From another module, `copy` can only change `pub` fields.
 
 **Getters and setters.** A getter is read like a field and a setter runs when the property is assigned, as in Dart:
 
@@ -1013,7 +1015,7 @@ var names = [s: "count"]                 // hashes by identity
 - An interface can extend `Identity`: `interface AnyState: Identity { ... }`. Every struct that implements it, or an interface extending it, compares by identity, and values of the interface itself can be compared with `==`, with each other or with a struct that implements it, and used as map keys.
 - A struct that compares by identity can't write its own `operator ==` or `fn hash()`, which would contradict it. Enums, extension types and `@valueStruct` structs have no identity, so they can't list `Identity`; list `Equatable` instead.
 - A copy is a new object: a value decoded from JSON, restored from a hot reload snapshot or sent to another isolate is not `==` to the original. A snapshot keeps the sharing inside it, so a map keyed by its states still finds them. `freeze(x)` leaves such a struct alone.
-- An interface of your own named `Identity` hides the built-in one in its module.
+- An interface of your own named `Identity` hides the built-in one in its module, with a warning; see [Built-in names](#built-in-names).
 
 ## Field listings
 
@@ -1106,7 +1108,7 @@ let bad: State<float?> = State("x")          // error: expected State<float?>, f
 
 ```swift
 /// The route of a stack that never pushes one.
-pub enum NoRoute: Hashable { none }
+pub enum NoRoute: Hashable {}
 
 pub struct NavigationStack<R: Hashable = NoRoute>: View {
     pub path: [R] = []
@@ -1131,7 +1133,7 @@ fn make<T = int>() -> [T] => []                         // make() gives [int]
 - In a type, a generic type whose parameters all have defaults can be written without `< >`: `let s: NavigationStack = ...`.
 - A default of a `pub` declaration can't name a private type, as its constraints can't.
 - Interfaces, type aliases and extensions can't give defaults.
-- Vex has no `Never` type, so a parameter that a use never needs, such as the route of a stack with one screen, defaults to a small placeholder type declared next to it, as `NoRoute` above.
+- Vex has no built-in `Never` type, so a parameter that a use never needs, such as the route of a stack with one screen, defaults to an empty enum declared next to it, such as `pub enum NoRoute: Hashable {}`.
 
 - Generic code is checked once, with `T` standing for any type that meets its constraints, so `a > b` on a plain `T` is an error that names the missing constraint.
 - Each use with new types compiles to its own copy, specialised for those types. Generic code runs as fast as code written for one type.
@@ -1655,7 +1657,7 @@ An import makes the `pub` names of the module usable in the file without a prefi
 - `import "util" as u` gives the names only through the prefix, as in Dart: `u.twice(4)`, and `twice` alone is unknown, with the hint `write u.twice` (the language server offers it as a quick fix).
 - An import whose path ends in a part that can't be a name, such as `import ".."`, `import "../.."` or `import "my-lib"`, needs no `as` and gives its names only without a prefix: `lib/testing/check.vx` can write `import ".."` and use the package root's `Point` and `origin()`. Writing the last part as a prefix, as in `my-lib.parse()`, is an error, `'my-lib' can't be used as a name in code`; give it one with `as` to write the names that way.
 - `show` keeps only the names listed and `hide` leaves the listed ones out, as for [exports](#package-layout-and-exports): `import "package:ui" show Text, Column`, `import "vex:math" as m hide pi`. The list narrows both ways of writing the names, so after `hide pi` neither `pi` nor `math.pi` works; each name in it must be a `pub` name of the module.
-- A name means, in order: a local variable or parameter, a member of the enclosing type, a declaration of this module (in any of its files, or exported by it), then a name an import gives. So a declaration of your own hides an imported one of the same name without a word. The built-in names, such as `print`, `str`, `Set`, `Future`, `Channel`, `Stream`, `Bytes`, `run` and `all`, and those of the core module, such as `Iterable`, always mean the built-in over a module's declarations: write `ui.Set` for a package's own `Set`. A local or a member may still hide a built-in function; see [Built-in names](#built-in-names).
+- A name means, in order: a local variable or parameter, a member of the enclosing type, a declaration of this module (in any of its files, or exported by it), then a name an import gives. So a declaration of your own hides an imported one of the same name without a word. The built-in names, such as `print`, `str`, `Set`, `Future`, `Channel`, `Stream`, `Bytes`, `run` and `all`, and those of the core module, such as `Iterable`, always mean the built-in over an imported name: write `ui.Set` for a package's own `Set`. A module's own declaration of a built-in type's name wins in that module, with a warning, and a local or a member may hide a built-in function; see [Built-in names](#built-in-names).
 - Two imports giving different declarations of one name is an error where the name is used alone, never at the imports, so unused clashes are fine. The same declaration reached through two imports, such as one exported by a package and imported from it as well, isn't a clash.
 
 ```text
@@ -1930,6 +1932,7 @@ fn main() throws {
 - An enum case without values is its name as a string, `"admin"`, or its raw value when the enum has them. A case with values is an object with one key, the case's name: `{"circle": {"radius": 2.0}}`.
 - An `int` reads only whole numbers, and a number past the range of an `int` is a `mismatch` (`number is out of range for int`). `-0` reads as `-0.0` into a `float`, keeping its sign as Swift does, and as `0` into an `int`; `json.parse` gives it as `number(-0.0)`. A `float` reads any number, but one too large for a float, such as `1e400`, is a `mismatch` too (`number is out of range for float`), as in Swift's `JSONDecoder`; one too small reads as `0.0`. JSON has no spelling for infinity or NaN, so `encode` and `write` stop the program with an error when they meet one, instead of writing text that doesn't read back; check `isFinite` first when a value might not be.
 - A `\u` escape naming half of a UTF-16 surrogate pair without its other half, such as `"\ud83d"`, reads as U+FFFD (`�`), as in Go and in `r.text()` of HTTP bodies, so a string is always valid UTF-8.
+- JSON text is UTF-8: bytes in a string that aren't valid UTF-8, such as `ff` or an encoded surrogate, are a `syntax` error (`invalid UTF-8 in a string`). A string that holds such bytes, as text from the system, such as `os.env`, can, is written by `encode` and `write` with U+FFFD in place of each, so the JSON they give always reads back.
 - `decode` throws a `JsonError`. `syntax(reason, line, column)` means the text isn't JSON; `mismatch(path, reason)` means it doesn't fit the type, and shows as `users[2].age: expected an int, found a string`.
 - `decode` reads the text straight into the type, building no `Json` value on the way, and `encode` writes into one buffer, so both allocate little more than their result. Keys may come in any order; keys the type doesn't have are skipped, and a repeated key keeps its last value. For speed, prefer `decode<T>(text)` to `fromJson<T>(parse(text))`, which builds the whole `Json` value first.
 - A type can write its own conversion, for dates and other values JSON has no form for. It writes both `fn encode() -> json.Json` and `static fn decode(value: json.Json) throws(json.JsonError) -> Self`, naming its own type for `Self`; its fields then don't have to be Codable. An error `decode` throws gets the path to the value in front of its own. Reading a value runs its `decode`, and each field default it needs, once, even when the text then turns out not to fit.
@@ -2564,7 +2567,7 @@ async fn main() throws {
 - A timeout around `wait`, or a read, uses [`time.timeout`](#cancellation-and-timeouts) and leaves the program running: kill it if it must stop. Cancelling a task stops its waits, not the program.
 - When `env` sets `PATH`, the program is looked up in that one. A program still running when this one ends keeps running.
 - Each child is waited for by a small thread of its own that reaps only that child, so `os.run`, other children and other isolates aren't disturbed. Children start with the default action for `SIGPIPE`, which `vex:net` and `vex:process` ignore in this program, so a write to a closed pipe throws `closed` here instead of stopping it.
-- **Pseudo-terminals.** `process.start(args, pty: true)` gives the program a pseudo-terminal as its stdin, stdout and stderr, as `script` does, in place of the three `Stdio` settings. It sees a terminal (`isatty` is true, and it is the controlling terminal of a session of its own), so the C library and most tools flush each line instead of holding output back as they do for a pipe, and programs that ask for a terminal run. `p.stdout` reads what it prints to either stream, as it comes, and `p.stderr` throws `notPiped`; `p.stdin` writes its input, which it gets a line at a time. Echo is off, so input doesn't come back as output, and lines end in `\n` as printed rather than the terminal's `\r\n`; the program may change both, and the size is 80 by 24. `p.stdin.close()` sends the end-of-file character (Ctrl-D, twice after a line without a newline), so `cat` and `sed` finish; closing both `stdin` and `stdout` hangs up the terminal, which stops a program that ignores its input with `SIGHUP`. Otherwise the terminal stays open until the program has exited, so one that closes its streams before it exits, as GNU `cat` does, isn't hung up on the way out. Output is read for the program at once and held until read, also after it exits, as a pipe holds it.
+- **Pseudo-terminals.** `process.start(args, pty: true)` gives the program a pseudo-terminal as its stdin, stdout and stderr, as `script` does, in place of the three `Stdio` settings. It sees a terminal (`isatty` is true, and it is the controlling terminal of a session of its own), so the C library and most tools flush each line instead of holding output back as they do for a pipe, and programs that ask for a terminal run. `p.stdout` reads what it prints to either stream, as it comes, and `p.stderr` throws `notPiped`; `p.stdin` writes its input, which it gets a line at a time. Echo is off, so input doesn't come back as output, and lines end in `\n` as printed rather than the terminal's `\r\n`; the program may change both, and the size is 80 by 24. `p.stdin.close()` sends the end-of-file character (Ctrl-D, twice after a line without a newline), so `cat` and `sed` finish; closing `stdout` drops the rest of the output, so `wait()` still returns, and closing both `stdin` and `stdout` hangs up the terminal, which stops a program that ignores its input with `SIGHUP`. Otherwise the terminal stays open until the program has exited, so one that closes its streams before it exits, as GNU `cat` does, isn't hung up on the way out. Output is read for the program at once and held until read, also after it exits, as a pipe holds it.
 - **Limits.** On Windows programs that import `vex:process` build, and `start` throws `other` saying that Windows isn't supported yet, with or without `pty`. Process groups and stdin from a file aren't offered yet.
 
 **Signals.** `vex:os` lets a program catch the signals that ask it to stop, to save its work or close connections first. `os.onSignal(signal, handler)` runs `handler` each time the signal comes, in place of the default, which ends the program; `os.signals(signal)` gives them as a `Stream<os.Signal>` for `for await`:
@@ -3504,6 +3507,7 @@ for line in lines {
 - `when` after a `case` condition is the same as a comma condition after it: `x case circle(r) when r > 1, ok` and `x case circle(r), r > 1, ok` mean the same thing. `when` keeps the guard beside its pattern; it may use only the names bound so far.
 - A `case` condition doesn't have to cover every value, and leaves a later `match` on the same value checking every case as before.
 - The names a `guard` binds can't be used in its `else` block, which must leave.
+- `guard let name else { ... }` may reuse the name of an optional parameter or local in the same block, as in Swift: after it, `name` is the unwrapped value. Reusing a name whose type isn't optional is still an error.
 - `user.name` on a `User?` is an error. Use `user?.name`, `if let` or `guard let`.
 - `xs?[i]` is nil when `xs` is nil, and otherwise `xs[i]`: an index out of range still stops the program. On a map, `m?[k]` is nil when the map is nil or the key is missing.
 - `a?.b = c`, `a?.b.c = c`, `a?[i] = c` and compound forms such as `a?.n += 1` assign only when `a` isn't nil. `a` is read once, and when it is nil nothing happens and the right side isn't worked out, as in Swift. It means `if let t = a { t.b = c }`, so the usual rules apply to the assignment itself: the value must fit the field, a `let` field can't be changed, and `a` must be optional (`?.` on a plain value is an error: write `.`). With several links, as in `a?.b?.c = 1`, a nil at any of them stops the statement. `self` is never optional, so there is no `self?.x = ...`; a closure that holds an optional value writes `box?.x = ...` the same way.
@@ -3599,6 +3603,7 @@ for color in Color.allCases {      // every case, in the order declared
 - Inside the enum's methods, `rawValue` alone is `self.rawValue`.
 - A Codable enum with raw values is written to JSON as its raw value, `2` or `"H"`, rather than as its case's name.
 - `Type.allCases` lists the cases of any enum whose cases carry no values, with or without raw values.
+- An enum may have no cases, as Swift's `enum Never {}`: no value of it can exist, so `allCases` is `[]`, `match x {}` is exhaustive with no arms and ends the function that holds it, and a function returning it can't end without `panic(...)` or `throw`. It can be `Equatable`, `Hashable` and `Codable`; decoding it always fails with `unknown case 'x' of Name`.
 
 **match** picks the first arm whose pattern fits and runs it. It works on any value: enums, numbers, `bool`, `string`, records, structs and lists.
 
@@ -4288,6 +4293,16 @@ error: 'str' is a string here: a variable hides the built-in function 'str'
 
 `panic` stays reserved everywhere, since a bare `panic(...)` ends a branch, as `return` does, and the compiler knows that from the name.
 
+A struct, enum, interface, typedef or extern type of your own named after a built-in type, such as `Set`, `Bytes`, `Channel`, `Future`, `Stream`, `StreamController`, `Pointer`, `Range`, `Type`, `AnyHashable` or `Identity`, or after a core one, such as `Iterable` or `TaskScope`, wins in its module, as your own `zip` and `freeze` functions do. The compiler warns at the declaration, since the module can no longer reach the built-in; other modules, including those that import it, still get the built-in when they write the name alone:
+
+```text
+warning: struct Set hides the built-in Set in this module
+ --> app.vx:1:8
+  |
+1 | struct Set {
+  |        ^^^ rename it to use the built-in Set, which this module can't reach while it is hidden
+```
+
 ## Types
 
 The types are `int` (64-bit), `float` (64-bit), `bool`, `string`, lists `[T]`, maps `[K: V]`, sets `Set<T>`, structs, enums, function types `fn(T) -> R` and `async fn(T) -> R`, optionals `T?`, records `(int, string)`, ranges `Range`, binary data `Bytes`, iterables `Iterable<T>`, futures `Future<T>`, type identities `Type` and type-erased keys `AnyHashable` (see [Dynamic types](#interfaces)).
@@ -4425,7 +4440,7 @@ fn main() {
 - It runs for every runtime error listed above, for an error thrown out of `main`, for running out of memory and out of stack, and for a crash in C code that the runtime catches (a segmentation fault or bus error, or an access violation on Windows). Vex has no force unwrap, so no other operation can fail.
 - Each call adds a hook, so a library's hook, such as one a UI framework registers, and the app's both run. On a fatal error all of the isolate's hooks run, newest first, each once, all with the first error.
 - They run on the failing thread, before the usual message, which follows once the last returns. The program then exits with the status it would have had without hooks (1, or the crash's signal or exception code), whatever the hooks do: calling `os.exit` in one ends that hook there, the hooks left still run, and the status stays the same.
-- A runtime error or crash inside a hook cuts that hook short: the rest of it doesn't run, the hooks left still run, and the program ends with the first error's message and status. A hook never runs twice. The hooks after a failed one run deeper on the same stack, since the failed one never returns; after a stack overflow inside a hook they run on the small stack the runtime keeps for crashes, so a hook should not recurse deeply.
+- A runtime error or crash inside a hook cuts that hook short: the rest of it doesn't run, the hooks left still run, and the program ends with the first error's message and status. A hook never runs twice. The hooks after a failed one run deeper on the same stack, since the failed one never returns. After a crash or a stack overflow, the hooks run on a stack of their own of 256 KB, and the ones left after a hook that crashes or overflows it start again at its top, so that hook stops and the rest still run. On Windows, the hooks after a crash other than a stack overflow run on the stack that crashed; a hook that overflows it still stops, and the rest run on a stack of their own.
 - Each isolate has its own hooks, since a closure belongs to the isolate that made it: an error in an isolate runs the hooks that isolate's own code registered, if any, and never main's. When two threads fail at once, the first one's hooks run and the other waits for the program to end.
 - While the hooks run, the collector doesn't, so a hook should do little: write a log line, flush a file, or set a flag for the next start.
 - It works in libraries too (see Libraries for a host app under [C functions](#c-functions)): an error in code that `vex_start`, `vex_poll` or an `export fn` runs calls the hook before the program stops.

@@ -1,0 +1,16 @@
+// An error in a default worked out while checking a generic call.
+struct Root {
+    h = id(B())
+}
+
+fn id<T>(x: T) -> T => x
+
+struct B {
+    n = 1 + "x"
+}
+
+fn main() {
+    println(Root().h.n)
+}
+
+// error: 9:9: can't use '+' with int and string
