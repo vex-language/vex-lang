@@ -43,6 +43,14 @@ static void vxh_fail(const char *msg) { snprintf(vxh_err, sizeof vxh_err, "%s", 
 
 static void vxh_fail_errno(void) {
     int e = errno;
+#ifdef __ANDROID__
+    // Phones give ordinary programs no access to these devices, and most
+    // don't have them at all.
+    if (e == ENOENT || e == EACCES || e == EPERM) {
+        snprintf(vxh_err, sizeof vxh_err, "no access on this Android device: it's missing, or needs root");
+        return;
+    }
+#endif
     const char *hint = "";
     if (e == EACCES || e == EPERM) hint = " (add the user to the dialout group, or run as root)";
     else if (e == EBUSY) hint = " (another program has the port open)";

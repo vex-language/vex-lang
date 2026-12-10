@@ -5,6 +5,9 @@
 /// functions use SMBus transfers, which every adapter supports. On other
 /// systems programs still build, and opening a bus throws an Error saying
 /// that I2C needs Linux.
+///
+/// Android runs Linux, so opening tries the bus there too. A phone
+/// without root gives programs no access to it, and the Error says so.
 
 extern fn cError() -> string as "vxh_i2c_error"
 extern fn cOpen(path: string) -> int as "vxh_i2c_open"

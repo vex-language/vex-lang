@@ -1,0 +1,9 @@
+i2c: can't open /dev/i2c-missing: no access on this Android device: it's missing, or needs root
+i2c bus: can't open /dev/i2c-99: no access on this Android device: it's missing, or needs root
+spi: can't open /dev/spidev9.1: no access on this Android device: it's missing, or needs root
+spi mode: the SPI mode is 0 to 3, not 4
+spi bits: a word is 1 to 32 bits, not 0
+serial: can't open /dev/missing-port: no access on this Android device: it's missing, or needs root
+serial baud: the speed must be above 0 baud, not 0
+nul: can't use the path /dev/tty\0USB0: it contains a NUL character
+1 FlowControl.hardware

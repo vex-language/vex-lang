@@ -5,6 +5,9 @@
 /// until bytes arrive. Writing waits the same way while the port's buffer
 /// is full. On Windows programs still build, and opening a port throws an
 /// Error saying that serial ports need Linux or macOS.
+///
+/// Android runs Linux, so opening tries the port there too. A phone
+/// without root gives programs no access to it, and the Error says so.
 
 import "vex:fs"
 import "vex:os"

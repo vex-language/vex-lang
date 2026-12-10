@@ -13,8 +13,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -158,6 +160,17 @@ func TestExamples(t *testing.T) {
 		device := openDevice(t, system)
 		runProgram = device.run
 	}
+	// Cleanup runs once the parallel subtests are done; the summary goes
+	// to standard output so it isn't tied to one test's log.
+	var skipped skipList
+	t.Cleanup(func() {
+		sort.Strings(skipped.names)
+		list := ""
+		if len(skipped.names) > 0 {
+			list = ": " + strings.Join(skipped.names, ", ")
+		}
+		fmt.Printf("TestExamples on %s: skipped %d for unavailable modules%s\n", system, len(skipped.names), list)
+	})
 	paths, _ := filepath.Glob("../examples/*.vx")
 	if len(paths) == 0 {
 		t.Fatal("no examples found")
@@ -186,6 +199,12 @@ func TestExamples(t *testing.T) {
 			}
 			exe := filepath.Join(t.TempDir(), name)
 			if err := cc.CompileWith(src, exe, opts); err != nil {
+				// A module that can't be built for the target yet has no
+				// output to check there, when it is known to be missing.
+				if unavailable := (*cc.UnavailableError)(nil); errors.As(err, &unavailable) && knownUnavailable(unavailable) {
+					skipped.add(name + " (" + unavailable.Module + ")")
+					t.Skip(err)
+				}
 				t.Fatal(err)
 			}
 			in, _ := os.ReadFile(base + ".in")
@@ -193,8 +212,9 @@ func TestExamples(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%v\n%s", err, stderr)
 			}
-			// NAME.windows.out, when present, holds the output on Windows,
-			// for a program that shows which system it runs on.
+			// NAME.<os>.out, such as NAME.windows.out or NAME.android.out,
+			// when present, holds the output on that system, for a program
+			// that shows which system it runs on.
 			out := base + ".out"
 			if _, err := os.Stat(base + "." + system.OS + ".out"); err == nil {
 				out = base + "." + system.OS + ".out"
@@ -229,6 +249,33 @@ func TestExamples(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The modules known to be unavailable on a system, by its OS, whose
+// programs [TestExamples] skips there. Any other [cc.UnavailableError]
+// fails the test.
+var unavailableModules = map[string][]string{
+	// Arrives with the TLS library (P0.20).
+	"android": {"vex:crypto"},
+}
+
+// Reports whether [e] names a module [unavailableModules] lists for its
+// system.
+func knownUnavailable(e *cc.UnavailableError) bool {
+	return slices.Contains(unavailableModules[e.Target.OS], e.Module)
+}
+
+// The names of the tests skipped for unavailable modules, which parallel
+// tests add to.
+type skipList struct {
+	mu    sync.Mutex
+	names []string
+}
+
+func (l *skipList) add(name string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.names = append(l.names, name)
 }
 
 // An expected error, written in the source as `// error: LINE:COL: message`.

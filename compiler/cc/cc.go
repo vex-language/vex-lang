@@ -609,7 +609,7 @@ func CompileWith(src, out string, opts Options) error {
 		args = append(args, "-o", out, input)
 	}
 	if target.OS == "android" && slices.ContainsFunc(orig.Natives, func(n *Native) bool { return n.Name == "vex:crypto" && !n.Dropped }) {
-		return fmt.Errorf("vex:crypto isn't available for %s yet: the Android NDK has no system cryptography library to build it on", target)
+		return &UnavailableError{Module: "vex:crypto", Target: target, Reason: "the Android NDK has no system cryptography library to build it on"}
 	}
 	if len(files) > 0 {
 		args = append(args, "-I", dir)
@@ -914,4 +914,17 @@ func swiftTriple(swiftc string) (string, error) {
 		return "", errors.New("swiftc didn't print its target")
 	}
 	return info.Target.Triple, nil
+}
+
+// An error saying that a standard module the program imports can't be
+// built for its target yet.
+type UnavailableError struct {
+	Module string
+	Target Target
+	// Why the module can't be built, such as a missing system library.
+	Reason string
+}
+
+func (e *UnavailableError) Error() string {
+	return fmt.Sprintf("%s isn't available for %s yet: %s", e.Module, e.Target, e.Reason)
 }

@@ -2202,7 +2202,7 @@ async fn main() throws {
 - `debounceMs` asks the kernel to drop changes shorter than that, in the chip's hardware when it can and otherwise in the kernel. Changes that came while the program was busy are kept by the kernel, 16 at a time per read; a gap in `sequence` shows that some were lost.
 - Leaving a `for await` loop over `edges` stops watching; calling `edges` again sets the line up anew, possibly for other edges.
 - `inputPin` and `outputPin` are named so because `input` is the built-in that reads a line of text.
-- On macOS and Windows programs that import `vex:gpio` build and run, and each open throws `GPIO needs Linux` (`PWM needs Linux`), so code for a board can be checked and tested on a laptop. Test whether the board is there with `os.target == .linux`.
+- On macOS and Windows programs that import `vex:gpio` build and run, and each open throws `GPIO needs Linux` (`PWM needs Linux`), so code for a board can be checked and tested on a laptop. Test whether the board is there with `os.target == .linux`. Android runs Linux, so there opening tries the device; a phone without root gives programs no access, and the open throws `no access on this Android device: it's missing, or needs root`.
 - The kernel's `gpio-sim` module makes simulated chips for tests: `tools/devsim.sh` in the repository sets one up, as CI does.
 
 ### I²C, SPI and serial ports
@@ -2247,7 +2247,7 @@ async fn main() throws {
 - Reading and writing a serial port wait without blocking: other tasks and timers run until bytes arrive or the port takes more.
 - Errors name the device and the reason, with hints such as `No such device (no device answered at this address)` or `Permission denied (add the user to the dialout group, or run as root)`. Argument mistakes, such as a register above 255 or a mode of 4, throw before anything is sent.
 - Linux takes the standard speeds from 50 to 4000000 baud; macOS takes any speed the adapter supports.
-- On macOS and Windows, `vex:i2c` and `vex:spi` build and throw `I2C needs Linux` and `SPI needs Linux` when opened. `vex:serial` works on macOS and throws `serial ports need Linux or macOS` on Windows, which has no termios.
+- On macOS and Windows, `vex:i2c` and `vex:spi` build and throw `I2C needs Linux` and `SPI needs Linux` when opened. `vex:serial` works on macOS and throws `serial ports need Linux or macOS` on Windows, which has no termios. On Android all three try the device, and a phone without root throws the same no-access error as `vex:gpio`.
 - CI tests I²C against the kernel's `i2c-stub` module (`tools/devsim.sh`) and serial ports through pseudo-terminals; SPI has encoding tests only.
 
 ### Microcontrollers (experimental)
@@ -2665,7 +2665,7 @@ fn main() throws {
 
 `StorageError` has the cases `invalidName(name:)`, `database(error:)` with the [`SqliteError`](#sqlite) behind a failure, such as a full disk or a folder that can't be created, and `decoding(key:, error:)` with the `JsonError` of a value that doesn't fit the type asked for. Every call can throw, so reads are written `try prefs.getString("name") ?? "guest"`.
 
-- **The data folder.** Stores go in the app's folder of the system's place for app data: `~/Library/Application Support/<app>` on macOS and iOS (in the app's container), `$XDG_DATA_HOME/<app>` (`~/.local/share/<app>` when it isn't set) on Linux, and `%APPDATA%\<app>` on Windows. `<app>` is the package name of a project, or the file's name without `.vx` for a single file. `VEX_DATA_DIR` names another folder for every store, which tests use to keep to a temporary folder.
+- **The data folder.** Stores go in the app's folder of the system's place for app data: `~/Library/Application Support/<app>` on macOS and iOS (in the app's container), `$XDG_DATA_HOME/<app>` (`~/.local/share/<app>` when it isn't set) on Linux, and `%APPDATA%\<app>` on Windows. `<app>` is the package name of a project, or the file's name without `.vx` for a single file. `VEX_DATA_DIR` names another folder for every store, which tests use to keep to a temporary folder. On Android, an app's host is expected to set `VEX_DATA_DIR` to the app's files folder (`Context.getFilesDir()`) before Vex starts; without it an app falls back to the shell folders below, which it can't write to. A program started from a shell, as through adb, uses `$TMPDIR/<app>`, or `/data/local/tmp/<app>` when `TMPDIR` isn't set.
 - **Durability.** A store is an SQLite database with one table, in WAL mode with `synchronous = FULL`. Each write, or each transaction, is saved to disk before it returns, so a crash or a power cut keeps either the old value or the new one, never part of one.
 - **Sharing.** A store belongs to the isolate that opened it. Other isolates and programs may open the same store: each write waits for the others in turn, for up to 5 seconds. Tasks of one isolate share a store freely, since a call never waits in the middle.
 - Keys are any strings. Values are read from disk on each call, which takes microseconds, so there is no cache to keep in step with other isolates.

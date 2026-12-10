@@ -1,0 +1,7 @@
+missing: can't open /dev/gpiochip-missing: no access on this Android device: it's missing, or needs root
+not a chip: can't open /dev/null: not a GPIO chip
+nul: can't use the path /dev/gpio\0chip0: it contains a NUL character
+pin: can't open /dev/gpiochip999: no access on this Android device: it's missing, or needs root
+pwm range: PWM chips and channels are numbered from 0, not chip -1 channel 0
+pwm: can't open PWM chip 999 channel 2: no access on this Android device: it's missing, or needs root
+2 Edge.falling openDrain inversed
