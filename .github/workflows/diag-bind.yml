@@ -7,7 +7,7 @@ on:
 jobs:
   race:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -52,14 +52,14 @@ jobs:
           "CC=$(Join-Path $bin 'clang.exe')" >> $env:GITHUB_ENV
       - name: Build
         run: ./build.sh
-      - name: TestConcurrentBuildsShareCache/clean, 8 runs
+      - name: TestConcurrentBuildsShareCache/clean, 20 runs
         run: |
           fails=0
-          for i in 1 2 3 4 5 6 7 8; do
+          for i in $(seq 1 20); do
             if go test -count=1 -timeout 20m -run 'TestConcurrentBuildsShareCache/clean' ./cmd/vex > "out-$i.txt" 2>&1; then
               echo "run $i: pass ($(tail -1 out-$i.txt))"
             else
               fails=$((fails+1)); echo "run $i: FAIL"; grep -E "round|Access is denied|builds failed|cannot access" "out-$i.txt" | head -8
             fi
           done
-          echo "${{ matrix.ref }}: $fails of 8 runs failed"
+          echo "${{ matrix.ref }}: $fails of 20 runs failed"
