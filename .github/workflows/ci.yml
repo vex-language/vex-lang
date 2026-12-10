@@ -1,31 +1,35 @@
 name: CI
 
-# Runs on pull requests and main pushes that touch the runtime, code
-# generation, the build cache or the vex command; other changes are tested
+# Runs on pull requests and main pushes that touch the compiler, runtime,
+# build cache, vex command or tests; docs and editor changes are tested
 # locally. A release needs a green full run, started by hand.
 on:
   push:
     branches: [main]
     paths:
       - "compiler/codegen/**"
+      - "compiler/types/**"
       - "compiler/cc/**"
       - "compiler/filelock/**"
       - "compiler/fsretry/**"
       - "compiler/modules/**"
       - "compiler/packages/**"
       - "cmd/vex/**"
+      - "tests/**"
       - "go.mod"
       - "go.sum"
       - ".github/workflows/ci.yml"
   pull_request:
     paths:
       - "compiler/codegen/**"
+      - "compiler/types/**"
       - "compiler/cc/**"
       - "compiler/filelock/**"
       - "compiler/fsretry/**"
       - "compiler/modules/**"
       - "compiler/packages/**"
       - "cmd/vex/**"
+      - "tests/**"
       - "go.mod"
       - "go.sum"
       - ".github/workflows/ci.yml"
