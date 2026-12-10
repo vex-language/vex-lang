@@ -78,7 +78,7 @@ func runNew(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	}
-	if _, ok := flags["app"]; !ok && wantsApp(args) {
+	if _, ok := flags["app"]; !ok && set.Err() == nil && wantsApp(args) {
 		fmt.Fprintln(stderr, "vex: vex new --app makes an app with Vex UI, which isn't installed in this vex.\n"+
 			"Vex UI is in preview; see https://ui.vexlang.org/docs/get-started/install#before-the-first-release")
 		return exitUsage
