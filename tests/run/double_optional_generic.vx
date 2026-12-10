@@ -1,0 +1,21 @@
+// ?? inside a generic function instantiated with an optional T, so the
+// result type matches the left side only after substitution.
+fn pick<T>(a: T?, b: T) -> T {
+    return a ?? b
+}
+
+fn main() {
+    let c = Channel<int?>()
+    c.send(nil)
+    c.send(5)
+    c.close()
+    for _ in 0..3 {
+        let x = c.receiveSync()
+        let y: int? = x ?? nil
+        let p: int? = pick<int?>(y, nil)
+        let q: int? = pick(y, 7)
+        println(p, q)
+    }
+    let s: string? = nil
+    println(pick(s, "d"), pick(pick<string?>(s, nil), "e"))
+}
