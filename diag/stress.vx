@@ -2,8 +2,10 @@ import "vex:fs"
 import "vex:isolate"
 import "vex:os"
 import "vex:storage"
+import "vex:time"
 
 fn worker(dir: string, name: string, count: int, done: Channel<string>) {
+    let t0 = time.nanos()
     let prefs = try storage.Storage.open("shared", directory: dir) catch e {
         done.send("{name}: open: {e}")
         return
@@ -11,7 +13,7 @@ fn worker(dir: string, name: string, count: int, done: Channel<string>) {
     for i in 0..count {
         let n = try? prefs.getInt("{name}")
         try prefs.setInt("{name}", (n ?? 0) + 1) catch e {
-            done.send("{name}: write {i}: {e}")
+            done.send("{name}: write {i} after {(time.nanos() - t0) / 1000000} ms: {e}")
             return
         }
         try prefs.setInt("{name} {i}", i) catch e {
@@ -20,7 +22,7 @@ fn worker(dir: string, name: string, count: int, done: Channel<string>) {
         }
     }
     prefs.close()
-    done.send("{name}: ok")
+    done.send("{name}: ok, {count * 2} writes in {(time.nanos() - t0) / 1000000} ms")
 }
 
 async fn main() throws {
@@ -47,8 +49,8 @@ async fn main() throws {
     }
     replies.sort()
     for r in replies {
-        if !r.endsWith(": ok") { failed += 1 }
+        if !r.contains(": ok") { failed += 1 }
     }
-    println(replies.filter { r in !r.endsWith(": ok") }, failed)
+    for r in replies { println(r) }
     prefs.close()
 }

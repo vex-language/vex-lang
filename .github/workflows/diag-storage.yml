@@ -41,13 +41,7 @@ jobs:
       - name: Build vex
         working-directory: vexmain
         run: go build -o ../vex.exe ./cmd/vex
-      - name: Stress programs, 10 runs each
+      - name: Timed stress, 5 runs
         run: |
           ./vex.exe build diag/stress.vx -o stress.exe
-          ./vex.exe build diag/opens.vx -o opens.exe
-          for i in $(seq 1 10); do RUN=s$i ./stress.exe; done 2>&1 | sort | uniq -c
-          for i in $(seq 1 10); do RUN=o$i ./opens.exe; done 2>&1 | sort | uniq -c
-      - name: The storage golden test, 20 runs
-        working-directory: vexmain
-        run: |
-          go test -count=20 -run 'TestExamples/storage$' ./tests 2>&1 | grep -E "database is locked|ok  |FAIL" | sort | uniq -c
+          for i in $(seq 1 5); do echo "== run $i"; RUN=t$i ./stress.exe; done 2>&1
