@@ -104,7 +104,21 @@ fn folders(dir: string) throws {
     println(storage.appName())
     os.setEnv("VEX_DATA_DIR", "")
     let base = storage.dataDirectory()
-    println(base.endsWith("storage"), base.contains(if os.target == .macos { "Application Support" } else if os.target == .windows { "AppData" } else { ".local/share" }) || os.env("XDG_DATA_HOME") != nil)
+    let place = match os.target {
+        macos => "Application Support"
+        windows => "AppData"
+        android => os.env("TMPDIR") ?? "/data/local/tmp"
+        _ => ".local/share"
+    }
+    println(base.endsWith("storage"), base.contains(place) || os.env("XDG_DATA_HOME") != nil)
+    if os.target == .android {
+        let tmp = os.env("TMPDIR") ?? ""
+        os.setEnv("TMPDIR", "")
+        println(storage.dataDirectory() == "/data/local/tmp/storage")
+        os.setEnv("TMPDIR", tmp)
+    } else {
+        println(true)
+    }
     let data = dir + "/data/nested"
     os.setEnv("VEX_DATA_DIR", data)
     println(storage.dataDirectory() == data)

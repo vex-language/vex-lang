@@ -49,16 +49,27 @@ pub fn appName() -> string => cAppName
 /// app's container, in `$XDG_DATA_HOME` (or `~/.local/share`) on Linux and
 /// in `%APPDATA%` on Windows, or the folder `VEX_DATA_DIR` names when it is
 /// set, as tests do.
+///
+/// On Android an app's host sets `VEX_DATA_DIR` to the app's files folder
+/// before any Vex code runs. A program started from a shell, as through
+/// adb, uses the app's folder in `$TMPDIR`, or in `/data/local/tmp` when
+/// that isn't set.
 pub fn dataDirectory() -> string {
     if let dir = os.env("VEX_DATA_DIR"), dir != "" {
         return dir
+    }
+    if os.target == .android {
+        if let tmp = os.env("TMPDIR"), tmp != "" {
+            return tmp + "/" + appName()
+        }
+        return "/data/local/tmp/" + appName()
     }
     let home = os.env("HOME") ?? "."
     if os.target == .windows {
         let base = os.env("APPDATA") ?? ((os.env("USERPROFILE") ?? ".") + "\\AppData\\Roaming")
         return base + "\\" + appName()
     } else if os.target != .linux {
-        // macOS, or iOS, which other builds' Target doesn't name.
+        // macOS or iOS.
         return home + "/Library/Application Support/" + appName()
     }
     // The XDG specification ignores a relative XDG_DATA_HOME.
