@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,6 +23,21 @@ import (
 // was, so two phases must fit well inside that. Seeds take milliseconds.
 const phaseLimit = 4 * time.Second
 
+// How long a phase may take when the seeds run as plain tests. They share
+// the runner with every other test in the package, so a wall-clock limit
+// as tight as [phaseLimit] fails on a busy machine; this one still names
+// the phase of a real hang before the package timeout.
+const seedPhaseLimit = time.Minute
+
+// Returns the phase limit for this run: [phaseLimit] under -fuzz,
+// otherwise [seedPhaseLimit].
+func currentPhaseLimit() time.Duration {
+	if f := flag.Lookup("test.fuzz"); f != nil && f.Value.String() != "" {
+		return phaseLimit
+	}
+	return seedPhaseLimit
+}
+
 // Adds every program under tests/run and tests/errors to [f].
 func addSeeds(f *testing.F) {
 	for _, pattern := range []string{"run/*.vx", "errors/*.vx", "../examples/*.vx", "../compiler/parser/testdata/*.vx"} {
@@ -34,9 +50,10 @@ func addSeeds(f *testing.F) {
 	}
 }
 
-// Fails if [fn] takes longer than [phaseLimit].
+// Fails if [fn] takes longer than [currentPhaseLimit].
 func withinLimit(t *testing.T, what string, fn func()) {
 	t.Helper()
+	limit := currentPhaseLimit()
 	done := make(chan any, 1)
 	go func() {
 		// A panic on this goroutine would kill the fuzz worker without
@@ -54,8 +71,8 @@ func withinLimit(t *testing.T, what string, fn func()) {
 		if r != nil {
 			t.Fatalf("%s panicked: %v", what, r)
 		}
-	case <-time.After(phaseLimit):
-		t.Fatalf("%s did not finish within %v", what, phaseLimit)
+	case <-time.After(limit):
+		t.Fatalf("%s did not finish within %v", what, limit)
 	}
 }
 
@@ -143,4 +160,15 @@ func FuzzCodegen(f *testing.F) {
 		}
 		withinLimit(t, "codegen", func() { codegen.Generate(info, "main.vx") })
 	})
+}
+
+// The seed corpus runs as plain tests under the looser limit, so a busy
+// runner can't fail a seed that takes milliseconds alone.
+func TestSeedsUseLooseLimit(t *testing.T) {
+	if f := flag.Lookup("test.fuzz"); f != nil && f.Value.String() != "" {
+		t.Skip("fuzzing")
+	}
+	if got := currentPhaseLimit(); got != seedPhaseLimit {
+		t.Fatalf("phase limit %v, want %v", got, seedPhaseLimit)
+	}
 }

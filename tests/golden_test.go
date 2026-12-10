@@ -243,9 +243,17 @@ func TestExamples(t *testing.T) {
 				t.Errorf("standard error differs from %s.err\n--- got\n%s--- want\n%s", name, stderr, wantErr)
 			}
 
+			// NAME.stress.out, when present, holds the output under
+			// VEX_GC_STRESS, for a program that does less work there;
+			// -update leaves it to be written by hand.
 			stressEnv := []string{"VEX_GC_STRESS=" + stressInterval(path), "VEX_GC_VERIFY=1"}
-			if got, stressErr, err := runProgram(exe, in, stressEnv); err != nil || !bytes.Equal(got, want) {
-				t.Errorf("under VEX_GC_STRESS: %v\n--- got\n%s--- standard error\n%s", err, got, stressErr)
+			stressWant, stressOut := want, out
+			if b, err := os.ReadFile(base + ".stress.out"); err == nil {
+				stressWant, stressOut = b, base+".stress.out"
+			}
+			got, stressErr, err := runProgram(exe, in, stressEnv)
+			if err != nil || !bytes.Equal(got, stressWant) {
+				t.Errorf("under VEX_GC_STRESS, output differs from %s: %v\n--- got\n%s--- want\n%s--- standard error\n%s", filepath.Base(stressOut), err, got, stressWant, stressErr)
 			}
 		})
 	}

@@ -191,7 +191,9 @@ func (g *gen) coalesce(e *ast.BinaryExpr) string {
 	o := g.optOf(e.X)
 	x := fmt.Sprintf("%s = %s;", decl(o, tmp), g.expr(e.X))
 	value := unwrap(o, tmp)
-	if _, ok := g.info.Types[e].(*types.Optional); ok {
+	// `x ?? y` with an optional y keeps x's optional whole; on a T?? with a
+	// T? default, the result is the T? inside.
+	if types.Identical(g.info.Types[e], o) {
 		value = tmp
 	}
 	fallback := ""
