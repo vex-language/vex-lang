@@ -10771,6 +10771,8 @@ VX_FN void *vx_isolate_main(void *p) {
     vx_stack_limit = VX_ISOLATE_STACK;
     stack_t old_alt;
     void *alt = vx_signal_stack(&old_alt);
+#endif
+#if !defined(_WIN32) && !defined(VX_FREESTANDING)
     vx_quit_register();
 #endif
     vx_self = vx_inbox_new();
@@ -10785,7 +10787,7 @@ VX_FN void *vx_isolate_main(void *p) {
         vx_isolate_body(&s);
     }
     vx_iso_exit = NULL;
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(VX_FREESTANDING)
     // A dump must not read the tasks freed below.
     vx_quit_unregister();
 #endif
