@@ -383,3 +383,22 @@ func TestAndroidThreadStack(t *testing.T) {
 		})
 	}
 }
+
+// Checks that only listed modules count as known to be unavailable, so
+// [TestExamples] skips those and fails on any other.
+func TestKnownUnavailable(t *testing.T) {
+	android, _ := cc.ParseTarget("android-arm64")
+	linux, _ := cc.ParseTarget("linux-arm64")
+	for _, c := range []struct {
+		e    cc.UnavailableError
+		want bool
+	}{
+		{cc.UnavailableError{Module: "vex:crypto", Target: android}, true},
+		{cc.UnavailableError{Module: "vex:net", Target: android}, false},
+		{cc.UnavailableError{Module: "vex:crypto", Target: linux}, false},
+	} {
+		if got := knownUnavailable(&c.e); got != c.want {
+			t.Errorf("%v: got %v, want %v", c.e.Error(), got, c.want)
+		}
+	}
+}
