@@ -95,11 +95,18 @@ jobs:
         run: echo "VEX_SYSROOT_ANDROID_ARM64=$RUNNER_TEMP/openssl-android-arm64" >> "$GITHUB_ENV"
       - name: Format
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
-      # A script CI or the release runs must stay executable in git.
+      # Every script stays executable in git: a .sh file or one that starts
+      # with #! and is kept as 100644 fails where CI or a user runs it.
       - name: Scripts are executable
         run: |
-          bad=$(git ls-files -s 'tools/*.sh' | awk '$1 != "100755" { print $4 }')
-          test -z "$bad" || { echo "not executable in git: $bad"; exit 1; }
+          bad=$(git ls-files -s | while read -r mode _ _ file; do
+            [ "$mode" = 100644 ] || continue
+            case $file in
+            *.sh) echo "$file" ;;
+            *) [ "$(head -c 2 "$file")" = "#!" ] && echo "$file" ;;
+            esac
+          done)
+          test -z "$bad" || { echo "not executable in git:"; echo "$bad"; exit 1; }
       - name: Vet
         run: go vet ./...
       # ./cmd/vex and ./tests each take close to 10 minutes on a busy runner,
