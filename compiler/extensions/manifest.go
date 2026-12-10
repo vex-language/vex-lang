@@ -72,7 +72,7 @@ func Parse(file, src string, reserved Reserved) (*Extension, []error) {
 			}
 			table = strings.TrimSpace(line[1 : len(line)-1])
 			switch table {
-			case "extension", "project", "packages":
+			case "extension", "project", "packages", "hooks":
 				if seenTables[table] {
 					fail(n, "[%s] is already given above", table)
 				}
@@ -81,7 +81,7 @@ func Parse(file, src string, reserved Reserved) (*Extension, []error) {
 					e.Claim = &Claim{}
 				}
 			default:
-				fail(n, "unknown table [%s]; an extension has [extension], [project] and [packages]", table)
+				fail(n, "unknown table [%s]; an extension has [extension], [project], [packages] and [hooks]", table)
 				table = ""
 			}
 			continue
@@ -122,6 +122,18 @@ func Parse(file, src string, reserved Reserved) (*Extension, []error) {
 			} else {
 				e.Claim.Commands = list
 			}
+			continue
+		}
+		if table == "hooks" {
+			if key != "after-get" {
+				fail(n, "unknown key '%s' in [hooks]; the hook is after-get", key)
+				continue
+			}
+			if val != "true" && val != "false" {
+				fail(n, "the value of '%s' must be true or false", key)
+				continue
+			}
+			e.Hooks.AfterGet = val == "true"
 			continue
 		}
 		if table == "project" && key == "table" {
