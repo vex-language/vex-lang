@@ -102,7 +102,7 @@ func (s *server) run() error {
 		}
 		s.handle(m)
 		if len(msgs) == 0 {
-			s.refreshAll()
+			s.refreshSafely()
 		}
 		if err := s.out.failed(); err != nil {
 			return fmt.Errorf("writing to the editor: %w", err)
@@ -115,6 +115,18 @@ func (s *server) run() error {
 		return nil
 	}
 	return fmt.Errorf("the editor closed the connection without shutdown")
+}
+
+// Checks the open documents again, as [server.refreshAll] does; a panic
+// while checking them is logged to the editor instead of stopping the
+// server.
+func (s *server) refreshSafely() {
+	defer func() {
+		if r := recover(); r != nil {
+			s.out.notify("window/logMessage", map[string]any{"type": 1, "message": fmt.Sprintf("internal error: %v\n%s", r, debug.Stack())})
+		}
+	}()
+	s.refreshAll()
 }
 
 // Handles one message, answering it when it is a request. A panic while
