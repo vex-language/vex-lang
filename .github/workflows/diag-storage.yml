@@ -1,0 +1,53 @@
+name: Diag storage on Windows
+
+on:
+  push:
+    branches: [diag/qemu-vss]
+
+jobs:
+  storage:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      LLVM_MINGW: llvm-mingw-20261117-ucrt-x86_64
+      LLVM_MINGW_SHA256: 4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: vexmain
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: vexmain/go.mod
+          cache-dependency-path: vexmain/go.mod
+      - name: Install LLVM-MinGW
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $zip = "$env:LLVM_MINGW.zip"
+          Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/$zip" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($hash -ne $env:LLVM_MINGW_SHA256) { throw "checksum mismatch for ${zip}: $hash" }
+          & "$env:SystemRoot\System32\tar.exe" -xf $zip
+          Remove-Item $zip
+          $bin = Join-Path $env:RUNNER_TEMP "$env:LLVM_MINGW\bin"
+          $bin >> $env:GITHUB_PATH
+          "CC=$(Join-Path $bin 'clang.exe')" >> $env:GITHUB_ENV
+      - name: Build vex
+        working-directory: vexmain
+        run: go build -o ../vex.exe ./cmd/vex
+      - name: Stress programs, 10 runs each
+        run: |
+          ./vex.exe build diag/stress.vx -o stress.exe
+          ./vex.exe build diag/opens.vx -o opens.exe
+          for i in $(seq 1 10); do RUN=s$i ./stress.exe; done 2>&1 | sort | uniq -c
+          for i in $(seq 1 10); do RUN=o$i ./opens.exe; done 2>&1 | sort | uniq -c
+      - name: The storage golden test, 20 runs
+        working-directory: vexmain
+        run: |
+          go test -count=20 -run 'TestExamples/storage$' ./tests 2>&1 | grep -E "database is locked|ok  |FAIL" | sort | uniq -c

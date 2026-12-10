@@ -1,0 +1,54 @@
+import "vex:fs"
+import "vex:isolate"
+import "vex:os"
+import "vex:storage"
+
+fn worker(dir: string, name: string, count: int, done: Channel<string>) {
+    let prefs = try storage.Storage.open("shared", directory: dir) catch e {
+        done.send("{name}: open: {e}")
+        return
+    }
+    for i in 0..count {
+        let n = try? prefs.getInt("{name}")
+        try prefs.setInt("{name}", (n ?? 0) + 1) catch e {
+            done.send("{name}: write {i}: {e}")
+            return
+        }
+        try prefs.setInt("{name} {i}", i) catch e {
+            done.send("{name}: write2 {i}: {e}")
+            return
+        }
+    }
+    prefs.close()
+    done.send("{name}: ok")
+}
+
+async fn main() throws {
+    let dir = (os.env("TEMP") ?? ".") + "\\p920-" + (os.env("RUN") ?? "0")
+    try fs.makeDir(dir)
+    let prefs = try storage.Storage.open("shared", directory: dir)
+    let done = Channel<string>()
+    let n = 6
+    for w in 0..n {
+        let name = "w{w}"
+        isolate.spawn(fn() { worker(dir, name, 100, done) })
+    }
+    var failed = 0
+    for i in 0..200 {
+        try prefs.setInt("main {i}", i) catch e {
+            println("main write {i}: {e}")
+            failed += 1
+            break
+        }
+    }
+    var replies: [string] = []
+    for _ in 0..n {
+        replies.push(await done.receive() ?? "closed")
+    }
+    replies.sort()
+    for r in replies {
+        if !r.endsWith(": ok") { failed += 1 }
+    }
+    println(replies.filter { r in !r.endsWith(": ok") }, failed)
+    prefs.close()
+}
