@@ -1,0 +1,18 @@
+// A generic function that gives an Iterable of its type parameter can't
+// take an optional for it; the call that chose it says so.
+fn twice<T>(x: T) -> Iterable<T> {
+    yield x
+    yield x
+}
+
+fn main() {
+    for v in twice(3) {
+        println(v)
+    }
+    let o: int? = nil
+    for v in twice(o) {
+        println(v)
+    }
+}
+
+// error: 13:14: twice can't take T = int?: Iterable<int?> can't hold optionals, since nil from next marks the end
