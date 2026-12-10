@@ -28,14 +28,19 @@ func needNDK(t *testing.T) {
 
 // Builds every example and test program for android-arm64 as a program,
 // which compiles and links the runtime and the standard library's C
-// against Android's C library. No device runs them. vex:crypto, which
-// has no system library to build on there, must fail with its message.
+// against Android's C library. No device runs them. Without OpenSSL for
+// Android, programs that use vex:crypto or vex:net must fail with a
+// message naming it, unless $VEX_C_LIBS_REQUIRED asks for every library.
 func TestAndroidBuilds(t *testing.T) {
 	needNDK(t)
 	if testing.Short() {
 		t.Skip("builds every program for Android")
 	}
 	system, _ := cc.ParseTarget("android-arm64")
+	openssl := cc.AndroidOpenSSL(system, "") != ""
+	if !openssl && os.Getenv("VEX_C_LIBS_REQUIRED") != "" {
+		t.Fatalf("no OpenSSL for android-arm64; build it with tools/android-openssl.sh and set $%s", system.SysrootVar())
+	}
 	paths, _ := filepath.Glob("../examples/*.vx")
 	more, _ := filepath.Glob("run/*.vx")
 	paths = append(paths, more...)
@@ -56,9 +61,9 @@ func TestAndroidBuilds(t *testing.T) {
 			}
 			exe := filepath.Join(t.TempDir(), name)
 			err = cc.CompileWith(src, exe, opts)
-			if slices.ContainsFunc(opts.Natives, func(n *cc.Native) bool { return n.Name == "vex:crypto" && !n.Dropped }) {
-				if err == nil || !strings.Contains(err.Error(), "vex:crypto isn't available for android-arm64 yet") {
-					t.Fatalf("vex:crypto: got %v", err)
+			if !openssl && slices.ContainsFunc(opts.Natives, func(n *cc.Native) bool { return (n.Name == "vex:crypto" || n.Name == "vex:net") && !n.Dropped }) {
+				if err == nil || !strings.Contains(err.Error(), "needs OpenSSL for android-arm64") {
+					t.Fatalf("without OpenSSL: got %v", err)
 				}
 				return
 			}
@@ -393,7 +398,7 @@ func TestKnownUnavailable(t *testing.T) {
 		e    cc.UnavailableError
 		want bool
 	}{
-		{cc.UnavailableError{Module: "vex:crypto", Target: android}, true},
+		{cc.UnavailableError{Module: "vex:crypto", Target: android}, false},
 		{cc.UnavailableError{Module: "vex:net", Target: android}, false},
 		{cc.UnavailableError{Module: "vex:crypto", Target: linux}, false},
 	} {

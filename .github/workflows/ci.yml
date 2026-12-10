@@ -80,6 +80,19 @@ jobs:
           fi
           echo "Using the NDK in $ndk"
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+      - name: Cache OpenSSL for Android
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        id: android-openssl
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/openssl-android-arm64
+          key: android-openssl-arm64-${{ hashFiles('tools/android-openssl.sh', 'tools/sdk/build.sh') }}
+      - name: Build OpenSSL for Android
+        if: runner.os == 'Linux' && runner.arch == 'X64' && steps.android-openssl.outputs.cache-hit != 'true'
+        run: tools/android-openssl.sh android-arm64 "$RUNNER_TEMP/openssl-android-arm64"
+      - name: Point the Android build tests at OpenSSL
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        run: echo "VEX_SYSROOT_ANDROID_ARM64=$RUNNER_TEMP/openssl-android-arm64" >> "$GITHUB_ENV"
       - name: Format
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: Vet

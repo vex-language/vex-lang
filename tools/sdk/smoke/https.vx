@@ -1,0 +1,6 @@
+import "vex:http"
+
+async fn main() throws {
+    let r = try await http.get("https://example.com/")
+    println(r.status)
+}

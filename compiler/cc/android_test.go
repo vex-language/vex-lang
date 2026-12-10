@@ -94,6 +94,10 @@ func TestParseAndroidAPI(t *testing.T) {
 }
 
 func TestAndroidArgs(t *testing.T) {
+	runningAs(t, filepath.Join(t.TempDir(), "bin", "vex"))
+	for _, arch := range []string{"arm64", "armv7", "x64"} {
+		t.Setenv(Target{OS: "android", Arch: arch}.SysrootVar(), "")
+	}
 	for _, c := range []struct {
 		arch, api, want string
 	}{
@@ -109,6 +113,54 @@ func TestAndroidArgs(t *testing.T) {
 		if !slices.Contains(args.back, "-Wl,-z,max-page-size=16384") || !slices.Contains(args.back, "-llog") {
 			t.Errorf("crossFor(%s) back = %v", tgt, args.back)
 		}
+	}
+}
+
+// OpenSSL for Android comes from --sysroot, then the variable, then the
+// SDK; its headers and libraries are added to the build and the static
+// libraries' paths to what the host links.
+func TestAndroidOpenSSL(t *testing.T) {
+	arm64 := Target{OS: "android", Arch: "arm64"}
+	sdk := t.TempDir()
+	runningAs(t, filepath.Join(sdk, "bin", "vex"))
+	t.Setenv(arm64.SysrootVar(), "")
+	if got := AndroidOpenSSL(arm64, ""); got != "" {
+		t.Errorf("with none: got %q", got)
+	}
+	if err := androidOpenSSLError(arm64, "", "vex:net"); err == nil || !strings.Contains(err.Error(), "vex:net needs OpenSSL for android-arm64") {
+		t.Errorf("with none: error %v", err)
+	}
+	bundled := filepath.Join(sdk, "toolchain", "sysroots", "android-arm64")
+	if err := os.MkdirAll(bundled, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := AndroidOpenSSL(arm64, ""); got != bundled {
+		t.Errorf("bundled: got %q, want %q", got, bundled)
+	}
+	if got := AndroidOpenSSL(Target{OS: "android", Arch: "x64"}, ""); got != "" {
+		t.Errorf("x64 with only arm64 bundled: got %q", got)
+	}
+	env := t.TempDir()
+	t.Setenv(arm64.SysrootVar(), env)
+	if got := AndroidOpenSSL(arm64, ""); got != env {
+		t.Errorf("variable: got %q, want %q", got, env)
+	}
+	flag := t.TempDir()
+	if got := AndroidOpenSSL(arm64, flag); got != flag {
+		t.Errorf("--sysroot: got %q, want %q", got, flag)
+	}
+	args, err := crossFor([]string{"clang"}, arm64, flag, "")
+	want := "--target=aarch64-linux-android26 -isystem " + filepath.Join(flag, "usr", "include") + " -L" + filepath.Join(flag, "usr", "lib")
+	if err != nil || strings.Join(args.front, " ") != want || args.sysroot != flag {
+		t.Errorf("crossFor = %v (sysroot %q), %v; want %s", args.front, args.sysroot, err, want)
+	}
+	opts := Options{Target: arm64, Output: Archive, Sysroot: flag, LinkArgs: []string{"-lssl", "-lcrypto"}}
+	lib := filepath.Join(flag, "usr", "lib")
+	if got := opts.HostLinkArgs(); !slices.Contains(got, filepath.Join(lib, "libssl.a")) || !slices.Contains(got, filepath.Join(lib, "libcrypto.a")) || slices.Contains(got, "-lssl") {
+		t.Errorf("HostLinkArgs() = %v", got)
+	}
+	if opts.LinkArgs[0] != "-lssl" {
+		t.Errorf("HostLinkArgs changed LinkArgs: %v", opts.LinkArgs)
 	}
 }
 
