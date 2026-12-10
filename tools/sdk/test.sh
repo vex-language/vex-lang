@@ -53,7 +53,7 @@ status=0
 vex doctor -v >doctor.txt || status=$?
 cat doctor.txt
 [ "$status" = 0 ] || { echo "error: vex doctor failed" >&2; exit 1; }
-if [ -d "$sdk/toolchain" ] && ! grep -q "bundled with the Vex SDK" doctor.txt; then
+if [ -d "$sdk/toolchain/bin" ] && ! grep -q "bundled with the Vex SDK" doctor.txt; then
 	echo "error: vex didn't choose the SDK's toolchain" >&2
 	exit 1
 fi
@@ -73,18 +73,42 @@ fi
 vex test project | tr -d '\r' | tee test.txt
 grep -q "1 test: 1 passed, 0 failed" test.txt
 
-# Cross builds with the sysroots the SDK bundles for other processors.
+# Cross builds with the sysroots the SDK bundles for other processors,
+# and for Android, OpenSSL for each target, built against when an NDK is
+# installed.
+ndk=${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_ROOT:-}}}
+[ -n "$ndk" ] && export ANDROID_NDK_HOME="$ndk"
+for target in android-arm64 android-armv7 android-x64; do
+	for lib in libssl.a libcrypto.a; do
+		[ -f "$sdk/toolchain/sysroots/$target/usr/lib/$lib" ] || { echo "error: the SDK has no $lib for $target" >&2; exit 1; }
+	done
+done
 for sysroot in "$sdk"/toolchain/sysroots/*/; do
 	[ -d "$sysroot" ] || continue
 	target=$(basename "$sysroot")
+	flags=
+	ext=
+	progs="hello crypto"
 	case $target in
 	linux-x64) machine=3e00 ;;
 	linux-arm64) machine=b700 ;;
+	android-*)
+		if [ -z "$ndk" ]; then
+			echo "No Android NDK: skipping the $target build"
+			continue
+		fi
+		flags=--shared ext=.so progs="crypto https"
+		case $target in
+		android-arm64) machine=b700 ;;
+		android-armv7) machine=2800 ;;
+		android-x64) machine=3e00 ;;
+		esac
+		;;
 	*) echo "error: unknown sysroot $target" >&2; exit 1 ;;
 	esac
-	for prog in hello crypto; do
-		vex build --target "$target" "$prog.vx" -o "$prog-$target"
-		same "$(od -An -tx1 -j18 -N2 "$prog-$target" | tr -d ' \n')" "$machine" "the processor of $prog built for $target"
+	for prog in $progs; do
+		vex build --target "$target" $flags "$prog.vx" -o "$prog-$target$ext"
+		same "$(od -An -tx1 -j18 -N2 "$prog-$target$ext" | tr -d ' \n')" "$machine" "the processor of $prog built for $target"
 	done
 done
 
