@@ -143,7 +143,14 @@ func UpdateCached(dir string, proj *modules.Project, flags []string, cache strin
 
 // Writes [data] to [path] through a temporary file beside it, so a build
 // running alongside reads the old file or the new one, never half of it.
+// Builds writing the same file at once write the same bytes, so a file
+// that already holds them is left alone, and a rename Windows keeps
+// refusing while others read the file counts when one of them got there
+// first.
 func writeFile(path string, data []byte) error {
+	if sameContent(path, data) {
+		return nil
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*.tmp")
 	if err != nil {
 		return err
@@ -160,6 +167,15 @@ func writeFile(path string, data []byte) error {
 	}
 	if werr != nil {
 		os.Remove(tmp.Name())
+		if sameContent(path, data) {
+			return nil
+		}
 	}
 	return werr
+}
+
+// Reports whether the file at [path] holds exactly [data].
+func sameContent(path string, data []byte) bool {
+	old, err := fsretry.ReadFile(path)
+	return err == nil && bytes.Equal(old, data)
 }
