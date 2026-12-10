@@ -5,6 +5,9 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -215,6 +218,9 @@ func writeFile(path string, data []byte) error {
 		os.Remove(tmp.Name())
 		if sameContent(path, data) {
 			return nil
+		}
+		if errors.Is(werr, fs.ErrPermission) {
+			werr = fmt.Errorf("can't replace %s while another program has it open: %w", path, werr)
 		}
 	}
 	return werr
