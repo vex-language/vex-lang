@@ -198,7 +198,7 @@ pub struct Database {
             let name = "vex_{savepoints}"
             try execute("SAVEPOINT {name}")
             try body() catch e {
-                if !cAutocommit(db) {
+                if h != nil && !cAutocommit(db) {
                     try? execute("ROLLBACK TO {name}")
                     try? execute("RELEASE {name}")
                 }
@@ -206,20 +206,29 @@ pub struct Database {
                 throw e
             }
             savepoints -= 1
+            // A body that closed the connection leaves nothing to release.
+            if h == nil {
+                throw .closed
+            }
             try execute("RELEASE {name}")
             return
         }
-        // IMMEDIATE takes the write lock now, so two connections never both
-        // read and then wait for each other to write.
+        // BEGIN first takes this program's turn to write the file, then
+        // IMMEDIATE takes SQLite's write lock now, so two connections never
+        // both read and then wait for each other to write.
         try execute("BEGIN IMMEDIATE")
         try body() catch e {
-            if !cAutocommit(db) {
+            if h != nil && !cAutocommit(db) {
                 try? execute("ROLLBACK")
             }
             throw e
         }
+        // A body that closed the connection leaves nothing to commit.
+        if h == nil {
+            throw .closed
+        }
         try execute("COMMIT") catch e {
-            if !cAutocommit(db) {
+            if h != nil && !cAutocommit(db) {
                 try? execute("ROLLBACK")
             }
             throw e
