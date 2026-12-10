@@ -5,6 +5,9 @@
 /// device (`/dev/gpiochipN`); PWM channels through `/sys/class/pwm`. On
 /// other systems programs still build, and opening a chip, pin or channel
 /// throws an Error saying that GPIO needs Linux.
+///
+/// Android runs Linux, so opening tries the chip there too. A phone
+/// without root gives programs no access to it, and the Error says so.
 
 extern fn cError() -> string as "vxh_gpio_error"
 extern fn cSupported() -> bool as "vxh_gpio_supported"

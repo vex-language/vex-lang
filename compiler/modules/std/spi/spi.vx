@@ -4,6 +4,9 @@
 /// A device is a spidev file such as `/dev/spidev0.0`: bus 0, chip select
 /// 0. On other systems programs still build, and opening a device throws
 /// an Error saying that SPI needs Linux.
+///
+/// Android runs Linux, so opening tries the device there too. A phone
+/// without root gives programs no access to it, and the Error says so.
 
 extern fn cError() -> string as "vxh_spi_error"
 extern fn cOpen(path: string, mode: int, lsbFirst: bool, bits: int, speedHz: int) -> int as "vxh_spi_open"
