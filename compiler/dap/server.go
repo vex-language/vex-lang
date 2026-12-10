@@ -122,8 +122,16 @@ type thread struct {
 	Name string `json:"name"`
 }
 
-// Handles the request [m] and reports whether the session is over.
-func (s *session) handle(m *message) bool {
+// Handles the request [m] and reports whether the session is over. A
+// panic, which is a bug in vex, fails the request instead of ending the
+// session.
+func (s *session) handle(m *message) (over bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.w.respond(m, nil, fmt.Sprintf("internal error in the debugger: %v; this is a bug in vex, please report it", r))
+			over = false
+		}
+	}()
 	switch m.Command {
 	case "initialize":
 		s.w.respond(m, map[string]any{
