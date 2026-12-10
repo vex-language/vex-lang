@@ -160,12 +160,16 @@ func TestExamples(t *testing.T) {
 		device := openDevice(t, system)
 		runProgram = device.run
 	}
+	// Cleanup runs once the parallel subtests are done; the summary goes
+	// to standard output so it isn't tied to one test's log.
 	var skipped skipList
 	t.Cleanup(func() {
+		sort.Strings(skipped.names)
+		list := ""
 		if len(skipped.names) > 0 {
-			sort.Strings(skipped.names)
-			t.Logf("skipped %d for modules unavailable on %s: %s", len(skipped.names), system, strings.Join(skipped.names, ", "))
+			list = ": " + strings.Join(skipped.names, ", ")
 		}
+		fmt.Printf("TestExamples on %s: skipped %d for unavailable modules%s\n", system, len(skipped.names), list)
 	})
 	paths, _ := filepath.Glob("../examples/*.vx")
 	if len(paths) == 0 {

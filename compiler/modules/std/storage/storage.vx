@@ -50,10 +50,11 @@ pub fn appName() -> string => cAppName
 /// in `%APPDATA%` on Windows, or the folder `VEX_DATA_DIR` names when it is
 /// set, as tests do.
 ///
-/// On Android an app's host sets `VEX_DATA_DIR` to the app's files folder
-/// before any Vex code runs. A program started from a shell, as through
-/// adb, uses the app's folder in `$TMPDIR`, or in `/data/local/tmp` when
-/// that isn't set.
+/// On Android an app's host is expected to set `VEX_DATA_DIR` to the
+/// app's files folder before Vex starts. Without it an app falls back to
+/// the folders below, which it can't write to. A program started from a
+/// shell, as through adb, uses the app's folder in `$TMPDIR`, or in
+/// `/data/local/tmp` when that isn't set.
 pub fn dataDirectory() -> string {
     if let dir = os.env("VEX_DATA_DIR"), dir != "" {
         return dir
