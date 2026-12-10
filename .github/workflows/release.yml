@@ -4,8 +4,9 @@ name: Release
 # cross builds, signs and checksums them, tests each on a fresh machine,
 # and attaches them to the GitHub release of the tag. Each archive that
 # can run on its builder also runs tools/smoke.sh. Signing and publishing
-# steps run only when their secrets are set; a manual run publishes
-# nothing.
+# steps need their secrets: on a tag push the Homebrew and winget jobs fail
+# without them. A manual run publishes nothing, and its brew-check job
+# installs the published formula of the version given.
 
 on:
   push:
@@ -15,6 +16,9 @@ on:
       version:
         description: Version to stamp, such as 0.2.0 (default a dev version); nothing is published
         required: false
+      brew-check:
+        description: Only install the published Homebrew formula and check it reports this version, such as 0.3.1
+        required: false
 
 permissions:
   contents: read
@@ -22,6 +26,8 @@ permissions:
 jobs:
   build:
     name: build (${{ matrix.target }})
+    # A brew-check run only checks the published formula.
+    if: github.event_name != 'workflow_dispatch' || inputs.brew-check == ''
     strategy:
       fail-fast: false
       matrix:
@@ -251,8 +257,8 @@ jobs:
       - name: Update the formula in vex-language/homebrew-tap
         run: |
           if [ -z "$HOMEBREW_TAP_KEY" ]; then
-            echo "::notice::HOMEBREW_TAP_KEY isn't set; the Homebrew formula wasn't updated"
-            exit 0
+            echo "::error::HOMEBREW_TAP_KEY isn't set, so the Homebrew formula can't be updated for this release"
+            exit 1
           fi
           version=${GITHUB_REF_NAME#v}
           sum() { awk -v f="vex-sdk-$version-$1" '$2 == f { print $1 }' dist/SHA256SUMS; }
@@ -309,8 +315,30 @@ jobs:
         shell: pwsh
         run: |
           if (-not $env:WINGET_TOKEN) {
-            Write-Output "::notice::WINGET_TOKEN isn't set; no winget pull request was opened"
-            exit 0
+            Write-Output "::error::WINGET_TOKEN isn't set, so no winget pull request can be opened for this release"
+            exit 1
           }
           Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
           .\wingetcreate.exe submit --token $env:WINGET_TOKEN $env:MANIFEST_DIR
+
+  brew-check:
+    name: brew check
+    needs: homebrew
+    if: always() && (github.ref_type == 'tag' && needs.homebrew.result == 'success' || github.event_name == 'workflow_dispatch' && inputs.brew-check != '')
+    runs-on: macos-latest
+    steps:
+      - name: Install the formula from the tap and test it
+        env:
+          WANT: ${{ github.ref_type == 'tag' && github.ref_name || inputs.brew-check }}
+        run: |
+          want=${WANT#v}
+          brew tap vex-language/tap
+          brew trust vex-language/tap
+          brew install vex-language/tap/vex
+          brew test vex
+          got=$(vex version)
+          echo "$got"
+          case "$got" in
+          "vex $want"|"vex $want "*) ;;
+          *) echo "::error::brew installed '$got', not vex $want"; exit 1 ;;
+          esac
