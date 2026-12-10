@@ -20,6 +20,13 @@ root=$(mktemp -d "${TMPDIR:-/tmp}/vex-smoke.XXXXXX") || exit 2
 trap 'rm -rf "$root"' EXIT
 trap 'exit 130' INT TERM
 
+# The Android SDK is found from the real home, before HOME moves.
+if [ -z "${ANDROID_HOME:-}${ANDROID_SDK_ROOT:-}${ANDROID_NDK_HOME:-}${ANDROID_NDK_ROOT:-}" ]; then
+	for d in "$HOME/Library/Android/sdk" "$HOME/Android/Sdk"; do
+		[ -d "$d" ] && export ANDROID_HOME="$d" && break
+	done
+fi
+
 home=$root/home
 mkdir -p "$home/.cache" "$home/.config" "$home/.local/share" "$root/tmp" "$root/work"
 export HOME="$home"
@@ -140,6 +147,35 @@ build_hello() {
 	has "$root/out" "Hello, world!"
 }
 
+# Prints why a phone target can't be built here, or nothing when it can.
+ios_sim_missing() {
+	[ "$(uname -s)" = Darwin ] || { echo "not macOS"; return; }
+	xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1 || echo "no iOS simulator SDK (xcrun --sdk iphonesimulator)"
+}
+
+android_missing() {
+	for ndk in "${ANDROID_NDK_HOME:-}" "${ANDROID_NDK_ROOT:-}" "${ANDROID_HOME:-}/ndk/"* "${ANDROID_SDK_ROOT:-}/ndk/"*; do
+		[ -n "$ndk" ] && [ -d "$ndk/toolchains/llvm" ] && return
+	done
+	echo "no Android NDK found"
+}
+
+build_ios_sim() {
+	cd "$root/work/hello" || exit 1
+	t=ios-sim-arm64
+	[ "$(uname -m)" = arm64 ] || t=ios-sim-x64
+	vex build --archive --target $t -o hello-ios-sim.a >"$root/out" 2>&1 || die "vex build --archive --target $t failed: $(cat "$root/out")"
+	[ -f hello-ios-sim.a ] || die "vex build --archive --target $t wrote no hello-ios-sim.a"
+	lipo -info hello-ios-sim.a >"$root/out" 2>&1 || die "hello-ios-sim.a isn't a library: $(cat "$root/out")"
+}
+
+build_android() {
+	cd "$root/work/hello" || exit 1
+	vex build --target android-arm64 -o hello-android >"$root/out" 2>&1 || die "vex build --target android-arm64 failed: $(cat "$root/out")"
+	[ -f hello-android ] || die "vex build --target android-arm64 wrote no hello-android"
+	file hello-android | grep -q "ELF 64-bit.*aarch64\|ARM aarch64" || die "hello-android isn't an arm64 ELF: $(file hello-android)"
+}
+
 new_lib() {
 	cd "$root/work" || exit 1
 	vex new --lib mylib >"$root/out" 2>&1 || die "vex new --lib failed: $(cat "$root/out")"
@@ -196,6 +232,10 @@ step "new hello" new_hello
 step "run hello" run_hello
 step "test hello" test_hello
 step "build hello and run it" build_hello
+why=$(ios_sim_missing)
+if [ -z "$why" ]; then step "build hello as an ios-sim library" build_ios_sim; else echo "skip build hello as an ios-sim library: $why"; fi
+why=$(android_missing)
+if [ -z "$why" ]; then step "build hello for android-arm64" build_android; else echo "skip build hello for android-arm64: $why"; fi
 step "new --lib mylib" new_lib
 step "test mylib" test_lib
 step "check mylib" check_lib
