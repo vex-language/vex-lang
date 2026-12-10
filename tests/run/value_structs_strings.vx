@@ -1,8 +1,15 @@
 // Structs of `let` fields holding strings are values: they live inline in
 // lists, fields, optionals, records, enum cases, closures and futures, and
-// the collector still finds the text they point to.
+// the collector still finds the text they point to. Under VEX_GC_STRESS,
+// which collects on every allocation, the lists are a tenth the size, so
+// the quadratic work stays within the time limit under qemu; that output
+// is value_structs_strings.stress.out.
 import "vex:isolate"
+import "vex:os"
 import "vex:runtime"
+
+/// How many fonts the lists hold.
+let size = if os.env("VEX_GC_STRESS") != nil { 200 } else { 2000 }
 
 struct Font: Equatable {
     let family: string = "System"
@@ -59,14 +66,14 @@ async fn main() {
 
     // Lists hold them inline; the strings survive collections.
     var fonts: [Font] = []
-    for i in 0..2000 { fonts.push(made(i)) }
+    for i in 0..size { fonts.push(made(i)) }
     var junk: [string] = []
-    for i in 0..20000 { junk.push("junk {i}") }
-    println(describe(fonts[0]), describe(fonts[1]), describe(fonts[1999]), junk.len)
+    for i in 0..size * 10 { junk.push("junk {i}") }
+    println(describe(fonts[0]), describe(fonts[1]), describe(fonts[size - 1]), junk.len)
     println(fonts.filter { f in f.fallback != nil }.len, fonts.map { f in f.family.len }.reduce(0) { a, b in a + b })
-    println(fonts.contains(made(1234)), fonts.indexOf(made(77)) ?? -1)
+    println(fonts.contains(made(size * 6 / 10)), fonts.indexOf(made(77)) ?? -1)
     let sorted = fonts.sorted(by: fn(a, b) => a.family < b.family)
-    println(sorted[0].family, sorted[1].family, sorted[1999].family)
+    println(sorted[0].family, sorted[1].family, sorted[size - 1].family)
 
     // Fields of heap structs, optionals and assignment.
     var node = Node(style: TextStyle(font: made(5), label: "title-{n}"))
@@ -101,7 +108,7 @@ async fn main() {
     let captured = made(11)
     let show = fn() -> string => describe(captured)
     var more: [string] = []
-    for i in 0..5000 { more.push("more {i}") }
+    for i in 0..size * 5 / 2 { more.push("more {i}") }
     println(show(), describe(await later(made(12))), more.len)
 
     // Copies cross isolates.
