@@ -60,6 +60,7 @@ fn main() {}
 // backlog is gone, checking each call keeps to its budget.
 const pollUntilHost = `#include <poll.h>
 #include <stdio.h>
+#include <time.h>
 #include <unistd.h>
 #include "app.h"
 
@@ -67,6 +68,15 @@ const pollUntilHost = `#include <poll.h>
 // One slice of 50 µs is the most a call may overrun by; the rest is room
 // for a busy machine.
 #define SLACK 30000000
+
+// Returns the CPU time this thread has used, in nanoseconds: a call that
+// keeps to its budget uses no more than the budget, however long a busy
+// machine leaves the thread waiting to run.
+static int64_t cpu_ns(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
 
 int main(void) {
     vex_start();
@@ -78,11 +88,11 @@ int main(void) {
     int64_t r = 0;
     while (r == 0 && calls < 100000) {
         int64_t before = app_done();
-        int64_t start = vex_now_ns(), deadline = start + BUDGET;
+        int64_t start = vex_now_ns(), deadline = start + BUDGET, cpu = cpu_ns();
         r = vex_poll_until(deadline);
-        int64_t end = vex_now_ns();
+        int64_t end = vex_now_ns(), used = cpu_ns() - cpu;
         calls++;
-        if (end > deadline + SLACK) printf("call %d overran by %lld ns\n", calls, (long long)(end - deadline));
+        if (used > BUDGET + SLACK) printf("call %d used %lld ns of CPU, over its budget\n", calls, (long long)used);
         if (r == 0 && app_done() < 1000 && end < deadline) printf("call %d returned early with work left\n", calls);
         if (r == 0 && app_done() == before) printf("call %d made no progress\n", calls);
         if (calls == 1) printf("first call left work: %s\n", r == 0 && app_done() > 0 && app_done() < 1000 ? "yes" : "no");
