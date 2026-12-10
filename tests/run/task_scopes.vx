@@ -10,9 +10,24 @@ async fn save(n: int) -> int {
     return n * 10
 }
 
+/// The gate the tap's save waits on, opened once the tap is cancelled, so
+/// the save finishes after that whatever the timing.
+let gate = Channel<bool>()
+
+/// A channel that gets a value once the tap waits.
+let tapWaiting = Channel<bool>()
+
+async fn heldSave() -> int {
+    defer { println("save 1 ends") }
+    let _ = await gate.receive()
+    println("saved 1")
+    return 10
+}
+
 async fn tap() {
-    let f = store.launch { await save(1) }
+    let f = store.launch { await heldSave() }
     println("tap waits")
+    tapWaiting.send(true)
     println("tap got {await f}")
 }
 
@@ -42,9 +57,10 @@ fn startFromPlainCode(scope: TaskScope) -> Future<int> {
 async fn main() throws {
     // The tap's cancellation doesn't reach the task it launched.
     let t = tap()
-    await time.sleep(5)
+    let _ = await tapWaiting.receive()
     t.cancel()
     println("tap cancelled: {t.isCancelled}, live: {store.taskCount}")
+    gate.send(true)
     await store.join()
     println("joined, live: {store.taskCount}")
 

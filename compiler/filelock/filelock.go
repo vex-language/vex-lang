@@ -20,6 +20,11 @@ const (
 
 	// Exclusive, but gives up at once when another process holds the lock.
 	try
+
+	// Like try, for a file whose holder writes text into it that others
+	// read: on Windows the lock covers a byte past any text, since other
+	// handles can't read a locked byte.
+	tryText
 )
 
 // Waits until this process holds the lock on the file at [path], creating
@@ -48,9 +53,9 @@ func TryLock(path string) (unlock func(), ok bool, err error) {
 // Takes the exclusive lock on the file at [path] like [TryLock], and also
 // returns the locked file, through which the holder may write what it
 // tells others about itself. Windows lets only that handle write the
-// locked part.
+// locked part, so the lock covers a byte far past the text.
 func TryLockFile(path string) (f *os.File, unlock func(), ok bool, err error) {
-	return take(path, try)
+	return take(path, tryText)
 }
 
 // Takes the lock on [path] in mode [m]. A lock on a file that was removed

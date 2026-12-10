@@ -108,12 +108,15 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y lld qemu-user
           tools/sysroot.sh linux-armv7 "$RUNNER_TEMP/sysroot-linux-armv7"
           echo "VEX_SYSROOT_LINUX_ARMV7=$RUNNER_TEMP/sysroot-linux-armv7" >> "$GITHUB_ENV"
+      # Two programs at a time: four emulated programs under VEX_GC_STRESS,
+      # with clang building others, outran the 3-minute limit per program
+      # (flake ledger rows 36 and 39).
       - name: Run the examples and tests/run built for 32-bit ARM under qemu-arm
-        run: go test -count=1 ./tests -run TestExamples -target linux-armv7 -runner qemu-arm
+        run: go test -count=1 ./tests -run TestExamples -target linux-armv7 -runner qemu-arm -parallel 2
       - name: Run them again in Thumb mode
         env:
           VEX_CFLAGS: -mthumb
-        run: go test -count=1 ./tests -run TestExamples -target linux-armv7 -runner qemu-arm
+        run: go test -count=1 ./tests -run TestExamples -target linux-armv7 -runner qemu-arm -parallel 2
 
   windows:
     name: test (windows-latest, clang)

@@ -1,14 +1,19 @@
 package adb
 
 import (
+	"bufio"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/vex-language/vex-lang/compiler/filelock"
 )
 
 // Runs held by two runners at once take turns: the second waits for the
@@ -57,58 +62,107 @@ func TestLockDeviceSerializes(t *testing.T) {
 	}
 }
 
+// The text a holder in another process writes, as vex-ui's tools do.
+const heldText = "holder=vex-ui:android-batch\npid=4242\nstart=2026-12-10T09:53:57Z\npurpose=e2e tests\nuntil=2026-12-10T10:53:57Z\n"
+
+// Not a test: run by [startHolder] in a process of its own, it holds the
+// lock file $VEX_TEST_HOLD_LOCK with [heldText] until killed.
+func TestHelperHoldLock(t *testing.T) {
+	path := os.Getenv("VEX_TEST_HOLD_LOCK")
+	if path == "" {
+		t.Skip("run by startHolder")
+	}
+	f, _, ok, err := filelock.TryLockFile(path)
+	if err != nil || !ok {
+		fmt.Println("not held:", err)
+		os.Exit(1)
+	}
+	f.Truncate(0)
+	f.WriteAt([]byte(heldText), 0)
+	fmt.Println("held")
+	time.Sleep(time.Minute)
+	os.Exit(0)
+}
+
+// Starts [cmd], a process that holds the lock, and waits until it says
+// so; it is killed when the test ends, and by the returned function.
+func startHolder(t *testing.T, cmd *exec.Cmd) (kill func()) {
+	t.Helper()
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	kill = func() { cmd.Process.Kill(); cmd.Wait() }
+	t.Cleanup(kill)
+	line, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil || line != "held\n" {
+		t.Fatalf("the holder didn't start: %q, %v", line, err)
+	}
+	return kill
+}
+
 // A device another process holds makes the wait run out with an error
-// naming the holder, as written by tools such as vex-ui's.
+// naming the holder; once that process ends, the device is free whatever
+// the file says.
 func TestLockDeviceNamesHolder(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("VEX_DEVICE_LOCK_DIR", dir)
+	t.Setenv("VEX_DEVICE_LOCK_WAIT", "1")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperHoldLock$")
+	cmd.Env = append(os.Environ(), "VEX_TEST_HOLD_LOCK="+filepath.Join(dir, "SERIAL2.lock"))
+	kill := startHolder(t, cmd)
+	checkHeld(t, "SERIAL2")
+	kill()
+	unlock, err := LockDevice("SERIAL2", "test", "after", 0)
+	if err != nil {
+		t.Fatalf("after the holder ended: %v", err)
+	}
+	unlock()
+}
+
+// The lock is the flock other tools take, such as vex-ui's in Python.
+func TestLockDeviceWithFlockTool(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("flock is for macOS and Linux")
+	}
 	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("needs python3 to hold the lock from another process")
+		t.Skip("needs python3")
 	}
 	dir := t.TempDir()
 	t.Setenv("VEX_DEVICE_LOCK_DIR", dir)
 	t.Setenv("VEX_DEVICE_LOCK_WAIT", "1")
-	path := filepath.Join(dir, "SERIAL2.lock")
-	holder := exec.Command("python3", "-c", `
+	cmd := exec.Command("python3", "-c", `
 import fcntl, sys, time
 f = open(sys.argv[1], "a+")
 fcntl.flock(f, fcntl.LOCK_EX)
 f.seek(0); f.truncate()
-f.write("holder=vex-ui:android-batch\npid=4242\nstart=2026-12-10T09:53:57Z\npurpose=e2e tests\nuntil=2026-12-10T10:53:57Z\n"); f.flush()
+f.write(sys.argv[2]); f.flush()
 print("held", flush=True)
-time.sleep(30)
-`, path)
-	out, err := holder.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := holder.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { holder.Process.Kill(); holder.Wait() })
-	buf := make([]byte, 5)
-	if _, err := out.Read(buf); err != nil || string(buf) != "held\n" {
-		t.Fatalf("the holder didn't start: %q, %v", buf, err)
-	}
+time.sleep(60)
+`, filepath.Join(dir, "SERIAL3.lock"), heldText)
+	startHolder(t, cmd)
+	checkHeld(t, "SERIAL3")
+}
+
+// Checks that the device [serial], held by another process with
+// [heldText], is refused after about a second, naming the holder.
+func checkHeld(t *testing.T, serial string) {
+	t.Helper()
 	start := time.Now()
-	_, err = LockDevice("SERIAL2", "test", "unit test", 0)
+	_, err := LockDevice(serial, "test", "unit test", 0)
 	if err == nil {
 		t.Fatal("got the device another process holds")
 	}
-	want := "device SERIAL2 is in use by vex-ui:android-batch (pid 4242, since 2026-12-10T09:53:57Z, until 2026-12-10T10:53:57Z: e2e tests); waited 1s"
+	want := "device " + serial + " is in use by vex-ui:android-batch (pid 4242, since 2026-12-10T09:53:57Z, until 2026-12-10T10:53:57Z: e2e tests); waited 1s"
 	if !strings.Contains(err.Error(), want) {
 		t.Errorf("got %q, want it to contain %q", err, want)
 	}
 	if d := time.Since(start); d < time.Second || d > 5*time.Second {
 		t.Errorf("waited %v, want about 1 s", d)
 	}
-
-	// Once the holder ends, the device is free, whatever the file says.
-	holder.Process.Kill()
-	holder.Wait()
-	unlock, err := LockDevice("SERIAL2", "test", "after", 0)
-	if err != nil {
-		t.Fatalf("after the holder ended: %v", err)
-	}
-	unlock()
 }
 
 // The wait is a duration or a number of seconds; anything else is an
