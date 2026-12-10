@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -151,20 +152,49 @@ func claimed(name string, args []string, stdout, stderr io.Writer) (int, bool) {
 	if e == nil && !app {
 		return 0, false
 	}
+	// The tools that pass --json read errors as JSON lines; vex writes one
+	// for each way it fails before the extension runs.
+	jsonOut := slices.Contains(args, "--json")
 	if set.Err() != nil {
-		return reportExtensions(set, stderr), true
+		var b strings.Builder
+		code := reportExtensions(set, &b)
+		return failBeforeHandOff(b.String(), code, jsonOut, stdout, stderr), true
 	}
 	if e == nil {
-		fmt.Fprintf(stderr, "vex: %s has [%s], which makes the project an app of the app framework, but no extension\n"+
+		msg := fmt.Sprintf("vex: %s has [%s], which makes the project an app of the app framework, but no extension\n"+
 			"installed in %s claims it, so vex %s can't build it.\n"+
 			"Install the Vex UI SDK, which is vex with the ui extension inside, and run its vex %s.\n",
 			filepath.Join(dir, modules.ProjectFile), extensions.ClaimTable, filepath.Join(set.Root, extensions.Folder), name, name)
-		return exitError, true
+		return failBeforeHandOff(msg, exitError, jsonOut, stdout, stderr), true
 	}
 	if !slices.Contains(e.Claim.Commands, name) {
 		return 0, false
 	}
+	if e.Err != nil {
+		return failBeforeHandOff(fmt.Sprintf("vex: %v\n", e.Err), exitError, jsonOut, stdout, stderr), true
+	}
+	if _, err := exec.LookPath(e.Executable()); err != nil {
+		return failBeforeHandOff(fmt.Sprintf("vex: can't run the extension %s (%s): %v\n", e.Name, e.Executable(), err), exitError, jsonOut, stdout, stderr), true
+	}
 	return handOff(set, e, append([]string{name}, args...), stdout, stderr), true
+}
+
+// Reports [msg], why vex failed with [code] before handing a command to
+// an extension, on [stderr], and with [jsonOut] also as the error event
+// of the tools' JSON lines protocol on [stdout], and returns [code].
+func failBeforeHandOff(msg string, code int, jsonOut bool, stdout, stderr io.Writer) int {
+	fmt.Fprint(stderr, msg)
+	if jsonOut {
+		event := struct {
+			Event   string `json:"event"`
+			Message string `json:"message"`
+			Code    int    `json:"code"`
+			Source  string `json:"source"`
+		}{"error", strings.TrimSpace(strings.TrimPrefix(msg, "vex: ")), code, "vex"}
+		line, _ := json.Marshal(event)
+		fmt.Fprintf(stdout, "%s\n", line)
+	}
+	return code
 }
 
 // Reports whether a project file with the tables [tables] may be claimed
