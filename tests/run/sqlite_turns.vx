@@ -242,6 +242,17 @@ async fn exits(dir: string) throws {
     try db.execute("COMMIT")
     println("after commit:", await probe(asks, answers, "probe after commit"))
 
+    // So does one whose BEGIN follows comments, deferred or IMMEDIATE.
+    try db.execute("-- note\nBEGIN")
+    try db.execute("INSERT INTO t VALUES ('after a comment', 1)")
+    println("after a comment:", await probe(asks, answers, "probe after a comment"))
+    try db.execute("/* note */ COMMIT")
+    println("after its commit:", await probe(asks, answers, "probe after its commit"))
+    try db.execute("/* a */ -- b\n  BEGIN IMMEDIATE")
+    try db.execute("INSERT INTO t VALUES ('immediate after a comment', 1)")
+    println("immediate after a comment:", await probe(asks, answers, "probe after an immediate"))
+    try db.execute("COMMIT")
+
     // A task cancelled with a transaction it opened by hand keeps the turn,
     // as SQLite keeps its lock, until the connection closes.
     let lone = try sqlite.Database.open(path, busyTimeoutMs: 300)
@@ -284,7 +295,7 @@ async fn busyCommit(dir: string) throws {
     let reading = try reader.prepare("SELECT name FROM t")
     let _row = try reading.step()
     try db.execute("COMMIT") catch e {
-        println("refused:", "{e}".contains("another process holds the database lock") || "{e}".contains("locked"), db.inTransaction)
+        println("refused:", "{e}".contains("another process, or a reader on another connection, holds the database lock"), db.inTransaction)
     }
     println("turn kept:", (await probe(asks, answers, "probe while refused")).contains("open write transaction"))
     reading.reset()

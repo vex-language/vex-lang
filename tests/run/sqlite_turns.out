@@ -16,11 +16,14 @@ free: ok
 read meanwhile: 7
 by hand: waited true, open write transaction true
 after commit: ok
+after a comment: waited true, open write transaction true
+after its commit: ok
+immediate after a comment: waited true, open write transaction true
 abandoned: waited true, open write transaction true
 after close: ok
 vetoed: true false
 after veto: ok
-11
+14
 -- commit refused
 refused: true true
 turn kept: true

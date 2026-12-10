@@ -427,11 +427,22 @@ int64_t vxsql_prepare(sqlite3 *db, const char *sql, int64_t offset, sqlite3_stmt
 }
 
 // Reports whether [s] starts a transaction: BEGIN, or SAVEPOINT outside
-// one.
+// one, after any spaces and comments.
 static bool vxsql_begins(sqlite3_stmt *s) {
     const char *sql = sqlite3_sql(s);
     if (!sql) return false;
-    while (*sql == ' ' || *sql == '\t' || *sql == '\n' || *sql == '\r') sql++;
+    for (;;) {
+        while (*sql == ' ' || *sql == '\t' || *sql == '\n' || *sql == '\r' || *sql == '\f') sql++;
+        if (sql[0] == '-' && sql[1] == '-') {
+            while (*sql && *sql != '\n') sql++;
+        } else if (sql[0] == '/' && sql[1] == '*') {
+            const char *end = strstr(sql + 2, "*/");
+            if (!end) return false;
+            sql = end + 2;
+        } else {
+            break;
+        }
+    }
     return sqlite3_strnicmp(sql, "BEGIN", 5) == 0 || sqlite3_strnicmp(sql, "SAVEPOINT", 9) == 0;
 }
 
@@ -441,7 +452,8 @@ static bool vxsql_begins(sqlite3_stmt *s) {
 int64_t vxsql_step(sqlite3_stmt *s) {
     sqlite3 *db = sqlite3_db_handle(s);
     vxsql_conn *c = NULL;
-    if (sqlite3_get_autocommit(db) && !sqlite3_stmt_busy(s)) {
+    bool was_auto = sqlite3_get_autocommit(db);
+    if (was_auto && !sqlite3_stmt_busy(s)) {
         bool begins = vxsql_begins(s);
         if (begins || !sqlite3_stmt_readonly(s)) {
             c = vxsql_conn_of(db);
@@ -453,12 +465,27 @@ int64_t vxsql_step(sqlite3_stmt *s) {
         }
     }
     int code = sqlite3_step(s);
+    if (was_auto && !sqlite3_get_autocommit(db)) {
+        // A transaction opened that vxsql_begins didn't see coming. It may
+        // already hold SQLite's write lock, so it never waits for the turn
+        // while holding it: it takes a free turn, or rolls back and fails.
+        if (!c) c = vxsql_conn_of(db);
+        if (c && c->queue && c->depth == 0) {
+            if (vxsql_queue_take(c->queue, 0) != 0) {
+                sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
+                snprintf(c->err, sizeof c->err, "a transaction began on %s in a way vex:sqlite couldn't tell in advance while another connection of this program was writing it, so it was rolled back; begin it with its own BEGIN statement to wait for its turn", sqlite3_db_filename(db, "main"));
+                return SQLITE_BUSY;
+            }
+            c->depth = 1;
+            c->stmt = NULL;
+        }
+    }
     if (!c) c = sqlite3_get_clientdata(db, VXSQL_CONN);
     if (c && c->queue && c->depth > 0) {
         if ((code & 0xFF) == SQLITE_BUSY) {
-            // This program's other connections wait in line, so the lock
-            // is another process's.
-            snprintf(c->err, sizeof c->err, "another process holds the database lock on %s for longer than the busy timeout (%d ms)", sqlite3_db_filename(db, "main"), db->busyTimeout);
+            // This program's other writers wait in line, so the lock is
+            // another process's, or a reader's in rollback-journal mode.
+            snprintf(c->err, sizeof c->err, "another process, or a reader on another connection, holds the database lock on %s for longer than the busy timeout (%d ms)", sqlite3_db_filename(db, "main"), db->busyTimeout);
         }
         bool open = !sqlite3_get_autocommit(db);
         if (c->stmt == s ? code != SQLITE_ROW && !open : c->stmt == NULL && !open) {
