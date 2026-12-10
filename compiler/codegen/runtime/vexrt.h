@@ -3010,6 +3010,141 @@ VX_FN void vx_catch_stack_overflow(void) {
     sigaction(SIGSEGV, &sa, NULL);
     sigaction(SIGBUS, &sa, NULL);
 }
+
+// --- Stack dumps on SIGQUIT ---
+
+// The threads of a program's isolates, so SIGQUIT can ask each to print
+// its tasks; a slot is free when its flag is 0.
+#define VX_QUIT_THREADS 256
+VX_DATA pthread_t vx_quit_threads[VX_QUIT_THREADS];
+VX_DATA int vx_quit_used[VX_QUIT_THREADS];
+// The slot of this thread, plus one, or 0 when it has none.
+VX_DATA VX_TLS int vx_quit_slot;
+// Set while one thread prints the dump; another that gets the signal
+// then prints only its own part.
+VX_DATA int vx_quit_dumping;
+// Set by a thread once it has printed its part.
+VX_DATA int vx_quit_done;
+// Whether the program dumps on SIGQUIT, which only programs do: a host
+// app may use the signal itself, as Android does.
+VX_DATA bool vx_quit_on;
+
+// Records the running thread for stack dumps.
+VX_FN void vx_quit_register(void) {
+    if (!vx_quit_on) return;
+    for (int i = 0; i < VX_QUIT_THREADS; i++) {
+        int free_ = 0;
+        if (__atomic_compare_exchange_n(&vx_quit_used[i], &free_, 2, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            vx_quit_threads[i] = pthread_self();
+            __atomic_store_n(&vx_quit_used[i], 1, __ATOMIC_RELEASE);
+            vx_quit_slot = i + 1;
+            return;
+        }
+    }
+}
+
+// Forgets the running thread, which is ending.
+VX_FN void vx_quit_unregister(void) {
+    if (vx_quit_slot) __atomic_store_n(&vx_quit_used[vx_quit_slot - 1], 0, __ATOMIC_RELEASE);
+    vx_quit_slot = 0;
+}
+
+// Writes [len] bytes of [s] to standard error, from a signal handler.
+VX_FN void vx_quit_write(const char *s, int len) {
+    while (len > 0) {
+        ssize_t n = write(STDERR_FILENO, s, (size_t)len);
+        if (n <= 0) return;
+        s += n;
+        len -= (int)n;
+    }
+}
+
+// Prints the calls from the frame [f] out, innermost first.
+VX_FN void vx_quit_frames(vx_frame *f) {
+    char buf[512];
+    for (int depth = 0; f && depth < 200; f = f->prev, depth++) {
+        int line = f->line;
+        const char *file = vx_files ? vx_files[line >> 20] : "?";
+        // The innermost call's line is set only once it calls another.
+        int len = (line & 0xFFFFF)
+            ? snprintf(buf, sizeof buf, "      at %s (%s:%d)\n", f->name ? f->name : "?", file, line & 0xFFFFF)
+            : snprintf(buf, sizeof buf, "      at %s (%s)\n", f->name ? f->name : "?", file);
+        if (len > 0) vx_quit_write(buf, len < (int)sizeof buf ? len : (int)sizeof buf - 1);
+    }
+    if (f) vx_quit_write("      ... and more calls\n", 26);
+}
+
+// Prints the tasks of the running thread: the one running, with the calls
+// it is in, then every other with where it stopped and why.
+VX_FN void vx_quit_dump_self(void) {
+    char buf[512];
+    int len = snprintf(buf, sizeof buf, "thread %d%s:\n", vx_quit_slot, vx_quit_slot == 1 ? " (main isolate)" : "");
+    vx_quit_write(buf, len);
+    vx_task *cur = vx_cur;
+    len = snprintf(buf, sizeof buf, "  task %llu, running:\n", cur ? (unsigned long long)cur->id : 0ULL);
+    vx_quit_write(buf, len);
+    vx_quit_frames(vx_top);
+    for (size_t i = 0; i <= vx_tasks_len; i++) {
+        vx_task *t = i < vx_tasks_len ? vx_tasks[i] : &vx_main_task;
+        if (!t || t == cur || (i == vx_tasks_len && (t->slot || !t->frames))) continue;
+        const char *state = t->done ? "done" : t->waiting ? "waiting for a future" : t->parked ? "waiting on a stream" : "ready";
+        len = snprintf(buf, sizeof buf, "  task %llu, %s%s", (unsigned long long)t->id, state, t->cancelled ? ", cancelled" : "");
+        vx_quit_write(buf, len);
+        if (t->origin) {
+            len = snprintf(buf, sizeof buf, ", started by %s (%s:%d)", t->origin, vx_files ? vx_files[t->origin_line >> 20] : "?", t->origin_line & 0xFFFFF);
+            vx_quit_write(buf, len);
+        }
+        vx_quit_write(":\n", 2);
+        vx_quit_frames(t->frames);
+    }
+}
+
+// Prints the stack of every task of every isolate to standard error and
+// ends the program with status 2, as a test harness asks before killing
+// a program that ran too long. The thread that gets the signal first asks
+// each other isolate's thread to print its part, one at a time.
+VX_FN void vx_on_quit(int sig) {
+    (void)sig;
+    if (__atomic_exchange_n(&vx_quit_dumping, 1, __ATOMIC_ACQ_REL)) {
+        vx_quit_dump_self();
+        __atomic_store_n(&vx_quit_done, 1, __ATOMIC_RELEASE);
+        return;
+    }
+    static const char head[] = "\nSIGQUIT: the stacks of every task\n\n";
+    vx_quit_write(head, (int)sizeof head - 1);
+    vx_quit_dump_self();
+    pthread_t me = pthread_self();
+    for (int i = 0; i < VX_QUIT_THREADS; i++) {
+        if (__atomic_load_n(&vx_quit_used[i], __ATOMIC_ACQUIRE) != 1 || pthread_equal(vx_quit_threads[i], me)) continue;
+        __atomic_store_n(&vx_quit_done, 0, __ATOMIC_RELEASE);
+        if (pthread_kill(vx_quit_threads[i], SIGQUIT) != 0) continue;
+        // A thread blocked for long, such as in a C call that masks
+        // signals, is left out after a second.
+        for (int waited = 0; waited < 1000 && !__atomic_load_n(&vx_quit_done, __ATOMIC_ACQUIRE); waited++) {
+            struct timespec ms = {0, 1000000};
+            nanosleep(&ms, NULL);
+        }
+        if (!__atomic_load_n(&vx_quit_done, __ATOMIC_ACQUIRE)) {
+            char buf[64];
+            int len = snprintf(buf, sizeof buf, "thread %d: didn't answer\n", i + 1);
+            vx_quit_write(buf, len);
+        }
+    }
+    _exit(2);
+}
+
+// Makes SIGQUIT print every task's stack and end the program, for a
+// program, which owns its signals.
+VX_FN void vx_catch_quit(void) {
+    vx_quit_on = true;
+    vx_quit_register();
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = vx_on_quit;
+    sa.sa_flags = SA_ONSTACK | SA_RESTART;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGQUIT, &sa, NULL);
+}
 #endif
 
 // Prepares the runtime; [base] is the top of the stack.
@@ -10636,6 +10771,7 @@ VX_FN void *vx_isolate_main(void *p) {
     vx_stack_limit = VX_ISOLATE_STACK;
     stack_t old_alt;
     void *alt = vx_signal_stack(&old_alt);
+    vx_quit_register();
 #endif
     vx_self = vx_inbox_new();
     if (s.iso) {
@@ -10649,6 +10785,10 @@ VX_FN void *vx_isolate_main(void *p) {
         vx_isolate_body(&s);
     }
     vx_iso_exit = NULL;
+#ifndef _WIN32
+    // A dump must not read the tasks freed below.
+    vx_quit_unregister();
+#endif
     vx_cur = &vx_main_task;
     vx_msg_free(s.buf);
     vx_heap_free();
