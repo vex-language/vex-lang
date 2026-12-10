@@ -294,6 +294,16 @@ func (o Options) HostLinkArgs() []string {
 	}
 	out = append(out, o.objcLinkArgs()...)
 	out = append(out, o.LinkArgs...)
+	if o.target().OS == "android" {
+		// The host's linker doesn't know the folder of OpenSSL's libraries.
+		if dir := AndroidOpenSSL(o.target(), o.Sysroot); dir != "" {
+			for i, a := range out {
+				if a == "-lssl" || a == "-lcrypto" {
+					out[i] = filepath.Join(dir, "usr", "lib", "lib"+a[2:]+".a")
+				}
+			}
+		}
+	}
 	out = append(out, "-lm")
 	switch o.target().OS {
 	case "windows":
@@ -608,8 +618,14 @@ func CompileWith(src, out string, opts Options) error {
 		opts = opts.Merged()
 		args = append(args, "-o", out, input)
 	}
-	if target.OS == "android" && slices.ContainsFunc(orig.Natives, func(n *Native) bool { return n.Name == "vex:crypto" && !n.Dropped }) {
-		return &UnavailableError{Module: "vex:crypto", Target: target, Reason: "the Android NDK has no system cryptography library to build it on"}
+	if target.OS == "android" {
+		for _, n := range orig.Natives {
+			if (n.Name == "vex:crypto" || n.Name == "vex:net") && !n.Dropped {
+				if err := androidOpenSSLError(target, opts.Sysroot, n.Name); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	if len(files) > 0 {
 		args = append(args, "-I", dir)

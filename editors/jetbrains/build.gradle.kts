@@ -27,6 +27,7 @@ dependencies {
         bundledPlugin("org.jetbrains.plugins.textmate")
         plugin("com.redhat.devtools.lsp4ij", providers.gradleProperty("lsp4ijVersion").get())
         testFramework(TestFrameworkType.Platform)
+        pluginVerifier(providers.gradleProperty("pluginVerifierVersion"))
     }
     testImplementation("junit:junit:4.13.2")
 }

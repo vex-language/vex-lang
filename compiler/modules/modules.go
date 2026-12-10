@@ -452,7 +452,7 @@ func (p *Program) addCrypto(n *cc.Native) {
 	switch p.Target.OS {
 	case "macos", "ios":
 		n.LinkArgs = append(n.LinkArgs, "-framework", "Security", "-framework", "CoreFoundation")
-	case "linux":
+	case "linux", "android":
 		n.LinkArgs = append(n.LinkArgs, "-lcrypto")
 	case "windows":
 		n.LinkArgs = append(n.LinkArgs, "-lbcrypt")
@@ -468,8 +468,6 @@ func (p *Program) addNet(n *cc.Native) {
 		n.LinkArgs = append(n.LinkArgs, "-framework", "Security", "-framework", "CoreFoundation")
 	case "windows":
 		n.LinkArgs = append(n.LinkArgs, "-lws2_32", "-lsecur32", "-lcrypt32", "-lncrypt")
-	case "android":
-		// The NDK has no TLS library to link.
 	default:
 		n.LinkArgs = append(n.LinkArgs, "-lssl", "-lcrypto")
 	}

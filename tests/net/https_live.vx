@@ -1,0 +1,64 @@
+// Checks TLS against live servers: good certificates pass, and expired,
+// self-signed, untrusted and misnamed ones and a TLS 1.0-only server fail
+// with their reasons, plus vex:crypto's OpenSSL calls. Needs the network, so
+// no test runs it; for Android, vex build --target android-arm64 and run it
+// with adb shell. The reasons are OpenSSL's wording.
+
+import "vex:http"
+import "vex:crypto"
+import "vex:net"
+
+async fn check(url: string, want: string) -> bool {
+    let r = try await http.get(url) catch e {
+        let text = "{e}"
+        println("{url}: error: {text}")
+        return want != "ok" && text.contains(want)
+    }
+    println("{url}: status {r.status}")
+    return want == "ok" && r.status == 200
+}
+
+async fn main() throws {
+    var fails = 0
+    let cases: [(string, string)] = [
+        ("https://www.google.com/", "ok"),
+        ("https://example.com/", "ok"),
+        ("https://expired.badssl.com/", "expired"),
+        ("https://wrong.host.badssl.com/", "hostname mismatch"),
+        ("https://self-signed.badssl.com/", "self-signed"),
+        ("https://untrusted-root.badssl.com/", "isn't trusted"),
+        ("https://tls-v1-0.badssl.com:1010/", "unsupported protocol"),
+        ("https://tls-v1-2.badssl.com:1012/", "ok"),
+    ]
+    for (url, ok) in cases {
+        if !(await check(url, ok)) {
+            println("FAIL {url}")
+            fails += 1
+        }
+    }
+    // Google's certificate, checked against another name.
+    let wrong: net.Socket? = try await net.connectTls("www.google.com", 443, serverName: "example.com") catch e {
+        let text = "{e}"
+        println("google as example.com: error: {text}")
+        if !text.contains("hostname mismatch") {
+            println("FAIL host check")
+            fails += 1
+        }
+        nil
+    }
+    if let w = wrong {
+        println("FAIL host check: connected")
+        w.close()
+        fails += 1
+    }
+    println("sha256: {crypto.sha256("abc".toBytes()).toHex()}")
+    println("md5: {crypto.legacy.md5("abc".toBytes()).toHex()}")
+    let key = crypto.SecretKey.generate()
+    let box = crypto.aesGcmSeal("secret".toBytes(), key, associatedData: "ad".toBytes())
+    println("aes-gcm: {try crypto.aesGcmOpen(box, key, associatedData: "ad".toBytes()) == "secret".toBytes()}")
+    let p = crypto.P256SigningKey.generate()
+    let sig = p.sign("m".toBytes())
+    println("p256: {crypto.verifyP256("m".toBytes(), signature: sig, publicKey: p.publicKey)}")
+    println("hkdf: {crypto.hkdf("k".toBytes(), salt: "s".toBytes(), info: "i".toBytes()).toHex()}")
+    println(if fails == 0 { "ALL PASS" } else { "{fails} FAILED" })
+}

@@ -17,11 +17,15 @@ On macOS the C compiler, the system headers and swiftc (for `vex:crypto`) come f
 ```
 vex-sdk/
   bin/vex[.exe]           the command, with the standard library and runtime built in
-  toolchain/              the C toolchain (Windows and Linux only)
+  toolchain/              the C toolchain (Windows and Linux only) and sysroots
     bin/clang[.exe]
     sysroot/              Linux: musl and libcrypto, headers and static libraries
     sysroots/linux-arm64/ Linux: the same for the other Linux processor, with
                           compiler-rt's builtins, for cross builds
+    sysroots/android-arm64/
+                          every SDK: OpenSSL's headers and static libraries for
+                          Android (also android-armv7, android-x64), which the
+                          NDK lacks, for vex:net and vex:crypto
   docs/
     SYNTAX.md             the language guide
     README.md
@@ -69,6 +73,8 @@ clang itself is the LLVM release build, which needs glibc 2.35 or newer on the m
 `vex build --target <os-arch>` builds for another system. `vex` takes a Linux sysroot from `--sysroot`, else `VEX_SYSROOT_<OS>_<ARCH>`, such as `VEX_SYSROOT_LINUX_ARM64`, else the SDK's `toolchain/sysroots/<target>`, and links it itself, so any clang works, the SDK's, a distribution's or Apple's.
 
 Each Linux SDK bundles the sysroot of the other: the x64 SDK has `toolchain/sysroots/linux-arm64` and the arm64 SDK `toolchain/sysroots/linux-x64`, so `vex build --target linux-arm64` works on a fresh x64 machine with nothing else installed. A Linux target needs compiler-rt's builtins built for its processor, which LLVM ships only inside that processor's release, over a gigabyte to fetch for one small library. The release builds both Linux SDKs anyway, so after both are built the `cross sysroots` job copies each one's `toolchain/sysroot`, with its builtins in `usr/lib/libclang_rt.builtins.a`, into the other (`tools/sdk/add-sysroots.sh`): the same pinned musl and OpenSSL, built and checked on their own processor, with nothing extra to download or build. It adds about 3 MB to archives of about 120 MB. The Windows and macOS SDKs bundle no Linux sysroot; `--sysroot` serves them.
+
+Every SDK bundles OpenSSL for each Android target in `toolchain/sysroots/android-<arch>`, since the NDK has no TLS or cryptography library. The `OpenSSL for Android` job of the release builds it once with `tools/android-openssl.sh`, trimmed to what `vex:net` and `vex:crypto` use, and `build.sh` copies it in from `VEX_SDK_ANDROID_OPENSSL`. Android builds use the NDK's clang with it as an extra include and library folder; `--sysroot` and `VEX_SYSROOT_ANDROID_<ARCH>` name another. A `vex:http` app grows by about 1 MB compressed per ABI (2.1 MB uncompressed for arm64).
 
 - For a Linux target other than the host, `vex` passes `--target=<cpu>-unknown-linux-musl` (`armv7-unknown-linux-musleabihf` for 32-bit ARM) `--sysroot=<dir> -static -fuse-ld=lld -nostdlib`, names the sysroot's `crt1.o`, `crti.o` and `crtn.o`, and links `libc.a` with compiler-rt's builtins. The builtins come from the compiler when it has them for the target, else from the sysroot: `usr/lib/libclang_rt.builtins.a`, the folder where Alpine's `compiler-rt` package puts them, or GCC's `libgcc.a`. clang isn't left to find them, since it looks only among its own files. On arm64, atomics are compiled inline (`-mno-outline-atomics`), so builtins without the outline helpers do. On armv7 the builtins are named for the hard-float ABI, `libclang_rt.builtins-armhf.a`, and they also do the 64-bit division and overflow checks that `int` needs.
 - Alpine's `musl-dev`, `compiler-rt`, `openssl-dev` and `openssl-libs-static` packages for the target, unpacked into one folder, make a complete sysroot; `tools/sysroot.sh` does it, and CI uses it to build for linux-arm64 and linux-armv7 and run the results under qemu: for armv7, every example and every program in `tests/run`, in ARM mode and again in Thumb mode (`go test ./tests -run TestExamples -target linux-armv7 -runner qemu-arm`).
