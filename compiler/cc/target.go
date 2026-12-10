@@ -225,7 +225,7 @@ func crossFor(command []string, t Target, sysroot, minOS string) (crossArgs, err
 	case "linux":
 		return linuxArgs(command, t, sysroot)
 	case "android":
-		return androidArgs(t, minOS), nil
+		return androidArgs(t, minOS, sysroot), nil
 	case "macos":
 		args := crossArgs{front: []string{"-arch", t.cpu()}}
 		if minOS != "" {

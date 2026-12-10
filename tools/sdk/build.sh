@@ -13,6 +13,10 @@
 #   VEX_VERSION   the version to stamp, such as 0.2.0 (default: a dev version)
 #   VEX_SDK_CACHE where downloads are kept between runs (default: <outdir>/cache)
 #   VEX_SDK_SIGN  set to 1 to sign vex with tools/sdk/sign.sh before packing
+#   VEX_SDK_ANDROID_OPENSSL
+#                 a folder of tools/android-openssl.sh builds, one per Android
+#                 target (android-arm64, ...), copied to toolchain/sysroots
+#                 for vex:net and vex:crypto on Android; required in CI
 set -eu
 
 # Pinned third-party sources, each with its SHA-256.
@@ -133,6 +137,21 @@ linux-*)
 	. "$here/linux-toolchain.sh"
 	;;
 esac
+
+android=${VEX_SDK_ANDROID_OPENSSL:-}
+if [ -z "$android" ] && [ -n "${CI:-}" ]; then
+	echo "error: set VEX_SDK_ANDROID_OPENSSL to the OpenSSL builds for Android" >&2
+	exit 1
+fi
+if [ -n "$android" ]; then
+	for t in android-arm64 android-armv7 android-x64; do
+		[ -f "$android/$t/usr/lib/libssl.a" ] || { echo "error: $android/$t has no usr/lib/libssl.a" >&2; exit 1; }
+		mkdir -p "$sdk/toolchain/sysroots"
+		cp -R "$android/$t" "$sdk/toolchain/sysroots/$t"
+	done
+	notice "OpenSSL $OPENSSL_VERSION libcrypto and libssl, in toolchain/sysroots/android-* and linked into Android builds that import vex:crypto or vex:net (Apache-2.0)" \
+		"$android/android-arm64/usr/OPENSSL-LICENSE.txt"
+fi
 
 cat >"$sdk/version" <<EOF
 {
