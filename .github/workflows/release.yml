@@ -349,7 +349,10 @@ jobs:
             Write-Output "::error::WINGET_TOKEN isn't set, so no winget pull request can be opened for this release"
             exit 1
           }
-          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
+          # A pinned release, checked against its published SHA-256.
+          Invoke-WebRequest https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe -OutFile wingetcreate.exe
+          $hash = (Get-FileHash wingetcreate.exe -Algorithm SHA256).Hash
+          if ($hash -ne '63D980BA79E97042395BD6EB5992C2DB9E01E9E7A8A22958A95C288F27310413') { throw "wingetcreate.exe has SHA-256 $hash" }
           .\wingetcreate.exe submit --token $env:WINGET_TOKEN $env:MANIFEST_DIR
 
   brew-check:
