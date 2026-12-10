@@ -5,40 +5,6 @@ on:
     branches: [diag/qemu-vss]
 
 jobs:
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 60
-    env:
-      LLVM_MINGW: llvm-mingw-20261117-ucrt-x86_64
-      LLVM_MINGW_SHA256: 4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: fix/sqlite-writer-turns
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Install LLVM-MinGW
-        shell: pwsh
-        working-directory: ${{ runner.temp }}
-        run: |
-          $ProgressPreference = 'SilentlyContinue'
-          $zip = "$env:LLVM_MINGW.zip"
-          Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/$zip" -OutFile $zip
-          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
-          if ($hash -ne $env:LLVM_MINGW_SHA256) { throw "checksum mismatch for ${zip}: $hash" }
-          & "$env:SystemRoot\System32\tar.exe" -xf $zip
-          Remove-Item $zip
-          $bin = Join-Path $env:RUNNER_TEMP "$env:LLVM_MINGW\bin"
-          $bin >> $env:GITHUB_PATH
-          "CC=$(Join-Path $bin 'clang.exe')" >> $env:GITHUB_ENV
-      - name: Head
-        run: git log --oneline -1
-      - name: sqlite_turns, storage and sqlite goldens, 5 runs
-        run: go test -count=5 -v -run 'TestExamples/(sqlite_turns|storage|sqlite|sqlite_concurrent)$' ./tests 2>&1 | grep -E "^\s+--- (PASS|FAIL)|^ok|^FAIL" | sort | uniq -c
   armv7:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -59,4 +25,8 @@ jobs:
       - name: Head
         run: git log --oneline -1
       - name: sqlite_turns under qemu-arm, 10 runs
-        run: go test -count=10 -v -run 'TestExamples/sqlite_turns$' -target linux-armv7 -runner qemu-arm ./tests 2>&1 | grep -E "^\s+--- (PASS|FAIL)|^ok|^FAIL|differs|got|want" | sort | uniq -c
+        run: |
+          go test -count=10 -v -run 'TestExamples/sqlite_turns$' -target linux-armv7 -runner qemu-arm ./tests > out.txt 2>&1; code=$?
+          grep -E "^\s+--- (PASS|FAIL)|^ok|^FAIL" out.txt | sort | uniq -c
+          tail -40 out.txt
+          exit $code
