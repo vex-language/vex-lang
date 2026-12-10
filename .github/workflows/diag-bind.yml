@@ -7,7 +7,7 @@ on:
 jobs:
   race:
     runs-on: windows-latest
-    timeout-minutes: 240
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -52,21 +52,18 @@ jobs:
           "CC=$(Join-Path $bin 'clang.exe')" >> $env:GITHUB_ENV
       - name: Build
         run: ./build.sh
-      - name: TestConcurrentBuildsShareCache/clean, 20 runs under load
+      - name: Bring the new Windows test to main
+        if: matrix.ref == 'main'
         run: |
-          go test -c -o load-codegen.exe ./compiler/codegen
-          go test -c -o load-packages.exe ./compiler/packages
-          go test -c -o race.exe ./cmd/vex
-          # Load like the full job's: other packages' tests run alongside.
-          ( while true; do ./load-codegen.exe -test.count=1 >/dev/null 2>&1; done ) &
-          ( while true; do (cd compiler/packages && ../../load-packages.exe -test.count=1 >/dev/null 2>&1); done ) &
-          fails=0
-          for i in $(seq 1 20); do
-            start=$(date +%s)
-            if (cd cmd/vex && ../../race.exe -test.count=1 -test.timeout 20m -test.run 'TestConcurrentBuildsShareCache/clean') > "out-$i.txt" 2>&1; then
-              echo "run $i: pass ($(( $(date +%s) - start )) s)"
-            else
-              fails=$((fails+1)); echo "run $i: FAIL ($(( $(date +%s) - start )) s)"; grep -E "round|Access is denied|builds failed|cannot access" "out-$i.txt" | head -8
-            fi
+          git fetch -q origin fix/bind-same-bytes
+          git checkout FETCH_HEAD -- compiler/bind/update_windows_test.go compiler/bind/update_test.go
+          # update_test.go uses updateLocked, which main lacks.
+          rm compiler/bind/update_test.go
+      - name: Windows held-file tests, 5 runs
+        run: |
+          for i in 1 2 3 4 5; do
+            go test -count=1 -v -run 'TestWriteFileOverHeld|TestUpdateRaceWithHeldFile' ./compiler/bind 2>&1 | grep -E "^(=== RUN|--- |    update_windows_test|ok|FAIL|PASS)" | grep -v "=== RUN"
           done
-          echo "${{ matrix.ref }}: $fails of 20 runs failed under load"
+      - name: The bind package's tests
+        if: matrix.ref != 'main'
+        run: go test -count=1 ./compiler/bind
