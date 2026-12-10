@@ -64,7 +64,9 @@ async fn main() throws {
     // The environment is added to, or replaced, and the folder chosen.
     let env = try await process.output(["sh", "-c", "echo $GREETING; pwd"], dir: "/", env: ["GREETING": "hi"])
     print(env.stdout)
-    let clean = try await process.output(["/usr/bin/env"], env: ["ONLY": "this"], clearEnv: true)
+    // A cleared environment still finds programs on this program's PATH,
+    // which matters where env isn't in /usr/bin, as on Android.
+    let clean = try await process.output(["env"], env: ["ONLY": "this"], clearEnv: true)
     print(clean.stdout)
 
     // Reading byte by byte, and to the end.

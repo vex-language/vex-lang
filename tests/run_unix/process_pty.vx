@@ -1,6 +1,7 @@
 // Programs started with pty: true run on a pseudo-terminal: they see a
 // terminal on all three streams, so stdio flushes each line, and what they
 // print to either stream is read from stdout.
+import "vex:os"
 import "vex:process"
 import "vex:time"
 
@@ -20,11 +21,21 @@ async fn main() throws {
     await piped.wait()
 
     let sed = try process.start(["sed", "s/^/got /"], pty: true)
-    try await sed.stdin.writeString("first\n")
-    println("pty:", await time.timeout(nextLine(sed), 10000) ?? "timed out")
-    try await sed.stdin.writeString("second\n")
-    println("pty:", await nextLine(sed))
-    sed.stdin.close()
+    if os.target == .android {
+        // Android's toybox sed reads one line ahead to find the last line,
+        // so a line comes out only once the next one is written.
+        try await sed.stdin.writeString("first\n")
+        try await sed.stdin.writeString("second\n")
+        println("pty:", await time.timeout(nextLine(sed), 10000) ?? "timed out")
+        sed.stdin.close()
+        println("pty:", await nextLine(sed))
+    } else {
+        try await sed.stdin.writeString("first\n")
+        println("pty:", await time.timeout(nextLine(sed), 10000) ?? "timed out")
+        try await sed.stdin.writeString("second\n")
+        println("pty:", await nextLine(sed))
+        sed.stdin.close()
+    }
     println("pty:", await nextLine(sed), await sed.wait())
 
     // Lines arrive while the program still runs.
