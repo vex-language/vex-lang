@@ -172,8 +172,11 @@ package.toml follow --target.
                     System.loadLibrary, with 16 KB pages; its stdout and
                     stderr go to logcat, tagged with its name. A program runs
                     from adb shell, and tests run on a device with vex test
-                    --target. os.target is android. TLS in vex:net and
-                    vex:crypto aren't available yet
+                    --target. os.target is android. vex:net, vex:http and
+                    vex:crypto link OpenSSL from the SDK's
+                    toolchain/sysroots/<target>, or the folder --sysroot or
+                    VEX_SYSROOT_ANDROID_ARM64 (..._ARMV7, ..._X64) names,
+                    such as one tools/android-openssl.sh builds
   rp2040            experimental: a Raspberry Pi Pico's RP2040, with no
                     operating system, as <out>.elf, or with -o <name>.uf2
                     as a UF2 file for its USB boot loader (see vex help
@@ -228,7 +231,8 @@ func init() {
 				"  --min-os version  the oldest iOS or macOS version the code runs on, such\n" +
 				"                    as 17.0 (default: 18.0 for iOS, clang's for macOS), or\n" +
 				"                    the Android API level, such as 24 (default: 26)\n" +
-				"  --sysroot dir     the C library of a Linux target (see below)\n" +
+				"  --sysroot dir     the C library of a Linux target, or OpenSSL for an\n" +
+				"                    Android one (see below)\n" +
 				"  --heap size       the heap of a board, such as 128k (default 64k)\n" +
 				"  --xcode           build an Xcode app's library, header and Generated.xcconfig\n" +
 				"                    into ios/Vex, in a Run Script build phase (see below);\n" +
@@ -244,6 +248,9 @@ func init() {
 				"                    jniLibs folder -o names, in a Gradle task (see below)\n" + modeHelp +
 				"  VEX_SYSROOT_LINUX_ARM64, VEX_SYSROOT_LINUX_ARMV7, VEX_SYSROOT_LINUX_X64\n" +
 				"                    the sysroot of a Linux target when --sysroot isn't given\n" +
+				"                    (default: the SDK's, in toolchain/sysroots)\n" +
+				"  VEX_SYSROOT_ANDROID_ARM64, VEX_SYSROOT_ANDROID_ARMV7, VEX_SYSROOT_ANDROID_X64\n" +
+				"                    OpenSSL for an Android target when --sysroot isn't given\n" +
 				"                    (default: the SDK's, in toolchain/sysroots)\n" +
 				"\nWith --debug, a debugger such as lldb or gdb shows the Vex source: set\nbreakpoints by .vx line (breakpoint set --file app.vx --line 12) and step from\nstatement to statement. The generated C is kept next to the program as\n<out>.c, for the code that comes from no statement, such as the runtime.\n" +
 				"\nRuntime errors show their source line. Stack traces, on for vex run and vex\ntest, cost time in programs made of many small calls, so a build leaves them\nout unless --traces or --debug is given.\n" +

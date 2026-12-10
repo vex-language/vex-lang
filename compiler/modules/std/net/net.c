@@ -58,13 +58,15 @@ typedef int vxh_fd;
 // Secure Transport is deprecated, but it is the system's TLS stack that
 // works on a socket the program drives itself.
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-#elif defined(__ANDROID__)
-#define VXH_NO_TLS 1
 #elif !defined(_WIN32)
 #define VXH_OPENSSL 1
 #include <openssl/err.h>
+#include <openssl/pem.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
+#endif
+#ifdef __ANDROID__
+#include <dirent.h>
 #endif
 
 #ifndef MSG_NOSIGNAL
@@ -1081,6 +1083,46 @@ static const char *vxh_bundles[] = {
     "/etc/ssl/cert.pem",
 };
 
+#ifdef __ANDROID__
+// The system's trusted certificates: those of the Conscrypt module, which
+// updates them apart from the system since Android 14, or else the
+// system's own. Each file holds one PEM certificate.
+static const char *vxh_android_cacerts[] = {
+    "/apex/com.android.conscrypt/cacerts",
+    "/system/etc/security/cacerts",
+};
+
+static X509_STORE *vxh_android_store;
+static pthread_once_t vxh_android_once = PTHREAD_ONCE_INIT;
+
+// Loads the system's trusted certificates into [vxh_android_store] once.
+static void vxh_android_store_init(void) {
+    X509_STORE *store = X509_STORE_new();
+    if (!store) return;
+    int added = 0;
+    for (size_t i = 0; i < sizeof vxh_android_cacerts / sizeof *vxh_android_cacerts && added == 0; i++) {
+        DIR *dir = opendir(vxh_android_cacerts[i]);
+        if (!dir) continue;
+        struct dirent *e;
+        while ((e = readdir(dir))) {
+            if (e->d_name[0] == '.') continue;
+            char path[512];
+            snprintf(path, sizeof path, "%s/%s", vxh_android_cacerts[i], e->d_name);
+            FILE *f = fopen(path, "r");
+            if (!f) continue;
+            X509 *cert = PEM_read_X509(f, NULL, NULL, NULL);
+            fclose(f);
+            if (!cert) continue;
+            if (X509_STORE_add_cert(store, cert) == 1) added++;
+            X509_free(cert);
+        }
+        closedir(dir);
+    }
+    ERR_clear_error();
+    vxh_android_store = store;
+}
+#endif
+
 static SSL_CTX *vxh_ctx_new(const char *ca_file, bool verify) {
     SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
     if (!ctx) return NULL;
@@ -1090,6 +1132,10 @@ static SSL_CTX *vxh_ctx_new(const char *ca_file, bool verify) {
 #endif
     SSL_CTX_set_mode(ctx, SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER | SSL_MODE_ENABLE_PARTIAL_WRITE);
     if (verify) {
+#ifdef __ANDROID__
+        pthread_once(&vxh_android_once, vxh_android_store_init);
+        if (vxh_android_store) SSL_CTX_set1_cert_store(ctx, vxh_android_store);
+#else
         SSL_CTX_set_default_verify_paths(ctx);
         if (!getenv("SSL_CERT_FILE")) {
             for (size_t i = 0; i < sizeof vxh_bundles / sizeof *vxh_bundles; i++) {
@@ -1100,6 +1146,7 @@ static SSL_CTX *vxh_ctx_new(const char *ca_file, bool verify) {
                 break;
             }
         }
+#endif
         ERR_clear_error();
         if (ca_file && SSL_CTX_load_verify_locations(ctx, ca_file, NULL) != 1) {
             char what[200];
@@ -1732,64 +1779,6 @@ static int64_t vxh_tls_accept(vxh_sock *c, vxh_tls_server *srv) {
     c->tls = t;
     c->handshaking = true;
     return 0;
-}
-
-#elif VXH_NO_TLS
-
-struct vxh_tls {
-    int unused;
-};
-
-struct vxh_tls_server {
-    int refs;
-};
-
-// Records that TLS can't be used on this system.
-static void vxh_fail_no_tls(void) { vxh_fail(VXH_K_TLS, "TLS isn't available on Android yet"); }
-
-int64_t vxh_tls_start(vxh_sock *s, const char *name, const char *ca_file, bool verify) {
-    (void)s, (void)name, (void)ca_file, (void)verify;
-    vxh_fail_no_tls();
-    return VXH_ERROR;
-}
-
-int64_t vxh_tls_handshake(vxh_sock *s) {
-    (void)s;
-    vxh_fail_no_tls();
-    return VXH_ERROR;
-}
-
-static int64_t vxh_tls_read(vxh_tls *t, uint8_t *buf, int64_t n) {
-    (void)t, (void)buf, (void)n;
-    vxh_fail_no_tls();
-    return VXH_ERROR;
-}
-
-static int64_t vxh_tls_write(vxh_tls *t, const uint8_t *data, int64_t n) {
-    (void)t, (void)data, (void)n;
-    vxh_fail_no_tls();
-    return VXH_ERROR;
-}
-
-static int64_t vxh_tls_flush(vxh_tls *t) {
-    (void)t;
-    return 0;
-}
-
-static void vxh_tls_end(vxh_tls *t) { free(t); }
-
-static vxh_tls_server *vxh_server_new(const char *cert_file, const char *key_file) {
-    (void)cert_file, (void)key_file;
-    vxh_fail_no_tls();
-    return NULL;
-}
-
-static void vxh_server_unref(vxh_tls_server *srv) { free(srv); }
-
-static int64_t vxh_tls_accept(vxh_sock *c, vxh_tls_server *srv) {
-    (void)c, (void)srv;
-    vxh_fail_no_tls();
-    return VXH_ERROR;
 }
 
 #elif defined(_WIN32)
