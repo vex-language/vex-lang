@@ -65,6 +65,9 @@ const pollUntilHost = `#define _GNU_SOURCE
 #include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
 #include "app.h"
 
 #define BUDGET 4200000
@@ -86,8 +89,8 @@ static int64_t cpu_ns(void) {
 
 // Returns how often this thread has given up the processor to wait, such
 // as for a lock, a sleep or a blocking call; preemption by a busy machine
-// doesn't count. macOS counts the whole process, whose only thread this
-// host runs Vex on.
+// doesn't count. macOS counts the whole process, which says the same only
+// while the process has this one thread: see [lone_thread].
 static long waits(void) {
     struct rusage u;
 #ifdef RUSAGE_THREAD
@@ -96,6 +99,21 @@ static long waits(void) {
     getrusage(RUSAGE_SELF, &u);
 #endif
     return u.ru_nvcsw;
+}
+
+// Reports whether [waits] counts only this thread: always where the system
+// counts per thread; on macOS while the process has a single thread.
+static int lone_thread(void) {
+#ifdef __APPLE__
+    thread_act_array_t list;
+    mach_msg_type_number_t n = 0;
+    if (task_threads(mach_task_self(), &list, &n) != KERN_SUCCESS) return 0;
+    for (mach_msg_type_number_t i = 0; i < n; i++) mach_port_deallocate(mach_task_self(), list[i]);
+    vm_deallocate(mach_task_self(), (vm_address_t)list, n * sizeof *list);
+    return n == 1;
+#else
+    return 1;
+#endif
 }
 
 int main(void) {
@@ -118,7 +136,12 @@ int main(void) {
         // the call, which a host's frame would miss whatever the CPU, and
         // a wall-clock ceiling against a hang.
         if (used > BUDGET + SLACK) printf("call %d used %lld ns of CPU, over its budget\n", calls, (long long)used);
-        if (waited > 0) printf("call %d waited %ld times\n", calls, waited);
+        if (!lone_thread()) {
+            static int told;
+            if (!told++) printf("waits not checked: the process has more than one thread\n");
+        } else if (waited > 0) {
+            printf("call %d waited %ld times\n", calls, waited);
+        }
         if (end - start > CEILING) printf("call %d took %lld ns\n", calls, (long long)(end - start));
         if (r == 0 && app_done() < 1000 && end < deadline) printf("call %d returned early with work left\n", calls);
         if (r == 0 && app_done() == before) printf("call %d made no progress\n", calls);
@@ -135,6 +158,9 @@ int main(void) {
     return 0;
 }
 `
+
+// What the host prints when the system can't count one thread's waits.
+const waitsUnchecked = "waits not checked: the process has more than one thread\n"
 
 // vex_poll_until runs a backlog of ready tasks a frame budget at a time,
 // in order, returning 0 while work is left and -1 once nothing is pending.
@@ -154,7 +180,12 @@ func TestLibraryPollUntil(t *testing.T) {
 		t.Fatalf("%v: stdout %q, stderr %q", err, out.String(), errOut.String())
 	}
 	want := "first call left work: yes\ndone 1000 in order yes, over several calls yes\ntimer fired yes, idle -1\n"
-	if got := out.String(); got != want {
+	got := out.String()
+	if strings.Contains(got, waitsUnchecked) {
+		t.Log(strings.TrimSpace(waitsUnchecked))
+		got = strings.Replace(got, waitsUnchecked, "", 1)
+	}
+	if got != want {
 		t.Errorf("stdout %q, want %q; stderr %q", got, want, errOut.String())
 	}
 	if strings.TrimSpace(errOut.String()) != "" {
@@ -183,6 +214,9 @@ func TestLibraryPollUntilSeesBlocking(t *testing.T) {
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("%v: stdout %q", err, out.String())
+	}
+	if strings.Contains(out.String(), waitsUnchecked) {
+		t.Skip(strings.TrimSpace(waitsUnchecked))
 	}
 	if !regexp.MustCompile(`(?m)^call \d+ waited \d+ times$`).MatchString(out.String()) {
 		t.Errorf("the blocking call went unseen: stdout %q", out.String())
