@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
+	"github.com/vex-language/vex-lang/compiler/cc"
 	"github.com/vex-language/vex-lang/compiler/diag"
 	"github.com/vex-language/vex-lang/compiler/extensions"
 	"github.com/vex-language/vex-lang/compiler/lexer"
@@ -344,6 +345,9 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 			code = internalError(r, debug.Stack(), stderr)
 		}
 	}()
+	// -v traces one command; vex called again in the same process, as
+	// tests do, starts quiet.
+	defer func() { cc.Trace = nil }()
 	if len(args) == 0 {
 		printUsage(stderr)
 		return exitUsage

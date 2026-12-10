@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -164,7 +163,7 @@ func packageObject(command []string, origin Origin, target Target, base []string
 	defer os.Remove(depFile.Name())
 	cargs := append(command[1:len(command):len(command)], args...)
 	cargs = append(cargs, "-MMD", "-MT", "vex", "-MF", depFile.Name(), "-o", tmp.Name(), src)
-	if out, err := exec.Command(command[0], cargs...).CombinedOutput(); err != nil {
+	if out, err := traced(command[0], cargs...).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("the C compiler (%s) failed on %s of package '%s'; check its C code and the [c] section of its package.toml\n%s", command[0], src, pkg.Name, strings.TrimSpace(string(out)))
 	}
 	rule, err := os.ReadFile(depFile.Name())
