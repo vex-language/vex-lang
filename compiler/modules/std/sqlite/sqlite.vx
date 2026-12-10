@@ -218,16 +218,21 @@ pub struct Database {
         if code != ok {
             throw errorFor(code, cErrmsg(db))
         }
-        defer { cTurnGive(db) }
+        // A body that closed the connection gave the turn back with it.
+        defer { if h != nil { cTurnGive(db) } }
         try execute("BEGIN IMMEDIATE")
         try body() catch e {
-            if !cAutocommit(db) {
+            if h != nil && !cAutocommit(db) {
                 try? execute("ROLLBACK")
             }
             throw e
         }
+        // A body that closed the connection leaves nothing to commit.
+        if h == nil {
+            throw .closed
+        }
         try execute("COMMIT") catch e {
-            if !cAutocommit(db) {
+            if h != nil && !cAutocommit(db) {
                 try? execute("ROLLBACK")
             }
             throw e

@@ -129,8 +129,97 @@ async fn tasks(dir: string) throws {
     db.close()
 }
 
+// Holds the turn of [path] for about a second in one transaction, once
+// [ready] has a value.
+fn holder(path: string, ready: Channel<bool>, done: Channel<bool>) {
+    let db = try sqlite.Database.open(path) catch {
+        ready.send(false)
+        done.send(false)
+        return
+    }
+    try db.transaction {
+        try db.execute("INSERT INTO t VALUES ('held', 2)")
+        ready.send(true)
+        let start = time.nanos()
+        while time.nanos() - start < 1_000_000_000 {}
+    } catch {
+        done.send(false)
+        return
+    }
+    db.close()
+    done.send(true)
+}
+
+async fn spin(n: int) {
+    for _ in 0..n {
+        await time.sleep(1)
+    }
+}
+
+async fn exits(dir: string) throws {
+    println("-- every way out gives the turn back")
+    let path = dir + sep() + "exits.db"
+    let db = try sqlite.Database.open(path, busyTimeoutMs: 300)
+    let other = try sqlite.Database.open(path, busyTimeoutMs: 300)
+    try db.execute("CREATE TABLE t (name TEXT UNIQUE, i INTEGER)")
+
+    // A body that throws rolls back and gives the turn back.
+    try db.transaction {
+        try db.execute("INSERT INTO t VALUES ('rolled back', 1)")
+        throw .aborted(reason: "on purpose")
+    } catch e {
+        println("rolled back:", "{e}".contains("on purpose"))
+    }
+    try other.execute("INSERT INTO t VALUES ('after rollback', 1)")
+
+    // So does a write that fails.
+    try db.execute("INSERT INTO t VALUES ('after rollback', 2)") catch e {
+        println("failed write:", "{e}".contains("UNIQUE"))
+    }
+    try other.execute("INSERT INTO t VALUES ('after failed write', 1)")
+
+    // And a body that closes its own connection.
+    let closing = try sqlite.Database.open(path, busyTimeoutMs: 300)
+    try closing.transaction {
+        try closing.execute("INSERT INTO t VALUES ('closed', 1)")
+        closing.close()
+    } catch e {
+        println("closed inside:", "{e}".contains("closed"))
+    }
+    try other.execute("INSERT INTO t VALUES ('after close', 1)")
+
+    // A task cancelled between its transactions holds no turn.
+    let t = spin(100)
+    try db.transaction { try db.execute("INSERT INTO t VALUES ('before cancel', 1)") }
+    t.cancel()
+    try other.execute("INSERT INTO t VALUES ('after cancel', 1)")
+    println(try other.queryOne("SELECT count(*) AS c FROM t")?.getInt("c") ?? -1)
+
+    // While another isolate holds the turn, reads go on and a write waits
+    // no longer than the busy timeout, then says why.
+    let ready = Channel<bool>()
+    let done = Channel<bool>()
+    isolate.spawn(fn() { holder(path, ready, done) })
+    let held = await ready.receive() ?? false
+    var start = time.nanos()
+    let n = try other.queryOne("SELECT count(*) AS c FROM t")?.getInt("c") ?? -1
+    println("read while held:", n, time.nanos() - start < 200_000_000)
+    start = time.nanos()
+    try other.execute("INSERT INTO t VALUES ('too late', 1)") catch e {
+        let waited = (time.nanos() - start) / 1_000_000
+        println("bounded:", waited >= 250 && waited < 900, "{e}".contains("kept writing") && "{e}".contains("exits.db"))
+    }
+    let finished = await done.receive() ?? false
+    println("holder:", held, finished)
+    try other.execute("INSERT INTO t VALUES ('after holder', 1)")
+    println(try other.queryOne("SELECT count(*) AS c FROM t")?.getInt("c") ?? -1)
+    other.close()
+    db.close()
+}
+
 async fn main() throws {
     let dir = try tempDir()
     try await writers(dir)
     try await tasks(dir)
+    try await exits(dir)
 }
