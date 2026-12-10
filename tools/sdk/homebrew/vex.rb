@@ -2,7 +2,7 @@
 # on Linux the C toolchain it builds programs with.
 class Vex < Formula
   desc "Compiled, statically typed language for native programs"
-  homepage "https://vexlang.web.app"
+  homepage "https://vexlang.org"
   license any_of: ["Apache-2.0", "MIT"]
 
   on_macos do
