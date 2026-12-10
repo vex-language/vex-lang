@@ -5,11 +5,15 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/vex-language/vex-lang/compiler/filelock"
 	"github.com/vex-language/vex-lang/compiler/fsretry"
 	"github.com/vex-language/vex-lang/compiler/modules"
 )
@@ -78,22 +82,59 @@ func Update(dir string, proj *modules.Project, flags []string) ([]string, error)
 		if UpToDate(out, opts) {
 			continue
 		}
-		res, err := Generate(opts)
+		changed, err := updateLocked(out, func() ([]byte, error) {
+			res, err := Generate(opts)
+			if err != nil {
+				return nil, err
+			}
+			return res.Source, nil
+		}, func() bool { return UpToDate(out, opts) })
 		if err != nil {
 			return wrote, err
 		}
-		if old, err := fsretry.ReadFile(out); err == nil && bytes.Equal(old, res.Source) {
-			continue
+		if changed {
+			wrote = append(wrote, e.Out)
 		}
-		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
-			return wrote, err
-		}
-		if err := writeFile(out, res.Source); err != nil {
-			return wrote, err
-		}
-		wrote = append(wrote, e.Out)
 	}
 	return wrote, nil
+}
+
+// Brings the generated file at [out] up to date while holding a lock on
+// it that every vex process sees, so builds running at once take turns:
+// the first generates and writes it, the others find it [upToDate]. Only
+// the holder reads, compares and replaces the file. Reports whether it
+// wrote the file.
+func updateLocked(out string, generate func() ([]byte, error), upToDate func() bool) (bool, error) {
+	unlock, err := filelock.Lock(lockPath(out))
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	if upToDate() {
+		return false, nil
+	}
+	data, err := generate()
+	if err != nil {
+		return false, err
+	}
+	if sameContent(out, data) {
+		return false, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return false, err
+	}
+	return true, writeFile(out, data)
+}
+
+// Returns the lock file of the generated file at [path]: in the system's
+// temporary folder, named by a hash of the absolute path, so no lock file
+// is left in the project.
+func lockPath(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	sum := sha256.Sum256([]byte(filepath.Clean(path)))
+	return filepath.Join(os.TempDir(), "vex-bind-"+hex.EncodeToString(sum[:])[:16]+".lock")
 }
 
 // How stale a kept file's time may get before a build that uses it brings
@@ -124,17 +165,30 @@ func UpdateCached(dir string, proj *modules.Project, flags []string, cache strin
 			text, _ = os.ReadFile(kept)
 		}
 		if text == nil {
-			res, err := Generate(opts)
+			var generated []byte
+			_, err := updateLocked(kept, func() ([]byte, error) {
+				res, err := Generate(opts)
+				if err != nil {
+					return nil, err
+				}
+				generated = res.Source
+				return res.Source, nil
+			}, func() bool { return UpToDate(kept, opts) })
 			if err != nil {
 				return out, err
 			}
-			if err := os.MkdirAll(cache, 0o755); err != nil {
-				return out, err
+			text = generated
+			if text == nil {
+				// Another build wrote it meanwhile, unless trimming the
+				// cache has removed it since.
+				if text, err = fsretry.ReadFile(kept); err != nil {
+					res, err := Generate(opts)
+					if err != nil {
+						return out, err
+					}
+					text = res.Source
+				}
 			}
-			if err := writeFile(kept, res.Source); err != nil {
-				return out, err
-			}
-			text = res.Source
 		}
 		out[file] = string(text)
 	}
@@ -143,6 +197,8 @@ func UpdateCached(dir string, proj *modules.Project, flags []string, cache strin
 
 // Writes [data] to [path] through a temporary file beside it, so a build
 // running alongside reads the old file or the new one, never half of it.
+// A rename Windows keeps refusing while a reader holds the file still
+// counts when the file already holds [data].
 func writeFile(path string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*.tmp")
 	if err != nil {
@@ -160,6 +216,18 @@ func writeFile(path string, data []byte) error {
 	}
 	if werr != nil {
 		os.Remove(tmp.Name())
+		if sameContent(path, data) {
+			return nil
+		}
+		if errors.Is(werr, fs.ErrPermission) {
+			werr = fmt.Errorf("can't replace %s while another program has it open: %w", path, werr)
+		}
 	}
 	return werr
+}
+
+// Reports whether the file at [path] holds exactly [data].
+func sameContent(path string, data []byte) bool {
+	old, err := fsretry.ReadFile(path)
+	return err == nil && bytes.Equal(old, data)
 }
