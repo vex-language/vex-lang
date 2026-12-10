@@ -77,6 +77,11 @@ func runNew(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	}
+	if _, ok := flags["app"]; !ok && wantsApp(args) {
+		fmt.Fprintln(stderr, "vex: vex new --app makes an app with Vex UI, which isn't installed in this vex.\n"+
+			"Install the Vex UI SDK, which is vex with the ui extension inside, and run its vex new --app.")
+		return exitUsage
+	}
 	// Accept the flags after the name too: vex new mylib --lib.
 	var names []string
 	for len(args) > 0 {
@@ -365,4 +370,15 @@ func initGit(dir string, stderr io.Writer) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		fmt.Fprintf(stderr, "vex: warning: couldn't make %s a git repository: %s\n", dir, strings.TrimSpace(string(out)))
 	}
+}
+
+// Reports whether [args] ask for an app with -app or --app.
+func wantsApp(args []string) bool {
+	for _, a := range args {
+		switch a {
+		case "-app", "--app", "-app=true", "--app=true":
+			return true
+		}
+	}
+	return false
 }

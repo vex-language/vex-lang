@@ -61,6 +61,19 @@ func TestNewLib(t *testing.T) {
 	}
 }
 
+func TestNewAppWithoutUI(t *testing.T) {
+	for _, flag := range []string{"--app", "-app"} {
+		dir := filepath.Join(t.TempDir(), "myapp")
+		code, _, errOut := runCLI("new", flag, dir)
+		if code != exitUsage || !strings.Contains(errOut, "Vex UI, which isn't installed") {
+			t.Errorf("new %s: code %d, stderr %q", flag, code, errOut)
+		}
+		if _, err := os.Stat(dir); err == nil {
+			t.Errorf("new %s left %s behind", flag, dir)
+		}
+	}
+}
+
 func TestNewRefuses(t *testing.T) {
 	base := t.TempDir()
 	empty := filepath.Join(base, "empty")
