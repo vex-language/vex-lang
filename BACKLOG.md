@@ -294,7 +294,7 @@ Goal: the same Vex app running on Android with real Android views.
 - **V-402** Event path: Android → JNI → C runtime (M) (moved to vex-ui as U-404)
 - **V-403** `vex build --android`: build an APK with no Gradle setup for the user (L) (moved to vex-ui as U-406)
 - **V-404** Same demo app on both platforms; compare size and startup with Flutter (M) (moved to vex-ui as U-409)
-- [ ] **V-406** `vex:crypto` and TLS in `vex:net` on Android, where the NDK has no system library: bundle one (BoringSSL or a smaller TLS library) or reach the platform's through JNI (M)
+- [x] **V-406** `vex:crypto` and TLS in `vex:net` on Android, where the NDK has no system library: the SDK bundles a trimmed OpenSSL per Android target (#372) (M)
 - [ ] **V-407** `vex test --target android-*` runs the tests on a device or emulator through `adb push` and `adb shell`, and `go test ./tests -target android-arm64` with an adb runner (M) (built and tested against a fake adb; a run on a real device is still to be done)
 - [x] **V-408** `vex build --gradle`: a Gradle task an Android app's build runs, like `--xcode`, building `lib<name>.so` for each ABI Gradle asks for into `jniLibs`, with the API level from the app's `minSdk`, and the logcat switch from an `[app] release-logs` setting (M)
 - [ ] **V-405** `vex bind android`: Vex declarations from `.jar` and `.aar` libraries through generated JNI glue, with Gradle and Maven dependencies in `package.toml` (L)
