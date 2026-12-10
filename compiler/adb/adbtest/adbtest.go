@@ -185,6 +185,7 @@ func Install(t testing.TB, c Config) *Fake {
 	t.Setenv("FAKE_ADB_PROC", filepath.Join(dir, "proc"))
 	t.Setenv("FAKE_ADB_DEVICES", strings.Join(c.Devices, "\n"))
 	t.Setenv("FAKE_ADB_DEVICES_FILE", "")
+	t.Setenv("FAKE_ADB_SHELL_DOWN", "")
 	t.Setenv("FAKE_ADB_ABIS", c.ABIs)
 	t.Setenv("FAKE_ADB_FEATURES", c.Features)
 	return f
@@ -233,6 +234,11 @@ if [ -z "$serial" ]; then echo "adb: more than one device/emulator" >&2; exit 1;
 state=$(printf '%s\n' "$FAKE_ADB_DEVICES" | while IFS="	" read -r s st; do [ "$s" = "$serial" ] && echo "$st"; done)
 if [ -z "$state" ]; then echo "adb: device '$serial' not found" >&2; exit 1; fi
 if [ "$state" != device ]; then echo "adb: device $state" >&2; exit 1; fi
+# A test may leave a listed device's shell refusing for a while, as
+# after a reconnect.
+if [ -n "$FAKE_ADB_SHELL_DOWN" ] && [ -f "$FAKE_ADB_SHELL_DOWN" ] && [ "$cmd" = shell ]; then
+	echo "error: closed" >&2; exit 1
+fi
 remap() { printf '%s' "$1" | sed "s#/data/local/tmp#$FAKE_ADB_ROOT/data/local/tmp#g"; }
 case $cmd in
 features) echo "$FAKE_ADB_FEATURES"; exit 0;;

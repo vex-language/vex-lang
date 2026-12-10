@@ -124,6 +124,26 @@ func TestDeviceRunnerDrops(t *testing.T) {
 		}
 	})
 
+	t.Run("listed before its shell works", func(t *testing.T) {
+		deviceReturnWait = 10 * time.Second
+		setDevices("fake-1\tdevice")
+		d := openDevice(t, system)
+		down := filepath.Join(t.TempDir(), "shell-down")
+		t.Setenv("FAKE_ADB_SHELL_DOWN", down)
+		setDevices("")
+		go func() {
+			time.Sleep(200 * time.Millisecond)
+			os.WriteFile(down, nil, 0o644)
+			setDevices("fake-1\tdevice")
+			time.Sleep(300 * time.Millisecond)
+			os.Remove(down)
+		}()
+		got, _, err := d.run(exe, nil, nil)
+		if string(got) != "ok\n" || err != nil {
+			t.Errorf("stdout %q, err %v", got, err)
+		}
+	})
+
 	t.Run("lost", func(t *testing.T) {
 		deviceReturnWait = 300 * time.Millisecond
 		setDevices("fake-1\tdevice")

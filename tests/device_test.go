@@ -2,8 +2,10 @@ package tests
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -142,18 +144,25 @@ func (d *device) lostErr() error {
 	return d.lost
 }
 
-// Reports whether adb lists the device as ready.
+// Reports whether the device is ready: adb lists it, and its shell runs
+// a command, which it may not for a moment after it is listed again.
 func (d *device) ready() bool {
 	devs, err := adb.Devices(d.session.ADB)
 	if err != nil {
 		return false
 	}
+	listed := false
 	for _, dev := range devs {
 		if dev.Serial == d.session.Serial {
-			return dev.State == "device"
+			listed = dev.State == "device"
 		}
 	}
-	return false
+	if !listed {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, d.session.ADB, "-s", d.session.Serial, "shell", "-T", "true").Run() == nil
 }
 
 // Waits for the device after a run failed talking to it with [cause],
