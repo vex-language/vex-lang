@@ -95,7 +95,8 @@ jobs:
   armv7:
     name: run programs (linux-armv7, qemu)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # The job's cap (P9.19): 987 s with two programs at a time.
+    timeout-minutes: 25
     env:
       CC: clang
     steps:
