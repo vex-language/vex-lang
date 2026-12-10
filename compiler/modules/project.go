@@ -89,6 +89,14 @@ type Project struct {
 	// package the project uses.
 	Sections []*Section
 
+	// The native code and libraries the package adds to apps, from its
+	// [native.ios] and [native.android] sections, or nil.
+	Native *Native
+
+	// The lines of the native sections, read into [Project.Native] once
+	// the whole file is read.
+	native []nativeEntry
+
 	// Where the `owns` value is written, for messages.
 	ownsFile *diag.File
 	ownsPos  diag.Pos
@@ -118,7 +126,7 @@ func (s *Section) Owner() string {
 }
 
 // The sections vex itself defines, which no package can own.
-var BuiltinSections = []string{"package", "c", "deploy", "dependencies", "dev-dependencies", "platforms", "app"}
+var BuiltinSections = []string{"package", "c", "deploy", "dependencies", "dev-dependencies", "platforms", "app", "native"}
 
 // The system versions a package needs, or an app is built for. Zero
 // values are unset.
@@ -377,6 +385,12 @@ func parseProject(f *diag.File) (*Project, diag.List) {
 					proj.App[section] = map[string]string{}
 				}
 				tables[section] = proj.App[section]
+			case section == "native", strings.HasPrefix(section, "native."):
+				if !nativeSections[section] {
+					fail(col, len(line), "use [native.ios] or [native.android]", "unknown section [%s]", section)
+					continue
+				}
+				proj.native = append(proj.native, nativeEntry{section: section, keyAt: start + col - 1})
 			case strings.HasPrefix(section, "c."):
 				if !validCTarget(section[2:]) {
 					fail(col, len(line), "use [c."+strings.Join(Targets, "], [c.")+"], or a target such as [c.ios-arm64]", "unknown target '%s'", section[2:])
@@ -409,6 +423,24 @@ func parseProject(f *diag.File) (*Project, diag.List) {
 				next += len(lines[i]) + 1
 				val += " " + strings.TrimSpace(stripComment(strings.TrimSuffix(lines[i], "\r")))
 			}
+		}
+		if nativeSections[section] {
+			if !tomlKey.MatchString(key) && !validTOMLString(key) {
+				fail(col, len(key), "use letters, digits, _ and -, or a key in quotes", "invalid key '%s'", key)
+				continue
+			}
+			if prev, ok := seen[section+"."+key]; ok {
+				fail(col, len(key), "", "'%s' is already set on line %d", key, prev)
+				continue
+			}
+			seen[section+"."+key] = n
+			if !validTOMLValue(val) {
+				fail(vcol, len(strings.SplitN(val, " ", 2)[0]), `use a string in quotes, a number, true or false, a list or a table`, "invalid value for '%s'", key)
+				continue
+			}
+			proj.native = append(proj.native, nativeEntry{section: section, key: TOMLKey(key), val: val,
+				keyAt: start + col - 1, valAt: start + vcol - 1, end: next})
+			continue
 		}
 		if table := tables[section]; table != nil {
 			if !tomlKey.MatchString(key) && !validTOMLString(key) {
@@ -626,6 +658,7 @@ func parseProject(f *diag.File) (*Project, diag.List) {
 			fail(col, len(key), "known keys are name, version, vex, owns, description, repository, license, homepage", "unknown key '%s' in [package]", key)
 		}
 	}
+	errs = append(errs, proj.parseNative(f)...)
 	return proj, errs
 }
 

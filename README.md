@@ -211,6 +211,7 @@ vex run --sanitize=address,undefined app.vx  # stop at memory errors and undefin
 vex get https://github.com/ann/charts  # add a package from git and lock it in package.lock
 # a package in a folder needs no git: ui = { path = "../ui" } in package.toml
 # a package of an SDK extension: ui = { sdk = "ui", version = "0.3" } in package.toml
+# a package wrapping a native SDK: [native.ios] swift-packages and [native.android] dependencies, exact versions
 # vex = ">=0.2.0" in [package] stops builds on an older toolchain, naming the package
 vex clean                   # removes nothing shared; --build empties the build cache, --packages the package cache
 vex bind c sqlite3.h --prefix sqlite3_,SQLITE_ -o sqlite.vx  # Vex declarations for a C header

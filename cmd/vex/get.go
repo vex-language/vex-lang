@@ -27,6 +27,11 @@ Builds read such a folder on every build, so edits show up at once.
 vex get records it in package.lock with its path, not a hash. A package
 used from git can't have path dependencies.
 
+In a project an installed extension claims, such as an app, vex get then
+runs the extension's prepare step when the extension asks for it, so the
+files it generates from the packages stay current. A failing prepare
+fails vex get.
+
 Flags:
   --path folder     the folder of the package, for repositories that hold
                     several packages (tagged camera/v0.2.0)
@@ -65,5 +70,5 @@ func runGet(args []string, stdout, stderr io.Writer) int {
 	if err := packages.Get(".", fs.Args(), *path, stdout); err != nil {
 		return report(nil, err, stderr)
 	}
-	return exitOK
+	return afterGet(stdout, stderr)
 }

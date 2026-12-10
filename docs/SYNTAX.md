@@ -1593,7 +1593,7 @@ images = ["images", "icons/app.png"]
 
 - A project may use a section, and any `[name.sub]` table under it, when a package it depends on, directly or through other packages, owns it, and so may the package itself, for its own use. vex checks only the TOML syntax, as for `[app]`; the package documents the keys.
 - Anywhere else it stays an error, `unknown section [assets]`. When another package of the build owns the name, as for a package that writes `[assets]` without depending on `ui`, the hint says so: `[assets] is owned by package:ui; add it as a dependency`.
-- A package can't own a section vex reads itself (`package`, `c`, `deploy`, `dependencies`, `dev-dependencies`, `platforms` or `app`), and a name with a dot is an error. Two packages of one build owning the same name is an error naming both.
+- A package can't own a section vex reads itself (`package`, `c`, `deploy`, `dependencies`, `dev-dependencies`, `platforms`, `app` or `native`), and a name with a dot is an error. Two packages of one build owning the same name is an error naming both.
 - The package's tools read the tables with `vex build --print-app-info --json` (see below), which adds a `sections` object keyed by section name, each with the owning package and its values as JSON: `"sections":{"assets":{"package":"ui","values":{"images":["images","icons/app.png"]}},"assets.fonts":{...}}`. The language server shows no diagnostic for them.
 
 **Versions and platforms.** An app's `version` can end in its build number, `version = "1.2.0+7"`, as in Flutter's `pubspec.yaml`: `1.2.0` is the version name people see and `7` the build number the stores compare (1 when left out; a whole number from 1 to 2100000000). Package versions are compared without it, as semantic versions ignore build metadata, so `1.2.0+7` meets `version = "1.2"`.
@@ -1615,7 +1615,21 @@ android-min = 26
 ```
 
 - Other keys in `[platforms]` are errors. When packages ask for different values, the highest wins and `vex check` prints a note naming each, such as `note: ios: using 18.0 from pay over 17.0 by maps`.
-- `vex build --xcode` writes the version and the iOS version into Xcode's settings (see [Targets](#platform-conditionals)), and `vex build --print-app-info --json [project]` prints them for other tools, building nothing: `{"versionName":"1.2.0","buildNumber":7,"ios":"18.0","androidMin":26,"androidTarget":34,"androidCompile":35}`, leaving out keys nothing sets, with the [sections packages own](#modules) under `sections`. `--build-name 1.3.0` and `--build-number 12` replace the version name and build number in both, as for a CI build.
+- `vex build --xcode` writes the version and the iOS version into Xcode's settings (see [Targets](#platform-conditionals)), and `vex build --print-app-info --json [project]` prints them for other tools, building nothing: `{"versionName":"1.2.0","buildNumber":7,"ios":"18.0","androidMin":26,"androidTarget":34,"androidCompile":35}`, leaving out keys nothing sets, with the [sections packages own](#modules) under `sections` and every package of the build under `packages`: its name, version, absolute folder, source (`path`, `git` or `sdk`), owned sections, `[native.*]` sections and the other sections its own project file writes. `--build-name 1.3.0` and `--build-number 12` replace the version name and build number in both, as for a CI build.
+
+**Native code of packages.** A package that wraps a native SDK declares its Swift packages, Maven libraries, sources, manifest and `Info.plist` entries and launch registration in `[native.ios]` and `[native.android]`, with exact versions. vex checks them and hands them to the app framework; see [native dependencies](design/packages.md#native-dependencies-p319c).
+
+```toml
+[native.ios]
+swift-packages = [{ url = "https://github.com/googlemaps/ios-maps-sdk", version = "10.4.0", products = ["GoogleMaps"] }]
+sources = ["platform/ios"]
+register = "VXGoogleMapsRegister"
+
+[native.android]
+dependencies = [{ coordinate = "com.google.android.gms:play-services-maps", version = "19.2.0" }]
+sources = ["platform/android/kotlin"]
+register = "org.vexlang.google_maps.Registrant"
+```
 
 **Toolchain version.** A package says which versions of vex it works with in the `vex` key of `[package]`, as Dart's `environment: sdk:` does:
 
