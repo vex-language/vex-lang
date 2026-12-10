@@ -7,7 +7,7 @@ on:
 jobs:
   race:
     runs-on: windows-latest
-    timeout-minutes: 150
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
@@ -52,14 +52,21 @@ jobs:
           "CC=$(Join-Path $bin 'clang.exe')" >> $env:GITHUB_ENV
       - name: Build
         run: ./build.sh
-      - name: TestConcurrentBuildsShareCache/clean, 20 runs
+      - name: TestConcurrentBuildsShareCache/clean, 20 runs under load
         run: |
+          go test -c -o load-codegen.exe ./compiler/codegen
+          go test -c -o load-packages.exe ./compiler/packages
+          go test -c -o race.exe ./cmd/vex
+          # Load like the full job's: other packages' tests run alongside.
+          ( while true; do ./load-codegen.exe -test.count=1 >/dev/null 2>&1; done ) &
+          ( while true; do (cd compiler/packages && ../../load-packages.exe -test.count=1 >/dev/null 2>&1); done ) &
           fails=0
           for i in $(seq 1 20); do
-            if go test -count=1 -timeout 20m -run 'TestConcurrentBuildsShareCache/clean' ./cmd/vex > "out-$i.txt" 2>&1; then
-              echo "run $i: pass ($(tail -1 out-$i.txt))"
+            start=$(date +%s)
+            if (cd cmd/vex && ../../race.exe -test.count=1 -test.timeout 20m -test.run 'TestConcurrentBuildsShareCache/clean') > "out-$i.txt" 2>&1; then
+              echo "run $i: pass ($(( $(date +%s) - start )) s)"
             else
-              fails=$((fails+1)); echo "run $i: FAIL"; grep -E "round|Access is denied|builds failed|cannot access" "out-$i.txt" | head -8
+              fails=$((fails+1)); echo "run $i: FAIL ($(( $(date +%s) - start )) s)"; grep -E "round|Access is denied|builds failed|cannot access" "out-$i.txt" | head -8
             fi
           done
-          echo "${{ matrix.ref }}: $fails of 20 runs failed"
+          echo "${{ matrix.ref }}: $fails of 20 runs failed under load"
