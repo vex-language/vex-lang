@@ -20,8 +20,6 @@ extern fn cTotalChanges(db: Handle) -> int as "vxsql_total_changes"
 extern fn cLastInsertId(db: Handle) -> int as "vxsql_last_insert_rowid"
 extern fn cAutocommit(db: Handle) -> bool as "vxsql_autocommit"
 extern fn cPrepare(db: Handle, sql: string, offset: int, out: Pointer<Stmt>, tail: Pointer<int>) -> int as "vxsql_prepare"
-extern fn cTurnTake(db: Handle) -> int as "vxsql_turn_take"
-extern fn cTurnGive(db: Handle) as "vxsql_turn_give"
 
 // SQLite's result codes and flags, which never change.
 const ok = 0
@@ -200,7 +198,7 @@ pub struct Database {
             let name = "vex_{savepoints}"
             try execute("SAVEPOINT {name}")
             try body() catch e {
-                if !cAutocommit(db) {
+                if h != nil && !cAutocommit(db) {
                     try? execute("ROLLBACK TO {name}")
                     try? execute("RELEASE {name}")
                 }
@@ -208,18 +206,16 @@ pub struct Database {
                 throw e
             }
             savepoints -= 1
+            // A body that closed the connection leaves nothing to release.
+            if h == nil {
+                throw .closed
+            }
             try execute("RELEASE {name}")
             return
         }
-        // Connections of this program writing the same file take turns in
-        // order; IMMEDIATE then takes SQLite's write lock now, so two
-        // connections never both read and then wait for each other to write.
-        let code = cTurnTake(db)
-        if code != ok {
-            throw errorFor(code, cErrmsg(db))
-        }
-        // A body that closed the connection gave the turn back with it.
-        defer { if h != nil { cTurnGive(db) } }
+        // BEGIN first takes this program's turn to write the file, then
+        // IMMEDIATE takes SQLite's write lock now, so two connections never
+        // both read and then wait for each other to write.
         try execute("BEGIN IMMEDIATE")
         try body() catch e {
             if h != nil && !cAutocommit(db) {

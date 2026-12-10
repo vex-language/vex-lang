@@ -37,12 +37,14 @@
 // Connections of one process that write the same file take turns in the
 // order they asked, rather than racing SQLite's busy handler, which sleeps
 // and polls: under a stream of writes from other isolates a connection
-// could lose every poll until its busy timeout ran out. A connection asks
-// for the turn when a write statement starts outside a transaction, and
-// around Database.transaction; reads never ask, so WAL readers stay
-// concurrent. A turn is held only while SQLite runs synchronous code,
-// never across an await. Other processes still wait through SQLite's busy
-// handler.
+// could lose every poll until its busy timeout ran out. A connection takes
+// the turn before a write statement that starts outside a transaction, and
+// before BEGIN or SAVEPOINT starts one, and holds it while it has a
+// transaction open: until the write is done (a RETURNING statement until
+// it is reset or finalized, as SQLite holds its lock), or until COMMIT or
+// ROLLBACK ends the transaction, or the connection closes. Reads outside a
+// transaction never wait, so WAL readers stay concurrent. Other processes
+// still wait through SQLite's busy handler.
 
 #ifdef _WIN32
 typedef SRWLOCK vxsql_mutex;
@@ -58,13 +60,24 @@ typedef DWORD vxsql_thread;
 #define vxsql_same(a, b) ((a) == (b))
 #else
 #include <pthread.h>
-#include <sys/time.h>
+#include <time.h>
 typedef pthread_mutex_t vxsql_mutex;
 typedef pthread_cond_t vxsql_cond;
 #define vxsql_mutex_init(m) pthread_mutex_init(m, NULL)
 #define vxsql_lock(m) pthread_mutex_lock(m)
 #define vxsql_unlock(m) pthread_mutex_unlock(m)
+#ifdef __APPLE__
 #define vxsql_cond_init(c) pthread_cond_init(c, NULL)
+#else
+// Its timed waits measure the steady clock.
+static void vxsql_cond_init(pthread_cond_t *c) {
+    pthread_condattr_t a;
+    pthread_condattr_init(&a);
+    pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
+    pthread_cond_init(c, &a);
+    pthread_condattr_destroy(&a);
+}
+#endif
 #define vxsql_cond_free(c) pthread_cond_destroy(c)
 #define vxsql_signal(c) pthread_cond_signal(c)
 typedef pthread_t vxsql_thread;
@@ -102,46 +115,91 @@ static pthread_mutex_t vxsql_queues_mu = PTHREAD_MUTEX_INITIALIZER;
 // with any turn released, when the connection closes.
 typedef struct vxsql_conn {
     vxsql_queue *queue;     // NULL for an in-memory database
-    int depth;              // turns this connection holds; 0 or 1
-    sqlite3_stmt *stmt;     // the statement holding the turn, if one does
+    int depth;              // 1 while this connection holds the turn
+    sqlite3_stmt *stmt;     // the write outside a transaction holding it, or
+                            // NULL while a transaction holds it
     char err[512];          // why taking the turn failed, for vxsql_errmsg
 } vxsql_conn;
 
 #define VXSQL_CONN "vex.turns"
 
 // Returns the path every spelling of the file at [path] shares, as a
-// malloc'd string: the final path through a handle, lowercased, on
-// Windows, whose paths ignore case; realpath elsewhere.
+// malloc'd string: the real path of the file, or of its folder plus its
+// name while the file doesn't exist yet, so connections that open it
+// before and after it is created agree. On Windows it is the final path
+// through a handle, lowercased, as Windows paths ignore case.
+#ifdef _WIN32
+// Returns the final path of the existing file or folder [w], lowercased,
+// in UTF-8, or NULL.
+static char *vxsql_final(const wchar_t *w) {
+    HANDLE h = CreateFileW(w, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    wchar_t final[4096];
+    DWORD len = GetFinalPathNameByHandleW(h, final, sizeof final / sizeof *final, 0);
+    CloseHandle(h);
+    if (len == 0 || len >= sizeof final / sizeof *final) return NULL;
+    CharLowerW(final);
+    int m = WideCharToMultiByte(CP_UTF8, 0, final, -1, NULL, 0, NULL, NULL);
+    char *out = m > 0 ? malloc((size_t)m) : NULL;
+    if (out) WideCharToMultiByte(CP_UTF8, 0, final, -1, out, m, NULL, NULL);
+    return out;
+}
+#endif
+
 static char *vxsql_canonical(const char *path) {
 #ifdef _WIN32
     int n = MultiByteToWideChar(CP_UTF8, 0, path, -1, NULL, 0);
     wchar_t *w = n > 0 ? malloc((size_t)n * sizeof(wchar_t)) : NULL;
     char *out = NULL;
     if (w && MultiByteToWideChar(CP_UTF8, 0, path, -1, w, n) > 0) {
-        HANDLE h = CreateFileW(w, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
-        wchar_t final[4096];
-        DWORD len = 0;
-        if (h != INVALID_HANDLE_VALUE) {
-            len = GetFinalPathNameByHandleW(h, final, sizeof final / sizeof *final, 0);
-            CloseHandle(h);
-        }
-        const wchar_t *use = len > 0 && len < sizeof final / sizeof *final ? final : w;
-        size_t ulen = wcslen(use);
-        wchar_t *lower = malloc((ulen + 1) * sizeof(wchar_t));
-        if (lower) {
-            memcpy(lower, use, (ulen + 1) * sizeof(wchar_t));
-            CharLowerW(lower);
-            int m = WideCharToMultiByte(CP_UTF8, 0, lower, -1, NULL, 0, NULL, NULL);
-            out = m > 0 ? malloc((size_t)m) : NULL;
-            if (out) WideCharToMultiByte(CP_UTF8, 0, lower, -1, out, m, NULL, NULL);
-            free(lower);
+        out = vxsql_final(w);
+        if (!out) {
+            // Not created yet: its folder's final path and its name.
+            wchar_t *slash = NULL;
+            for (wchar_t *p = w; *p; p++) {
+                if (*p == L'\\' || *p == L'/') slash = p;
+            }
+            if (slash) {
+                wchar_t name[1024];
+                wcsncpy(name, slash + 1, sizeof name / sizeof *name - 1);
+                name[sizeof name / sizeof *name - 1] = 0;
+                CharLowerW(name);
+                *slash = 0;
+                char *dir = vxsql_final(w);
+                int m = WideCharToMultiByte(CP_UTF8, 0, name, -1, NULL, 0, NULL, NULL);
+                if (dir && m > 0 && (out = malloc(strlen(dir) + 1 + (size_t)m))) {
+                    strcpy(out, dir);
+                    strcat(out, "\\");
+                    WideCharToMultiByte(CP_UTF8, 0, name, -1, out + strlen(out), m, NULL, NULL);
+                }
+                free(dir);
+            }
         }
     }
     free(w);
     return out ? out : strdup(path);
 #else
     char *out = realpath(path, NULL);
-    return out ? out : strdup(path);
+    if (out) return out;
+    // Not created yet: its folder's real path and its name.
+    const char *slash = strrchr(path, '/');
+    if (slash) {
+        size_t len = (size_t)(slash - path);
+        char *dir = malloc(len + 2);
+        if (dir) {
+            memcpy(dir, path, len ? len : 1);
+            dir[len ? len : 1] = 0;
+            char *real = realpath(dir, NULL);
+            free(dir);
+            if (real && (out = malloc(strlen(real) + strlen(slash) + 1))) {
+                strcpy(out, real);
+                strcat(out, slash);
+            }
+            free(real);
+            if (out) return out;
+        }
+    }
+    return strdup(path);
 #endif
 }
 
@@ -231,12 +289,23 @@ static int vxsql_queue_take(vxsql_queue *q, int ms) {
         SleepConditionVariableSRW(&w.cond, &q->mu, (DWORD)(deadline - now), 0);
     }
 #else
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    long long ns = (long long)tv.tv_usec * 1000 + (long long)(ms > 0 ? ms : 0) * 1000000;
-    struct timespec deadline = {tv.tv_sec + (time_t)(ns / 1000000000), (long)(ns % 1000000000)};
+    // A steady clock, so a change of the wall clock neither cuts the wait
+    // short nor stretches it.
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    long long end = (long long)start.tv_sec * 1000000000LL + start.tv_nsec + (long long)(ms > 0 ? ms : 0) * 1000000LL;
     while (!w.granted) {
-        if (pthread_cond_timedwait(&w.cond, &q->mu, &deadline) != 0 && !w.granted) break;
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        long long left = end - ((long long)now.tv_sec * 1000000000LL + now.tv_nsec);
+        if (left <= 0) break;
+#ifdef __APPLE__
+        struct timespec rel = {(time_t)(left / 1000000000LL), (long)(left % 1000000000LL)};
+        pthread_cond_timedwait_relative_np(&w.cond, &q->mu, &rel);
+#else
+        struct timespec abs = {(time_t)(end / 1000000000LL), (long)(end % 1000000000LL)};
+        pthread_cond_timedwait(&w.cond, &q->mu, &abs);
+#endif
     }
 #endif
     int got = w.granted;
@@ -281,20 +350,16 @@ static vxsql_conn *vxsql_conn_of(sqlite3 *db) {
 
 // Takes the turn to write for [db], waiting up to its busy timeout.
 // Returns SQLITE_OK, or SQLITE_BUSY with the reason vxsql_errmsg gives.
-int64_t vxsql_turn_take(sqlite3 *db) {
+static int vxsql_turn_take(sqlite3 *db) {
     vxsql_conn *c = vxsql_conn_of(db);
-    if (!c || !c->queue) return SQLITE_OK;
-    if (c->depth > 0) {
-        c->depth++;
-        return SQLITE_OK;
-    }
+    if (!c || !c->queue || c->depth > 0) return SQLITE_OK;
     int ms = db->busyTimeout;
     switch (vxsql_queue_take(c->queue, ms)) {
     case 0:
         c->depth = 1;
         return SQLITE_OK;
     case 1:
-        snprintf(c->err, sizeof c->err, "another connection of this program kept writing %s for longer than the busy timeout (%d ms)", sqlite3_db_filename(db, "main"), ms);
+        snprintf(c->err, sizeof c->err, "another connection of this program has an open write transaction on %s, held for longer than the busy timeout (%d ms)", sqlite3_db_filename(db, "main"), ms);
         return SQLITE_BUSY;
     default:
         snprintf(c->err, sizeof c->err, "%s is being written through another connection on this thread, which can't finish while this one waits; write through that connection", sqlite3_db_filename(db, "main"));
@@ -302,20 +367,21 @@ int64_t vxsql_turn_take(sqlite3 *db) {
     }
 }
 
-// Gives the turn of [db] back, once each take is matched.
-void vxsql_turn_give(sqlite3 *db) {
+// Gives the turn of [db] back.
+static void vxsql_turn_give(sqlite3 *db) {
     vxsql_conn *c = sqlite3_get_clientdata(db, VXSQL_CONN);
     if (!c || !c->queue || c->depth == 0) return;
-    if (--c->depth == 0) {
-        c->stmt = NULL;
-        vxsql_queue_give(c->queue);
-    }
+    c->depth = 0;
+    c->stmt = NULL;
+    vxsql_queue_give(c->queue);
 }
 
-// Gives back the turn [s] took, once it is done.
+// Gives back the turn the write [s] took, once it is reset or finalized,
+// unless a transaction it opened holds it now.
 static void vxsql_turn_stmt_done(sqlite3_stmt *s) {
-    vxsql_conn *c = sqlite3_get_clientdata(sqlite3_db_handle(s), VXSQL_CONN);
-    if (c && c->stmt == s) vxsql_turn_give(sqlite3_db_handle(s));
+    sqlite3 *db = sqlite3_db_handle(s);
+    vxsql_conn *c = sqlite3_get_clientdata(db, VXSQL_CONN);
+    if (c && c->stmt == s && sqlite3_get_autocommit(db)) vxsql_turn_give(db);
 }
 
 // Release functions take the pointer as the runtime holds it.
@@ -360,26 +426,55 @@ int64_t vxsql_prepare(sqlite3 *db, const char *sql, int64_t offset, sqlite3_stmt
     return code;
 }
 
-// Runs [s] to its next row. A write outside a transaction first takes the
-// turn to write, and gives it back once it is done.
+// Reports whether [s] starts a transaction: BEGIN, or SAVEPOINT outside
+// one.
+static bool vxsql_begins(sqlite3_stmt *s) {
+    const char *sql = sqlite3_sql(s);
+    if (!sql) return false;
+    while (*sql == ' ' || *sql == '\t' || *sql == '\n' || *sql == '\r') sql++;
+    return sqlite3_strnicmp(sql, "BEGIN", 5) == 0 || sqlite3_strnicmp(sql, "SAVEPOINT", 9) == 0;
+}
+
+// Runs [s] to its next row. A write outside a transaction, and a statement
+// that starts one, first take the turn to write; it goes back once the
+// write is done or the transaction has ended.
 int64_t vxsql_step(sqlite3_stmt *s) {
     sqlite3 *db = sqlite3_db_handle(s);
-    if (!sqlite3_stmt_busy(s) && !sqlite3_stmt_readonly(s) && sqlite3_get_autocommit(db)) {
-        vxsql_conn *c = vxsql_conn_of(db);
-        if (c && c->queue && c->depth == 0) {
-            int code = (int)vxsql_turn_take(db);
-            if (code != SQLITE_OK) return code;
-            c->stmt = s;
+    vxsql_conn *c = NULL;
+    if (sqlite3_get_autocommit(db) && !sqlite3_stmt_busy(s)) {
+        bool begins = vxsql_begins(s);
+        if (begins || !sqlite3_stmt_readonly(s)) {
+            c = vxsql_conn_of(db);
+            if (c && c->queue && c->depth == 0) {
+                int code = vxsql_turn_take(db);
+                if (code != SQLITE_OK) return code;
+                c->stmt = begins ? NULL : s;
+            }
         }
     }
     int code = sqlite3_step(s);
-    if (code != SQLITE_ROW) vxsql_turn_stmt_done(s);
+    if (!c) c = sqlite3_get_clientdata(db, VXSQL_CONN);
+    if (c && c->queue && c->depth > 0) {
+        if ((code & 0xFF) == SQLITE_BUSY) {
+            // This program's other connections wait in line, so the lock
+            // is another process's.
+            snprintf(c->err, sizeof c->err, "another process holds the database lock on %s for longer than the busy timeout (%d ms)", sqlite3_db_filename(db, "main"), db->busyTimeout);
+        }
+        bool open = !sqlite3_get_autocommit(db);
+        if (c->stmt == s ? code != SQLITE_ROW && !open : c->stmt == NULL && !open) {
+            vxsql_turn_give(db);
+        } else if (c->stmt == s && open) {
+            // The write left a transaction open, which now holds the turn.
+            c->stmt = NULL;
+        }
+    }
     return code;
 }
 
 int64_t vxsql_reset(sqlite3_stmt *s) {
+    int64_t code = sqlite3_reset(s);
     vxsql_turn_stmt_done(s);
-    return sqlite3_reset(s);
+    return code;
 }
 int64_t vxsql_clear_bindings(sqlite3_stmt *s) { return sqlite3_clear_bindings(s); }
 int64_t vxsql_parameter_count(sqlite3_stmt *s) { return sqlite3_bind_parameter_count(s); }

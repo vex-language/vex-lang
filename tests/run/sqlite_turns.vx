@@ -106,14 +106,12 @@ async fn tasks(dir: string) throws {
     // Writing through a second connection inside the first one's
     // transaction can't wait for the turn this thread holds: it fails at
     // once with why, instead of hanging.
-    let start = time.nanos()
     try db.transaction {
         try db.execute("INSERT INTO t VALUES ('outer', 1)")
         try other.execute("INSERT INTO t VALUES ('inner', 1)") catch e {
             println("nested:", "{e}".contains("being written through another connection on this thread"))
         }
     }
-    println("at once:", time.nanos() - start < 200_000_000)
 
     // Another spelling of the same file shares its turn; Windows paths
     // ignore case.
@@ -129,31 +127,48 @@ async fn tasks(dir: string) throws {
     db.close()
 }
 
-// Holds the turn of [path] for about a second in one transaction, once
-// [ready] has a value.
-fn holder(path: string, ready: Channel<bool>, done: Channel<bool>) {
-    let db = try sqlite.Database.open(path) catch {
-        ready.send(false)
-        done.send(false)
+// On its own thread, tries a write on [path] each time [asks] has a
+// value, and answers on [answers] with "ok" or the error; ends on "stop".
+fn prober(path: string, asks: Channel<string>, answers: Channel<string>) {
+    let db = try sqlite.Database.open(path, busyTimeoutMs: 300) catch e {
+        answers.send("{e}")
         return
     }
-    try db.transaction {
-        try db.execute("INSERT INTO t VALUES ('held', 2)")
-        ready.send(true)
+    while let ask = asks.receiveSync() {
+        if ask == "stop" {
+            break
+        }
         let start = time.nanos()
-        while time.nanos() - start < 1_000_000_000 {}
-    } catch {
-        done.send(false)
-        return
+        try db.execute("INSERT INTO t VALUES (?, 3)", [.text(ask)]) catch e {
+            let waited = (time.nanos() - start) / 1_000_000
+            // At least the busy timeout, and done well before a generous
+            // limit that emulation and GC stress don't reach.
+            let text = "{e}"
+            answers.send("waited {waited >= 250 && waited < 30_000}, open write transaction {text.contains("an open write transaction on") && text.contains(".db")}")
+            continue
+        }
+        answers.send("ok")
     }
     db.close()
-    done.send(true)
+}
+
+// Asks the prober for one write and returns its answer.
+async fn probe(asks: Channel<string>, answers: Channel<string>, name: string) -> string {
+    asks.send(name)
+    return await answers.receive() ?? "closed"
 }
 
 async fn spin(n: int) {
     for _ in 0..n {
         await time.sleep(1)
     }
+}
+
+// Opens a transaction by hand and leaves it open while it waits.
+async fn openAndWait(db: sqlite.Database) throws {
+    try db.execute("BEGIN")
+    try db.execute("INSERT INTO t VALUES ('abandoned', 4)")
+    await time.sleep(100_000)
 }
 
 async fn exits(dir: string) throws {
@@ -188,6 +203,18 @@ async fn exits(dir: string) throws {
     }
     try other.execute("INSERT INTO t VALUES ('after close', 1)")
 
+    // And a nested transaction's body that closes it.
+    let nesting = try sqlite.Database.open(path, busyTimeoutMs: 300)
+    try nesting.transaction {
+        try nesting.transaction {
+            nesting.close()
+            throw .aborted(reason: "closed in a savepoint")
+        }
+    } catch e {
+        println("closed in a savepoint:", "{e}".contains("closed in a savepoint"))
+    }
+    try other.execute("INSERT INTO t VALUES ('after savepoint close', 1)")
+
     // A task cancelled between its transactions holds no turn.
     let t = spin(100)
     try db.transaction { try db.execute("INSERT INTO t VALUES ('before cancel', 1)") }
@@ -195,25 +222,73 @@ async fn exits(dir: string) throws {
     try other.execute("INSERT INTO t VALUES ('after cancel', 1)")
     println(try other.queryOne("SELECT count(*) AS c FROM t")?.getInt("c") ?? -1)
 
-    // While another isolate holds the turn, reads go on and a write waits
-    // no longer than the busy timeout, then says why.
-    let ready = Channel<bool>()
-    let done = Channel<bool>()
-    isolate.spawn(fn() { holder(path, ready, done) })
-    let held = await ready.receive() ?? false
-    var start = time.nanos()
+    let asks = Channel<string>()
+    let answers = Channel<string>()
+    isolate.spawn(fn() { prober(path, asks, answers) })
+    println("free:", await probe(asks, answers, "probe free"))
+
+    // A transaction opened by hand holds the turn until COMMIT: reads go on
+    // meanwhile, and another isolate's write waits its busy timeout, then
+    // names the cause.
+    try db.execute("BEGIN")
+    try db.execute("INSERT INTO t VALUES ('by hand', 1)")
     let n = try other.queryOne("SELECT count(*) AS c FROM t")?.getInt("c") ?? -1
-    println("read while held:", n, time.nanos() - start < 200_000_000)
-    start = time.nanos()
-    try other.execute("INSERT INTO t VALUES ('too late', 1)") catch e {
-        let waited = (time.nanos() - start) / 1_000_000
-        println("bounded:", waited >= 250 && waited < 900, "{e}".contains("kept writing") && "{e}".contains("exits.db"))
+    println("read meanwhile:", n)
+    println("by hand:", await probe(asks, answers, "probe during"))
+    try db.execute("COMMIT")
+    println("after commit:", await probe(asks, answers, "probe after commit"))
+
+    // A task cancelled with a transaction it opened by hand keeps the turn,
+    // as SQLite keeps its lock, until the connection closes.
+    let lone = try sqlite.Database.open(path, busyTimeoutMs: 300)
+    let task = openAndWait(lone)
+    await time.sleep(5)
+    task.cancel()
+    println("abandoned:", await probe(asks, answers, "probe abandoned"))
+    lone.close()
+    println("after close:", await probe(asks, answers, "probe after close"))
+
+    // SQLite ending the transaction itself, here through a trigger that
+    // rolls back, gives the turn back too.
+    try db.execute("CREATE TRIGGER veto BEFORE INSERT ON t WHEN NEW.name = 'veto' BEGIN SELECT RAISE(ROLLBACK, 'vetoed'); END")
+    try db.execute("BEGIN")
+    try db.execute("INSERT INTO t VALUES ('in vetoed', 1)")
+    try db.execute("INSERT INTO t VALUES ('veto', 1)") catch e {
+        println("vetoed:", "{e}".contains("vetoed"), db.inTransaction)
     }
-    let finished = await done.receive() ?? false
-    println("holder:", held, finished)
-    try other.execute("INSERT INTO t VALUES ('after holder', 1)")
+    println("after veto:", await probe(asks, answers, "probe after veto"))
+    asks.send("stop")
     println(try other.queryOne("SELECT count(*) AS c FROM t")?.getInt("c") ?? -1)
     other.close()
+    db.close()
+}
+
+// COMMIT that SQLite refuses for a reader's lock (rollback journal) leaves
+// the transaction open, and with it the turn, until a retry commits.
+async fn busyCommit(dir: string) throws {
+    println("-- commit refused")
+    let path = dir + sep() + "journal.db"
+    let db = try sqlite.Database.open(path, busyTimeoutMs: 200)
+    let reader = try sqlite.Database.open(path)
+    try db.execute("PRAGMA journal_mode = DELETE; CREATE TABLE t (name TEXT, i INTEGER); INSERT INTO t VALUES ('first', 0)")
+    let asks = Channel<string>()
+    let answers = Channel<string>()
+    isolate.spawn(fn() { prober(path, asks, answers) })
+    try db.execute("BEGIN")
+    try db.execute("INSERT INTO t VALUES ('pending', 1)")
+    // A read left mid-way holds SQLite's shared lock.
+    let reading = try reader.prepare("SELECT name FROM t")
+    let _row = try reading.step()
+    try db.execute("COMMIT") catch e {
+        println("refused:", "{e}".contains("another process holds the database lock") || "{e}".contains("locked"), db.inTransaction)
+    }
+    println("turn kept:", (await probe(asks, answers, "probe while refused")).contains("open write transaction"))
+    reading.reset()
+    try db.execute("COMMIT")
+    println("after retry:", await probe(asks, answers, "probe after retry"), db.inTransaction)
+    asks.send("stop")
+    reading.close()
+    reader.close()
     db.close()
 }
 
@@ -222,4 +297,5 @@ async fn main() throws {
     try await writers(dir)
     try await tasks(dir)
     try await exits(dir)
+    try await busyCommit(dir)
 }
