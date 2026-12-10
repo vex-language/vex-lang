@@ -51,6 +51,13 @@ func chooseDevice(serial string, stderr io.Writer) (*testDevice, int) {
 // returns the exit status of the tests, which are those of vex test on
 // this computer.
 func (dev *testDevice) run(sys cc.Target, exe, project string, args []string, stop stopSignals, stdout, stderr io.Writer) int {
+	// Other runs may drive the same device; they take turns.
+	unlock, err := adb.LockDevice(dev.serial, "vex test", "vex test "+filepath.Base(project), 0)
+	if err != nil {
+		fmt.Fprintf(stderr, "vex: %v\n", err)
+		return exitError
+	}
+	defer unlock()
 	s, err := adb.Open(dev.adb, dev.serial, sys)
 	if err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)

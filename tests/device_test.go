@@ -47,8 +47,14 @@ func openDevice(t *testing.T, system cc.Target) *device {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Other runs may drive the same device; they take turns.
+	unlock, err := adb.LockDevice(dev.Serial, "go test ./tests", t.Name()+" on "+system.String(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	session, err := adb.Open(path, dev.Serial, system)
 	if err != nil {
+		unlock()
 		t.Fatal(err)
 	}
 	d := &device{session: session, slots: make(chan struct{}, deviceParallel), next: make(chan int, 1)}
@@ -58,6 +64,7 @@ func openDevice(t *testing.T, system cc.Target) *device {
 		if err := session.Close(); err != nil {
 			t.Errorf("removing %s: %v", session.Dir, err)
 		}
+		unlock()
 		close(closed)
 	})
 	// go test ends on an interrupt without running cleanups.

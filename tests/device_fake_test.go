@@ -13,6 +13,8 @@ import (
 // The adb runner, against a fake adb that runs shell commands on this
 // computer, so the programs are built for it instead of for Android.
 func TestDeviceRunner(t *testing.T) {
+	// A fake device: its lock stays out of the real lock folder.
+	t.Setenv("VEX_DEVICE_LOCK_DIR", t.TempDir())
 	if _, err := cc.Command(); err != nil {
 		t.Skip(err)
 	}

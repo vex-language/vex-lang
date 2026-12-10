@@ -295,7 +295,10 @@ func init() {
 				"tests on the device too. Variables starting with VEX_ are passed on.\n" +
 				"testing.testFile is a path on this computer, which the device doesn't have,\n" +
 				"and --update-snapshots can't write back from there. The device needs Android 7.0\n" +
-				"(API 24) or later.\n" +
+				"(API 24) or later. Runs take turns on a device: vex holds a lock on\n" +
+				"~/.vex/device-locks/<serial>.lock (or $VEX_DEVICE_LOCK_DIR) while it copies\n" +
+				"and runs, writing who holds it, and waits $VEX_DEVICE_LOCK_WAIT (default 10m)\n" +
+				"for another holder, then fails naming it.\n" +
 				"\nWithout --release, os.isDebug is true and runtime errors list the calls that\nled to them. A failing expect shows its own file and line and the compared\nvalues in both modes; with --release, a runtime error in a test shows the\nline it happened on but not the calls that led there.\n" +
 				"\nWith --archive, the library's int vex_test_main(int argc, char **argv) starts\nthe runtime, runs the tests, prints what vex test prints and returns its exit\nstatus, so a host's main is return vex_test_main(argc, argv);. It reads\n-filter, -timeout and --update-snapshots from argv; vex test --archive takes\nnone of them. iOS can't fork, so the tests run one after another in the\nhost's process: a runtime error, crash or timeout ends the run after naming\nthe test. testing.testFile is the path the file had at build time. A project\nwith tests in several modules builds a library for each.\n"},
 		{"bind", "c <header> [flags]", "Write Vex declarations for a C header", runBind, bindHelp},
