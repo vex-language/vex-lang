@@ -184,6 +184,7 @@ func Install(t testing.TB, c Config) *Fake {
 	t.Setenv("FAKE_ADB_PUSHES", f.Pushes)
 	t.Setenv("FAKE_ADB_PROC", filepath.Join(dir, "proc"))
 	t.Setenv("FAKE_ADB_DEVICES", strings.Join(c.Devices, "\n"))
+	t.Setenv("FAKE_ADB_DEVICES_FILE", "")
 	t.Setenv("FAKE_ADB_ABIS", c.ABIs)
 	t.Setenv("FAKE_ADB_FEATURES", c.Features)
 	return f
@@ -209,6 +210,10 @@ const script = `#!/bin/sh
 args=
 for a in "$@"; do args="$args[$a]"; done
 { printf '%s' "$args" | tr '\n' '~'; echo; } >>"$FAKE_ADB_LOG"
+# A test may change the devices while a run goes on, through a file.
+if [ -n "$FAKE_ADB_DEVICES_FILE" ] && [ -f "$FAKE_ADB_DEVICES_FILE" ]; then
+	FAKE_ADB_DEVICES=$(cat "$FAKE_ADB_DEVICES_FILE")
+fi
 serial=
 if [ "$1" = -s ]; then serial=$2; shift 2; fi
 cmd=$1; shift
