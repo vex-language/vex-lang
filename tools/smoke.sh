@@ -164,7 +164,7 @@ new_app_without_ui() {
 	fi
 	no_crash "$root/out"
 	[ -s "$root/out" ] || die "vex new --app failed without saying why"
-	has "$root/out" "app"
+	has "$root/out" "Vex UI"
 	[ ! -e myapp ] || die "vex new --app left a myapp folder behind"
 }
 
