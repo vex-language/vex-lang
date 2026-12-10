@@ -95,7 +95,7 @@ func libraryObject(command []string, origin Origin, target Target, cross crossAr
 	defer os.Remove(tmp.Name())
 	cargs := append(command[1:len(command):len(command)], args...)
 	cargs = append(cargs, "-o", tmp.Name(), filepath.Join(src, files[0].Name))
-	if out, err := exec.Command(command[0], cargs...).CombinedOutput(); err != nil {
+	if out, err := traced(command[0], cargs...).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("the C compiler (%s) failed on the %s library of the standard library\n%s", command[0], lib.Name, strings.TrimSpace(string(out)))
 	}
 	if err := publish(tmp.Name(), obj); err != nil {

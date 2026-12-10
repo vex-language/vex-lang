@@ -76,7 +76,7 @@ func buildHostArchive(command []string, target Target, cross crossArgs, opts Opt
 		}
 		args = append(args, empty)
 	}
-	cmd := exec.Command(command[0], args...)
+	cmd := traced(command[0], args...)
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Run(); err != nil {
@@ -111,7 +111,7 @@ func definedSymbols(compiler, obj string) ([]string, error) {
 		}
 		nm = path
 	}
-	out, err := exec.Command(nm, "-gUj", obj).Output()
+	out, err := traced(nm, "-gUj", obj).Output()
 	if err != nil {
 		return nil, fmt.Errorf("%s failed reading %s: %v", filepath.Base(nm), filepath.Base(obj), err)
 	}

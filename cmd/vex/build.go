@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/vex-language/vex-lang/compiler/cc"
 	"github.com/vex-language/vex-lang/compiler/codegen"
@@ -178,19 +179,26 @@ type modeFlags struct {
 	debug    *bool
 	sanitize *string
 	opt      *string
+	verbose  *bool
 }
 
 func addModeFlags(fs *flag.FlagSet) modeFlags {
-	return modeFlags{
+	m := modeFlags{
 		debug:    fs.Bool("debug", false, "build without optimizations and with debug information"),
 		sanitize: fs.String("sanitize", "", "sanitizers to build in: address, undefined, thread"),
 		opt:      fs.String("opt", "", "the C optimization level, 0 to 3, in place of --debug's or the default"),
+		verbose:  fs.Bool("v", false, "print each command the build runs and what vex does"),
 	}
+	fs.BoolVar(m.verbose, "verbose", false, "the same as -v")
+	return m
 }
 
 // Sets the build mode of [opts] from the flags, reporting a bad sanitizer
 // or optimization level to [stderr]. Returns false when it fails.
 func (m modeFlags) apply(opts *cc.Options, stderr io.Writer) bool {
+	if *m.verbose {
+		cc.Trace = stderr
+	}
 	opts.Debug = *m.debug
 	if *m.opt != "" {
 		if err := cc.ParseOpt(*m.opt); err != nil {
@@ -717,13 +725,16 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	src := generateUnits(prog, info, genOptions(prog, info, !bench || *mode.debug, opts), &opts)
+	start := time.Now()
 	if err := cc.CompileWith(src, exe, opts); err != nil {
 		fmt.Fprintf(stderr, "vex: %v\n", err)
 		return exitError
 	}
+	cc.Tracef("built %s in %d ms", exe, time.Since(start).Milliseconds())
 	if code, ok := stop.stopped(); ok {
 		return code
 	}
+	cc.Tracef("running %s", strings.Join(append([]string{exe}, args...), " "))
 	return execute(exe, args, stdout, stderr)
 }
 

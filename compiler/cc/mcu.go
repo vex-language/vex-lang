@@ -110,7 +110,7 @@ func compileMCU(command []string, src, out string, opts Options) error {
 	if names := mcuUnsupported(opts); len(names) > 0 {
 		return fmt.Errorf("%s has no operating system, so %s can't be used there", target, strings.Join(names, ", "))
 	}
-	version, _ := exec.Command(command[0], append(command[1:len(command):len(command)], "--version")...).Output()
+	version, _ := traced(command[0], append(command[1:len(command):len(command)], "--version")...).Output()
 	if !bytes.Contains(version, []byte("clang")) {
 		return fmt.Errorf("building for %s needs clang, which can target ARMv6-M; set CC to it", target)
 	}
@@ -179,7 +179,7 @@ func compileMCU(command []string, src, out string, opts Options) error {
 	}
 	args = append(args, opts.LinkArgs...)
 	args = append(args, builtins)
-	cmd := exec.Command(command[0], args...)
+	cmd := traced(command[0], args...)
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Run(); err != nil {
@@ -299,7 +299,7 @@ func mcuFailure(target Target, b board, heap int, output string) string {
 func mcuBuiltins(command []string, sysroot string) string {
 	t := Target{OS: "none", Arch: "armv6m"}
 	args := append(command[1:len(command):len(command)], "--target="+t.triple(), "-mfloat-abi=soft", "--rtlib=compiler-rt", "-print-libgcc-file-name")
-	if out, err := exec.Command(command[0], args...).Output(); err == nil {
+	if out, err := traced(command[0], args...).Output(); err == nil {
 		if path := strings.TrimSpace(string(out)); filepath.IsAbs(path) {
 			if info, err := os.Stat(path); err == nil && !info.IsDir() {
 				return path

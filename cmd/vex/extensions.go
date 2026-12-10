@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/vex-language/vex-lang/compiler/cc"
 	"github.com/vex-language/vex-lang/compiler/extensions"
 	"github.com/vex-language/vex-lang/compiler/modules"
 	"github.com/vex-language/vex-lang/compiler/packages"
@@ -92,6 +93,13 @@ func handOff(set *extensions.Set, e *extensions.Extension, args []string, stdout
 	exe := e.Executable()
 	cmd := exec.Command(exe, args...)
 	cmd.Env = e.Environ(os.Environ(), vexPath(), set.Root)
+	if cc.Trace != nil {
+		// Verbose: the extension and the tools it starts print their
+		// steps too.
+		cmd.Env = extensions.SetEnv(cmd.Env, "VEX_VERBOSE=1")
+		cc.Tracef("handing vex %s to the extension %s: %s", strings.Join(args, " "), e.Name, exe)
+		cc.Tracef("with VEX=%s VEX_SDK=%s VEX_EXTENSION=%s VEX_VERBOSE=1", vexPath(), set.Root, e.Name)
+	}
 	return runChild(cmd, "the extension "+e.Name+" ("+exe+")", stdout, stderr)
 }
 
@@ -155,6 +163,7 @@ func claimed(name string, args []string, stdout, stderr io.Writer) (int, bool) {
 	// The tools that pass --json read errors as JSON lines; vex writes one
 	// for each way it fails before the extension runs.
 	jsonOut := slices.Contains(args, "--json")
+	args = verboseArgs(args, stderr)
 	if set.Err() != nil {
 		var b strings.Builder
 		code := reportExtensions(set, &b)
@@ -177,6 +186,25 @@ func claimed(name string, args []string, stdout, stderr io.Writer) (int, bool) {
 		return failBeforeHandOff(fmt.Sprintf("vex: can't run the extension %s (%s): %v\n", e.Name, e.Executable(), err), exitError, jsonOut, stdout, stderr), true
 	}
 	return handOff(set, e, append([]string{name}, args...), stdout, stderr), true
+}
+
+// Returns [args] with -v, before any --, spelled --verbose, which every
+// extension takes, and turns on tracing to [stderr] for -v or --verbose, so the
+// hand-off is printed and the extension gets VEX_VERBOSE=1.
+func verboseArgs(args []string, stderr io.Writer) []string {
+	out := slices.Clone(args)
+	for i, a := range out {
+		if a == "--" {
+			break
+		}
+		if a == "-v" || a == "--verbose" {
+			out[i] = "--verbose"
+			if cc.Trace == nil {
+				cc.Trace = stderr
+			}
+		}
+	}
+	return out
 }
 
 // Reports [msg], why vex failed with [code] before handing a command to
