@@ -84,8 +84,10 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: Vet
         run: go vet ./...
+      # ./cmd/vex and ./tests each take close to 10 minutes on a busy runner,
+      # go test's default limit.
       - name: Test
-        run: go test -count=1 ./...
+        run: go test -count=1 -timeout 20m ./...
         env:
           VEX_DAP_REQUIRED: ${{ matrix.cc == 'clang' && '1' || '' }}
           VEX_C_LIBS_REQUIRED: '1'

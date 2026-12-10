@@ -2,9 +2,10 @@ name: Release
 
 # Builds the SDK archives, adds each Linux SDK's sysroot to the other for
 # cross builds, signs and checksums them, tests each on a fresh machine,
-# and attaches them to the GitHub release of the tag. Signing and
-# publishing steps run only when their secrets are set; a manual run
-# publishes nothing.
+# and attaches them to the GitHub release of the tag. Each archive that
+# can run on its builder also runs tools/smoke.sh. Signing and publishing
+# steps run only when their secrets are set; a manual run publishes
+# nothing.
 
 on:
   push:
@@ -95,6 +96,12 @@ jobs:
         env:
           VEX_SDK_SIGN: '1'
         run: tools/sdk/build.sh ${{ matrix.target }} dist
+      # Runs on the runner's own platform: not windows-x64 (built on Linux)
+      # and not macos-x64 (built on an Apple silicon runner). It fails the
+      # build, so nothing is published from a broken toolchain.
+      - name: Smoke-test the archive
+        if: matrix.target != 'windows-x64' && matrix.target != 'macos-x64'
+        run: tools/smoke.sh dist/vex-sdk-*-${{ matrix.target }}.tar.xz
       - uses: actions/upload-artifact@v4
         with:
           name: sdk-${{ matrix.target }}

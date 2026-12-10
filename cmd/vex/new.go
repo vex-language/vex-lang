@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/extensions"
@@ -76,6 +77,11 @@ func runNew(args []string, stdout, stderr io.Writer) int {
 				}
 			}
 		}
+	}
+	if _, ok := flags["app"]; !ok && set.Err() == nil && wantsApp(args) {
+		fmt.Fprintln(stderr, "vex: vex new --app makes an app with Vex UI, which isn't installed in this vex.\n"+
+			"Vex UI is in preview; see https://ui.vexlang.org/docs/get-started/install#before-the-first-release")
+		return exitUsage
 	}
 	// Accept the flags after the name too: vex new mylib --lib.
 	var names []string
@@ -365,4 +371,25 @@ func initGit(dir string, stderr io.Writer) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		fmt.Fprintf(stderr, "vex: warning: couldn't make %s a git repository: %s\n", dir, strings.TrimSpace(string(out)))
 	}
+}
+
+// Reports whether [args] ask for an app with -app or --app, the way the
+// flag package reads a bool flag.
+func wantsApp(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		name, value, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if !strings.HasPrefix(a, "-") || name != "app" {
+			continue
+		}
+		if !hasValue {
+			return true
+		}
+		if b, err := strconv.ParseBool(value); err == nil && b {
+			return true
+		}
+	}
+	return false
 }
