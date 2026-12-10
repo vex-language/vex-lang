@@ -24,8 +24,34 @@ permissions:
   contents: read
 
 jobs:
+  android-openssl:
+    name: OpenSSL for Android
+    if: github.event_name != 'workflow_dispatch' || inputs.brew-check == ''
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache the builds
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: dist/android-openssl
+          key: android-openssl-${{ hashFiles('tools/android-openssl.sh', 'tools/sdk/build.sh') }}
+      - name: Build OpenSSL for each Android target
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          export ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}
+          for t in android-arm64 android-armv7 android-x64; do
+            tools/android-openssl.sh $t dist/android-openssl/$t
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-openssl
+          path: dist/android-openssl
+          if-no-files-found: error
+
   build:
     name: build (${{ matrix.target }})
+    needs: android-openssl
     # A brew-check run only checks the published formula.
     if: github.event_name != 'workflow_dispatch' || inputs.brew-check == ''
     strategy:
@@ -98,9 +124,14 @@ jobs:
           rm "$RUNNER_TEMP/cert.p12"
           identity=$(security find-identity -v -p codesigning "$keychain" | awk -F'"' '/Developer ID Application/ { print $2; exit }')
           echo "MACOS_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-openssl
+          path: ${{ runner.temp }}/android-openssl
       - name: Build the archive
         env:
           VEX_SDK_SIGN: '1'
+          VEX_SDK_ANDROID_OPENSSL: ${{ runner.temp }}/android-openssl
         run: tools/sdk/build.sh ${{ matrix.target }} dist
       # Runs on the runner's own platform: not windows-x64 (built on Linux)
       # and not macos-x64 (built on an Apple silicon runner). It fails the

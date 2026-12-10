@@ -136,6 +136,57 @@ func TestNetTls(t *testing.T) {
 	}
 }
 
+// Runs net/tls_client.vx on an Android device with -target android-*,
+// against the same echo server on this computer, which adb reverse makes
+// the device's localhost. The system's certificates come from Android's
+// store, so the test's own CA is untrusted without the CA file.
+func TestNetTlsAndroid(t *testing.T) {
+	system, err := cc.ParseTarget(*target)
+	if err != nil || system.OS != "android" {
+		t.Skip("runs on an Android device with -target android-*")
+	}
+	cert, pemBytes := selfSigned(t)
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "ca.pem")
+	if err := os.WriteFile(ca, pemBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	port := tlsEchoServer(t, cert)
+	path := filepath.Join("net", "tls_client.vx")
+	src, opts, err := compileFor(path, system)
+	if err != nil {
+		t.Fatalf("compile errors:\n%v", err)
+	}
+	exe := filepath.Join(dir, "tls_client")
+	if err := cc.CompileWith(src, exe, opts); err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(filepath.Join("net", "tls_client.out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := openDevice(t, system)
+	s := d.session
+	forward := "tcp:" + strconv.Itoa(port)
+	if out, err := exec.Command(s.ADB, "-s", s.Serial, "reverse", forward, forward).CombinedOutput(); err != nil {
+		t.Fatalf("adb reverse: %v\n%s", err, out)
+	}
+	t.Cleanup(func() { exec.Command(s.ADB, "-s", s.Serial, "reverse", "--remove", forward).Run() })
+	if err := s.Push(ca, "ca.pem"); err != nil {
+		t.Fatal(err)
+	}
+	for _, stress := range []string{"", "50"} {
+		env := []string{"VEX_TLS_PORT=" + strconv.Itoa(port), "VEX_TLS_CA=" + s.Dir + "/ca.pem"}
+		if stress != "" {
+			env = append(env, "VEX_GC_STRESS="+stress, "VEX_GC_VERIFY=1")
+		}
+		got, stderr, err := d.run(exe, nil, env)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Errorf("stress %q: %v\n--- got\n%s--- want\n%s--- standard error\n%s", stress, err, got, want, stderr)
+		}
+	}
+}
+
 // Runs net/tls_server.vx, which serves TLS with an EC and an RSA
 // certificate made for the test, as it is and under GC stress, and talks
 // to its last listener with Go's TLS client.

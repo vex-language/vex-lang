@@ -267,10 +267,7 @@ func TestExamples(t *testing.T) {
 // The modules known to be unavailable on a system, by its OS, whose
 // programs [TestExamples] skips there. Any other [cc.UnavailableError]
 // fails the test.
-var unavailableModules = map[string][]string{
-	// Arrives with the TLS library (P0.20).
-	"android": {"vex:crypto"},
-}
+var unavailableModules = map[string][]string{}
 
 // Reports whether [e] names a module [unavailableModules] lists for its
 // system.

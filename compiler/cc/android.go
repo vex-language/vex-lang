@@ -186,14 +186,55 @@ func defaultAndroidSDKLabel() string {
 // level [api], or [DefaultAndroidMinOS] when it is empty. Libraries get
 // 16 KB pages, which Android 15 devices may use and Google Play requires,
 // and every output links liblog for the runtime's logcat output.
-func androidArgs(t Target, api string) crossArgs {
+func androidArgs(t Target, api, sysroot string) crossArgs {
 	if api == "" {
 		api = DefaultAndroidMinOS
 	}
-	return crossArgs{
+	args := crossArgs{
 		front: []string{"--target=" + t.androidTriple(api)},
-		back:  []string{"-Wl,-z,max-page-size=16384", "-llog"},
+		// Unused sections go, OpenSSL's above all, and relocations are
+		// packed, which Android's loader reads from API level 23.
+		back: []string{"-Wl,-z,max-page-size=16384", "-Wl,--gc-sections", "-llog"},
 	}
+	if n, _ := strconv.Atoi(api); n >= 23 {
+		args.back = append(args.back, "-Wl,--pack-dyn-relocs=android")
+	}
+	// The NDK has no TLS or cryptography library, so OpenSSL's headers and
+	// static libraries come from a folder of their own.
+	if dir := AndroidOpenSSL(t, sysroot); dir != "" {
+		args.sysroot = dir
+		args.front = append(args.front, "-isystem", filepath.Join(dir, "usr", "include"), "-L"+filepath.Join(dir, "usr", "lib"))
+	}
+	return args
+}
+
+// Returns the folder with OpenSSL's static libraries for the Android
+// target [t] in usr/lib and its headers in usr/include: [sysroot] when it
+// is set, else the one $VEX_SYSROOT_ANDROID_<ARCH> names, else the SDK's
+// toolchain/sysroots/<target>. Returns "" when there is none.
+func AndroidOpenSSL(t Target, sysroot string) string {
+	if sysroot == "" {
+		sysroot = os.Getenv(t.SysrootVar())
+	}
+	if exe, err := executable(); sysroot == "" && err == nil {
+		sysroot = BundledSysroot(exe, t)
+	}
+	if sysroot == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(sysroot); err == nil {
+		sysroot = abs
+	}
+	return sysroot
+}
+
+// Returns why the Android target [t] can't build [module], which needs
+// OpenSSL, when no folder has OpenSSL for it, or nil.
+func androidOpenSSLError(t Target, sysroot, module string) error {
+	if AndroidOpenSSL(t, sysroot) != "" {
+		return nil
+	}
+	return fmt.Errorf("%s needs OpenSSL for %s, which the Vex SDK has in toolchain/sysroots/%s; build it with tools/android-openssl.sh and name its folder with --sysroot or $%s", module, t, t, t.SysrootVar())
 }
 
 // Reports whether [path] is a folder.

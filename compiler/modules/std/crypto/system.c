@@ -18,7 +18,7 @@
 #define VXC_OPENSSL 1
 #endif
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
 #include <stdlib.h>
 #elif defined(__linux__)
 #include <errno.h>
@@ -33,7 +33,8 @@
 // Fills [out] with [n] bytes from the operating system's secure random
 // source.
 int vxc_random(uint8_t *out, size_t n) {
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
+    // Bionic has getrandom only from API level 28.
     arc4random_buf(out, n);
     return 0;
 #elif defined(__linux__)
