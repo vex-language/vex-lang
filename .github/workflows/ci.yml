@@ -1,5 +1,8 @@
 name: CI
 
+# Linux jobs pin ubuntu-24.04: ubuntu-latest moved to 26.04, where the
+# apt packages below differ. Moving to 26.04 is a deliberate change.
+
 # Runs on every pull request and main push except those touching only docs,
 # Markdown, demos, QA notes, assets or benchmarks; new folders are covered
 # by default. Tests read docs/SYNTAX.md, docs/design/*.json, examples/ and
@@ -39,9 +42,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             cc: clang
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             cc: gcc
           - os: ubuntu-24.04-arm
             cc: clang
@@ -91,7 +94,7 @@ jobs:
 
   armv7:
     name: run programs (linux-armv7, qemu)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       CC: clang
@@ -167,7 +170,7 @@ jobs:
 
   sanitizers:
     name: sanitizers (ubuntu, clang)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       CC: clang
       VEX_CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
@@ -213,7 +216,7 @@ jobs:
 
   microcontroller:
     name: microcontroller (qemu, renode)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       CC: clang
@@ -276,7 +279,7 @@ jobs:
 
   devices:
     name: devices (ubuntu, simulated)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       CC: clang
     steps:
@@ -291,7 +294,7 @@ jobs:
 
   fuzz:
     name: fuzz
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       CC: clang
     steps:
@@ -325,7 +328,7 @@ jobs:
 
   generated:
     name: generated programs
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       CC: clang
     steps:
@@ -340,7 +343,7 @@ jobs:
 
   vscode:
     name: VS Code extension
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: editors/vscode
@@ -368,7 +371,7 @@ jobs:
 
   jetbrains:
     name: JetBrains plugin
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: editors/jetbrains
