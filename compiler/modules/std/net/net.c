@@ -1121,6 +1121,16 @@ static void vxh_android_store_init(void) {
     ERR_clear_error();
     vxh_android_store = store;
 }
+
+// Returns a new store holding the system's trusted certificates.
+static X509_STORE *vxh_android_store_copy(void) {
+    X509_STORE *store = X509_STORE_new();
+    if (!store || !vxh_android_store) return store;
+    STACK_OF(X509) *certs = X509_STORE_get1_all_certs(vxh_android_store);
+    for (int i = 0; i < sk_X509_num(certs); i++) X509_STORE_add_cert(store, sk_X509_value(certs, i));
+    OSSL_STACK_OF_X509_free(certs);
+    return store;
+}
 #endif
 
 static SSL_CTX *vxh_ctx_new(const char *ca_file, bool verify) {
@@ -1134,7 +1144,13 @@ static SSL_CTX *vxh_ctx_new(const char *ca_file, bool verify) {
     if (verify) {
 #ifdef __ANDROID__
         pthread_once(&vxh_android_once, vxh_android_store_init);
-        if (vxh_android_store) SSL_CTX_set1_cert_store(ctx, vxh_android_store);
+        if (ca_file) {
+            // A CA file adds to the store, so it gets a copy of its own.
+            X509_STORE *own = vxh_android_store_copy();
+            if (own) SSL_CTX_set_cert_store(ctx, own);
+        } else if (vxh_android_store) {
+            SSL_CTX_set1_cert_store(ctx, vxh_android_store);
+        }
 #else
         SSL_CTX_set_default_verify_paths(ctx);
         if (!getenv("SSL_CERT_FILE")) {
