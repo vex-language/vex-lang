@@ -2,10 +2,12 @@ package types
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
+	"github.com/vex-language/vex-lang/compiler/diag"
 )
 
 // The built-in constraints a type parameter can require.
@@ -773,6 +775,7 @@ func (c *checker) instFunc(g *genericFunc, args []Type, at ast.Node) *Func {
 	if !c.deepEnough(at, g.decl.Name.Name, args, abstract) {
 		return nil
 	}
+	callerFile := c.file
 	defer c.enter(g.decl)()
 	f := &Func{Name: g.decl.Name.Name, Module: c.mod, Decl: g.decl, TypeArgs: args}
 	if !abstract {
@@ -784,7 +787,12 @@ func (c *checker) instFunc(g *genericFunc, args []Type, at ast.Node) *Func {
 	}
 	g.insts[key] = f
 	env := envOf(g.params, args)
+	saved := c.instSite
+	if at != nil {
+		c.instSite = &instSite{at: at, file: callerFile, declFile: c.file, name: g.decl.Name.Name, params: g.params, args: args, decl: g.decl}
+	}
 	c.withEnv(env, func() { c.signature(f) })
+	c.instSite = saved
 	if !abstract {
 		depth := c.depth + 1
 		c.jobs = append(c.jobs, func() {
@@ -797,6 +805,45 @@ func (c *checker) instFunc(g *genericFunc, args []Type, at ast.Node) *Func {
 		})
 	}
 	return f
+}
+
+// A call that chose the type arguments of a generic function.
+type instSite struct {
+	at       ast.Node
+	file     *diag.File
+	declFile *diag.File
+	name     string
+	params   []*TypeParam
+	args     []Type
+	decl     *ast.FuncDecl
+}
+
+// Returns where the generic is declared: its line, after its file when
+// that isn't the call's.
+func (s *instSite) where() string {
+	if s.declFile != nil && s.declFile != s.file {
+		return fmt.Sprintf("in %s on line %d", filepath.Base(s.declFile.Name), s.decl.Pos().Line)
+	}
+	return fmt.Sprintf("on line %d", s.decl.Pos().Line)
+}
+
+// Returns the type parameters the site chose [t] for, such as "T = int?",
+// or its whole list of arguments when none is [t] itself.
+func (s *instSite) chose(t Type) string {
+	var out []string
+	for i, p := range s.params {
+		if i < len(s.args) && Identical(s.args[i], t) {
+			out = append(out, p.Name+" = "+s.args[i].String())
+		}
+	}
+	if len(out) == 0 {
+		for i, p := range s.params {
+			if i < len(s.args) {
+				out = append(out, p.Name+" = "+s.args[i].String())
+			}
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 // Reports whether an instance of [name] with type arguments [args] may be

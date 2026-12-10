@@ -167,6 +167,11 @@ type checker struct {
 	depth   int
 	tooDeep map[string]bool
 
+	// The call that chose the type arguments of the generic function whose
+	// instance signature is being checked, so errors that come from those
+	// arguments point at it; nil otherwise.
+	instSite *instSite
+
 	scope *scope
 
 	// The function being checked, its `self` (nil outside instance
