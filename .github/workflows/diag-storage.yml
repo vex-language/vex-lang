@@ -26,7 +26,7 @@ jobs:
         run: git log --oneline -1
       - name: sqlite_turns under qemu-arm, 10 runs
         run: |
-          go test -count=10 -v -run 'TestExamples/sqlite_turns$' -target linux-armv7 -runner qemu-arm ./tests > out.txt 2>&1; code=$?
+          code=0; go test -count=10 -v -run 'TestExamples/sqlite_turns$' -target linux-armv7 -runner qemu-arm ./tests > out.txt 2>&1 || code=$?
           grep -E "^\s+--- (PASS|FAIL)|^ok|^FAIL" out.txt | sort | uniq -c
-          tail -40 out.txt
+          grep -E "differs|still running|golden_test" -A14 out.txt | head -80; tail -5 out.txt
           exit $code
