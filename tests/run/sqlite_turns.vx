@@ -19,6 +19,10 @@ fn tempDir() throws -> string {
 
 fn sep() -> string => if os.target == .windows { "\\" } else { "/" }
 
+/// How many times each writer writes: fewer under VEX_GC_STRESS, which
+/// collects on every allocation; that output is sqlite_turns.stress.out.
+let rounds = if os.env("VEX_GC_STRESS") != nil { 20 } else { 100 }
+
 // Reads and writes its own keys [count] times on its own connection.
 fn writer(dir: string, name: string, count: int, done: Channel<string>) {
     let prefs = try storage.Storage.open("shared", directory: dir) catch e {
@@ -47,9 +51,9 @@ async fn writers(dir: string) throws {
     let done = Channel<string>()
     for w in 0..6 {
         let name = "w{w}"
-        isolate.spawn(fn() { writer(dir, name, 100, done) })
+        isolate.spawn(fn() { writer(dir, name, rounds, done) })
     }
-    for i in 0..100 {
+    for i in 0..rounds {
         try prefs.setInt("main {i}", i)
     }
     var replies: [string] = []
