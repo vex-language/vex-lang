@@ -1,0 +1,23 @@
+import "vex:os"
+
+struct Count: Iterable<int> {
+    fn iterator() -> Iterator<int> => It(n: 2)
+}
+
+struct It: Iterator<int> {
+    n: int
+    @debugOnly made: SourceLocation = #callerLocation
+
+    fn next() -> int? {
+        if os.isDebug { println("made at {made.line}") }
+        if n == 0 { return nil }
+        n -= 1
+        return n
+    }
+}
+
+fn main() {
+    for x in Count() {
+        println(x)
+    }
+}

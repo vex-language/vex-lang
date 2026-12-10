@@ -1,0 +1,69 @@
+name: Diag Windows ASan exit crash
+
+on:
+  push:
+    branches: [diag/qemu-vss]
+
+jobs:
+  asan:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      LLVM_MINGW: llvm-mingw-20261117-ucrt-x86_64
+      LLVM_MINGW_SHA256: 4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: vexmain
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: vexmain/go.mod
+          cache-dependency-path: vexmain/go.mod
+      - name: Install LLVM-MinGW
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $zip = "$env:LLVM_MINGW.zip"
+          Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/$zip" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($hash -ne $env:LLVM_MINGW_SHA256) { throw "checksum mismatch for ${zip}: $hash" }
+          & "$env:SystemRoot\System32\tar.exe" -xf $zip
+          Remove-Item $zip
+          $bin = Join-Path $env:RUNNER_TEMP "$env:LLVM_MINGW\bin"
+          $bin >> $env:GITHUB_PATH
+          "CC=$(Join-Path $bin 'clang.exe')" >> $env:GITHUB_ENV
+      - name: Build vex
+        working-directory: vexmain
+        run: go build -o ../vex.exe ./cmd/vex && git log --oneline -1
+      - name: 20 runs under ASan and UBSan, reports kept
+        env:
+          ASAN_OPTIONS: symbolize=1:log_path=${{ runner.temp }}/asan/report:handle_segv=1
+          UBSAN_OPTIONS: print_stacktrace=1:log_path=${{ runner.temp }}/asan/ubsan
+        run: |
+          mkdir -p "$RUNNER_TEMP/asan"
+          ./vex.exe build --debug --sanitize=address,undefined diag/stackiter.vx -o stackiter.exe
+          fails=0
+          for i in $(seq 1 20); do
+            code=0; ./stackiter.exe > "out-$i.txt" 2> "err-$i.txt" || code=$?
+            if [ "$code" != 0 ]; then fails=$((fails+1)); echo "run $i: exit $code"; cat "err-$i.txt" | head -20; fi
+          done
+          echo "built program: $fails of 20 runs failed"
+          fails=0
+          for i in $(seq 1 20); do
+            code=0; ./vex.exe run --debug --sanitize=address,undefined diag/stackiter.vx > "vout-$i.txt" 2> "verr-$i.txt" || code=$?
+            if [ "$code" != 0 ]; then fails=$((fails+1)); echo "vex run $i: exit $code"; head -20 "verr-$i.txt"; fi
+          done
+          echo "vex run: $fails of 20 runs failed"
+          ls -la "$RUNNER_TEMP/asan" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: asan-reports
+          path: ${{ runner.temp }}/asan
+          if-no-files-found: ignore
