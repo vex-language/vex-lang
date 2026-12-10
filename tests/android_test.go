@@ -48,11 +48,6 @@ func TestAndroidBuilds(t *testing.T) {
 	}
 	for _, path := range paths {
 		name := strings.TrimSuffix(filepath.Base(path), ".vx")
-		if name == "platform" {
-			// Its match statements cover the desktop systems only, which an
-			// Android build adds a case to.
-			continue
-		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			src, opts, err := compileFor(path, system)

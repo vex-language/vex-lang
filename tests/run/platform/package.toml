@@ -16,3 +16,7 @@ flags = ["-DTARGET_FLAG=7"]
 [c.windows]
 sources = ["native/windows.c"]
 flags = ["-DTARGET_FLAG=7"]
+
+[c.android]
+sources = ["native/android.c"]
+flags = ["-DTARGET_FLAG=7"]

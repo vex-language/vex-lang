@@ -12,6 +12,7 @@ fn expected() -> int => match os.target {
     macos => 1
     linux => 2
     windows => 3
+    android => 4
     _ => 0
 }
 
