@@ -1,0 +1,28 @@
+// A static constant or variable that holds a function is called like a
+// static method: S.f(x).
+struct Pricing {
+    static let double: fn(int) -> int = fn(x: int) -> int => x * 2
+    static var round: fn(float) -> int = fn(x: float) -> int => int(x)
+}
+
+enum Unit {
+    meters
+    feet
+    static let parse: fn(string) -> Unit? = fn(s: string) -> Unit? {
+        return match s {
+            "m" => .meters
+            "ft" => .feet
+            _ => nil
+        }
+    }
+}
+
+fn main() {
+    println(Pricing.double(21))
+    println(Pricing.round(2.75))
+    Pricing.round = fn(x: float) -> int => int(x + 0.5)
+    println(Pricing.round(2.75))
+    println(Unit.parse("ft") ?? .meters, Unit.parse("yd") == nil)
+    let twice = fn(x: int) -> int => Pricing.double(Pricing.double(x))
+    println(twice(5))
+}

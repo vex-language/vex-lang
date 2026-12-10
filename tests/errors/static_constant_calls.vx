@@ -1,0 +1,10 @@
+// A static constant that isn't a function can't be called.
+struct S {
+    static let n = 3
+}
+
+fn main() {
+    println(S.n(1))
+}
+
+// error: 7:13: a value of type int can't be called
