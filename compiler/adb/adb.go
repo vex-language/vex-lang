@@ -491,10 +491,12 @@ func (s *Session) Run(c Cmd) (Result, error) {
 		case err := <-done:
 			return s.finish(res, err, status)
 		case <-timeout:
+			// A Vex program prints the stack of every task on SIGQUIT,
+			// then ends; one that doesn't is killed soon after.
 			timeout = nil
 			res.TimedOut = true
-			kill("KILL")
-			escalate = time.After(10 * time.Second)
+			kill("QUIT")
+			escalate = time.After(5 * time.Second)
 		case sig := <-c.Stop:
 			if res.Stopped != nil {
 				kill("KILL")
