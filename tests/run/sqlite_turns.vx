@@ -1,0 +1,136 @@
+// Connections of one program that write the same file take turns in the
+// order they ask, so a stream of writes from other isolates never starves
+// one past its busy timeout; reads don't wait. A turn is held only while
+// a write or a transaction runs, never across an await.
+import "vex:isolate"
+import "vex:os"
+import "vex:sqlite"
+import "vex:storage"
+import "vex:time"
+
+fn tempDir() throws -> string {
+    if os.target == .windows {
+        let dir = (os.env("TEMP") ?? ".") + "\\vex-turns-{time.nanos()}"
+        try os.output("mkdir \"{dir}\"")
+        return dir
+    }
+    return (try os.output("mktemp -d")).split("\n")[0]
+}
+
+fn sep() -> string => if os.target == .windows { "\\" } else { "/" }
+
+// Reads and writes its own keys [count] times on its own connection.
+fn writer(dir: string, name: string, count: int, done: Channel<string>) {
+    let prefs = try storage.Storage.open("shared", directory: dir) catch e {
+        done.send("{name}: {e}")
+        return
+    }
+    for i in 0..count {
+        let n = (try? prefs.getInt(name)) ?? 0
+        try prefs.setInt(name, n + 1) catch e {
+            done.send("{name}: {e}")
+            return
+        }
+        try prefs.setInt("{name} {i}", i) catch e {
+            done.send("{name}: {e}")
+            return
+        }
+    }
+    // Left for the collector: the connection gives up its turns when the
+    // isolate ends.
+    done.send("{name}: ok")
+}
+
+async fn writers(dir: string) throws {
+    println("-- writers")
+    let prefs = try storage.Storage.open("shared", directory: dir)
+    let done = Channel<string>()
+    for w in 0..6 {
+        let name = "w{w}"
+        isolate.spawn(fn() { writer(dir, name, 100, done) })
+    }
+    for i in 0..100 {
+        try prefs.setInt("main {i}", i)
+    }
+    var replies: [string] = []
+    for _ in 0..6 {
+        replies.push(await done.receive() ?? "closed")
+    }
+    replies.sort()
+    println(replies)
+    let keys = try prefs.keys()
+    var counts: [int] = []
+    for w in 0..6 {
+        counts.push(try prefs.getInt("w{w}") ?? -1)
+    }
+    println(keys.len, counts)
+    prefs.close()
+}
+
+// Transactions of two tasks on one isolate, with awaits between them, and
+// on two connections to the same file.
+async fn interleave(db: sqlite.Database, other: sqlite.Database, name: string) throws {
+    for i in 0..20 {
+        let target = if i % 2 == 0 { db } else { other }
+        try target.transaction {
+            try target.execute("INSERT INTO t VALUES (?, ?)", [.text(name), .integer(i)])
+            try target.execute("UPDATE n SET v = v + 1")
+        }
+        await time.sleep(1)
+    }
+}
+
+async fn insertJoined(db: sqlite.Database) throws {
+    try db.execute("INSERT INTO t VALUES ('joined', 0)")
+}
+
+async fn tasks(dir: string) throws {
+    println("-- tasks on one isolate")
+    let path = dir + sep() + "tasks.db"
+    let db = try sqlite.Database.open(path, busyTimeoutMs: 300)
+    let other = try sqlite.Database.open(path, busyTimeoutMs: 300)
+    try db.execute("CREATE TABLE t (name TEXT, i INTEGER); CREATE TABLE n (v INTEGER); INSERT INTO n VALUES (0)")
+    try await all([interleave(db, other, "a"), interleave(other, db, "b")])
+    println(try db.queryOne("SELECT count(*) AS c FROM t")?.getInt("c") ?? -1, try db.queryOne("SELECT v FROM n")?.getInt("v") ?? -1)
+
+    // A transaction a task opened by hand stays open across an await; the
+    // other task's write on the same connection joins it, as SQLite does.
+    try db.execute("BEGIN")
+    try db.execute("INSERT INTO t VALUES ('manual', 0)")
+    let joined = insertJoined(db)
+    await time.sleep(5)
+    try db.execute("COMMIT")
+    try await joined
+    println(try db.queryOne("SELECT count(*) AS c FROM t WHERE i = 0 AND name IN ('manual', 'joined')")?.getInt("c") ?? -1)
+
+    // Writing through a second connection inside the first one's
+    // transaction can't wait for the turn this thread holds: it fails at
+    // once with why, instead of hanging.
+    let start = time.nanos()
+    try db.transaction {
+        try db.execute("INSERT INTO t VALUES ('outer', 1)")
+        try other.execute("INSERT INTO t VALUES ('inner', 1)") catch e {
+            println("nested:", "{e}".contains("being written through another connection on this thread"))
+        }
+    }
+    println("at once:", time.nanos() - start < 200_000_000)
+
+    // Another spelling of the same file shares its turn; Windows paths
+    // ignore case.
+    let name = if os.target == .windows { "TASKS.DB" } else { "tasks.db" }
+    let spelled = try sqlite.Database.open(dir + sep() + "." + sep() + name, busyTimeoutMs: 300)
+    try db.transaction {
+        try spelled.execute("INSERT INTO t VALUES ('spelled', 1)") catch e {
+            println("same file:", "{e}".contains("on this thread"))
+        }
+    }
+    spelled.close()
+    other.close()
+    db.close()
+}
+
+async fn main() throws {
+    let dir = try tempDir()
+    try await writers(dir)
+    try await tasks(dir)
+}
