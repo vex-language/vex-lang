@@ -24,8 +24,14 @@ func lock(f *os.File, m mode) (bool, error) {
 		flags = exclusiveLock
 	case try:
 		flags = exclusiveLock | failImmediately
+	case tryText:
+		flags = exclusiveLock | failImmediately
 	}
 	var ol syscall.Overlapped
+	if m == tryText {
+		// A byte at 2^40, past any text, which stays readable.
+		ol.OffsetHigh = 1 << 8
+	}
 	r, _, err := lockFileEx.Call(f.Fd(), flags, 0, 1, 0, uintptr(unsafe.Pointer(&ol)))
 	if r == 0 {
 		if err == errLockViolation {

@@ -12,7 +12,7 @@ func lock(f *os.File, m mode) (bool, error) {
 	switch m {
 	case shared:
 		how = syscall.LOCK_SH
-	case try:
+	case try, tryText:
 		how = syscall.LOCK_EX | syscall.LOCK_NB
 	}
 	for {
