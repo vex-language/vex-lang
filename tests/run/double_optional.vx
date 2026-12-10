@@ -1,0 +1,45 @@
+// A T?? from a generic, such as receiveSync on a Channel<T?>: ?? with a T?
+// default gives the T? inside, and the other optional operators see both levels.
+struct P {
+    name: string
+}
+
+fn main() {
+    let c = Channel<int?>()
+    c.send(nil)
+    c.send(5)
+    c.close()
+    for _ in 0..3 {
+        let x = c.receiveSync()
+        if let v = x {
+            println("outer {v}")
+            if let w = v {
+                println("inner {w}")
+            }
+        } else {
+            println("none")
+        }
+        println(x == nil, x != nil)
+        let a: int? = x ?? nil
+        let b: int? = x ?? 9
+        let d = x ?? x
+        println(a, b, d)
+        println((x ?? nil) ?? -1)
+    }
+    let ps = Channel<P?>()
+    ps.send(P(name: "a"))
+    ps.send(nil)
+    ps.close()
+    for _ in 0..3 {
+        let p = ps.receiveSync()
+        let n = (p ?? nil)?.name ?? "-"
+        println(n)
+        let m: P? = p ?? nil
+        println(m?.name)
+        guard let q = p else {
+            println("closed")
+            continue
+        }
+        println(q?.name ?? "nil message")
+    }
+}
