@@ -55,6 +55,11 @@ const modeHelp = `  --debug           compile without optimizations and with deb
   --sanitize=list   build in sanitizers that stop the program at memory and
                     other errors: address, undefined and thread, e.g.
                     --sanitize=address,undefined
+  -v, --verbose     print to stderr, on lines starting vex:, the C compiler
+                    chosen and why, each command the build runs, how long it
+                    took and the program started; in a project an extension
+                    claims, the hand-off and the variables it passes, with
+                    --verbose and VEX_VERBOSE=1 passed on to the extension
 
 Environment:
   CC                the C compiler (default: the clang of the Vex SDK, found
