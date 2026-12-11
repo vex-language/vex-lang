@@ -484,6 +484,9 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 			c.info.Calls[e] = &Call{Kind: StaticCall, Func: method, Args: c.bind(e, c.paramSlots(method), en.Name+"."+name)}
 			return method.Result
 		}
+		if constNamed(en.Consts, name) != nil {
+			return c.callValue(e)
+		}
 		return c.caseCall(e, en, m.Name, en.Name+"."+name)
 	}
 	s := c.structRef(m.X)
@@ -508,6 +511,9 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 			return Invalid
 		}
 		switch {
+		case method == nil && constNamed(s.Consts, name) != nil:
+			// A static constant holding a function, such as S.f(x).
+			return c.callValue(e)
 		case method == nil:
 			c.checkArgs(e)
 			c.errorAt(m.Name, didYouMean(name, memberNames(s)), "%s has no static method '%s'", s.Name, name)

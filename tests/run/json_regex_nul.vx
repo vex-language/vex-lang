@@ -1,0 +1,24 @@
+// Text holding NUL characters keeps them through vex:json and vex:regex:
+// nothing stops at the first NUL as C strings would.
+import "vex:json"
+import "vex:regex"
+
+struct Note: Codable {
+    let text: string
+}
+
+fn main() throws {
+    let s = "a\u{0}b"
+    let written = json.write(.text(value: s))
+    println(written, written.len)
+    println((try json.parse(written)).asString?.len ?? -1)
+    println((try json.parse("\"x\\u0000y\"")).asString?.len ?? -1)
+    let note = try json.decode<Note>(json.encode(Note(text: s)))
+    println(note.text == s, note.text.len)
+
+    let b = try regex.compile("b")
+    println(b.hasMatch(s), b.find(s)?.text ?? "none", b.findAll("b\u{0}b\u{0}b").len)
+    println(b.replace("a\u{0}b\u{0}b", with: "c").len, b.split("a\u{0}b\u{0}c").len)
+    let nul = try regex.compile("a\u{0}b")
+    println(nul.matches(s), nul.matches("ab"), nul.hasMatch("xa\u{0}by"))
+}

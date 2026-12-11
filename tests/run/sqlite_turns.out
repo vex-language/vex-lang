@@ -1,0 +1,30 @@
+-- writers
+["w0: ok", "w1: ok", "w2: ok", "w3: ok", "w4: ok", "w5: ok"]
+706 [100, 100, 100, 100, 100, 100]
+-- tasks on one isolate
+40 40
+2
+nested: true
+same file: true
+-- every way out gives the turn back
+rolled back: true
+failed write: true
+closed inside: true
+closed in a savepoint: true
+6
+free: ok
+read meanwhile: 7
+by hand: waited true, open write transaction true
+after commit: ok
+after a comment: waited true, open write transaction true
+after its commit: ok
+immediate after a comment: waited true, open write transaction true
+abandoned: waited true, open write transaction true
+after close: ok
+vetoed: true false
+after veto: ok
+14
+-- commit refused
+refused: true true
+turn kept: true
+after retry: ok false

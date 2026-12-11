@@ -1,0 +1,4 @@
+pub struct Pt: Hashable {
+    pub let x: int
+    pub let y: int
+}

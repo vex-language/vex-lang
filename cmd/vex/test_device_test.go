@@ -102,6 +102,8 @@ func TestTestDeviceFlags(t *testing.T) {
 // can't execute it does; what matters is what was copied where, with which calls,
 // and that nothing is left behind.
 func TestTestDeviceRun(t *testing.T) {
+	// A fake device: its lock stays out of the real lock folder.
+	t.Setenv("VEX_DEVICE_LOCK_DIR", t.TempDir())
 	needNDK(t)
 	f := adbtest.Install(t, adbtest.Config{})
 	dir := deviceProject(t)
@@ -158,6 +160,8 @@ func findPush(t *testing.T, f *adbtest.Fake, suffix string) string {
 }
 
 func TestTestDeviceWrongABI(t *testing.T) {
+	// A fake device: its lock stays out of the real lock folder.
+	t.Setenv("VEX_DEVICE_LOCK_DIR", t.TempDir())
 	needNDK(t)
 	f := adbtest.Install(t, adbtest.Config{ABIs: "x86_64,x86"})
 	code, _, errOut := runCLI("test", "--target", "android-arm64", deviceProject(t))
