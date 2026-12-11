@@ -1,0 +1,133 @@
+name: Diag Windows ASan exit crash
+
+on:
+  push:
+    branches: [fix/windows-asan-exit]
+  workflow_dispatch:
+
+jobs:
+  asan:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      LLVM_MINGW: llvm-mingw-20261117-ucrt-x86_64
+      LLVM_MINGW_SHA256: 4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.mod
+      - name: Install LLVM-MinGW
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $zip = "$env:LLVM_MINGW.zip"
+          Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/$zip" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($hash -ne $env:LLVM_MINGW_SHA256) { throw "checksum mismatch for ${zip}: $hash" }
+          & "$env:SystemRoot\System32\tar.exe" -xf $zip
+          Remove-Item $zip
+          $bin = Join-Path $env:RUNNER_TEMP "$env:LLVM_MINGW\bin"
+          $bin >> $env:GITHUB_PATH
+          "CC=$(Join-Path $bin 'clang.exe')" >> $env:GITHUB_ENV
+      - name: Keep crash dumps and sanitizer reports
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP 'diag'
+          New-Item -ItemType Directory -Force "$d\dumps", "$d\reports", "$d\logs" | Out-Null
+          $k = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting'
+          New-ItemProperty -Path $k -Name Disabled -Value 0 -PropertyType DWord -Force | Out-Null
+          New-ItemProperty -Path $k -Name DontShowUI -Value 1 -PropertyType DWord -Force | Out-Null
+          New-Item -Path "$k\LocalDumps" -Force | Out-Null
+          New-ItemProperty -Path "$k\LocalDumps" -Name DumpFolder -Value "$d\dumps" -PropertyType ExpandString -Force | Out-Null
+          New-ItemProperty -Path "$k\LocalDumps" -Name DumpType -Value 1 -PropertyType DWord -Force | Out-Null
+          New-ItemProperty -Path "$k\LocalDumps" -Name DumpCount -Value 50 -PropertyType DWord -Force | Out-Null
+          $r = ($d -replace '\\', '/') + '/reports'
+          "ASAN_OPTIONS=log_path=$r/asan" >> $env:GITHUB_ENV
+          "UBSAN_OPTIONS=print_stacktrace=1:log_path=$r/ubsan" >> $env:GITHUB_ENV
+          "DIAG=$($d -replace '\\', '/')" >> $env:GITHUB_ENV
+          Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe' -ErrorAction SilentlyContinue
+      - name: Build vex
+        run: go build -o vex.exe ./cmd/vex && git log --oneline -1
+      - name: Regression test
+        continue-on-error: true
+        run: go test -count=1 -v -run '^TestShadowFaultDeepInStack$' ./cmd/vex 2>&1 | tee "$DIAG/logs/regression.txt"
+      - name: Built programs, 4 at a time, under load
+        run: |
+          mkdir -p prog
+          printf 'import "vex:os"\nfn main() {\n    println("hi", os.args())\n}\n' > prog/hi.vx
+          cat > prog/stackiter.vx <<'VX'
+          import "vex:os"
+
+          struct Count: Iterable<int> {
+              fn iterator() -> Iterator<int> => It(n: 2)
+          }
+
+          struct It: Iterator<int> {
+              n: int
+              @debugOnly made: SourceLocation = #callerLocation
+
+              fn next() -> int? {
+                  if os.isDebug { println("made at {made.line}") }
+                  if n == 0 { return nil }
+                  n -= 1
+                  return n
+              }
+          }
+
+          fn main() {
+              for x in Count() {
+                  println(x)
+              }
+          }
+          VX
+          ./vex.exe build --debug --sanitize=address,undefined prog/hi.vx -o prog/hi.exe
+          ./vex.exe build --debug --sanitize=address,undefined prog/stackiter.vx -o prog/stackiter.exe
+          (go test -count=1 ./tests > "$DIAG/logs/load.txt" 2>&1 || true) &
+          run() {
+            exe=$1; n=$2; fails=0
+            for i in $(seq 1 "$n"); do
+              code=0; "prog/$exe.exe" a > /dev/null 2> "prog/$exe-err.txt" || code=$?
+              if [ "$code" != 0 ]; then fails=$((fails+1)); echo "$exe run $i: exit $code: $(head -c 300 prog/$exe-err.txt)"; fi
+            done
+            echo "$exe: $fails of $n runs failed"
+          }
+          for p in 1 2; do run hi 250 & run stackiter 250 & done > "$DIAG/logs/loops.txt" 2>&1
+          wait
+          cat "$DIAG/logs/loops.txt" | tail -40
+          grep -h "runs failed" "$DIAG/logs/loops.txt"
+          tail -5 "$DIAG/logs/load.txt"
+      - name: The three tests, 20 times each
+        continue-on-error: true
+        run: go test -count=20 -run '^(TestDebugOnlyFieldsOfStackIterator|TestTestRelease|TestBuildModes)$' ./cmd/vex 2>&1 | tee "$DIAG/logs/tests.txt" | tail -60
+      - name: Analyze dumps
+        if: always()
+        shell: pwsh
+        run: |
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+          $d = Join-Path $env:RUNNER_TEMP 'diag'
+          Get-ChildItem "$d\dumps", "$d\reports" | Format-Table Name, Length
+          if (Test-Path $cdb) {
+            Get-ChildItem "$d\dumps\*.dmp" | Select-Object -First 8 | ForEach-Object {
+              Write-Output "== $($_.Name)"
+              & $cdb -z $_.FullName -c '.lines -d; .exr -1; .ecxr; kn 60; ~*kn 12; lm; q' 2>&1 | Tee-Object -FilePath "$($_.FullName).txt" | Select-Object -First 160
+            }
+          }
+          Get-ChildItem "$d\reports\*" | ForEach-Object { Write-Output "== $($_.Name)"; Get-Content $_.FullName -TotalCount 60 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diag-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/diag
+            prog/*.exe
+          if-no-files-found: ignore
