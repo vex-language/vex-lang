@@ -26,6 +26,7 @@
 
 #include "sqlite3.c"
 
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -85,11 +86,14 @@ typedef pthread_t vxsql_thread;
 #define vxsql_same(a, b) pthread_equal(a, b)
 #endif
 
+struct vxsql_conn;
+
 // A connection waiting for the turn.
 typedef struct vxsql_waiter {
     struct vxsql_waiter *next;
     vxsql_cond cond;
     vxsql_thread thread;
+    struct vxsql_conn *conn;
     int granted;
 } vxsql_waiter;
 
@@ -101,6 +105,9 @@ typedef struct vxsql_queue {
     vxsql_mutex mu;
     int held;
     vxsql_thread holder;    // the thread holding the turn, while held
+    struct vxsql_conn *owner; // the connection holding it, while held
+    int64_t taken_at;       // when the holder got it, in steady milliseconds
+    int64_t grants;         // how many times the turn was taken
     vxsql_waiter *head, *tail;
 } vxsql_queue;
 
@@ -119,9 +126,81 @@ typedef struct vxsql_conn {
     sqlite3_stmt *stmt;     // the write outside a transaction holding it, or
                             // NULL while a transaction holds it
     char err[512];          // why taking the turn failed, for vxsql_errmsg
+    // What the turn log reports about the holder; the holder writes these
+    // while others may read them, so they are accessed atomically.
+    int64_t id;
+    int64_t step_since;     // when its running sqlite3_step began, or 0
+    int64_t steps;          // sqlite3_step calls since it took the turn
+    int64_t last_code;      // what its last sqlite3_step returned
+    int64_t open;           // whether its last step left a transaction open
+    char took_sql[160];     // the statement that took the turn
 } vxsql_conn;
 
 #define VXSQL_CONN "vex.turns"
+
+#define vxsql_get(p) __atomic_load_n(p, __ATOMIC_RELAXED)
+#define vxsql_set(p, v) __atomic_store_n(p, v, __ATOMIC_RELAXED)
+
+// Returns a steady clock in milliseconds.
+static int64_t vxsql_now(void) {
+#ifdef _WIN32
+    return (int64_t)GetTickCount64();
+#else
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+#endif
+}
+
+#ifdef _WIN32
+#define vxsql_pid() ((int)GetCurrentProcessId())
+#else
+#include <unistd.h>
+#define vxsql_pid() ((int)getpid())
+#endif
+
+static unsigned long long vxsql_thread_id(vxsql_thread t) {
+#ifdef _WIN32
+    return (unsigned long long)t;
+#else
+    return (unsigned long long)(uintptr_t)t;
+#endif
+}
+
+// Where the turns report waits that ran out, and other slow waits and
+// steps: VEX_SQLITE_TURN_LOG names a file to append to, or is 1 for
+// standard error. Unset, nothing is reported.
+static const char *vxsql_log_to(void) {
+    static const char *to;
+    static int read;
+    if (!__atomic_load_n(&read, __ATOMIC_ACQUIRE)) {
+        const char *e = getenv("VEX_SQLITE_TURN_LOG");
+        __atomic_store_n(&to, e && e[0] && strcmp(e, "0") != 0 ? e : NULL, __ATOMIC_RELEASE);
+        __atomic_store_n(&read, 1, __ATOMIC_RELEASE);
+    }
+    return __atomic_load_n(&to, __ATOMIC_ACQUIRE);
+}
+#define vxsql_logging() (vxsql_log_to() != NULL)
+
+// Steps and waits that last at least this long are logged.
+#define VXSQL_SLOW_MS 1000
+
+static void vxsql_log(const char *fmt, ...) {
+    char line[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    for (char *p = line; *p; p++) {
+        if (*p == '\n' || *p == '\r') *p = ' ';
+    }
+    const char *to = vxsql_log_to();
+    FILE *f = strcmp(to, "1") == 0 ? stderr : fopen(to, "a");
+    if (!f) return;
+    fprintf(f, "[sqlite turns pid %d at %lld] %s\n", vxsql_pid(), (long long)vxsql_now(), line);
+    if (f == stderr) fflush(f);
+    else fclose(f);
+}
 
 // Returns the path every spelling of the file at [path] shares, as a
 // malloc'd string: the real path of the file, or of its folder plus its
@@ -241,6 +320,35 @@ static void vxsql_queue_put(vxsql_queue *q) {
     vxsql_unlock(&vxsql_queues_mu);
 }
 
+// Logs a wait for the turn of [q] by [w] that ran out or was slow, with
+// what the holder is doing. Called with q->mu held.
+static void vxsql_log_wait(vxsql_queue *q, vxsql_waiter *w, int64_t asked, int ahead, int64_t grants) {
+    int64_t now = vxsql_now();
+    int behind = 0, still_ahead = 0, seen = 0;
+    for (vxsql_waiter *p = q->head; p; p = p->next) {
+        if (p == w) seen = 1;
+        else if (seen) behind++;
+        else still_ahead++;
+    }
+    struct vxsql_conn *h = q->owner;
+    char holder[600];
+    if (!q->held) {
+        snprintf(holder, sizeof holder, "free");
+    } else if (!h) {
+        snprintf(holder, sizeof holder, "thread %llu, connection unknown, held %lld ms", vxsql_thread_id(q->holder), (long long)(now - q->taken_at));
+    } else {
+        int64_t since = vxsql_get(&h->step_since);
+        snprintf(holder, sizeof holder, "thread %llu, connection %lld, held %lld ms, in sqlite3_step %s%lld ms, %lld steps since taking, last step code %lld, transaction %s, took it for \"%s\"",
+                 vxsql_thread_id(q->holder), (long long)h->id, (long long)(now - q->taken_at),
+                 since ? "for " : "no, ", (long long)(since ? now - since : 0),
+                 (long long)vxsql_get(&h->steps), (long long)vxsql_get(&h->last_code),
+                 vxsql_get(&h->open) ? "open" : "closed", h->took_sql);
+    }
+    vxsql_log("%s: thread %llu connection %lld waited %lld ms on %s; %d waiting ahead when it asked, %d still ahead, %d behind; turn taken %lld times meanwhile; holder: %s",
+              w->granted ? "slow wait" : "wait ran out", vxsql_thread_id(w->thread), w->conn ? (long long)w->conn->id : -1LL,
+              (long long)(now - asked), q->key, ahead, still_ahead, behind, (long long)(q->grants - grants), holder);
+}
+
 // Hands the turn of [q] to the next waiter, or frees it.
 static void vxsql_queue_give(vxsql_queue *q) {
     vxsql_lock(&q->mu);
@@ -252,9 +360,13 @@ static void vxsql_queue_give(vxsql_queue *q) {
         // The waiter's from now, before it wakes, so the giver asking again
         // waits its turn.
         q->holder = w->thread;
+        q->owner = w->conn;
+        q->taken_at = vxsql_now();
+        q->grants++;
         vxsql_signal(&w->cond);
     } else {
         q->held = 0;
+        q->owner = NULL;
     }
     vxsql_unlock(&q->mu);
 }
@@ -263,11 +375,18 @@ static void vxsql_queue_give(vxsql_queue *q) {
 // running thread holds it, 1 when the wait ran out, and 2 when this thread
 // already holds it through another connection, which waiting would never
 // see end.
-static int vxsql_queue_take(vxsql_queue *q, int ms) {
+static int vxsql_queue_take(vxsql_queue *q, int ms, struct vxsql_conn *c, const char *sql) {
     vxsql_lock(&q->mu);
+    if (c) {
+        snprintf(c->took_sql, sizeof c->took_sql, "%s", sql ? sql : "");
+        vxsql_set(&c->steps, 0);
+    }
     if (!q->held) {
         q->held = 1;
         q->holder = vxsql_self();
+        q->owner = c;
+        q->taken_at = vxsql_now();
+        q->grants++;
         vxsql_unlock(&q->mu);
         return 0;
     }
@@ -277,10 +396,14 @@ static int vxsql_queue_take(vxsql_queue *q, int ms) {
     }
     vxsql_waiter w = {0};
     w.thread = vxsql_self();
+    w.conn = c;
     vxsql_cond_init(&w.cond);
+    int ahead = 0;
+    for (vxsql_waiter *p = q->head; p; p = p->next) ahead++;
     if (q->tail) q->tail->next = &w;
     else q->head = &w;
     q->tail = &w;
+    int64_t asked = vxsql_now(), grants = q->grants;
 #ifdef _WIN32
     ULONGLONG deadline = GetTickCount64() + (ULONGLONG)(ms > 0 ? ms : 0);
     while (!w.granted) {
@@ -309,6 +432,7 @@ static int vxsql_queue_take(vxsql_queue *q, int ms) {
     }
 #endif
     int got = w.granted;
+    if (vxsql_logging() && (!got || vxsql_now() - asked >= VXSQL_SLOW_MS)) vxsql_log_wait(q, &w, asked, ahead, grants);
     if (!got) {
         // Out of the line, so the turn never goes to a waiter that left.
         vxsql_waiter **p = &q->head, *prev = NULL;
@@ -338,8 +462,13 @@ static vxsql_conn *vxsql_conn_of(sqlite3 *db) {
     if (c) return c;
     c = calloc(1, sizeof *c);
     if (!c) return NULL;
+    static int64_t ids;
+    c->id = __atomic_add_fetch(&ids, 1, __ATOMIC_RELAXED);
     const char *path = sqlite3_db_filename(db, "main");
     if (path && path[0]) c->queue = vxsql_queue_get(path);
+    if (vxsql_logging()) {
+        vxsql_log("connection %lld on thread %llu: %s shares the turn of %s", (long long)c->id, vxsql_thread_id(vxsql_self()), path ? path : "", c->queue ? c->queue->key : "nothing");
+    }
     if (sqlite3_set_clientdata(db, VXSQL_CONN, c, vxsql_conn_free) != SQLITE_OK) {
         if (c->queue) vxsql_queue_put(c->queue);
         free(c);
@@ -350,11 +479,11 @@ static vxsql_conn *vxsql_conn_of(sqlite3 *db) {
 
 // Takes the turn to write for [db], waiting up to its busy timeout.
 // Returns SQLITE_OK, or SQLITE_BUSY with the reason vxsql_errmsg gives.
-static int vxsql_turn_take(sqlite3 *db) {
+static int vxsql_turn_take(sqlite3 *db, const char *sql) {
     vxsql_conn *c = vxsql_conn_of(db);
     if (!c || !c->queue || c->depth > 0) return SQLITE_OK;
     int ms = db->busyTimeout;
-    switch (vxsql_queue_take(c->queue, ms)) {
+    switch (vxsql_queue_take(c->queue, ms, c, sql)) {
     case 0:
         c->depth = 1;
         return SQLITE_OK;
@@ -458,20 +587,33 @@ int64_t vxsql_step(sqlite3_stmt *s) {
         if (begins || !sqlite3_stmt_readonly(s)) {
             c = vxsql_conn_of(db);
             if (c && c->queue && c->depth == 0) {
-                int code = vxsql_turn_take(db);
+                int code = vxsql_turn_take(db, sqlite3_sql(s));
                 if (code != SQLITE_OK) return code;
                 c->stmt = begins ? NULL : s;
             }
         }
     }
+    if (!c) c = sqlite3_get_clientdata(db, VXSQL_CONN);
+    int64_t start = vxsql_now();
+    if (c) vxsql_set(&c->step_since, start);
     int code = sqlite3_step(s);
+    if (c) {
+        vxsql_set(&c->step_since, 0);
+        vxsql_set(&c->last_code, code);
+        vxsql_set(&c->steps, vxsql_get(&c->steps) + 1);
+        vxsql_set(&c->open, !sqlite3_get_autocommit(db));
+        int64_t took = vxsql_now() - start;
+        if (took >= VXSQL_SLOW_MS && vxsql_logging()) {
+            vxsql_log("slow step: connection %lld took %lld ms, code %d, %s the turn, for \"%.160s\"", (long long)c->id, (long long)took, code, c->depth > 0 ? "holding" : "not holding", sqlite3_sql(s));
+        }
+    }
     if (was_auto && !sqlite3_get_autocommit(db)) {
         // A transaction opened that vxsql_begins didn't see coming. It may
         // already hold SQLite's write lock, so it never waits for the turn
         // while holding it: it takes a free turn, or rolls back and fails.
         if (!c) c = vxsql_conn_of(db);
         if (c && c->queue && c->depth == 0) {
-            if (vxsql_queue_take(c->queue, 0) != 0) {
+            if (vxsql_queue_take(c->queue, 0, c, sqlite3_sql(s)) != 0) {
                 sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
                 snprintf(c->err, sizeof c->err, "a transaction began on %s in a way vex:sqlite couldn't tell in advance while another connection of this program was writing it, so it was rolled back; begin it with its own BEGIN statement to wait for its turn", sqlite3_db_filename(db, "main"));
                 return SQLITE_BUSY;
