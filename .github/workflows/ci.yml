@@ -251,7 +251,7 @@ jobs:
   macos-fallback:
     name: test (macos-14 fallback, clang)
     needs: macos
-    if: always() && needs.macos.result == 'cancelled'
+    if: ${{ !cancelled() && needs.macos.result == 'cancelled' }}
     runs-on: macos-14
     timeout-minutes: 60
     permissions:
@@ -265,8 +265,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
-            | tools/ci/primary-not-started.sh "test (macos-latest, clang)"
+          name="test (macos-latest, clang)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+          id=$(jq -r --arg name "$name" '[.jobs[] | select(.name == $name)] | last | .id' "$RUNNER_TEMP/jobs.json")
+          gh api "repos/$GITHUB_REPOSITORY/check-runs/$id/annotations" > "$RUNNER_TEMP/annotations.json"
+          tools/ci/primary-not-started.sh "$name" "$RUNNER_TEMP/jobs.json" "$RUNNER_TEMP/annotations.json"
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
