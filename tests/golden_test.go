@@ -39,7 +39,9 @@ const programTimeout = 3 * time.Minute
 
 // Runs [cmd] and returns its standard output, like [exec.Cmd.Output],
 // killing it if it runs longer than [programTimeout] so a hung program
-// fails its test by name instead of stalling the whole run.
+// fails its test by name instead of stalling the whole run. It first gets
+// SIGQUIT, on which a Vex program prints the stack of every task to its
+// standard error, so the failure shows where it was.
 func output(cmd *exec.Cmd) ([]byte, error) {
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
@@ -47,13 +49,16 @@ func output(cmd *exec.Cmd) ([]byte, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	timer := time.AfterFunc(programTimeout, func() { cmd.Process.Kill() })
+	timer := time.AfterFunc(programTimeout, func() { stopWithDump(cmd.Process) })
 	err := cmd.Wait()
 	if !timer.Stop() {
-		return stdout.Bytes(), fmt.Errorf("%s still running after %v, killed", cmd.Path, programTimeout)
+		return stdout.Bytes(), fmt.Errorf("%s still running after %v, killed after asking for its stacks (in its standard error)", cmd.Path, programTimeout)
 	}
 	return stdout.Bytes(), err
 }
+
+// How long a program that ran too long gets to print its stacks.
+const dumpWait = 5 * time.Second
 
 // Loads and checks the program at [path], a file or a project folder,
 // returning its C code.

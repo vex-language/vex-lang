@@ -138,11 +138,11 @@ jobs:
       # with clang building others, outran the 3-minute limit per program
       # (flake ledger rows 36 and 39).
       - name: Run the examples and tests/run built for 32-bit ARM under qemu-arm
-        run: go test -count=1 ./tests -run TestExamples -target linux-armv7 -runner qemu-arm -parallel 2
+        run: go test -count=1 ./tests -run 'TestExamples|TestQuitPrintsStacks' -target linux-armv7 -runner qemu-arm -parallel 2
       - name: Run them again in Thumb mode
         env:
           VEX_CFLAGS: -mthumb
-        run: go test -count=1 ./tests -run TestExamples -target linux-armv7 -runner qemu-arm -parallel 2
+        run: go test -count=1 ./tests -run 'TestExamples|TestQuitPrintsStacks' -target linux-armv7 -runner qemu-arm -parallel 2
 
   windows:
     name: test (windows-latest, clang)

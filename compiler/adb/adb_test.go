@@ -354,8 +354,13 @@ func TestRunTimeoutKillsOnDevice(t *testing.T) {
 	sleeper(t, s, "sleeper")
 	start := time.Now()
 	res, err := s.Run(adb.Cmd{Exe: "sleeper", Args: []string{marker(t)}, Timeout: 1500 * time.Millisecond})
-	if err != nil || !res.TimedOut || res.Code != 137 {
+	// SIGQUIT first, on which a Vex program prints its stacks and ends;
+	// SIGKILL for one that doesn't.
+	if err != nil || !res.TimedOut || res.Code != 128+3 && res.Code != 128+9 {
 		t.Fatalf("%+v, %v", res, err)
+	}
+	if calls := strings.Join(f.Calls(), "\n"); !strings.Contains(calls, " QUIT") {
+		t.Errorf("no SIGQUIT was sent before the kill:\n%s", calls)
 	}
 	if d := time.Since(start); d > 30*time.Second {
 		t.Errorf("took %v", d)
@@ -373,7 +378,7 @@ func TestRunEarlyTimeoutKillsOnDevice(t *testing.T) {
 	sleeper(t, s, "sleeper")
 	started := marker(t)
 	res, err := s.Run(adb.Cmd{Exe: "sleeper", Args: []string{started}, Timeout: time.Millisecond})
-	if err != nil || !res.TimedOut || res.Code != 137 {
+	if err != nil || !res.TimedOut || res.Code != 128+3 && res.Code != 128+9 {
 		t.Fatalf("%+v, %v", res, err)
 	}
 	if running(filepath.Join(f.Root, s.Dir)) {
