@@ -95,6 +95,8 @@ jobs:
         run: echo "VEX_SYSROOT_ANDROID_ARM64=$RUNNER_TEMP/openssl-android-arm64" >> "$GITHUB_ENV"
       - name: Format
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: Check the macOS fallback job matches the macos job
+        run: ruby tools/ci/fallback-in-sync.rb
       # Every script stays executable in git: a .sh file or one that starts
       # with #! and is kept as 100644 fails where CI or a user runs it.
       - name: Scripts are executable
