@@ -271,9 +271,21 @@ jobs:
           VEX_MCU_REQUIRED: '1'
       - name: Write UF2 files and flash one to a fake BOOTSEL drive
         run: go test -count=1 -v -run 'TestBuildUF2' ./cmd/vex
+      # Renode and the RP2040 models come from GitHub at run time, which
+      # sometimes answers 504, so both are cached and fetched with retries.
+      - name: Cache Renode and the RP2040 models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/renode-1.17.1.tar.gz
+            ${{ runner.temp }}/rp2040-models
+          key: renode-1.17.1-${{ hashFiles('tools/renode-rp2040.sh') }}
       - name: Install Renode
         run: |
-          curl -fsSL https://github.com/renode/renode/releases/download/v1.17.1/renode-1.17.1.linux-portable.tar.gz | tar -xzf - -C "$RUNNER_TEMP"
+          tarball="$RUNNER_TEMP/renode-1.17.1.tar.gz"
+          test -s "$tarball" || curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$tarball" \
+            https://github.com/renode/renode/releases/download/v1.17.1/renode-1.17.1.linux-portable.tar.gz
+          tar -xzf "$tarball" -C "$RUNNER_TEMP"
           echo "RENODE=$(echo "$RUNNER_TEMP"/renode_*/renode)" >> "$GITHUB_ENV"
       - name: Blink and read the sensor on an emulated RP2040
         run: |

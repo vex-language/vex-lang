@@ -28,7 +28,11 @@ shift 2
 [ $# -gt 0 ] && shift
 
 if [ ! -d "$models/.git" ]; then
-	git clone -q https://github.com/matgla/Renode_RP2040.git "$models"
+	for _ in 1 2 3; do
+		git clone -q https://github.com/matgla/Renode_RP2040.git "$models" && break
+		rm -rf "$models"
+		sleep 10
+	done
 	git -C "$models" checkout -q "$commit"
 fi
 models=$(cd "$models" && pwd)
