@@ -95,6 +95,8 @@ jobs:
         run: echo "VEX_SYSROOT_ANDROID_ARM64=$RUNNER_TEMP/openssl-android-arm64" >> "$GITHUB_ENV"
       - name: Format
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: Check the macOS fallback job matches the macos job
+        run: ruby tools/ci/fallback-in-sync.rb
       # Every script stays executable in git: a .sh file or one that starts
       # with #! and is kept as 100644 fails where CI or a user runs it.
       - name: Scripts are executable
@@ -228,6 +230,47 @@ jobs:
       CC: clang
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Select Xcode for the iOS, Xcode and reload tests
+        run: |
+          if [ -d /Applications/Xcode.app ]; then
+            sudo xcode-select -s /Applications/Xcode.app
+          fi
+          xcode-select -p
+          xcrun --find xcodebuild
+          xcrun --find swiftc
+          xcrun --sdk iphonesimulator --show-sdk-path
+      - name: Test
+        run: go test -count=1 -timeout 45m ./...
+
+  # Runs the macOS job on the macos-14 pool only when the macos-latest
+  # job never got a runner (cancelled with no steps). A job that started
+  # and then timed out or was cancelled is not retried here.
+  macos-fallback:
+    name: test (macos-14 fallback, clang)
+    needs: macos
+    if: ${{ !cancelled() && needs.macos.result == 'cancelled' }}
+    runs-on: macos-14
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the macos-latest job never started
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="test (macos-latest, clang)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+          id=$(jq -r --arg name "$name" '[.jobs[] | select(.name == $name)] | last | .id' "$RUNNER_TEMP/jobs.json")
+          gh api "repos/$GITHUB_REPOSITORY/check-runs/$id/annotations" > "$RUNNER_TEMP/annotations.json"
+          tools/ci/primary-not-started.sh "$name" "$RUNNER_TEMP/jobs.json" "$RUNNER_TEMP/annotations.json"
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
