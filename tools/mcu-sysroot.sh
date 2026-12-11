@@ -25,7 +25,7 @@ out=$(cd "$1" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 echo "Downloading compiler-rt $version"
-curl -fsSL "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/compiler-rt-$version.src.tar.xz" | tar -xJf - -C "$work"
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/compiler-rt-$version.src.tar.xz" | tar -xJf - -C "$work"
 src="$work/compiler-rt-$version.src/lib/builtins"
 cp "$work/compiler-rt-$version.src/LICENSE.TXT" "$out/lib/LICENSE-compiler-rt.txt"
 
