@@ -1,0 +1,36 @@
+name: diag adb early stop
+on:
+  push:
+    branches: [diag/adb-early-stop]
+jobs:
+  diag:
+    strategy:
+      fail-fast: false
+      matrix:
+        load: [none, stress]
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update -q && sudo apt-get install -y clang stress-ng
+      - name: Signal state
+        run: |
+          grep -E 'SigIgn|SigBlk' /proc/self/status
+          sh -c 'grep -E "SigIgn|SigBlk" /proc/self/status'
+      - name: Early stop x200
+        run: |
+          if [ "${{ matrix.load }}" = stress ]; then stress-ng --cpu $(( $(nproc) * 2 )) --fork 2 --timeout 3000s >/dev/null 2>&1 & fi
+          go test -c -o adb.test ./compiler/adb
+          VEX_ADB_TRACE=1 ./adb.test -test.count=200 -test.run 'TestRunEarlyStopKillsOnDevice$' -test.v -test.timeout 60m > early.log 2>&1; echo "exit $?"
+          grep -c -- '--- PASS' early.log || true
+          grep -c -- '--- FAIL' early.log || true
+          grep -c 'escalate' early.log || true
+          grep -o 'PASS: TestRunEarlyStopKillsOnDevice ([0-9.]*s)' early.log | sort | uniq -c | sort -rn | head -20
+          grep -B30 -A3 -- '--- FAIL' early.log | head -300
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: early-${{ matrix.load }}
+          path: early.log

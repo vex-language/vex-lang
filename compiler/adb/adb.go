@@ -473,8 +473,12 @@ func (s *Session) Run(c Cmd) (Result, error) {
 		go func() {
 			for {
 				ctx, cancel := context.WithTimeout(context.Background(), killTimeout)
-				out, _ := exec.CommandContext(ctx, s.ADB, "-s", s.Serial, "shell", "-T", killCommand(scope, sig)).Output()
+				t0 := time.Now()
+				out, kerr := exec.CommandContext(ctx, s.ADB, "-s", s.Serial, "shell", "-T", killCommand(scope, sig)).Output()
 				cancel()
+				if os.Getenv("VEX_ADB_TRACE") != "" {
+					fmt.Fprintf(os.Stderr, "TRACE %s kill %s out=%q err=%v took=%v\n", time.Now().Format("15:04:05.000"), sig, out, kerr, time.Since(t0))
+				}
 				if n, err := strconv.Atoi(strings.TrimSpace(string(out))); err != nil || n > 0 {
 					return
 				}
@@ -489,6 +493,9 @@ func (s *Session) Run(c Cmd) (Result, error) {
 	for {
 		select {
 		case err := <-done:
+			if os.Getenv("VEX_ADB_TRACE") != "" {
+				fmt.Fprintf(os.Stderr, "TRACE %s run done err=%v\n", time.Now().Format("15:04:05.000"), err)
+			}
 			return s.finish(res, err, status)
 		case <-timeout:
 			timeout = nil
@@ -509,6 +516,9 @@ func (s *Session) Run(c Cmd) (Result, error) {
 			kill(name)
 			escalate = time.After(10 * time.Second)
 		case <-escalate:
+			if os.Getenv("VEX_ADB_TRACE") != "" {
+				fmt.Fprintf(os.Stderr, "TRACE %s escalate\n", time.Now().Format("15:04:05.000"))
+			}
 			escalate = nil
 			kill("KILL")
 			cmd.Process.Kill()
