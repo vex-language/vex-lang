@@ -1,0 +1,13 @@
+115200 true
+hello
+world
+Bytes(4 bytes: 70 61 72 74)
+Bytes(3 bytes: 69 61 6c)
+Bytes(4 bytes: 00 01 fe ff)
+received 200000
+after close Bytes(0 bytes)
+PTY is closed
+a character is 5 to 8 data bits, not 9
+there are 1 or 2 stop bits, not 3
+can't open /dev/null: not a serial port
+can't open /dev/missing-port: no access on this Android device: it's missing, or needs root
