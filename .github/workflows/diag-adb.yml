@@ -7,30 +7,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        load: [none, stress]
+        ref: [traced, 541eedc, e113000]
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - if: matrix.ref != 'traced'
+        run: git checkout ${{ matrix.ref }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - run: sudo apt-get update -q && sudo apt-get install -y clang stress-ng
-      - name: Signal state
+      - name: Early stop x200 with many processes and CPU load
         run: |
-          grep -E 'SigIgn|SigBlk' /proc/self/status
-          sh -c 'grep -E "SigIgn|SigBlk" /proc/self/status'
-      - name: Early stop x200
-        run: |
-          if [ "${{ matrix.load }}" = stress ]; then stress-ng --cpu $(( $(nproc) * 2 )) --fork 2 --timeout 3000s >/dev/null 2>&1 & fi
+          git log -1 --format='%h %s'
           go test -c -o adb.test ./compiler/adb
-          VEX_ADB_TRACE=1 ./adb.test -test.count=200 -test.run 'TestRunEarlyStopKillsOnDevice$' -test.v -test.timeout 60m > early.log 2>&1; echo "exit $?"
-          grep -c -- '--- PASS' early.log || true
-          grep -c -- '--- FAIL' early.log || true
-          grep -c 'escalate' early.log || true
-          grep -o 'PASS: TestRunEarlyStopKillsOnDevice ([0-9.]*s)' early.log | sort | uniq -c | sort -rn | head -20
-          grep -B30 -A3 -- '--- FAIL' early.log | head -300
+          for i in $(seq 1500); do sleep 4000 & done
+          stress-ng --cpu $(( $(nproc) * 2 )) --timeout 4000s >/dev/null 2>&1 &
+          ls -d /proc/[0-9]* | wc -l
+          VEX_ADB_TRACE=1 timeout 55m ./adb.test -test.count=200 -test.run 'TestRunEarlyStopKillsOnDevice$' -test.v -test.timeout 60m > early.log 2>&1; echo "exit $?"
+          echo pass $(grep -c -- '--- PASS' early.log) fail $(grep -c -- '--- FAIL' early.log) escalate $(grep -c escalate early.log) killerr $(grep -c 'err=signal' early.log)
+          grep -B12 -A2 -- '--- FAIL' early.log | head -120
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: early-${{ matrix.load }}
+          name: early-${{ matrix.ref }}
           path: early.log
