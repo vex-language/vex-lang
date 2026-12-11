@@ -243,6 +243,43 @@ jobs:
       - name: Test
         run: go test -count=1 -timeout 45m ./...
 
+  # Runs the macOS job on the macos-14 pool only when the macos-latest
+  # job never got a runner (cancelled with no steps). A job that started
+  # and then timed out or was cancelled is not retried here.
+  macos-fallback:
+    name: test (macos-14 fallback, clang)
+    needs: macos
+    if: always() && needs.macos.result == 'cancelled'
+    runs-on: macos-14
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the macos-latest job never started
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            | tools/ci/primary-not-started.sh "test (macos-latest, clang)"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Select Xcode for the iOS, Xcode and reload tests
+        run: |
+          if [ -d /Applications/Xcode.app ]; then
+            sudo xcode-select -s /Applications/Xcode.app
+          fi
+          xcode-select -p
+          xcrun --find xcodebuild
+          xcrun --find swiftc
+          xcrun --sdk iphonesimulator --show-sdk-path
+      - name: Test
+        run: go test -count=1 -timeout 45m ./...
+
   microcontroller:
     name: microcontroller (qemu, renode)
     runs-on: ubuntu-24.04
