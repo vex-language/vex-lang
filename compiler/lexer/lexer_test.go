@@ -396,15 +396,30 @@ func TestScanDocs(t *testing.T) {
 	}
 }
 
+// Checks the growth rate rather than a time: lexing a line four times
+// longer must take well under the sixteen times a quadratic lexer needs.
+// The best of three runs of each size keeps a busy machine from deciding.
 func TestLongLineLexesInLinearTime(t *testing.T) {
-	src := "let xs = [" + strings.Repeat("1,", 300_000) + "1]\n"
-	start := time.Now()
+	line := func(n int) string { return "let xs = [" + strings.Repeat("1,", n) + "1]\n" }
+	best := func(src string) time.Duration {
+		b := time.Duration(1<<63 - 1)
+		for range 3 {
+			start := time.Now()
+			if _, err := Tokenize(diag.NewFile("a.vx", src)); err != nil {
+				t.Fatal(err)
+			}
+			b = min(b, time.Since(start))
+		}
+		return b
+	}
+	short, long := best(line(75_000)), best(line(300_000))
+	if long > 8*short+50*time.Millisecond {
+		t.Fatalf("lexing a line 4 times longer took %v against %v, more than linear growth allows", long, short)
+	}
+	src := line(300_000)
 	toks, err := Tokenize(diag.NewFile("a.vx", src))
 	if err != nil {
 		t.Fatal(err)
-	}
-	if d := time.Since(start); d > 3*time.Second {
-		t.Fatalf("lexing a %d-byte line took %v", len(src), d)
 	}
 	last := toks[len(toks)-3]
 	if last.Kind != RBracket || last.Pos.Col != len(src)-1 {
