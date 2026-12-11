@@ -2,6 +2,8 @@ package lexer
 
 import (
 	"fmt"
+	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -413,6 +415,14 @@ func TestLongLineLexesInLinearTime(t *testing.T) {
 		return b
 	}
 	short, long := best(line(75_000)), best(line(300_000))
+	report := fmt.Sprintf("lexer on %s/%s: 150 KB line %v, 600 KB line %v (best of 3)", runtime.GOOS, runtime.GOARCH, short, long)
+	t.Log(report)
+	if path := os.Getenv("GITHUB_STEP_SUMMARY"); path != "" {
+		if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+			fmt.Fprintln(f, report)
+			f.Close()
+		}
+	}
 	if long > 8*short+50*time.Millisecond {
 		t.Fatalf("lexing a line 4 times longer took %v against %v, more than linear growth allows", long, short)
 	}
