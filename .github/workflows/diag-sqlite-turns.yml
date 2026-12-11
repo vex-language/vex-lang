@@ -1,0 +1,111 @@
+name: Diag sqlite turns on Windows
+
+on:
+  push:
+    branches: [fix/sqlite-turn-timeout]
+  workflow_dispatch:
+
+jobs:
+  turns:
+    name: turns (${{ matrix.mode }}, ${{ matrix.ref }})
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mode: alone, ref: branch }
+          - { mode: loaded, ref: branch }
+          - { mode: alone, ref: main }
+          - { mode: suite, ref: branch, n: 1 }
+          - { mode: suite, ref: branch, n: 2 }
+          - { mode: suite, ref: branch, n: 3 }
+    env:
+      LLVM_MINGW: llvm-mingw-20261117-ucrt-x86_64
+      LLVM_MINGW_SHA256: 4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref == 'main' && 'main' || github.sha }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.mod
+      - name: Cache LLVM-MinGW
+        id: llvm-mingw
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/${{ env.LLVM_MINGW }}
+          key: ${{ env.LLVM_MINGW }}
+      - name: Install LLVM-MinGW
+        if: steps.llvm-mingw.outputs.cache-hit != 'true'
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $zip = "$env:LLVM_MINGW.zip"
+          Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/$zip" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($hash -ne $env:LLVM_MINGW_SHA256) { throw "checksum mismatch for ${zip}: $hash" }
+          & "$env:SystemRoot\System32\tar.exe" -xf $zip
+          Remove-Item $zip
+      - name: Put clang on the PATH
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP "$env:LLVM_MINGW\bin"
+          $bin >> $env:GITHUB_PATH
+          "CC=$(Join-Path $bin 'clang.exe')" >> $env:GITHUB_ENV
+      - name: Build
+        run: |
+          git log --oneline -1
+          ./build.sh
+          bin/vex build -o turns.exe tests/run/sqlite_turns.vx
+          mkdir -p logs
+      - name: Run alone 20 times
+        if: matrix.mode == 'alone'
+        run: |
+          fails=0
+          for i in $(seq 1 20); do
+            s=$(date +%s)
+            code=0; VEX_SQLITE_TURN_LOG="$PWD/logs/turns-$i.log" ./turns.exe > logs/out-$i.txt 2> logs/err-$i.txt || code=$?
+            r=pass; cmp -s logs/out-$i.txt tests/run/sqlite_turns.out || { r=FAIL; fails=$((fails+1)); }
+            echo "run $i: $r exit $code $(( $(date +%s) - s )) s"; [ $r = FAIL ] && head -3 logs/out-$i.txt
+          done
+          echo "failed $fails of 20"
+      - name: Run 4 at once, 5 rounds
+        if: matrix.mode == 'loaded'
+        run: |
+          fails=0
+          for round in 1 2 3 4 5; do
+            s=$(date +%s)
+            for k in 1 2 3 4; do
+              i=$(( (round-1)*4 + k ))
+              ( code=0; VEX_SQLITE_TURN_LOG="$PWD/logs/turns-$i.log" ./turns.exe > logs/out-$i.txt 2> logs/err-$i.txt || code=$?; echo $code > logs/code-$i.txt ) &
+            done
+            wait
+            for k in 1 2 3 4; do
+              i=$(( (round-1)*4 + k ))
+              r=pass; cmp -s logs/out-$i.txt tests/run/sqlite_turns.out || { r=FAIL; fails=$((fails+1)); }
+              echo "run $i: $r exit $(cat logs/code-$i.txt) round $(( $(date +%s) - s )) s"; [ $r = FAIL ] && head -3 logs/out-$i.txt
+            done
+          done
+          echo "failed $fails of 20"
+      - name: Full go test, as CI runs it
+        if: matrix.mode == 'suite'
+        run: |
+          code=0; VEX_SQLITE_TURN_LOG="$PWD/logs/suite.log" go test -count=1 -timeout 20m ./... > logs/suite-out.txt 2>&1 || code=$?
+          grep -E "^(ok|FAIL|---)|sqlite_turns|storage" logs/suite-out.txt | head -40
+          echo "go test exit $code"
+      - name: Turn log summary
+        if: always()
+        run: |
+          cat logs/turns-*.log logs/suite.log 2>/dev/null | grep -v "shares the turn" | head -60 || true
+          echo "connections: $(cat logs/turns-*.log logs/suite.log 2>/dev/null | grep -c 'shares the turn')"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-${{ matrix.mode }}-${{ matrix.ref }}-${{ matrix.n }}
+          path: logs/
