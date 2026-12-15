@@ -1,6 +1,9 @@
 -- writers
 ["w0: ok", "w1: ok", "w2: ok", "w3: ok", "w4: ok", "w5: ok"]
 706 [100, 100, 100, 100, 100, 100]
+-- a long line
+failed: []
+14
 -- tasks on one isolate
 40 40
 2

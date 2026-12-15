@@ -44,8 +44,10 @@
 // transaction open: until the write is done (a RETURNING statement until
 // it is reset or finalized, as SQLite holds its lock), or until COMMIT or
 // ROLLBACK ends the transaction, or the connection closes. Reads outside a
-// transaction never wait, so WAL readers stay concurrent. Other processes
-// still wait through SQLite's busy handler.
+// transaction never wait, so WAL readers stay concurrent. A waiter gives up
+// only when one holder keeps the turn for longer than the busy timeout, so
+// a line that keeps moving never runs out. Other processes still wait
+// through SQLite's busy handler.
 
 #ifdef _WIN32
 typedef SRWLOCK vxsql_mutex;
@@ -56,6 +58,7 @@ typedef CONDITION_VARIABLE vxsql_cond;
 #define vxsql_cond_init(c) InitializeConditionVariable(c)
 #define vxsql_cond_free(c) ((void)(c))
 #define vxsql_signal(c) WakeConditionVariable(c)
+#define vxsql_wait(c, m, ms) SleepConditionVariableSRW(c, m, (DWORD)(ms), 0)
 typedef DWORD vxsql_thread;
 #define vxsql_self() GetCurrentThreadId()
 #define vxsql_same(a, b) ((a) == (b))
@@ -81,6 +84,20 @@ static void vxsql_cond_init(pthread_cond_t *c) {
 #endif
 #define vxsql_cond_free(c) pthread_cond_destroy(c)
 #define vxsql_signal(c) pthread_cond_signal(c)
+// Waits on [c] for at most [ms] milliseconds of the steady clock, so a
+// change of the wall clock neither cuts the wait short nor stretches it.
+static void vxsql_wait(pthread_cond_t *c, pthread_mutex_t *m, int64_t ms) {
+#ifdef __APPLE__
+    struct timespec rel = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000L};
+    pthread_cond_timedwait_relative_np(c, m, &rel);
+#else
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    long long end = (long long)t.tv_sec * 1000000000LL + t.tv_nsec + ms * 1000000LL;
+    struct timespec abs = {(time_t)(end / 1000000000LL), (long)(end % 1000000000LL)};
+    pthread_cond_timedwait(c, m, &abs);
+#endif
+}
 typedef pthread_t vxsql_thread;
 #define vxsql_self() pthread_self()
 #define vxsql_same(a, b) pthread_equal(a, b)
@@ -389,10 +406,10 @@ static void vxsql_queue_give(vxsql_queue *q) {
     vxsql_unlock(&q->mu);
 }
 
-// Waits up to [ms] milliseconds for the turn of [q]. Returns 0 once the
-// running thread holds it, 1 when the wait ran out, and 2 when this thread
-// already holds it through another connection, which waiting would never
-// see end.
+// Waits for the turn of [q] until one holder has held it for [ms]
+// milliseconds. Returns 0 once the running thread holds it, 1 when the
+// wait ran out, and 2 when this thread already holds it through another
+// connection, which waiting would never see end.
 static int vxsql_queue_take(vxsql_queue *q, int ms, struct vxsql_conn *c, const char *sql) {
     vxsql_lock(&q->mu);
     if (c) {
@@ -424,33 +441,13 @@ static int vxsql_queue_take(vxsql_queue *q, int ms, struct vxsql_conn *c, const 
     q->tail = &w;
     int64_t asked = vxsql_now(), grants = q->grants;
     int64_t base[3] = {q->held_ms, q->wake_ms, q->step_ms};
-#ifdef _WIN32
-    ULONGLONG deadline = GetTickCount64() + (ULONGLONG)(ms > 0 ? ms : 0);
+    // The busy timeout bounds each holder, not the whole wait, so a long
+    // line that keeps moving never runs out; each new holder restarts it.
     while (!w.granted) {
-        ULONGLONG now = GetTickCount64();
-        if (now >= deadline) break;
-        SleepConditionVariableSRW(&w.cond, &q->mu, (DWORD)(deadline - now), 0);
-    }
-#else
-    // A steady clock, so a change of the wall clock neither cuts the wait
-    // short nor stretches it.
-    struct timespec start;
-    clock_gettime(CLOCK_MONOTONIC, &start);
-    long long end = (long long)start.tv_sec * 1000000000LL + start.tv_nsec + (long long)(ms > 0 ? ms : 0) * 1000000LL;
-    while (!w.granted) {
-        struct timespec now;
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        long long left = end - ((long long)now.tv_sec * 1000000000LL + now.tv_nsec);
+        int64_t left = q->taken_at + (ms > 0 ? ms : 0) - vxsql_now();
         if (left <= 0) break;
-#ifdef __APPLE__
-        struct timespec rel = {(time_t)(left / 1000000000LL), (long)(left % 1000000000LL)};
-        pthread_cond_timedwait_relative_np(&w.cond, &q->mu, &rel);
-#else
-        struct timespec abs = {(time_t)(end / 1000000000LL), (long)(end % 1000000000LL)};
-        pthread_cond_timedwait(&w.cond, &q->mu, &abs);
-#endif
+        vxsql_wait(&w.cond, &q->mu, left);
     }
-#endif
     int got = w.granted;
     if (got) q->wake_ms += vxsql_now() - q->taken_at;
     if (vxsql_logging() && (!got || vxsql_now() - asked >= VXSQL_SLOW_MS)) vxsql_log_wait(q, &w, asked, ahead, grants, base);
