@@ -2718,7 +2718,7 @@ fn main() throws {
 
 | Declaration | What it is for |
 |---|---|
-| `sqlite.Database.open(path, readOnly: false, busyTimeoutMs: 5000)` | Opens a database file, creating it unless `readOnly`; a `file:` URI works too. `busyTimeoutMs` bounds each holder's write turn among this program's own writers, and a waiter also fails once its whole wait passes a cap, the larger of 4 times it and 30 seconds; against another process it bounds the total wait, through SQLite's busy handler |
+| `sqlite.Database.open(path, readOnly: false, busyTimeoutMs: 5000, maxWaitMs: nil)` | Opens a database file, creating it unless `readOnly`; a `file:` URI works too. `busyTimeoutMs` bounds each holder's write turn among this program's own writers, and a waiter also fails once its whole wait passes a cap, `maxWaitMs`, by default the larger of 4 times it and 30 seconds (0 or less is a misuse error); against another process it bounds the total wait, through SQLite's busy handler |
 | `sqlite.Database.inMemory()` | A new, empty database in memory, gone when it closes |
 | `db.execute(sql, params)` | Runs SQL and gives the rows it inserted, changed or deleted. Without parameters it may hold several statements separated by `;`, such as a schema |
 | `db.query(sql, params)`, `db.queryOne(sql, params)` | Every row of a query, or the first, `nil` when there is none |

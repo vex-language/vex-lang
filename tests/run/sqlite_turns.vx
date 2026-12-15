@@ -74,8 +74,8 @@ async fn writers(dir: string) throws {
 // Once [go] says so, writes one transaction on its own connection that
 // holds the turn for [holdMs] milliseconds, under the busy timeout of
 // [timeoutMs].
-fn liner(path: string, name: string, holdMs: int, timeoutMs: int, ready: Channel<string>, go: Channel<string>, done: Channel<string>) {
-    let db = try sqlite.Database.open(path, busyTimeoutMs: timeoutMs) catch e {
+fn liner(path: string, name: string, holdMs: int, timeoutMs: int, maxWaitMs: int?, ready: Channel<string>, go: Channel<string>, done: Channel<string>) {
+    let db = try sqlite.Database.open(path, busyTimeoutMs: timeoutMs, maxWaitMs: maxWaitMs) catch e {
         ready.send(name)
         done.send("{name}: {e}")
         return
@@ -108,7 +108,7 @@ async fn line(dir: string) throws {
     let done = Channel<string>()
     for w in 0..14 {
         let name = "l{w}"
-        isolate.spawn(fn() { liner(path, name, 300, 3000, ready, go, done) })
+        isolate.spawn(fn() { liner(path, name, 300, 3000, nil, ready, go, done) })
     }
     for _ in 0..14 {
         let _ = await ready.receive()
@@ -129,13 +129,19 @@ async fn line(dir: string) throws {
     db.close()
 }
 
-// The whole wait is capped, and the test sets the cap to 1200 ms: 40
+// The whole wait is capped, and the test sets maxWaitMs to 1200: 40
 // writers that each hold the turn for 40 ms take 1600 ms together, so the
 // last ones run into the cap. The busy timeout of 3000 ms stays far above
 // any one hold, even with a slow disk, so no holder reaches it.
 async fn cap(dir: string) throws {
     println("-- the cap")
-    os.setEnv("VEX_SQLITE_TURN_CAP_MS", "1200")
+    for bad in [0, -5] {
+        let _ = try sqlite.Database.open(dir + sep() + "bad.db", maxWaitMs: bad) catch e {
+            println("maxWaitMs {bad}:", e)
+            continue
+        }
+        println("maxWaitMs {bad} was accepted")
+    }
     let path = dir + sep() + "cap.db"
     let db = try sqlite.Database.open(path)
     try db.execute("PRAGMA journal_mode = WAL; CREATE TABLE t (name TEXT, i INTEGER)")
@@ -145,7 +151,7 @@ async fn cap(dir: string) throws {
     let n = 40
     for w in 0..n {
         let name = "c{w}"
-        isolate.spawn(fn() { liner(path, name, 40, 3000, ready, go, done) })
+        isolate.spawn(fn() { liner(path, name, 40, 3000, 1200, ready, go, done) })
     }
     for _ in 0..n {
         let _ = await ready.receive()
