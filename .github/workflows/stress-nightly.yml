@@ -10,8 +10,6 @@ on:
   schedule:
     - cron: "43 3 * * *"
   workflow_dispatch:
-  push:
-    branches: ["ci/stress-nightly-proof-*"]
 
 jobs:
   asan:
