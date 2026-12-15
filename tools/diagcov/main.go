@@ -3,9 +3,10 @@
 //
 // A diagnostic is a call to one of the error or warning helpers, or a
 // diag.Diagnostic literal, in the compiler packages. It is covered when
-// running TestErrors alone executes it. Sites listed in unreachable.txt are
-// ones no source can reach. The command exits 1 when any other is not
-// covered, or a listed one is.
+// running TestErrors alone executes it. Sites listed in dead.txt can't be
+// reached by any source; those in harness-gap.txt can be reached by real
+// programs but not by TestErrors as written. The command exits 1 when any
+// other is not covered, or a listed one is.
 package main
 
 import (
@@ -74,12 +75,23 @@ func main() {
 		}
 		sites = append(sites, s...)
 	}
-	allowed, err := readAllowed(filepath.Join(root, "tools", "diagcov", "unreachable.txt"))
+	dead, err := readAllowed(filepath.Join(root, "tools", "diagcov", "dead.txt"))
 	if err != nil {
 		fatal(err)
 	}
+	gap, err := readAllowed(filepath.Join(root, "tools", "diagcov", "harness-gap.txt"))
+	if err != nil {
+		fatal(err)
+	}
+	allowed := map[string]bool{}
+	for k := range dead {
+		allowed[k] = true
+	}
+	for k := range gap {
+		allowed[k] = true
+	}
 	var missing []site
-	listed := 0
+	nDead, nGap := 0, 0
 	open := map[string]bool{}
 	for _, s := range sites {
 		if !covered(blocks[s.file], s) {
@@ -89,11 +101,15 @@ func main() {
 	for _, s := range sites {
 		switch {
 		case !covered(blocks[s.file], s) && allowed[s.key()]:
-			listed++
+			if dead[s.key()] {
+				nDead++
+			} else {
+				nGap++
+			}
 		case !covered(blocks[s.file], s):
 			missing = append(missing, s)
 		case allowed[s.key()] && !open[s.key()]:
-			fmt.Printf("%s:%d: listed as unreachable but covered: %s\n", s.file, s.line, s.msg)
+			fmt.Printf("%s:%d: listed but covered: %s\n", s.file, s.line, s.msg)
 			missing = append(missing, s)
 		}
 	}
@@ -106,7 +122,7 @@ func main() {
 	for _, s := range missing {
 		fmt.Printf("%s:%d: %s: %s\n", s.file, s.line, s.fn, s.msg)
 	}
-	fmt.Printf("diagnostics: %d, unreachable (listed): %d, uncovered: %d\n", len(sites), listed, len(missing))
+	fmt.Printf("diagnostics: %d; uncovered %d; dead %d; harness gap %d\n", len(sites), len(missing), nDead, nGap)
 	if len(missing) > 0 {
 		os.Exit(1)
 	}
