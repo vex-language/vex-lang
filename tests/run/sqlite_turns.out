@@ -4,6 +4,9 @@
 -- a long line
 failed: []
 14
+-- the cap
+some failed on the cap: true every writer answered: true other errors: []
+rows are the writers that finished: true some finished: true
 -- tasks on one isolate
 40 40
 2

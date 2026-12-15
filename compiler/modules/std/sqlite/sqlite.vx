@@ -49,9 +49,13 @@ pub struct Database {
     savepoints = 0
 
     /// Opens the database file at [path], creating it unless [readOnly] is
-    /// set. A connection waits up to [busyTimeoutMs] milliseconds for
-    /// another connection that holds a lock before throwing
-    /// [SqliteError.busy].
+    /// set. [busyTimeoutMs] bounds the waits for a write, which throw
+    /// [SqliteError.busy] when it runs out. Among the writers of this
+    /// program it bounds each holder's turn: a waiter fails when one holder
+    /// keeps the turn longer than that, so a line of short writes never
+    /// runs out. A waiter also fails once its whole wait passes a cap, the
+    /// larger of 4 times [busyTimeoutMs] and 30 seconds. Against another
+    /// process it bounds the total wait, through SQLite's busy handler.
     pub static fn open(path: string, readOnly: bool = false, busyTimeoutMs: int = 5000) throws(SqliteError) -> Database {
         let flags = if readOnly { openReadOnly } else { openReadWrite | openCreate }
         return try connect(path, flags | openUri, busyTimeoutMs)

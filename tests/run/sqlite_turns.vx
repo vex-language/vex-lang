@@ -72,9 +72,10 @@ async fn writers(dir: string) throws {
 }
 
 // Once [go] says so, writes one transaction on its own connection that
-// holds the turn for [holdMs] milliseconds, well under the busy timeout.
-fn liner(path: string, name: string, holdMs: int, ready: Channel<string>, go: Channel<string>, done: Channel<string>) {
-    let db = try sqlite.Database.open(path, busyTimeoutMs: 3000) catch e {
+// holds the turn for [holdMs] milliseconds, under the busy timeout of
+// [timeoutMs].
+fn liner(path: string, name: string, holdMs: int, timeoutMs: int, ready: Channel<string>, go: Channel<string>, done: Channel<string>) {
+    let db = try sqlite.Database.open(path, busyTimeoutMs: timeoutMs) catch e {
         ready.send(name)
         done.send("{name}: {e}")
         return
@@ -107,7 +108,7 @@ async fn line(dir: string) throws {
     let done = Channel<string>()
     for w in 0..14 {
         let name = "l{w}"
-        isolate.spawn(fn() { liner(path, name, 300, ready, go, done) })
+        isolate.spawn(fn() { liner(path, name, 300, 3000, ready, go, done) })
     }
     for _ in 0..14 {
         let _ = await ready.receive()
@@ -125,6 +126,49 @@ async fn line(dir: string) throws {
     failed.sort()
     println("failed:", failed)
     println(try db.queryOne("SELECT count(*) AS c FROM t")?.getInt("c") ?? -1)
+    db.close()
+}
+
+// The whole wait is capped, and the test lowers the cap's floor to 1200
+// ms: with a 100 ms busy timeout, 40 writers that each hold the turn for
+// 40 ms, well under it, take 1600 ms together, so the last ones run into
+// the cap, not into the limit on one holder.
+async fn cap(dir: string) throws {
+    println("-- the cap")
+    os.setEnv("VEX_SQLITE_TURN_CAP_FLOOR_MS", "1200")
+    let path = dir + sep() + "cap.db"
+    let db = try sqlite.Database.open(path)
+    try db.execute("PRAGMA journal_mode = WAL; CREATE TABLE t (name TEXT, i INTEGER)")
+    let ready = Channel<string>()
+    let go = Channel<string>()
+    let done = Channel<string>()
+    let n = 40
+    for w in 0..n {
+        let name = "c{w}"
+        isolate.spawn(fn() { liner(path, name, 40, 100, ready, go, done) })
+    }
+    for _ in 0..n {
+        let _ = await ready.receive()
+    }
+    for _ in 0..n {
+        go.send("go")
+    }
+    var ok = 0
+    var capped = 0
+    var other: [string] = []
+    for _ in 0..n {
+        let reply = await done.receive() ?? "closed"
+        if reply.endsWith(": ok") {
+            ok += 1
+        } else if reply.contains("writers for the write turn on") && reply.contains("past the cap on the whole wait (1200 ms)") {
+            capped += 1
+        } else {
+            other.push(reply)
+        }
+    }
+    let rows = try db.queryOne("SELECT count(*) AS c FROM t")?.getInt("c") ?? -1
+    println("some failed on the cap:", capped > 0, "every writer answered:", ok + capped == n, "other errors:", other)
+    println("rows are the writers that finished:", rows == ok, "some finished:", ok > 0)
     db.close()
 }
 
@@ -368,6 +412,7 @@ async fn main() throws {
     let dir = try tempDir()
     try await writers(dir)
     try await line(dir)
+    try await cap(dir)
     try await tasks(dir)
     try await exits(dir)
     try await busyCommit(dir)

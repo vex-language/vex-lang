@@ -44,10 +44,11 @@
 // transaction open: until the write is done (a RETURNING statement until
 // it is reset or finalized, as SQLite holds its lock), or until COMMIT or
 // ROLLBACK ends the transaction, or the connection closes. Reads outside a
-// transaction never wait, so WAL readers stay concurrent. A waiter gives up
-// only when one holder keeps the turn for longer than the busy timeout, so
-// a line that keeps moving never runs out. Other processes still wait
-// through SQLite's busy handler.
+// transaction never wait, so WAL readers stay concurrent. The busy timeout
+// bounds each holder's turn: a waiter gives up when one holder keeps the
+// turn past it, so a line that keeps moving never runs out. A waiter also
+// gives up once its total wait passes the cap, the larger of 4 busy
+// timeouts and 30 seconds. Other processes still wait through SQLite's busy handler.
 
 #ifdef _WIN32
 typedef SRWLOCK vxsql_mutex;
@@ -105,12 +106,27 @@ typedef pthread_t vxsql_thread;
 
 struct vxsql_conn;
 
+// The total wait for a turn is capped at the larger of this many busy
+// timeouts and VXSQL_CAP_FLOOR_MS; VEX_SQLITE_TURN_CAP_FLOOR_MS replaces the
+// floor, which lets a test reach the cap quickly.
+#define VXSQL_CAP_FACTOR 4
+#define VXSQL_CAP_FLOOR_MS 30000
+
+static int64_t vxsql_cap_ms(int64_t timeout) {
+    int64_t floor = VXSQL_CAP_FLOOR_MS;
+    const char *e = getenv("VEX_SQLITE_TURN_CAP_FLOOR_MS");
+    if (e && e[0]) floor = atoll(e);
+    int64_t by_factor = timeout * VXSQL_CAP_FACTOR;
+    return by_factor > floor ? by_factor : floor;
+}
+
 // A connection waiting for the turn.
 typedef struct vxsql_waiter {
     struct vxsql_waiter *next;
     vxsql_cond cond;
     vxsql_thread thread;
     struct vxsql_conn *conn;
+    int64_t slowest;        // the longest hold that ended while it waited
     int granted;
 } vxsql_waiter;
 
@@ -387,6 +403,12 @@ static void vxsql_queue_give(vxsql_queue *q) {
             snprintf(q->max_sql, sizeof q->max_sql, "%s", q->owner ? q->owner->took_sql : "");
         }
     }
+    {
+        int64_t held = vxsql_now() - q->taken_at;
+        for (vxsql_waiter *p = q->head; p; p = p->next) {
+            if (held > p->slowest) p->slowest = held;
+        }
+    }
     vxsql_waiter *w = q->head;
     if (w) {
         q->head = w->next;
@@ -406,11 +428,19 @@ static void vxsql_queue_give(vxsql_queue *q) {
     vxsql_unlock(&q->mu);
 }
 
+// How a wait for a turn ran out.
+typedef struct vxsql_late {
+    int capped;             // the total wait passed the cap, not one holder
+    int ahead;              // waiters ahead of this one when it gave up
+    int64_t waited, slowest; // its total wait, and the longest hold it saw
+} vxsql_late;
+
 // Waits for the turn of [q] until one holder has held it for [ms]
-// milliseconds. Returns 0 once the running thread holds it, 1 when the
-// wait ran out, and 2 when this thread already holds it through another
-// connection, which waiting would never see end.
-static int vxsql_queue_take(vxsql_queue *q, int ms, struct vxsql_conn *c, const char *sql) {
+// milliseconds, or the total wait passes the cap [vxsql_cap_ms].
+// Returns 0 once the running thread holds it, 1 when the wait ran out
+// (described in [late]), and 2 when this thread already holds it through
+// another connection, which waiting would never see end.
+static int vxsql_queue_take(vxsql_queue *q, int ms, struct vxsql_conn *c, const char *sql, vxsql_late *late) {
     vxsql_lock(&q->mu);
     if (c) {
         snprintf(c->took_sql, sizeof c->took_sql, "%s", sql ? sql : "");
@@ -441,14 +471,30 @@ static int vxsql_queue_take(vxsql_queue *q, int ms, struct vxsql_conn *c, const 
     q->tail = &w;
     int64_t asked = vxsql_now(), grants = q->grants;
     int64_t base[3] = {q->held_ms, q->wake_ms, q->step_ms};
-    // The busy timeout bounds each holder, not the whole wait, so a long
-    // line that keeps moving never runs out; each new holder restarts it.
+    // The busy timeout bounds each holder, so a long line that keeps moving
+    // doesn't run out, and each new holder restarts it; the cap bounds the
+    // whole wait.
+    int64_t timeout = ms > 0 ? ms : 0, cap = asked + vxsql_cap_ms(timeout);
+    int capped = 0;
     while (!w.granted) {
-        int64_t left = q->taken_at + (ms > 0 ? ms : 0) - vxsql_now();
+        int64_t now = vxsql_now();
+        int64_t left = q->taken_at + timeout - now, to_cap = cap - now;
+        if (to_cap <= 0) {
+            capped = 1;
+            break;
+        }
         if (left <= 0) break;
-        vxsql_wait(&w.cond, &q->mu, left);
+        vxsql_wait(&w.cond, &q->mu, left < to_cap ? left : to_cap);
     }
     int got = w.granted;
+    if (!got && late) {
+        int64_t held = vxsql_now() - q->taken_at;
+        late->capped = capped;
+        late->ahead = 0;
+        for (vxsql_waiter *p = q->head; p && p != &w; p = p->next) late->ahead++;
+        late->waited = vxsql_now() - asked;
+        late->slowest = w.slowest > held ? w.slowest : held;
+    }
     if (got) q->wake_ms += vxsql_now() - q->taken_at;
     if (vxsql_logging() && (!got || vxsql_now() - asked >= VXSQL_SLOW_MS)) vxsql_log_wait(q, &w, asked, ahead, grants, base);
     if (!got) {
@@ -495,18 +541,23 @@ static vxsql_conn *vxsql_conn_of(sqlite3 *db) {
     return c;
 }
 
-// Takes the turn to write for [db], waiting up to its busy timeout.
+// Takes the turn to write for [db], within its busy timeout per holder.
 // Returns SQLITE_OK, or SQLITE_BUSY with the reason vxsql_errmsg gives.
 static int vxsql_turn_take(sqlite3 *db, const char *sql) {
     vxsql_conn *c = vxsql_conn_of(db);
     if (!c || !c->queue || c->depth > 0) return SQLITE_OK;
     int ms = db->busyTimeout;
-    switch (vxsql_queue_take(c->queue, ms, c, sql)) {
+    vxsql_late late = {0};
+    switch (vxsql_queue_take(c->queue, ms, c, sql, &late)) {
     case 0:
         c->depth = 1;
         return SQLITE_OK;
     case 1:
-        snprintf(c->err, sizeof c->err, "another connection of this program has an open write transaction on %s, held for longer than the busy timeout (%d ms)", sqlite3_db_filename(db, "main"), ms);
+        if (late.capped) {
+            snprintf(c->err, sizeof c->err, "waited %lld ms behind %d writers for the write turn on %s, past the cap on the whole wait (%lld ms); the slowest holder kept it %lld ms, busy timeout %d ms", (long long)late.waited, late.ahead, sqlite3_db_filename(db, "main"), (long long)vxsql_cap_ms(ms), (long long)late.slowest, ms);
+        } else {
+            snprintf(c->err, sizeof c->err, "another connection of this program has an open write transaction on %s; one holder kept the write turn for %lld ms, longer than the busy timeout (%d ms), with %d waiters ahead", sqlite3_db_filename(db, "main"), (long long)late.slowest, ms, late.ahead);
+        }
         return SQLITE_BUSY;
     default:
         snprintf(c->err, sizeof c->err, "%s is being written through another connection on this thread, which can't finish while this one waits; write through that connection", sqlite3_db_filename(db, "main"));
@@ -632,7 +683,7 @@ int64_t vxsql_step(sqlite3_stmt *s) {
         // while holding it: it takes a free turn, or rolls back and fails.
         if (!c) c = vxsql_conn_of(db);
         if (c && c->queue && c->depth == 0) {
-            if (vxsql_queue_take(c->queue, 0, c, sqlite3_sql(s)) != 0) {
+            if (vxsql_queue_take(c->queue, 0, c, sqlite3_sql(s), NULL) != 0) {
                 sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
                 snprintf(c->err, sizeof c->err, "a transaction began on %s in a way vex:sqlite couldn't tell in advance while another connection of this program was writing it, so it was rolled back; begin it with its own BEGIN statement to wait for its turn", sqlite3_db_filename(db, "main"));
                 return SQLITE_BUSY;
