@@ -53,7 +53,6 @@ jobs:
           $bin >> $env:GITHUB_PATH
           "CC=$(Join-Path $bin 'clang.exe')" >> $env:GITHUB_ENV
       - name: Build
-      - name: Build
         run: |
           git log --oneline -1
           ./build.sh
