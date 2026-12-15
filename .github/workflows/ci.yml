@@ -2,6 +2,8 @@ name: CI
 
 # Linux jobs pin ubuntu-24.04: ubuntu-latest moved to 26.04, where the
 # apt packages below differ. Moving to 26.04 is a deliberate change.
+# Before each apt-get update they drop the runner image's Microsoft
+# package lists, which apt rejects when their signing lapses.
 
 # Runs on every pull request and main push except those touching only docs,
 # Markdown, demos, QA notes, assets or benchmarks; new folders are covered
@@ -57,11 +59,11 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install OpenSSL headers for vex:crypto, and SQLite and libcurl for examples/c, and Mosquitto for vex:mqtt
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev libsqlite3-dev libcurl4-openssl-dev mosquitto ${{ matrix.cc }}
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft* && sudo apt-get update && sudo apt-get install -y libssl-dev libsqlite3-dev libcurl4-openssl-dev mosquitto ${{ matrix.cc }}
       - name: Set up the linux-arm64 and linux-armv7 cross builds
         if: matrix.cc == 'clang' && runner.arch == 'X64'
         run: |
-          sudo apt-get update -q && sudo apt-get install -y lld qemu-user
+          sudo rm -f /etc/apt/sources.list.d/microsoft* && sudo apt-get update -q && sudo apt-get install -y lld qemu-user
           for target in linux-arm64 linux-armv7; do
             tools/sysroot.sh $target "$RUNNER_TEMP/sysroot-$target"
           done
@@ -131,7 +133,7 @@ jobs:
           go-version-file: go.mod
       - name: Set up the linux-armv7 cross build
         run: |
-          sudo apt-get update -q && sudo apt-get install -y lld qemu-user
+          sudo rm -f /etc/apt/sources.list.d/microsoft* && sudo apt-get update -q && sudo apt-get install -y lld qemu-user
           tools/sysroot.sh linux-armv7 "$RUNNER_TEMP/sysroot-linux-armv7"
           echo "VEX_SYSROOT_LINUX_ARMV7=$RUNNER_TEMP/sysroot-linux-armv7" >> "$GITHUB_ENV"
       # Two programs at a time: four emulated programs under VEX_GC_STRESS,
@@ -210,7 +212,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install OpenSSL headers for vex:crypto
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft* && sudo apt-get update && sudo apt-get install -y libssl-dev
       # Under the sanitizers ./tests takes about 10 minutes, go test's
       # default limit.
       - name: Test generated programs under ASan and UBSan
@@ -255,7 +257,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install clang, lld, llvm-ar and QEMU
-        run: sudo apt-get update -q && sudo apt-get install -y clang lld llvm qemu-system-arm
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft* && sudo apt-get update -q && sudo apt-get install -y clang lld llvm qemu-system-arm
       - name: Cache the builtins for ARMv6-M
         uses: actions/cache@v4
         with:
