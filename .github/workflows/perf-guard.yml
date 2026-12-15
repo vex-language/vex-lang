@@ -1,0 +1,46 @@
+name: Performance guard
+
+# Builds the compiler at the merge base and at the head, runs every
+# benchmark with each at a reduced size and compares the instructions they
+# execute (bench/guard.sh). A benchmark that runs the guard's threshold or
+# more above the base fails the check. Runs only for changes that can move
+# generated code: the code generator and its runtime, the standard library,
+# the C compiler driver and the benchmarks.
+on:
+  pull_request:
+    paths:
+      - "compiler/codegen/**"
+      - "compiler/modules/std/**"
+      - "compiler/cc/**"
+      - "bench/**"
+      - ".github/workflows/perf-guard.yml"
+  workflow_dispatch:
+
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install valgrind
+        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update -q && sudo apt-get install -y valgrind
+      - name: Check out the merge base
+        run: |
+          git fetch origin main
+          if [ -n "${{ github.base_ref }}" ]; then
+            git fetch origin "${{ github.base_ref }}"
+            base=$(git merge-base HEAD "origin/${{ github.base_ref }}")
+          else
+            base=$(git merge-base HEAD origin/main)
+          fi
+          echo "Base commit: $base"
+          git worktree add "$RUNNER_TEMP/base" "$base"
+      - name: Compare instruction counts
+        run: bench/guard.sh --base "$RUNNER_TEMP/base" -n 1
