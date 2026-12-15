@@ -2969,7 +2969,20 @@ VX_FN void vx_stack_reserve(void) {
 
 VX_FN void vx_catch_stack_overflow(void) {
     vx_stack_reserve();
-    AddVectoredExceptionHandler(1, vx_on_fault);
+    // Under the address sanitizer the handler goes after the sanitizer's,
+    // which commits shadow memory when a read of it faults. Ahead of it,
+    // this instrumented handler faulted on the same uncommitted shadow, in
+    // a thread whose stack no checked code had touched, again and again
+    // until the stack ran out and the program died silently.
+    ULONG first = 1;
+#if defined(__SANITIZE_ADDRESS__)
+    first = 0;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+    first = 0;
+#endif
+#endif
+    AddVectoredExceptionHandler(first, vx_on_fault);
     SetUnhandledExceptionFilter(vx_on_crash);
 }
 #elif defined(VX_FREESTANDING)
