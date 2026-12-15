@@ -106,6 +106,20 @@ func projects(glob string) []string {
 
 var stressComment = regexp.MustCompile(`(?m)^// stress: (\d+)$`)
 
+// Marks a program whose plain run measures the collector's own timing or
+// counts, which a VEX_GC_STRESS set for the whole suite would change: that
+// run clears VEX_GC_STRESS and VEX_GC_VERIFY, and the stress run follows.
+var unstressedComment = regexp.MustCompile(`(?m)^// unstressed$`)
+
+// Returns the environment of the plain run of the program at [path].
+func plainEnv(path string) []string {
+	src, _ := os.ReadFile(path)
+	if unstressedComment.Match(src) {
+		return []string{"VEX_GC_STRESS=0", "VEX_GC_VERIFY=0"}
+	}
+	return nil
+}
+
 // Returns how often the program at [path] collects under GC stress: on
 // every allocation unless a `// stress: N` comment says otherwise.
 func stressInterval(path string) string {
@@ -208,7 +222,7 @@ func TestExamples(t *testing.T) {
 				t.Fatal(err)
 			}
 			in, _ := os.ReadFile(base + ".in")
-			got, stderr, err := runProgram(exe, in, nil)
+			got, stderr, err := runProgram(exe, in, plainEnv(path))
 			if err != nil {
 				t.Fatalf("%v\n%s", err, stderr)
 			}
