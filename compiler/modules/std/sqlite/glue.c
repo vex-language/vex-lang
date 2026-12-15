@@ -108,6 +108,11 @@ typedef struct vxsql_queue {
     struct vxsql_conn *owner; // the connection holding it, while held
     int64_t taken_at;       // when the holder got it, in steady milliseconds
     int64_t grants;         // how many times the turn was taken
+    // Totals over finished holds, for the turn log: milliseconds held,
+    // spent waking the next holder, and spent in sqlite3_step.
+    int64_t held_ms, wake_ms, step_ms, max_hold;
+    int64_t max_conn;
+    char max_sql[96];
     vxsql_waiter *head, *tail;
 } vxsql_queue;
 
@@ -134,6 +139,7 @@ typedef struct vxsql_conn {
     int64_t last_code;      // what its last sqlite3_step returned
     int64_t open;           // whether its last step left a transaction open
     char took_sql[160];     // the statement that took the turn
+    int64_t hold_step;      // ms in sqlite3_step during the current hold
 } vxsql_conn;
 
 #define VXSQL_CONN "vex.turns"
@@ -322,7 +328,7 @@ static void vxsql_queue_put(vxsql_queue *q) {
 
 // Logs a wait for the turn of [q] by [w] that ran out or was slow, with
 // what the holder is doing. Called with q->mu held.
-static void vxsql_log_wait(vxsql_queue *q, vxsql_waiter *w, int64_t asked, int ahead, int64_t grants) {
+static void vxsql_log_wait(vxsql_queue *q, vxsql_waiter *w, int64_t asked, int ahead, int64_t grants, const int64_t *base) {
     int64_t now = vxsql_now();
     int behind = 0, still_ahead = 0, seen = 0;
     for (vxsql_waiter *p = q->head; p; p = p->next) {
@@ -344,14 +350,26 @@ static void vxsql_log_wait(vxsql_queue *q, vxsql_waiter *w, int64_t asked, int a
                  (long long)vxsql_get(&h->steps), (long long)vxsql_get(&h->last_code),
                  vxsql_get(&h->open) ? "open" : "closed", h->took_sql);
     }
-    vxsql_log("%s: thread %llu connection %lld waited %lld ms on %s; %d waiting ahead when it asked, %d still ahead, %d behind; turn taken %lld times meanwhile; holder: %s",
+    vxsql_log("%s: thread %llu connection %lld waited %lld ms on %s; %d waiting ahead when it asked, %d still ahead, %d behind; turn taken %lld times meanwhile, finished holds %lld ms, of which waking %lld ms and in sqlite3_step %lld ms; longest hold so far %lld ms by connection %lld for \"%s\"; holder: %s",
               w->granted ? "slow wait" : "wait ran out", vxsql_thread_id(w->thread), w->conn ? (long long)w->conn->id : -1LL,
-              (long long)(now - asked), q->key, ahead, still_ahead, behind, (long long)(q->grants - grants), holder);
+              (long long)(now - asked), q->key, ahead, still_ahead, behind, (long long)(q->grants - grants),
+              (long long)(q->held_ms - base[0]), (long long)(q->wake_ms - base[1]), (long long)(q->step_ms - base[2]),
+              (long long)q->max_hold, (long long)q->max_conn, q->max_sql, holder);
 }
 
 // Hands the turn of [q] to the next waiter, or frees it.
 static void vxsql_queue_give(vxsql_queue *q) {
     vxsql_lock(&q->mu);
+    {
+        int64_t held = vxsql_now() - q->taken_at;
+        q->held_ms += held;
+        if (q->owner) q->step_ms += q->owner->hold_step;
+        if (held > q->max_hold) {
+            q->max_hold = held;
+            q->max_conn = q->owner ? q->owner->id : -1;
+            snprintf(q->max_sql, sizeof q->max_sql, "%s", q->owner ? q->owner->took_sql : "");
+        }
+    }
     vxsql_waiter *w = q->head;
     if (w) {
         q->head = w->next;
@@ -380,6 +398,7 @@ static int vxsql_queue_take(vxsql_queue *q, int ms, struct vxsql_conn *c, const 
     if (c) {
         snprintf(c->took_sql, sizeof c->took_sql, "%s", sql ? sql : "");
         vxsql_set(&c->steps, 0);
+        c->hold_step = 0;
     }
     if (!q->held) {
         q->held = 1;
@@ -404,6 +423,7 @@ static int vxsql_queue_take(vxsql_queue *q, int ms, struct vxsql_conn *c, const 
     else q->head = &w;
     q->tail = &w;
     int64_t asked = vxsql_now(), grants = q->grants;
+    int64_t base[3] = {q->held_ms, q->wake_ms, q->step_ms};
 #ifdef _WIN32
     ULONGLONG deadline = GetTickCount64() + (ULONGLONG)(ms > 0 ? ms : 0);
     while (!w.granted) {
@@ -432,7 +452,8 @@ static int vxsql_queue_take(vxsql_queue *q, int ms, struct vxsql_conn *c, const 
     }
 #endif
     int got = w.granted;
-    if (vxsql_logging() && (!got || vxsql_now() - asked >= VXSQL_SLOW_MS)) vxsql_log_wait(q, &w, asked, ahead, grants);
+    if (got) q->wake_ms += vxsql_now() - q->taken_at;
+    if (vxsql_logging() && (!got || vxsql_now() - asked >= VXSQL_SLOW_MS)) vxsql_log_wait(q, &w, asked, ahead, grants, base);
     if (!got) {
         // Out of the line, so the turn never goes to a waiter that left.
         vxsql_waiter **p = &q->head, *prev = NULL;
@@ -603,6 +624,7 @@ int64_t vxsql_step(sqlite3_stmt *s) {
         vxsql_set(&c->steps, vxsql_get(&c->steps) + 1);
         vxsql_set(&c->open, !sqlite3_get_autocommit(db));
         int64_t took = vxsql_now() - start;
+        if (c->depth > 0) c->hold_step += took;
         if (took >= VXSQL_SLOW_MS && vxsql_logging()) {
             vxsql_log("slow step: connection %lld took %lld ms, code %d, %s the turn, for \"%.160s\"", (long long)c->id, (long long)took, code, c->depth > 0 ? "holding" : "not holding", sqlite3_sql(s));
         }
