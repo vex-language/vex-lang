@@ -103,7 +103,7 @@ jobs:
           key: sdk-${{ matrix.target }}-${{ hashFiles('tools/sdk/build.sh') }}
       - name: Install build tools
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y zip zstd patchelf osslsigncode
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft* && sudo apt-get update && sudo apt-get install -y zip zstd patchelf osslsigncode
       - name: Import the macOS signing certificate
         if: runner.os == 'macOS'
         run: |
@@ -255,7 +255,7 @@ jobs:
             echo "::notice::MINISIGN_KEY isn't set; SHA256SUMS isn't signed"
             exit 0
           fi
-          sudo apt-get update && sudo apt-get install -y minisign
+          sudo rm -f /etc/apt/sources.list.d/microsoft* && sudo apt-get update && sudo apt-get install -y minisign
           echo "$MINISIGN_KEY" > "$RUNNER_TEMP/minisign.key"
           echo "$MINISIGN_PASSWORD" | minisign -S -s "$RUNNER_TEMP/minisign.key" -m SHA256SUMS
           rm "$RUNNER_TEMP/minisign.key"

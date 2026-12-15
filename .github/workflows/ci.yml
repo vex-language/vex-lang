@@ -2,6 +2,8 @@ name: CI
 
 # Linux jobs pin ubuntu-24.04: ubuntu-latest moved to 26.04, where the
 # apt packages below differ. Moving to 26.04 is a deliberate change.
+# Before each apt-get update they drop the runner image's Microsoft
+# package lists, which apt rejects when their signing lapses.
 
 # Runs on every pull request and main push except those touching only docs,
 # Markdown, demos, QA notes, assets or benchmarks; new folders are covered
@@ -57,11 +59,11 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install OpenSSL headers for vex:crypto, and SQLite and libcurl for examples/c, and Mosquitto for vex:mqtt
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev libsqlite3-dev libcurl4-openssl-dev mosquitto ${{ matrix.cc }}
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft* && sudo apt-get update && sudo apt-get install -y libssl-dev libsqlite3-dev libcurl4-openssl-dev mosquitto ${{ matrix.cc }}
       - name: Set up the linux-arm64 and linux-armv7 cross builds
         if: matrix.cc == 'clang' && runner.arch == 'X64'
         run: |
-          sudo apt-get update -q && sudo apt-get install -y lld qemu-user
+          sudo rm -f /etc/apt/sources.list.d/microsoft* && sudo apt-get update -q && sudo apt-get install -y lld qemu-user
           for target in linux-arm64 linux-armv7; do
             tools/sysroot.sh $target "$RUNNER_TEMP/sysroot-$target"
           done
@@ -95,6 +97,8 @@ jobs:
         run: echo "VEX_SYSROOT_ANDROID_ARM64=$RUNNER_TEMP/openssl-android-arm64" >> "$GITHUB_ENV"
       - name: Format
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: Check the macOS fallback job matches the macos job
+        run: ruby tools/ci/fallback-in-sync.rb
       # Every script stays executable in git: a .sh file or one that starts
       # with #! and is kept as 100644 fails where CI or a user runs it.
       - name: Scripts are executable
@@ -131,7 +135,7 @@ jobs:
           go-version-file: go.mod
       - name: Set up the linux-armv7 cross build
         run: |
-          sudo apt-get update -q && sudo apt-get install -y lld qemu-user
+          sudo rm -f /etc/apt/sources.list.d/microsoft* && sudo apt-get update -q && sudo apt-get install -y lld qemu-user
           tools/sysroot.sh linux-armv7 "$RUNNER_TEMP/sysroot-linux-armv7"
           echo "VEX_SYSROOT_LINUX_ARMV7=$RUNNER_TEMP/sysroot-linux-armv7" >> "$GITHUB_ENV"
       # Two programs at a time: four emulated programs under VEX_GC_STRESS,
@@ -210,7 +214,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install OpenSSL headers for vex:crypto
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft* && sudo apt-get update && sudo apt-get install -y libssl-dev
       # Under the sanitizers ./tests takes about 10 minutes, go test's
       # default limit.
       - name: Test generated programs under ASan and UBSan
@@ -243,6 +247,47 @@ jobs:
       - name: Test
         run: go test -count=1 -timeout 45m ./...
 
+  # Runs the macOS job on the macos-14 pool only when the macos-latest
+  # job never got a runner (cancelled with no steps). A job that started
+  # and then timed out or was cancelled is not retried here.
+  macos-fallback:
+    name: test (macos-14 fallback, clang)
+    needs: macos
+    if: ${{ !cancelled() && needs.macos.result == 'cancelled' }}
+    runs-on: macos-14
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the macos-latest job never started
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="test (macos-latest, clang)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+          id=$(jq -r --arg name "$name" '[.jobs[] | select(.name == $name)] | last | .id' "$RUNNER_TEMP/jobs.json")
+          gh api "repos/$GITHUB_REPOSITORY/check-runs/$id/annotations" > "$RUNNER_TEMP/annotations.json"
+          tools/ci/primary-not-started.sh "$name" "$RUNNER_TEMP/jobs.json" "$RUNNER_TEMP/annotations.json"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Select Xcode for the iOS, Xcode and reload tests
+        run: |
+          if [ -d /Applications/Xcode.app ]; then
+            sudo xcode-select -s /Applications/Xcode.app
+          fi
+          xcode-select -p
+          xcrun --find xcodebuild
+          xcrun --find swiftc
+          xcrun --sdk iphonesimulator --show-sdk-path
+      - name: Test
+        run: go test -count=1 -timeout 45m ./...
+
   microcontroller:
     name: microcontroller (qemu, renode)
     runs-on: ubuntu-24.04
@@ -255,7 +300,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install clang, lld, llvm-ar and QEMU
-        run: sudo apt-get update -q && sudo apt-get install -y clang lld llvm qemu-system-arm
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft* && sudo apt-get update -q && sudo apt-get install -y clang lld llvm qemu-system-arm
       - name: Cache the builtins for ARMv6-M
         uses: actions/cache@v4
         with:
@@ -271,9 +316,21 @@ jobs:
           VEX_MCU_REQUIRED: '1'
       - name: Write UF2 files and flash one to a fake BOOTSEL drive
         run: go test -count=1 -v -run 'TestBuildUF2' ./cmd/vex
+      # Renode and the RP2040 models come from GitHub at run time, which
+      # sometimes answers 504, so both are cached and fetched with retries.
+      - name: Cache Renode and the RP2040 models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/renode-1.17.1.tar.gz
+            ${{ runner.temp }}/rp2040-models
+          key: renode-1.17.1-${{ hashFiles('tools/renode-rp2040.sh') }}
       - name: Install Renode
         run: |
-          curl -fsSL https://github.com/renode/renode/releases/download/v1.17.1/renode-1.17.1.linux-portable.tar.gz | tar -xzf - -C "$RUNNER_TEMP"
+          tarball="$RUNNER_TEMP/renode-1.17.1.tar.gz"
+          test -s "$tarball" || curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$tarball" \
+            https://github.com/renode/renode/releases/download/v1.17.1/renode-1.17.1.linux-portable.tar.gz
+          tar -xzf "$tarball" -C "$RUNNER_TEMP"
           echo "RENODE=$(echo "$RUNNER_TEMP"/renode_*/renode)" >> "$GITHUB_ENV"
       - name: Blink and read the sensor on an emulated RP2040
         run: |
