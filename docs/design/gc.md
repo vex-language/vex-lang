@@ -1,6 +1,6 @@
 # Bounded-pause collector
 
-Status: proposal for review, 2026-12-15. Backlog V-900 (plan task P7.3); weak references are V-928 (P7.4). Design approval due 2026-12-19, build due 2027-01-09.
+Status: proposal for review, 2026-12-15. Backlog V-900 (plan task P7.3); weak references are V-928 (P7.4). Design approval due 2026-12-19; the build was due 2027-01-09, and section 9 explains why it can't all land by then.
 
 A frame at 120 Hz lasts 8.3 ms, and [frame safety](frame-safety.md) leaves Vex about 3 ms of it on the main thread. Today's collector stops the program for a whole major collection, which this note measures at about 64 ms with 180 MB live on an Apple M3. The target is a pause under **4.2 ms at 180 MB live heap** on iOS and Android (arm64) first, desktop second.
 
@@ -54,7 +54,7 @@ A recursion 50,000 frames deep with a live object per frame, then `runtime.colle
 What the numbers say:
 
 1. **Major pauses are marking.** About 63 ms at 180 MB, so marking runs at roughly 2.9 MB of live heap per ms for 24-byte, all-pointer nodes (measured on M3). Everything else in a major pause is under 1.5 ms.
-2. **Minor pauses are not bounded either.** The young budget equals the heap after the last collection, so a minor collection may trace up to that many bytes of young survivors: 21 to 35 ms when it ran just after the trees were built. In the steady state the largest part is the sweep, which visits every page that isn't full, old or young (1.75 ms at 180 MB).
+2. **Minor pauses are not bounded either.** The young budget equals the heap after the last collection, so a minor collection may trace up to that many bytes of young survivors: 21 to 35 ms when it ran just after the trees were built. In the steady state the largest part is the sweep, which visits every page that isn't full, old or young (1.75 ms at 180 MB). Section 6 bounds them.
 3. **Stacks are cheap until they are deep.** Microseconds normally, about 0.5 ms at 50,000 frames.
 4. **Large objects are scanned in one piece**, both when marked and when remembered (`vx_scan_object`, `vx_mark_remembered`). Not measured here; by the marking rate above, a 100 MB list of pointers would take about 35 ms in one step (estimate).
 
@@ -171,7 +171,16 @@ Run-to-run noise on this machine is about ±2%. The store test costs between not
 
 `VEX_GC_STRESS` gains an incremental mode: start a cycle every N allocations and run a slice of one object per allocation, which makes every store land in the middle of a cycle. The golden tests already run under `VEX_GC_STRESS` and `VEX_GC_VERIFY`, so every program in `tests/run` becomes a barrier test. A planted bug (one barrier removed from list element set) must make the verifier fail: the negative control.
 
-A static check backs this up: a Go test over the generated C of every test program fails on an assignment through `->` or `*` to a pointer-typed heap location that isn't inside `VX_STORE` or after a `vx_pre_write`, and the runtime's own stores are listed in one table reviewed with the change.
+### Barrier completeness, checked mechanically
+
+The verifier only finds a missing barrier when a test happens to exercise it. So, before incremental marking can be switched on even behind a flag (stage (a) of section 9), four mechanical checks must pass:
+
+1. **The runtime sites, enumerated.** `vexrt.h` has 34 `vx_remember` calls, 8 `memmove`, 99 `memcpy` and 9 `vx_realloc` calls (counted at e11a12e). A Go test reads `vexrt.h` and fails unless each of them is either preceded in the same function by `vx_pre_write` or `vx_pre_write_range` on the same buffer, or carries a `// gc: atomic` comment saying why it needs none (text, `Bytes`, number lists, buffers just allocated). A new `memmove` into a pointer buffer without one fails the test. Most of the 99 `memcpy` calls copy text and will carry the comment.
+2. **Codegen goes through one function.** Every pointer store into a heap object in `compiler/codegen` goes through one Go helper that emits `VX_STORE` (24 `vx_remember` sites in 9 files today). A Go test parses the codegen sources and fails on any string literal that emits a store through `->f_`, `->c` or `->u.c_` outside that helper and outside the functions that initialize objects just allocated (constructors, closure environments, decoders of new objects), which are listed by name.
+3. **A pairing assert in debug builds.** Under `VEX_GC_VERIFY`, `vx_pre_write` records its holder in the thread's heap and `vx_remember` aborts, naming the address, when it is called for a holder that wasn't pre-written since the last allocation. Any site that has the old post barrier but lacks the new pre barrier fails at once, in every test, whether or not a cycle is running.
+4. **The verifier with stress.** The three SATB checks above, run over every golden test with the incremental stress mode, plus the negative control: one barrier removed by a test-only flag must make check 1 or 3 fail.
+
+Checks 1 to 3 can land with the barrier itself, before any behaviour changes; check 4 needs incremental marking, behind the flag.
 
 ## 4. Root scanning and stacks
 
@@ -179,7 +188,7 @@ A static check backs this up: a Go test over the generated C of every test progr
 
 **The start of a cycle** (a pause) does:
 
-1. Spill registers with `setjmp` and **copy the used part of the current stack** into a buffer. Copying is a `memcpy`; scanning the copy happens in slices. The copy *is* the snapshot, so SATB holds for it, and a deep stack costs a copy instead of a scan in the pause. At memory bandwidth of 10 GB/s or more, 1 MB takes about 0.1 ms (estimate; to be measured).
+1. Spill registers with `setjmp` and **copy the used part of the current stack** into a buffer. Copying is a `memcpy`; scanning the copy happens in slices. The copy *is* the snapshot, so SATB holds for it, and a deep stack costs a copy instead of a scan in the pause. Copying 1 MB took 36 µs from cold cache (measured, below).
 2. Scan globals and constants precisely, and the runtime roots (`vx_kept`, `vx_thrown`, the main future, timers, waiting futures, signal and descriptor waiters). These are small.
 3. Flip the mark epoch, drop the allocation ranges (black allocation), set `marking`.
 
@@ -187,7 +196,23 @@ A static check backs this up: a Go test over the generated C of every test progr
 
 **Threads.** One mutator thread per heap, so there is nothing to stop. C threads may not call into a Vex isolate except through the existing callback queue, which runs on the isolate's thread.
 
-**Deep stacks.** The copy is linear in the used stack. Today a 50,000-frame recursion scanned in 0.37 to 0.61 ms (measured, two runs). The platform limits the stack: 8 MB on the macOS and Android main threads by default, 4 MB for Vex task stacks (`VX_TASK_STACK`), and 512 KB for iOS secondary threads (platform defaults, not measured). A full 8 MB copy is about 1 ms (estimate), within the budget. A stack beyond a set size (default 2 MB) is copied in the start pause and its scan is spread over slices like any other work.
+**Deep stacks: the cost bound.** Measured on the M3 (load 3 to 4, heavy lock), with a recursion holding one live object per 48-byte frame (`deep.vx`) and a `memcpy` benchmark (`stackcopy.c`, best of 7, cold means after touching 64 MB):
+
+| Used stack | Frames | Conservative scan today (stop-the-world) |
+|---|---|---|
+| 0.5 MB | 10,000 | 0.15 ms |
+| 2.3 MB | 50,000 | 0.33 ms |
+| 4.6 MB | 100,000 | 1.00 ms |
+| 6.9 MB | 150,000 | 1.38 ms |
+
+| Copied | 256 KB | 1 MB | 2 MB | 4 MB | 8 MB |
+|---|---|---|---|---|---|
+| Cold cache | 9 µs | 36 µs | 72 µs | 141 µs | 267 µs |
+| Warm | 3 µs | 15 µs | 31 µs | 62 µs | 198 µs |
+
+The scan figures include marking the objects the stack points to. Scanning runs at about 5 MB per ms and copying at about 30 MB per ms from cold cache, so the copy bounds a start pause at **under 0.3 ms for an 8 MB stack**, the largest main-thread stack of the supported systems (8 MB on macOS and Android by default; iOS secondary threads get 512 KB, Vex task stacks 4 MB in `VX_TASK_STACK`; platform defaults, not measured). The buffer is allocated once per isolate and grown to the deepest stack seen; it costs as much memory as the deepest stack. Phone copy speed is unmeasured; at a quarter of the M3's it would still be about 1 ms (estimate).
+
+Minor collections can't use the copy: they are stop-the-world and must scan the live stack, so a deep stack takes from their budget. Section 6 subtracts the predicted stack scan from the nursery cap.
 
 ## 5. Codegen impact
 
@@ -236,73 +261,147 @@ The verifier checks heap state, not generated code, so the same `VEX_GC_VERIFY` 
 
 **Starting a cycle.** A major cycle starts early enough to finish before the heap reaches its goal (today's "old objects doubled", that is, twice the live heap after the last major). With the marking rate measured in the previous cycle (bytes scanned per ns, kept like today's `pause_rate`), the expected mark work is about the live heap; the cycle starts when the headroom left is the allocation expected while that work is done at the slice budget, plus a margin.
 
-**Allocation assist.** Each 64 KB allocated while marking (on the slow path, which runs once per page anyway) does `scan_remaining / headroom_remaining × 64 KB` of scan work, capped by the slice budget. At 180 MB on the M3: about 63 ms of marking (measured) against 180 MB of headroom is 0.35 ms of marking per MB allocated (estimate); the benchmark's 0.8 MB per frame then costs about 0.3 ms per frame, and a cycle lasts about 225 frames, or 1.9 s at 120 Hz (estimates). A phone 2 to 4 times slower (estimate, unmeasured) gives 0.6 to 1.2 ms per frame.
+**Allocation assist.** While marking, the program pays for marking in proportion to what it allocates. The collector keeps two numbers: `scan_left`, the bytes still expected to be scanned (the live heap after the last major cycle, minus what has been scanned, plus what the barrier has added), and `room_left`, the bytes that may still be allocated before the heap reaches its goal. Every 64 KB allocated (on the slow path, which runs once per fresh page anyway, since allocation is black) owes
 
-**When the program outruns the collector.** If the heap reaches its goal with marking unfinished, slices may grow up to the 4.2 ms ceiling; at a hard limit (default: goal plus half again) the cycle finishes stop-the-world. Such a finish is counted in `runtime.stats()` as a *fallback pause*, and the CI benchmark fails on any.
+```
+assist = 64 KB × scan_left / room_left   bytes of scanning
+```
 
-**Ending a cycle.** The end pause runs once the work list and the barrier log are empty or predicted to drain within the budget: drain them, scan any task stacks not yet scanned (each scan is bounded; if too many remain, they go back to slices), process weak references and the resource table, and clear `marking`. Then sweeping proceeds in slices and by allocation, and must finish before the next cycle starts (it took 0.3 to 0.5 ms in total at 180 MB, measured).
+done at once, in a slice capped by the budget; work done by idle slices is credited against it. Unpaid debt carries to the next 64 KB. With the goal at twice the live heap, `room_left` starts equal to the live heap, so the program scans about one byte per byte it allocates.
 
-**Minor collections.** None run while a major cycle is marking: allocation is black, so everything allocated during the cycle survives it and is found by the next one (floating garbage, bounded by the headroom). Between cycles they stay stop-the-world, now bounded:
+Measured marking rate on the M3: 180 MB in 44 to 66 ms, that is 2.7 to 4.1 MB per ms, depending on machine load (section 1 and the nursery runs below). So at 180 MB live (estimates from these rates):
 
-- the young budget is capped so that the predicted minor pause (a measured rate per surviving byte, times the young budget, plus the remembered cards) fits the budget, between 2 MB and 16 MB (estimate: 8 MB on the M3 at the measured 0.35 ms/MB if every young byte survived, 2.8 ms; typical frames retain a few percent);
-- the sweep visits only pages that received young objects since the last collection, not every partly used page (1.75 ms of the 1.85 ms steady minor at 180 MB was the sweep, measured);
-- remembered large objects rescan only their written cards.
+| Headroom (goal − live) | Assist per MB allocated | Per frame at 0.8 MB | Cycle length at 0.8 MB per frame, 120 Hz |
+|---|---|---|---|
+| 180 MB (goal 2× live) | 0.24 to 0.37 ms | 0.2 to 0.3 ms | 225 frames, 1.9 s |
+| 90 MB (goal 1.5× live, under memory pressure) | 0.49 to 0.74 ms | 0.4 to 0.6 ms | 113 frames, 0.9 s |
+| 45 MB (goal 1.25× live) | 1.0 to 1.5 ms | 0.8 to 1.2 ms | 56 frames, 0.5 s |
 
-**Heap growth.** The goal stays twice the live heap after a major cycle, with today's hysteresis for returning pages. A memory warning from the host (iOS `didReceiveMemoryWarning`, Android `onTrimMemory`) should lower the goal and start a cycle; the host API for this is an open question below.
+A phone 2 to 4 times slower than the M3 (estimate, unmeasured) multiplies the assist columns by the same factor. Idle slices between frames pay the debt first, so a UI host that calls `collectIdle` every frame sees little assist inside frames.
+
+**When allocation outruns marking.** The assist formula already speeds up as `room_left` shrinks, so a program that allocates faster than expected mostly pays more per byte, never a long pause:
+
+1. **Soft limit (the goal).** Past the goal, `room_left` is taken as a fixed 4 MB, so each 64 KB owes at least 1/64 of the remaining scan. Every assist is still one slice of at most 4.2 ms; the program runs between slices. Throughput drops, pauses stay bounded.
+2. **Hard limit** (the goal plus half the headroom again, or the iOS limit below, whichever is lower). Here the allocation that crosses it finishes the cycle synchronously. That pause is bounded only by the work left: at most a full mark of the live heap, **44 to 66 ms at 180 MB on the M3** (measured as today's major pause). It is counted in `runtime.stats()` as a fallback pause, reported on stderr under `VEX_GC_STATS`, and the CI benchmark fails on any. It exists so that a program never dies from memory it could have collected; it should never happen in a program whose allocation rate fits the soft limit.
+3. A fallback pause is far shorter than the 44 to 66 ms figure when it happens late in a cycle, since only the work left is done. The counters record the work done in it, so the cases can be told apart.
+
+**Ending a cycle.** The end pause runs once the work list and the barrier log are empty or predicted to drain within the budget: drain them, scan any task stacks not yet scanned (each scan is bounded; if too many remain, they go back to slices), clear weak references and queue releases (section 7), and clear `marking`. Then sweeping proceeds in slices and by allocation, and must finish before the next cycle starts (it took 0.3 to 0.5 ms in total at 180 MB, measured). Termination is guaranteed because each object is scanned at most once per cycle and nothing allocated during the cycle needs scanning.
+
+**Floating garbage and the iOS memory limit.** Black allocation keeps everything allocated during a cycle until the next one, and holes in older pages aren't reused while marking. So the heap peaks at about live + headroom at the end of a cycle, which is what today's collector allows anyway: 361 MB of peak heap at 180 MB live (measured, section 1). The risk on iOS is jetsam, which ends an app that goes over a per-device limit Apple doesn't publish. The runtime therefore asks the system rather than guessing:
+
+- On iOS, each cycle start reads `os_proc_available_memory()` (iOS 13 and later) and lowers the hard limit to the current footprint plus 70% of what it reports, and the goal to half of that room. Headroom shrinks, assist rises (table above), memory stays under the limit.
+- On Android, the same from `ActivityManager.getMemoryClass()` passed in by the host at startup, since there is no per-process system call; `onTrimMemory` lowers the goal further.
+- A host memory warning (`didReceiveMemoryWarning`, `onTrimMemory`) through a new `vex_memory_pressure(level)` lowers the goal to 1.25× live and starts a cycle at once.
+- Pages emptied by the sweep are returned as today (`MADV_FREE_REUSABLE`, which the iOS limit sees at once).
+
+Whether 70% is the right share, and how footprint grows with fragmentation from not reusing holes, are to be measured in the phone soak; neither has a measured number yet.
 
 **Idle time (V-899).** `vx_collect_idle(deadline)` and `runtime.collectIdle` keep their signatures. While a cycle is marking or sweeping, an idle call runs slices until the deadline minus 0.1 ms, without the pause prediction it needs today. With no cycle running, it starts one when the heap is past half its trigger, or runs a minor collection if one is due and predicted to fit. With a UI host calling it every frame, most marking happens between frames.
 
 **Counters.** `runtime.stats()` gains the longest start, slice, end and minor pauses, fallback pauses, and the time spent in slices, so tests can check each one.
 
-## 7. Weak references (P7.4)
+### Bounded minor collections
 
-A weak reference is a small heap object holding a pointer that the collector doesn't trace (its layout bit is clear), registered in a per-heap weak table like the resource table.
+Section 1 measured minor pauses of 22 to 35 ms when many young objects survive. A minor collection in this collector never copies: surviving objects are marked and stay where they are, so "promotion" is marking, and every survivor is promoted after one minor collection (tenuring is already as early as it can be). Its pause is
 
-- **Clearing.** After marking, a weak reference whose target is unmarked is cleared. Major cycles clear in the end pause when the table is small, otherwise in slices before sweeping reaches the target's page; a page holding weak targets isn't swept until its references are cleared. Minor collections clear references to unmarked young objects.
-- **Reads while marking.** Reading a weak reference during a cycle must mark its target (shade it gray) when the target isn't marked yet; otherwise the program could store the only strong reference into an already scanned object and the collector would free a live object. This read barrier runs only inside `WeakRef.get` (or whatever the P7.4 syntax names it), not on ordinary loads.
-- **Resurrection.** None: there are no finalizers on Vex objects; `extern type` release functions run after the cycle on C pointers, never on Vex objects.
-- **Tests.** P7.4's acceptance (a cache in a real program) runs under the incremental stress mode, so reads land in the middle of cycles.
+```
+minor pause ≈ stack scan + remembered cards + young survivors × trace rate + sweep of young pages
+```
+
+and the survivors term is the one that reached 35 ms, because the young budget today equals the whole heap after the last collection. No minor collection runs while a major cycle is marking: allocation is black then, so everything allocated during the cycle survives it, and the next cycle finds what died (floating garbage, bounded by the headroom).
+
+**Measured trace rate of survivors.** A runtime patched to cap the young budget (`VEX_GC_YOUNG_KB`, a measurement patch, not committed) ran the benchmark at 180 MB live, two runs per cap, M3, load 3 to 4. While the 60 trees are being built nearly every young byte survives, which is the worst case. Minor collections traced survivors at **0.24 to 0.34 ms per MB** (mean 0.24 to 0.32 per run, measured over every minor that kept more than 1 MB):
+
+| Young cap | Minor collections | Longest minor | Majors (in 2000 frames) | Peak heap |
+|---|---|---|---|---|
+| none (today: equal to the heap) | 14 | 16.2 to 20.0 ms | 1 | 361 MB |
+| 16 MB | 131 | 4.0 to 4.5 ms | 8 | 203 MB |
+| 8 MB | 279 | 2.1 ms | 0 to 1 | 259 MB |
+| 4 MB | 541 | 1.1 ms | 20 | 188 MB |
+| 2 MB | 1,065 | 0.53 to 0.56 ms | 60 | 186 MB |
+
+The longest minor grows linearly with the cap, as the formula says. The table also shows a pacing bug a cap would expose: today a major runs after 16 minor collections in which the old objects grew by less than a quarter, so a small nursery runs majors far too often (60 majors with a 2 MB cap). That rule must count bytes allocated, not collections.
+
+**The bound.** The young budget is set at each collection from measured rates, kept per isolate as moving averages that rise at once on a slower sample, like today's `pause_rate`:
+
+```
+young_cap = (minor_budget − predicted stack scan − predicted card scan − sweep allowance) / survivor_trace_rate
+```
+
+clamped to between 1 MB and 16 MB, with `minor_budget` 3 ms by default so that a minor collection stays under 4.2 ms with margin. Assuming every young byte survives makes the bound hold whatever the program does. On the M3 that gives about 8 MB with a shallow stack (measured: 2.1 ms longest at 8 MB); a 7 MB stack (1.38 ms scan, measured) brings it to about 4 MB. On a phone 2 to 4 times slower (estimate), 2 to 4 MB.
+
+The other terms get bounds of their own:
+
+- **Stack:** linear in the used stack, about 5 MB per ms on the M3 (measured, section 4); subtracted from the cap, as above. A stack so deep that its scan alone passes the budget (about 15 MB on the M3, estimate) can't be bounded by a stop-the-world minor; there, minor collections are skipped and the major collector, which copies the stack, does the work.
+- **Remembered cards:** large objects rescan only their written 512-byte cards. If more cards are dirty than the budget allows, the minor collection is skipped and a major cycle starts, which needs no remembered set.
+- **Sweep:** only pages that received young objects since the last collection are swept, at most `young_cap / 64 KB` pages plus the partly filled ones they came from. Today's sweep visits every page that isn't full: 1.75 ms of a 1.85 ms minor at 180 MB in section 1, and up to 0.6 ms in the capped runs.
+
+**Alternatives considered.** Copying or parallel promotion needs moving objects or a second thread (section 2 rejects both). Incremental minor collections would need the SATB machinery to run for young objects too; the cap gives the bound with far less code, so incremental minors stay a later option if phone numbers force a cap below 1 MB. Later tenuring (surviving two minors) would need a second mark bit and a copy or a per-object age; it lowers premature promotion but not the pause, so it is not part of this work.
+
+## 7. Weak references and release hooks (P7.4)
+
+Both follow one rule under SATB: **anything the program can reach again through a side table during marking is shaded gray when it is reached, and only the end of a cycle decides what died.**
+
+**Weak references.** A weak reference is a small heap object holding a pointer that the collector doesn't trace (its layout bit is clear), registered in a per-heap weak table.
+
+- **Read barrier.** `get()` while `marking` is set shades the target gray if it isn't marked. Without it, the program could read a target the collector hasn't reached, store it into an object already scanned, drop the weak reference, and the collector would free a live object. The barrier is one test of `marking` (the same byte as the write barrier) and a slow path; it runs only in `get()`, never on ordinary loads.
+- **Clearing at the end.** In the end pause, every weak reference whose target is unmarked is cleared. The table is walked in the end pause when it is small (under 10,000 entries, an estimate to tune) and otherwise in slices after marking has ended but before sweeping can reach a target's page: a page holding weak targets isn't swept until its references are cleared, and `get()` on a not-yet-cleared reference whose target is unmarked returns nil, since marking is over and the target is dead.
+- **Minor collections** clear references to unmarked young objects, in their own pause (bounded by the young weak references, which are counted).
+- **Objects allocated during a cycle** are black, so a weak reference to one survives that cycle.
+
+**Release hooks** (`extern type ... release "fn"`) use the per-heap resource table, which is weak today.
+
+- **Lookup is a weak read.** When C hands back a pointer and the table returns the object that already owns it, that lookup shades the object gray during marking, as `get()` does. Otherwise a C pointer could bring back an object the collector was about to release, and its release function would run on a pointer still in use.
+- **Release at the end.** After marking ends, unmarked table entries are removed and their pointers queued, in the end pause or in slices like weak references; the queue runs after the cycle on the isolate's thread, as today. `close()` during marking releases at once and clears the pointer, as today.
+- **No finalizers on Vex objects and no resurrection:** release functions get only the C pointer.
+
+**Tests.** P7.4's acceptance (a cache in a real program) runs under the incremental stress mode, so `get()` lands in the middle of cycles; a planted removal of the read barrier must make the verifier's liveness check fail.
 
 ## 8. Test plan
 
 1. **Pause benchmark and CI gate (P9.10).** `bench/micro/gc_pause.vx`: the frame loop of appendix A at 20, 60 and 180 MB live, plus three adversarial cases: one large list of pointers that frames write to, many paused tasks, and a 50,000-frame recursion. It prints per kind of pause the count, median, p99 and longest, and fallback pauses. On CI runners, which are noisy, the gate checks counted work rather than time, as the lexer check does since dce9864: the most bytes scanned in any one pause, the most objects scanned by the end pause, and zero fallback pauses; time-based gates run on the owner's Mac and phone: longest pause under 4.2 ms at 180 MB.
-2. **Barrier verifier.** `VEX_GC_VERIFY` with the three checks of section 3, run over every golden test together with the incremental stress mode, plus a negative control with one barrier removed, which must fail.
+2. **Barrier completeness and verifier.** The site test, codegen test and pairing assert of section 3 in every run from stage (a); `VEX_GC_VERIFY` with the three SATB checks, run over every golden test together with the incremental stress mode, plus a negative control with one barrier removed, which must fail.
 3. **Stress.** `VEX_GC_STRESS` in both modes over `tests/run`, the net, HTTP, MQTT, maps and C-library tests that already use it, and isolates moving results during a cycle.
 4. **Sanitizers.** AddressSanitizer and UndefinedBehaviorSanitizer runs of the golden tests under stress (the scan functions already opt out of AddressSanitizer). ThreadSanitizer only for isolate handoff, since the collector stays on one thread.
 5. **Soak.** 30 minutes of the frame loop at 180 MB with random mutation, on macOS and on the Android phone: no fallback pause, no verifier failure, peak memory within 10% of today's.
 6. **Per platform.** macOS (M3); Linux and Windows through CI and the Windows machine; iOS on the shared temporary simulator for correctness only, since simulator timing says nothing about a device; **Android on the owner's phone (RZCY21QK7MA)** under its device lock for real arm64 timing. The phone numbers decide whether the slice budget and nursery cap hold on mobile.
 7. **Microcontrollers.** `tests/mcu` unchanged, on the stop-the-world build.
 
-## 9. Risks, open questions and build plan
+## 9. Risks, open questions and staging
 
 ### Risks
 
-1. **A missed barrier frees a live object.** That is memory corruption, found late. The verifier, the static check and the incremental stress mode over every test are the defence; the build plan puts them first.
-2. **Runtime bulk operations.** The 34 runtime sites and every `memmove` or `realloc` of pointer buffers in `vexrt.h` (about 12,400 lines) need review; a missed one is risk 1.
+1. **A missed barrier frees a live object.** That is memory corruption, found late. The verifier, the static check and the incremental stress mode over every test are the defence; stage (a) lands them before any behaviour changes.
+2. **Runtime bulk operations.** 34 `vx_remember`, 8 `memmove`, 99 `memcpy` and 9 `vx_realloc` calls in `vexrt.h` need a barrier or an `atomic` note; the site test of section 3 makes a missed one fail, but only if the note on each is true.
 3. **Phone speed is unknown.** Every phone number in this note is an estimate. If marking on a mid-range phone is 4 times slower than the M3, cycles last several seconds and depend on idle time to finish without fallback pauses.
 4. **Memory during a cycle.** Black allocation and no hole reuse grow the heap until the cycle ends; iOS kills apps over their memory limit. Peak heap at 180 MB live is 361 MB today (measured); the soak must show no growth beyond it.
-5. **Schedule.** Three weeks over the holidays, and the merge freeze rules still apply. The build plan keeps today's collector behind a flag so a slip ships nothing broken.
+5. **Schedule.** P7.3 can't be accepted by Jan 9 (see staging). Holidays, the merge freeze rules and phone time can move every date after (a).
 6. **Floating garbage and early promotion.** Everything allocated during a cycle survives it and becomes old. A UI that allocates heavily during long cycles keeps more memory until the next major cycle.
-7. **Pointer-dense heaps mark slower.** The 2.9 MB/ms rate is for a tree of 24-byte nodes; lists of mixed objects may differ in either direction.
+7. **Marking speed varies.** The 2.7 to 4.1 MB/ms rate is for a tree of 24-byte nodes; lists of mixed objects may differ in either direction.
 
 ### Open questions for the head of development
 
 1. Is the 4.2 ms target the longest single pause, or total collector time per frame? This note assumes the longest pause, with a 1 ms default slice.
 2. Should the target be measured on the Android phone only, or is an iOS device needed before 1.0? No iOS device is available to this project now.
-3. Is a stop-the-world fallback acceptable at all (counted and reported), or must the collector throttle allocation instead?
-4. Should hosts get a memory-pressure call (`vex_memory_pressure(level)`), and does it belong in this task or the framework's?
-5. May the new collector ship behind a flag (default off) on Jan 9 if the phone soak isn't green, with the default flipped later?
-6. The decisions log row for V-899 (2026-12-05) says "Bounding the pauses themselves is V-897"; V-897 is optional-chain assignment. It should read V-900. Fix in this PR or separately?
+3. Is the hard-limit fallback (section 6: a synchronous finish of at most a full mark, counted, reported and failing CI) acceptable, or must the collector throttle allocation without limit and risk running out of memory instead?
+4. Does the host's memory-pressure call (`vex_memory_pressure(level)`, section 6) belong in this task or in the framework's?
+5. Do you accept the moved dates: Jan 16 for the flagged collector, Jan 27 at the earliest for the default?
 
-### Build plan (to 2027-01-09)
+### Staging
 
-| Milestone | Date | Content | Done when |
+Each stage is its own PR and leaves `main` working; today's collector stays the default until stage (d).
+
+| Stage | Content | Merged by | Done when |
 |---|---|---|---|
-| M0 | Dec 19 | This design approved | Head's approval on the PR |
-| M1 | Dec 23 | Pause benchmark in `bench/micro`; phase counters in `runtime.stats()`; bounded minor collections (young cap, young-page sweep, large-object cards); mark epochs | Minor pauses under 4.2 ms at 180 MB on the M3; all suites green under stress and verify |
-| M2 | Dec 30 | `vx_pre_write`, `VX_STORE`, every codegen and runtime site; verifier checks 1 to 3; incremental stress mode; marking in slices with a stop-the-world end, behind `VEX_GC_INCREMENTAL` | Golden tests green under incremental stress and verify; negative control fails as it should |
-| M3 | Jan 6 | Black allocation, stack copy, lazy task stack scans, pacing and assist, idle slices, weak references (P7.4) | 180 MB benchmark: longest pause under 4.2 ms on the M3, no fallback pauses; sanitizers green; macOS soak green |
-| M4 | Jan 9 | Phone measurement and soak on the Android phone; Linux and Windows; docs (`memory.md`, `SYNTAX.md` for weak references); decide the default | Phone numbers recorded; head decides the default with open question 5 |
+| M0 | This design approved | Dec 19 | Head's approval on the PR |
+| (a) Barriers and verifier, no behaviour change | `vx_pre_write`, `VX_STORE`, `vx_pre_write_range`; every codegen site through one helper; the runtime sites annotated; completeness checks 1 to 3 of section 3 (site test, codegen test, pairing assert); `bench/micro/gc_pause.vx`; phase counters in `runtime.stats()`. `marking` is never set, so the barrier's slow path never runs | Dec 30 | Full suite, golden tests under `VEX_GC_STRESS` and `VEX_GC_VERIFY`, sanitizers green on macOS, Linux and Windows; benchmarks within the noise of the section 3 measurement. **Soaked** on `main` until Jan 6: every CI run green, pairing assert never fires |
+| (c) Bounded minor collections | Measured young cap (section 6), byte-based major trigger in place of the 16-minor rule, young-page sweep, large-object cards, mark epochs | Jan 8 | Longest minor under 3 ms at 180 MB on the M3 in the benchmark, including the build phase; no more majors than today in the frame loop; all suites green under stress and verify |
+| (b) Incremental majors behind `VEX_GC_INCREMENTAL=1` | Black allocation, stack copy, slices, assist and the soft and hard limits, end pause, lazy task stack scans, idle slices, weak references and release hooks (P7.4), verifier checks 1 to 3 and the incremental stress mode | Jan 16 | With the flag: longest pause under 4.2 ms at 180 MB on the M3, no fallback pauses in the benchmark; the negative control fails as it should; golden tests green under incremental stress and verify |
+| (d) On by default | Flip the default; keep the flag to turn it off | Jan 27 at the earliest | Stress, AddressSanitizer and UndefinedBehaviorSanitizer suites green with the flag on; macOS soak and **the phone suite and soak on the Android phone** green; phone pause numbers recorded; head's approval |
+
+(c) is listed after (b) as the head asked, but it doesn't depend on (b) and is smaller, so it is built first, during the soak of (a).
+
+**Jan 9 does not fit.** By Jan 9 stages (a) and (c) can be merged, which bounds minor collections and puts every barrier in place, but major collections stay stop-the-world (44 to 66 ms at 180 MB) until (b). P7.3's acceptance, a pause under 4.2 ms at 180 MB, can first be shown on the Mac with the flag on around Jan 16, and on the phone only after (b) lands and a phone slot is free (P7.1 shares the device). This plan proposes moving P7.3's due date to Jan 16 for the flagged collector and Jan 27 for the default, with P7.4 going in with (b). The dates assume one engineer working through the holidays and no merge freeze that blocks (a); each slip of review or phone time moves (d) by the same amount.
 
 ## Appendix A: the pause benchmark
 
