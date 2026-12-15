@@ -557,7 +557,11 @@ func (s *Session) sweep(scope string) error {
 		if err == nil && n == 0 {
 			return nil
 		}
-		confirmed = err == nil && n > 0
+		// A late attempt that runs out of time says nothing, so only an
+		// answer replaces what the last one confirmed.
+		if err == nil {
+			confirmed = true
+		}
 		time.Sleep(50 * time.Millisecond)
 	}
 }
