@@ -544,18 +544,20 @@ func (s *Session) signal(scope, sig string, limit time.Duration) (int, error) {
 // answer in time leaves that unknown.
 func (s *Session) sweep(scope string) error {
 	deadline := time.Now().Add(sweepTimeout)
+	confirmed := false
 	for {
 		left := time.Until(deadline)
 		if left <= 0 {
+			if confirmed {
+				return fmt.Errorf("the program still runs on device %s after the run was stopped", s.Serial)
+			}
 			return nil
 		}
 		n, err := s.signal(scope, "KILL", left)
 		if err == nil && n == 0 {
 			return nil
 		}
-		if err == nil && time.Until(deadline) <= 0 {
-			return fmt.Errorf("the program still runs on device %s after the run was stopped", s.Serial)
-		}
+		confirmed = err == nil && n > 0
 		time.Sleep(50 * time.Millisecond)
 	}
 }

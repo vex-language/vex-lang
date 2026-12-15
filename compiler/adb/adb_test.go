@@ -447,6 +447,24 @@ func TestRunStopSurvivesFailedKills(t *testing.T) {
 	}
 }
 
+func TestRunStopReportsSurvivor(t *testing.T) {
+	f := adbtest.Install(t, adbtest.Config{KillIgnored: true})
+	t.Cleanup(func() { exec.Command("pkill", "-KILL", "-f", f.Root+"/").Run() })
+	s := open(t, f)
+	sleeper(t, s, "sleeper")
+	started := marker(t)
+	stop := make(chan os.Signal, 2)
+	go func() {
+		waitFor(t, started)
+		stop <- os.Interrupt
+		stop <- os.Interrupt
+	}()
+	res, err := s.Run(adb.Cmd{Exe: "sleeper", Args: []string{started}, Stop: stop})
+	if err == nil || !strings.Contains(err.Error(), "still runs") {
+		t.Fatalf("%+v, %v", res, err)
+	}
+}
+
 func TestRunScopeKillsOnlyItsFolder(t *testing.T) {
 	f := adbtest.Install(t, adbtest.Config{})
 	s := open(t, f)

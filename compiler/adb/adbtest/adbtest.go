@@ -42,6 +42,10 @@ type Config struct {
 	// Makes the first this many kill commands fail as a dropped
 	// connection does, before any of them signals a process.
 	KillFails int
+
+	// Makes kill commands find the program but never signal it, as on a
+	// device where it can't be killed.
+	KillIgnored bool
 }
 
 // Starts a server that answers host:version, and returns its port. With
@@ -181,6 +185,7 @@ func Install(t testing.TB, c Config) *Fake {
 	t.Setenv("FAKE_ADB_VERSION", fmt.Sprint(c.ClientVersion))
 	t.Setenv("FAKE_ADB_EXIT_ZERO", map[bool]string{true: "1"}[c.ExitZero])
 	t.Setenv("FAKE_ADB_HANG_KILL", "")
+	t.Setenv("FAKE_ADB_KILL_IGNORED", map[bool]string{true: "1"}[c.KillIgnored])
 	t.Setenv("FAKE_ADB_KILL_FAILS", map[bool]string{true: fmt.Sprint(c.KillFails)}[c.KillFails > 0])
 	t.Setenv("ANDROID_NDK_ROOT", "")
 	t.Setenv("ANDROID_NDK_HOME", ndk)
@@ -257,6 +262,7 @@ push)
 	exit 0;;
 shell)
 	[ "$1" = -T ] && shift
+	proc=
 	line=$*
 	case $line in
 	"getprop ro.product.cpu.abilist") echo "$FAKE_ADB_ABIS"; exit 0;;
@@ -271,9 +277,12 @@ shell)
 			mkdir "$FAKE_ADB_ROOT/.killfail$i" 2>/dev/null && { echo "error: closed" >&2; exit 1; }
 			i=$((i+1))
 		done
+		[ -n "$FAKE_ADB_KILL_IGNORED" ] && line=$(printf '%s' "$line" | sed 's#kill -#: -#')
 		if [ ! -d /proc/self ]; then
-			# Each kill gets its own copy, since kills may run at once.
-			proc=$FAKE_ADB_PROC/$$; mkdir -p "$proc"
+			# Each kill gets its own copy, since kills may run at once. A
+			# reused pid mustn't see an earlier kill's copy.
+			proc=$FAKE_ADB_PROC/$$; rm -rf "$proc"; mkdir -p "$proc"
+			trap 'rm -rf "$proc"' EXIT
 			ps -axo pid=,comm= | grep -F " $FAKE_ADB_ROOT/" | while read -r pid comm; do
 				mkdir "$proc/$pid" && ln -s "$comm" "$proc/$pid/exe"
 			done
@@ -283,6 +292,8 @@ shell)
 	if [ -n "$FAKE_ADB_EXIT_ZERO" ]; then
 		case $line in *'"$x" "$@"'*) sh -c "$line"; exit 0;; esac
 	fi
+	# The trap that removes a kill's copy of /proc can't outlive exec.
+	[ -n "$proc" ] && { sh -c "$line"; exit $?; }
 	exec sh -c "$line";;
 esac
 echo "fake adb: unknown command $cmd" >&2
