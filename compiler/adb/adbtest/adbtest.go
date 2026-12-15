@@ -46,6 +46,10 @@ type Config struct {
 	// Makes kill commands find the program but never signal it, as on a
 	// device where it can't be killed.
 	KillIgnored bool
+
+	// When above zero, only this many kill commands answer; later ones
+	// hang, as on a device too busy to reply.
+	KillAnswers int
 }
 
 // Starts a server that answers host:version, and returns its port. With
@@ -185,6 +189,7 @@ func Install(t testing.TB, c Config) *Fake {
 	t.Setenv("FAKE_ADB_VERSION", fmt.Sprint(c.ClientVersion))
 	t.Setenv("FAKE_ADB_EXIT_ZERO", map[bool]string{true: "1"}[c.ExitZero])
 	t.Setenv("FAKE_ADB_HANG_KILL", "")
+	t.Setenv("FAKE_ADB_KILL_ANSWERS", map[bool]string{true: fmt.Sprint(c.KillAnswers)}[c.KillAnswers > 0])
 	t.Setenv("FAKE_ADB_KILL_IGNORED", map[bool]string{true: "1"}[c.KillIgnored])
 	t.Setenv("FAKE_ADB_KILL_FAILS", map[bool]string{true: fmt.Sprint(c.KillFails)}[c.KillFails > 0])
 	t.Setenv("ANDROID_NDK_ROOT", "")
@@ -277,6 +282,14 @@ shell)
 			mkdir "$FAKE_ADB_ROOT/.killfail$i" 2>/dev/null && { echo "error: closed" >&2; exit 1; }
 			i=$((i+1))
 		done
+		if [ -n "$FAKE_ADB_KILL_ANSWERS" ]; then
+			i=1
+			until mkdir "$FAKE_ADB_ROOT/.killanswer$i" 2>/dev/null; do
+				# Outlasts the sweep of the test that uses it.
+				[ "$i" -ge "$FAKE_ADB_KILL_ANSWERS" ] && exec sleep 5 </dev/null >/dev/null 2>&1
+				i=$((i+1))
+			done
+		fi
 		[ -n "$FAKE_ADB_KILL_IGNORED" ] && line=$(printf '%s' "$line" | sed 's#kill -#: -#')
 		if [ ! -d /proc/self ]; then
 			# Each kill gets its own copy, since kills may run at once. A

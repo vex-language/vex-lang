@@ -450,8 +450,8 @@ func TestRunStopSurvivesFailedKills(t *testing.T) {
 func TestRunStopReportsSurvivor(t *testing.T) {
 	f := adbtest.Install(t, adbtest.Config{KillIgnored: true})
 	// Under load one kill can take longer than the default sweep, which
-	// then can't confirm anything; this test needs an answer.
-	adb.SetSweepTimeout(t, 30*time.Second)
+	// then can't confirm anything; this test needs two answers.
+	adb.SetSweepTimeout(t, 60*time.Second)
 	t.Cleanup(func() { exec.Command("pkill", "-KILL", "-f", f.Root+"/").Run() })
 	s := open(t, f)
 	sleeper(t, s, "sleeper")
@@ -465,6 +465,31 @@ func TestRunStopReportsSurvivor(t *testing.T) {
 	res, err := s.Run(adb.Cmd{Exe: "sleeper", Args: []string{started}, Stop: stop})
 	if err == nil || !strings.Contains(err.Error(), "still runs") {
 		t.Fatalf("%+v, %v", res, err)
+	}
+}
+
+func TestSweepNeedsTwoAnsweredKills(t *testing.T) {
+	f := adbtest.Install(t, adbtest.Config{KillIgnored: true, KillAnswers: 1})
+	adb.SetSweepTimeout(t, 3*time.Second)
+	s := open(t, f)
+	sleeper(t, s, "sleeper")
+	started := marker(t)
+	ran := make(chan struct{})
+	go func() {
+		s.Run(adb.Cmd{Exe: "sleeper", Args: []string{started}})
+		close(ran)
+	}()
+	t.Cleanup(func() {
+		exec.Command("pkill", "-KILL", "-f", f.Root+"/").Run()
+		<-ran
+	})
+	waitFor(t, started)
+	// One KILL finds the program and answers; later ones never answer.
+	if err := s.Sweep(s.Dir); err != nil {
+		t.Fatalf("one answered KILL can't show the program survived: %v", err)
+	}
+	if !running(filepath.Join(f.Root, s.Dir)) {
+		t.Fatal("the program ended, so the sweep was never tested")
 	}
 }
 

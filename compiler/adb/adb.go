@@ -539,30 +539,34 @@ func (s *Session) signal(scope, sig string, limit time.Duration) (int, error) {
 }
 
 // Kills what still runs under [scope] until the device reports nothing
-// left. It returns an error only when the device confirms, within
-// [sweepTimeout], that the program still runs; a device that doesn't
-// answer in time leaves that unknown.
+// left. It returns an error only when the program is still there after a
+// KILL the device confirmed sending, within [sweepTimeout]; a device that
+// doesn't answer in time leaves that unknown.
 func (s *Session) sweep(scope string) error {
 	deadline := time.Now().Add(sweepTimeout)
-	confirmed := false
+	killed := false
 	for {
 		left := time.Until(deadline)
 		if left <= 0 {
-			if confirmed {
-				return fmt.Errorf("the program still runs on device %s after the run was stopped", s.Serial)
-			}
 			return nil
 		}
 		n, err := s.signal(scope, "KILL", left)
-		if err == nil && n == 0 {
+		switch {
+		case err != nil:
+			// An attempt that fails or runs out of time says nothing.
+			time.Sleep(50 * time.Millisecond)
+			continue
+		case n == 0:
 			return nil
+		case killed:
+			// An earlier answered KILL reached the program, and it is
+			// still there.
+			return fmt.Errorf("the program still runs on device %s after the run was stopped", s.Serial)
 		}
-		// A late attempt that runs out of time says nothing, so only an
-		// answer replaces what the last one confirmed.
-		if err == nil {
-			confirmed = true
-		}
-		time.Sleep(50 * time.Millisecond)
+		// This KILL found the program; give it time to end before looking
+		// again.
+		killed = true
+		time.Sleep(500 * time.Millisecond)
 	}
 }
 
