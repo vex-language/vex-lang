@@ -36,6 +36,10 @@ go run ./bench/nbody 1000
 
 `go test ./bench` builds every Vex program and runs it at a tiny size, checking the result it prints, so the suite keeps compiling as the language changes. It takes a few seconds.
 
+## Performance guard
+
+`bench/guard.sh --base <checkout>` builds the compiler of a base checkout and of this one, builds every benchmark with each at a reduced size and compares the instructions each program executes, counted with `perf stat -e instructions:u` when the machine allows it and otherwise with valgrind's cachegrind (`-n` runs per side, median compared). It prints a Markdown table, appends it to `$GITHUB_STEP_SUMMARY` when set, and exits 1 when a benchmark executes 5% or more instructions than on the base. Instruction counts are used because wall time on a shared runner is too noisy: base against base differed by at most 0.023% across 12 samples per benchmark, so the 5% limit sits more than 200 times above the noise and at half the 10% it has to catch. The `Performance guard` workflow runs it on pull requests that touch `compiler/codegen`, `compiler/modules/std`, `compiler/cc` or `bench`.
+
 ## What each one measures
 
 | Benchmark | Work | Exercises |
