@@ -3,6 +3,7 @@ package tests
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"flag"
 	"fmt"
 	"math"
@@ -101,14 +102,24 @@ func TestGeneratedPrograms(t *testing.T) {
 				t.Fatalf("generated program doesn't parse (%s):\n%v", path, err)
 			}
 			info, err := types.Check(file, tree)
-			if err != nil && strings.Contains(err.Error(), "this constant overflows int") {
-				// The checker folds constant operands, so a product of
-				// literals can overflow before the program runs; the
-				// generator's runtime overflow model doesn't see those.
-				t.Skipf("constant folding overflows: %v", err)
+			if err != nil {
+				// The checker folds constant operands, so literals can
+				// overflow before the program runs. That is expected
+				// exactly where exact arithmetic says so.
+				var list diag.List
+				got, only := overflowDiagnostics(nil)
+				if errors.As(err, &list) {
+					got, only = overflowDiagnostics(list)
+				}
+				if want := constOverflows(tree); only && len(got) > 0 && slices.Equal(got, want) {
+					return
+				}
 			}
 			if err != nil {
 				t.Fatalf("generated program doesn't type check (%s):\n%v", path, err)
+			}
+			if want := constOverflows(tree); len(want) > 0 {
+				t.Fatalf("checker accepted constants that overflow at %v\nprogram: %s", want, keep(t, src))
 			}
 			exe := filepath.Join(dir, "main")
 			if err := cc.Compile(codegen.Generate(info, "main.vx"), exe); err != nil {
