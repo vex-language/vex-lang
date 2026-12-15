@@ -1,3 +1,0 @@
-import "sub"
-
-fn main() {}

@@ -334,6 +334,7 @@ func TestErrors(t *testing.T) {
 	if len(paths) == 0 {
 		t.Fatal("no error tests found")
 	}
+	t.Run("unreadable_files", testUnreadableFiles)
 	for _, path := range paths {
 		t.Run(strings.TrimSuffix(filepath.Base(path), ".vx"), func(t *testing.T) {
 			sources := []string{path}
@@ -396,13 +397,8 @@ func TestErrors(t *testing.T) {
 					prefix := ""
 					if project && d.File != nil {
 						prefix = shown(d.File.Name)
-					} else if project {
-						// A file that can't be read has no position; it is
-						// listed under the project file.
-						prefix = "package.toml:"
 					}
-					msg := strings.ReplaceAll(d.Message, strings.TrimPrefix(filepath.ToSlash(abs), "/")+"/", "$DIR/")
-					got = append(got, fmt.Sprintf("%s%s: %s", prefix, d.Pos, msg))
+					got = append(got, fmt.Sprintf("%s%s: %s", prefix, d.Pos, d.Message))
 				}
 				return strings.Join(got, "\n")
 			}
@@ -436,6 +432,55 @@ func TestErrors(t *testing.T) {
 				t.Errorf("warnings differ\n--- got\n%s\n--- want\n%s", got, strings.Join(wantWarnings, "\n"))
 			}
 		})
+	}
+}
+
+// Checks the errors for source files that can't be read, which the
+// checked-in cases can't hold: a file in a module folder, and a file of the
+// project's test folder. It skips where a mode of 000 doesn't stop reading.
+func testUnreadableFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes don't make a file unreadable on Windows")
+	}
+	dir := t.TempDir()
+	write := func(name, src string, mode os.FileMode) {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("package.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n", 0o644)
+	write("main.vx", "import \"sub\"\n\nfn main() {}\n", 0o644)
+	write("main_test.vx", "test \"t\" {}\n", 0o644)
+	write("sub/s.vx", "pub fn f() {}\n", 0o644)
+	write("sub/gone.vx", "pub fn g() {}\n", 0o000)
+	write("test/gone_test.vx", "test \"u\" {}\n", 0o000)
+	if f, err := os.Open(filepath.Join(dir, "sub", "gone.vx")); err == nil {
+		f.Close()
+		t.Skip("file modes don't stop this user reading")
+	}
+	_, err := modules.LoadWith(dir, modules.Options{Tests: true})
+	var list diag.List
+	if !errors.As(err, &list) {
+		t.Fatalf("expected errors, got %v", err)
+	}
+	var got []string
+	root := strings.TrimPrefix(filepath.ToSlash(dir), "/") + "/"
+	for _, d := range list {
+		got = append(got, fmt.Sprintf("%s: %s", d.Pos, strings.ReplaceAll(d.Message, root, "$DIR/")))
+	}
+	want := []string{
+		"0:0: open $DIR/test/gone_test.vx: permission denied",
+		"0:0: open $DIR/sub/gone.vx: permission denied",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("errors differ\n--- got\n%s\n--- want\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
