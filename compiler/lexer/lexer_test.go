@@ -398,24 +398,26 @@ func TestScanDocs(t *testing.T) {
 	}
 }
 
-// Checks the growth rate rather than a time: lexing a line four times
-// longer must take well under the sixteen times a quadratic lexer needs.
-// The best of three runs of each size keeps a busy machine from deciding.
+// Counts work rather than time: lexing a line four times longer must take
+// at most 4.5 times the steps, where a quadratic lexer needs about sixteen.
+// Steps are the bytes the file scans to compute columns plus the tokens
+// produced. Wall times are logged for information only.
 func TestLongLineLexesInLinearTime(t *testing.T) {
 	line := func(n int) string { return "let xs = [" + strings.Repeat("1,", n) + "1]\n" }
-	best := func(src string) time.Duration {
-		b := time.Duration(1<<63 - 1)
-		for range 3 {
-			start := time.Now()
-			if _, err := Tokenize(diag.NewFile("a.vx", src)); err != nil {
-				t.Fatal(err)
-			}
-			b = min(b, time.Since(start))
+	run := func(src string) (steps int, d time.Duration) {
+		f := diag.NewFile("a.vx", src)
+		start := time.Now()
+		toks, err := Tokenize(f)
+		if err != nil {
+			t.Fatal(err)
 		}
-		return b
+		return f.PosWork() + len(toks), time.Since(start)
 	}
-	short, long := best(line(75_000)), best(line(300_000))
-	report := fmt.Sprintf("lexer on %s/%s: 150 KB line %v, 600 KB line %v (best of 3)", runtime.GOOS, runtime.GOARCH, short, long)
+	short, shortTime := run(line(75_000))
+	long, longTime := run(line(300_000))
+	ratio := float64(long) / float64(short)
+	report := fmt.Sprintf("lexer on %s/%s: 150 KB line %d steps (%v), 600 KB line %d steps (%v), ratio %.2f",
+		runtime.GOOS, runtime.GOARCH, short, shortTime, long, longTime, ratio)
 	t.Log(report)
 	if path := os.Getenv("GITHUB_STEP_SUMMARY"); path != "" {
 		if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
@@ -423,8 +425,8 @@ func TestLongLineLexesInLinearTime(t *testing.T) {
 			f.Close()
 		}
 	}
-	if long > 8*short+50*time.Millisecond {
-		t.Fatalf("lexing a line 4 times longer took %v against %v, more than linear growth allows", long, short)
+	if ratio > 4.5 {
+		t.Fatalf("a line 4 times longer took %.2f times the steps, more than linear growth allows", ratio)
 	}
 	src := line(300_000)
 	toks, err := Tokenize(diag.NewFile("a.vx", src))
