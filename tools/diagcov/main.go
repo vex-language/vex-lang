@@ -3,7 +3,9 @@
 //
 // A diagnostic is a call to one of the error or warning helpers, or a
 // diag.Diagnostic literal, in the compiler packages. It is covered when
-// running TestErrors alone executes it. The command exits 1 when any is not.
+// running TestErrors alone executes it. Sites listed in unreachable.txt are
+// ones no source can reach. The command exits 1 when any other is not
+// covered, or a listed one is.
 package main
 
 import (
@@ -30,6 +32,7 @@ type site struct {
 	file string
 	line int
 	col  int
+	fn   string
 	msg  string
 }
 
@@ -71,9 +74,26 @@ func main() {
 		}
 		sites = append(sites, s...)
 	}
+	allowed, err := readAllowed(filepath.Join(root, "tools", "diagcov", "unreachable.txt"))
+	if err != nil {
+		fatal(err)
+	}
 	var missing []site
+	listed := 0
+	open := map[string]bool{}
 	for _, s := range sites {
 		if !covered(blocks[s.file], s) {
+			open[s.key()] = true
+		}
+	}
+	for _, s := range sites {
+		switch {
+		case !covered(blocks[s.file], s) && allowed[s.key()]:
+			listed++
+		case !covered(blocks[s.file], s):
+			missing = append(missing, s)
+		case allowed[s.key()] && !open[s.key()]:
+			fmt.Printf("%s:%d: listed as unreachable but covered: %s\n", s.file, s.line, s.msg)
 			missing = append(missing, s)
 		}
 	}
@@ -84,12 +104,32 @@ func main() {
 		return missing[i].line < missing[j].line
 	})
 	for _, s := range missing {
-		fmt.Printf("%s:%d: %s\n", s.file, s.line, s.msg)
+		fmt.Printf("%s:%d: %s: %s\n", s.file, s.line, s.fn, s.msg)
 	}
-	fmt.Printf("diagnostics: %d, uncovered: %d\n", len(sites), len(missing))
+	fmt.Printf("diagnostics: %d, unreachable (listed): %d, uncovered: %d\n", len(sites), listed, len(missing))
 	if len(missing) > 0 {
 		os.Exit(1)
 	}
+}
+
+// Returns the key of the site: its file, function and message, which
+// stay the same when lines move.
+func (s site) key() string { return s.file + "\t" + s.fn + "\t" + s.msg }
+
+// Reads the sites that no source can reach, one `file<TAB>func<TAB>message`
+// per line; blank lines and lines starting with # are skipped.
+func readAllowed(path string) (map[string]bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, line := range strings.Split(string(data), "\n") {
+		if line != "" && !strings.HasPrefix(line, "#") {
+			out[line] = true
+		}
+	}
+	return out, nil
 }
 
 func fatal(err error) {
@@ -179,7 +219,7 @@ func findSites(dir, rel string) ([]site, error) {
 					return true
 				}
 				p := fset.Position(n.Pos())
-				sites = append(sites, site{name, p.Line, p.Column, msg})
+				sites = append(sites, site{name, p.Line, p.Column, fn.Name.Name, msg})
 				return true
 			})
 		}
