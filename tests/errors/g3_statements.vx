@@ -1,0 +1,41 @@
+// Mistakes in statements, which the parser reports one by one.
+
+fn ends(x: int) {
+    println(1) else { }
+    let a = 1 let b = 2
+}
+
+fn throws_nothing() throws {
+    throw
+}
+
+fn declarations() {
+    struct Inner {}
+    enum Color { red }
+    typedef Id = int
+    else { }
+}
+
+fn loops(xs: [int], x: int) {
+    defer println(1)
+    do { }
+    switch x { }
+    repeat { }
+    while x < 1
+    for i xs { }
+}
+
+// Expected errors:
+// error: 4:16: 'else' must follow the closing } of an if block
+// error: 5:15: expected end of statement, found 'let'
+// error: 10:1: throw needs an error to throw
+// error: 13:5: structs can't be declared inside functions
+// error: 14:5: enums can't be declared inside functions
+// error: 15:5: typedefs can't be declared inside functions
+// error: 16:5: 'else' without a matching 'if'
+// error: 20:11: defer takes a block
+// error: 21:5: Vex has no do-while loop
+// error: 22:5: Vex uses match, not switch
+// error: 24:5: while must follow the repeat block on the same line
+// error: 24:16: expected '{' after the while condition, found end of line
+// error: 25:11: expected 'in', found 'xs'

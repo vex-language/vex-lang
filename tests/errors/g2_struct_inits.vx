@@ -1,0 +1,21 @@
+// Mistakes in init blocks, access markers and lazy fields.
+
+struct A {
+    pub init {}
+    init {}
+    init {}
+    private(get) x: int
+    internal(get) y: int
+    lazy let a: int = 1 { didSet {} }
+    lazy let b: int = 1 c
+    get n(a: int) -> int { return a }
+}
+
+// Expected errors:
+// error: 4:9: init can't be marked pub
+// error: 6:5: a struct has only one init block; the first is on line 5
+// error: 7:13: expected 'set' after 'private(', found 'get'
+// error: 8:14: expected 'set' after 'internal(', found 'get'
+// error: 9:25: a lazy field never changes, so it can't have didSet
+// error: 10:25: expected end of field, found 'c'
+// error: 11:10: getters take no parameters

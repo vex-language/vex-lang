@@ -1,0 +1,16 @@
+// Mistakes in plain function declarations.
+
+async struct B {}
+fn yield() {}
+fn c(values: [int], ...) {}
+fn v() throws -> int throws {}
+fn w(): int {}
+fn x
+
+// Expected errors:
+// error: 3:7: expected 'fn' after 'async', found 'struct'
+// error: 4:4: expected a function name, found 'yield'
+// error: 5:21: only extern functions can take '...'
+// error: 6:22: throws comes before ->
+// error: 7:7: expected '->' before the return type, found ':'
+// error: 8:5: expected '(', found end of line

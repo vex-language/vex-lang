@@ -1,0 +1,20 @@
+// Misplaced and malformed declarations after the first declaration.
+
+fn main() {}
+
+export "src/core"
+pub pub fn twice() {}
+static fn helper() {}
+class Shape {}
+fn ok() {}
+sealed struct Point {}
+fn ok2() {}
+sealed enum Color { red }
+
+// Expected errors:
+// error: 5:1: exports go at the top of the file
+// error: 6:5: unexpected 'pub'
+// error: 7:1: 'static' is only allowed inside a struct
+// error: 8:1: Vex has no classes
+// error: 10:8: only interfaces can be sealed
+// error: 12:8: only interfaces can be sealed

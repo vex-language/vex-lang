@@ -1,0 +1,8 @@
+// An export with an empty path.
+
+export ""
+
+fn main() {}
+
+// Expected errors:
+// error: 3:8: empty export path

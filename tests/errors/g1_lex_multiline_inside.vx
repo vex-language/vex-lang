@@ -1,0 +1,12 @@
+// The closing quotes of a multi-line string inside an interpolation.
+
+fn main() {
+    let a = """
+    {"""} more
+    """
+}
+
+// error: 5:5: unterminated string interpolation
+// error: 5:6: the closing """ of a multi-line string goes on its own line
+// error: 5:6: the closing """ of this string is inside an interpolation
+// error: 5:9: a multi-line string starts on the line after its opening """

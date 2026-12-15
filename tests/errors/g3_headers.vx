@@ -1,0 +1,37 @@
+// Mistakes in the headers of lets, ifs, guards and tries.
+
+fn lets() {
+    let (a, b) 1
+    if var v = maybe() { }
+    foo() = 1
+}
+
+fn conditions(x: int) {
+    if x < 1 { } else println(1)
+    if x < 1
+    { }
+    while x < 1
+    { }
+}
+
+fn guards(x: int?) {
+    guard let v = x { }
+    guard let w = x else return
+}
+
+fn tries() throws {
+    let a = try? foo() catch e { }
+    let b = try foo() catch e println(1)
+}
+
+// Expected errors:
+// error: 4:16: expected '=' after the pattern, found number 1
+// error: 5:8: 'if var' isn't supported
+// error: 6:5: can't assign to this expression
+// error: 10:23: expected '{' or 'if' after 'else', found 'println'
+// error: 11:13: expected '{' after the if condition, found end of line
+// error: 13:16: expected '{' after the while condition, found end of line
+// error: 18:21: expected 'else' after the guard condition, found '{'
+// error: 19:26: expected '{' after 'else', found 'return'
+// error: 23:24: try? gives nil on an error, so it can't have a catch
+// error: 24:31: expected '{' after catch, found 'println'
