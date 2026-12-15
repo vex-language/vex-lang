@@ -113,10 +113,14 @@ func (g *gen) descriptor(t implementer) {
 			case f != nil:
 				g.thunk(thunk, im, func(args []string) string {
 					store := fmt.Sprintf("%s *o = self; ", t.ctype)
-					if f.DidSet == nil {
-						return store + fmt.Sprintf("o->f_%s = %s;", f.Name, args[1])
+					set := fmt.Sprintf("o->f_%s = %s;", f.Name, args[1])
+					if !flat(f.Type) {
+						set += " vx_remember(o);"
 					}
-					return store + fmt.Sprintf("%s = o->f_%s; o->f_%s = %s; %s(o, old);", decl(f.Type, "old"), f.Name, f.Name, args[1], funcName(f.DidSet))
+					if f.DidSet == nil {
+						return store + set
+					}
+					return store + fmt.Sprintf("%s = o->f_%s; %s %s(o, old);", decl(f.Type, "old"), f.Name, set, funcName(f.DidSet))
 				})
 			case !t.owns(m):
 				entries = append(entries, "(void *)"+funcName(m))
