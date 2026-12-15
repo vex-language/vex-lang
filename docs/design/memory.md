@@ -83,3 +83,4 @@ After marking, the collector looks up each object of the table: the ones not mar
 ## Next stages
 
 1. **Threads**, when Vex gets them: per-thread allocation caches and stopping threads for a collection.
+2. **Bounded pauses** (V-900): proposed in [gc.md](gc.md).
