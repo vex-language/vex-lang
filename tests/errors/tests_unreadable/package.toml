@@ -1,0 +1,6 @@
+[package]
+name = "app"
+version = "0.1.0"
+
+# error: 0:0: open $DIR/test/gone_test.vx: no such file or directory
+# error: 0:0: open $DIR/sub/gone.vx: no such file or directory
