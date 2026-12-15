@@ -283,8 +283,9 @@ func (l *skipList) add(name string) {
 	l.names = append(l.names, name)
 }
 
-// An expected error, written in the source as `// error: LINE:COL: message`.
-var expectRE = regexp.MustCompile(`(?m)^\s*// error: (\d+:\d+): (.*)$`)
+// An expected error, written in the source as `// error: LINE:COL: message`,
+// or `# error: LINE:COL: message` in a package.toml.
+var expectRE = regexp.MustCompile(`(?m)^\s*(?://|#) error: (\d+:\d+): (.*)$`)
 
 // An expected warning, written as `// warning: LINE:COL: message`. A test
 // with none of these doesn't check its warnings.
@@ -330,7 +331,7 @@ func TestErrors(t *testing.T) {
 			if project {
 				sources = nil
 				filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
-					if err == nil && strings.HasSuffix(p, ".vx") {
+					if err == nil && (strings.HasSuffix(p, ".vx") || d.Name() == "package.toml") {
 						sources = append(sources, p)
 					}
 					return nil
