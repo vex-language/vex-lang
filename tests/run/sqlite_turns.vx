@@ -129,13 +129,13 @@ async fn line(dir: string) throws {
     db.close()
 }
 
-// The whole wait is capped, and the test lowers the cap's floor to 1200
-// ms: with a 100 ms busy timeout, 40 writers that each hold the turn for
-// 40 ms, well under it, take 1600 ms together, so the last ones run into
-// the cap, not into the limit on one holder.
+// The whole wait is capped, and the test sets the cap to 1200 ms: 40
+// writers that each hold the turn for 40 ms take 1600 ms together, so the
+// last ones run into the cap. The busy timeout of 3000 ms stays far above
+// any one hold, even with a slow disk, so no holder reaches it.
 async fn cap(dir: string) throws {
     println("-- the cap")
-    os.setEnv("VEX_SQLITE_TURN_CAP_FLOOR_MS", "1200")
+    os.setEnv("VEX_SQLITE_TURN_CAP_MS", "1200")
     let path = dir + sep() + "cap.db"
     let db = try sqlite.Database.open(path)
     try db.execute("PRAGMA journal_mode = WAL; CREATE TABLE t (name TEXT, i INTEGER)")
@@ -145,7 +145,7 @@ async fn cap(dir: string) throws {
     let n = 40
     for w in 0..n {
         let name = "c{w}"
-        isolate.spawn(fn() { liner(path, name, 40, 100, ready, go, done) })
+        isolate.spawn(fn() { liner(path, name, 40, 3000, ready, go, done) })
     }
     for _ in 0..n {
         let _ = await ready.receive()

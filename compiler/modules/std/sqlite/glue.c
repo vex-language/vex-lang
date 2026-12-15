@@ -107,17 +107,17 @@ typedef pthread_t vxsql_thread;
 struct vxsql_conn;
 
 // The total wait for a turn is capped at the larger of this many busy
-// timeouts and VXSQL_CAP_FLOOR_MS; VEX_SQLITE_TURN_CAP_FLOOR_MS replaces the
-// floor, which lets a test reach the cap quickly.
+// timeouts and VXSQL_CAP_FLOOR_MS; VEX_SQLITE_TURN_CAP_MS replaces the
+// whole cap, which lets a test reach it quickly while keeping a busy
+// timeout far above any one write.
 #define VXSQL_CAP_FACTOR 4
 #define VXSQL_CAP_FLOOR_MS 30000
 
 static int64_t vxsql_cap_ms(int64_t timeout) {
-    int64_t floor = VXSQL_CAP_FLOOR_MS;
-    const char *e = getenv("VEX_SQLITE_TURN_CAP_FLOOR_MS");
-    if (e && e[0]) floor = atoll(e);
+    const char *e = getenv("VEX_SQLITE_TURN_CAP_MS");
+    if (e && e[0]) return atoll(e);
     int64_t by_factor = timeout * VXSQL_CAP_FACTOR;
-    return by_factor > floor ? by_factor : floor;
+    return by_factor > VXSQL_CAP_FLOOR_MS ? by_factor : VXSQL_CAP_FLOOR_MS;
 }
 
 // A connection waiting for the turn.
