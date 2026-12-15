@@ -558,8 +558,8 @@ func TestRunKillHangs(t *testing.T) {
 		stop <- os.Interrupt
 	}()
 	res, _ := s.Run(adb.Cmd{Exe: "sleeper", Args: []string{started}, Stop: stop})
-	// The forced kill comes after 10 s, then the sweep may take up to 5 s.
-	if d := time.Since(<-signaled); d > 17*time.Second {
+	// The forced kill comes after 10 s, then the sweep may take up to 10 s.
+	if d := time.Since(<-signaled); d > 25*time.Second {
 		t.Errorf("a hung kill held the second signal for %v", d)
 	}
 	if res.Stopped != os.Interrupt {

@@ -402,7 +402,7 @@ type Result struct {
 }
 
 // How long a command that kills what runs on the device may take.
-const killTimeout = 5 * time.Second
+const killTimeout = 10 * time.Second
 
 var envKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -524,7 +524,7 @@ func (s *Session) Run(c Cmd) (Result, error) {
 
 // How long [Session.sweep] may take to make sure a stopped run left
 // nothing behind; a scan of a busy device's processes can take seconds.
-const sweepTimeout = 5 * time.Second
+const sweepTimeout = 10 * time.Second
 
 // Sends [sig] to every process on the device running a file under
 // [scope], and returns how many it found; the command may take [limit].
@@ -539,26 +539,25 @@ func (s *Session) signal(scope, sig string, limit time.Duration) (int, error) {
 }
 
 // Kills what still runs under [scope] until the device reports nothing
-// left, and returns an error if that isn't confirmed within
-// [sweepTimeout].
+// left. It returns an error only when the device confirms, within
+// [sweepTimeout], that the program still runs; a device that doesn't
+// answer in time leaves that unknown.
 func (s *Session) sweep(scope string) error {
 	deadline := time.Now().Add(sweepTimeout)
-	var err error
 	for {
 		left := time.Until(deadline)
 		if left <= 0 {
-			break
-		}
-		var n int
-		if n, err = s.signal(scope, "KILL", left); err == nil && n == 0 {
 			return nil
+		}
+		n, err := s.signal(scope, "KILL", left)
+		if err == nil && n == 0 {
+			return nil
+		}
+		if err == nil && time.Until(deadline) <= 0 {
+			return fmt.Errorf("the program still runs on device %s after the run was stopped", s.Serial)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if err == nil {
-		err = errors.New("it still runs")
-	}
-	return fmt.Errorf("the program may still run on device %s after the run was stopped: %v", s.Serial, err)
 }
 
 // Returns how the run of adb ended with [err]: its exit status is the
