@@ -27,20 +27,64 @@ var (
 	genSeed  = flag.Int64("seed", 0, "run only the random program with this seed")
 )
 
+// Returns the program seeds this run covers. VEX_DIFF_N sets the count
+// (default [genCount]), VEX_DIFF_SEED the number before the first seed,
+// and VEX_DIFF_SHARD="i/n" keeps the seeds whose index is i modulo n, so
+// parallel jobs split one large run.
+func genSeeds(t *testing.T) []int64 {
+	count, base := *genCount, int64(0)
+	if v := os.Getenv("VEX_DIFF_N"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			t.Fatalf("bad VEX_DIFF_N %q", v)
+		}
+		count = n
+	}
+	if v := os.Getenv("VEX_DIFF_SEED"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			t.Fatalf("bad VEX_DIFF_SEED %q", v)
+		}
+		base = n
+	}
+	shard, shards := shardSpec(t)
+	var seeds []int64
+	for i := 0; i < count; i++ {
+		if i%shards == shard {
+			seeds = append(seeds, base+int64(i+1))
+		}
+	}
+	return seeds
+}
+
+// Parses VEX_DIFF_SHARD, "i/n", defaulting to the single shard 0/1.
+func shardSpec(t *testing.T) (shard, shards int) {
+	v := os.Getenv("VEX_DIFF_SHARD")
+	if v == "" {
+		return 0, 1
+	}
+	a, b, ok := strings.Cut(v, "/")
+	shard, err1 := strconv.Atoi(a)
+	shards, err2 := strconv.Atoi(b)
+	if !ok || err1 != nil || err2 != nil || shards < 1 || shard < 0 || shard >= shards {
+		t.Fatalf("bad VEX_DIFF_SHARD %q, want i/n with 0 <= i < n", v)
+	}
+	return shard, shards
+}
+
 // Compiles and runs random valid programs whose output is known in advance.
 // Each program mixes ints, strings, lists, optionals, structs, enums,
 // closures, loops and match, and must print exactly what the generator
 // computed, both normally and while the collector runs on every allocation.
 //
 // Reproduce a failure with: go test ./tests -run TestGeneratedPrograms -seed N
+//
+// The full run is VEX_DIFF_N=10000 (with VEX_DIFF_SHARD=i/n to split it).
 func TestGeneratedPrograms(t *testing.T) {
 	if _, err := cc.Command(); err != nil {
 		t.Skip(err)
 	}
-	seeds := make([]int64, *genCount)
-	for i := range seeds {
-		seeds[i] = int64(i + 1)
-	}
+	seeds := genSeeds(t)
 	if *genSeed != 0 {
 		seeds = []int64{*genSeed}
 	}
