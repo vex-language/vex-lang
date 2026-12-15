@@ -1,0 +1,25 @@
+// stress: 3
+// A field set through an interface's setter goes through the write
+// barrier: under stress, the old holders get young lists, which the
+// collector would miss without it.
+interface Named {
+    get name -> [string]
+    set name(value: [string])
+}
+
+struct Holder: Named {
+    name: [string]
+}
+
+fn fill(h: Named, i: int) {
+    h.name = ["v{i}", "w{i}"]
+}
+
+fn main() {
+    let hs: [Named] = [Holder(name: []), Holder(name: [])]
+    for i in 0..2000 {
+        fill(hs[i % 2], i)
+    }
+    println(hs[0].name[0])
+    println(hs[1].name[1])
+}

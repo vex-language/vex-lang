@@ -43,7 +43,7 @@ A struct the checker can prove is a plain value is not a heap object at all: its
 |---|---|
 | `VEX_GC_STATS=1` | Prints collections, total bytes allocated, the peak heap and the live heap at exit, the memory held from the system then, the most it held, and how much was given back, the major collections, and the bytes of objects that marking scanned |
 | `VEX_GC_STRESS=N` | Collects every N allocations; `1` collects on every one, and every fourth collection is major. The tests run every program this way to catch objects freed too early |
-| `VEX_GC_VERIFY=1` | Each collection keeps a copy of the old objects, and the next minor collection fails if an old object changed since to point at a young one isn't in the remembered set, which would mean a write barrier is missing. The tests set it along with `VEX_GC_STRESS` |
+| `VEX_GC_VERIFY=1` | Each collection keeps a copy of the old objects, and the next minor collection fails if an old object changed since to point at a young one isn't in the remembered set, which would mean a write barrier is missing. It also stops the program at once when a store is recorded in the remembered set without the barrier before it (`vx_pre_write`, see [gc.md](gc.md)) since the last allocation. The tests set it along with `VEX_GC_STRESS` |
 | `VEX_ISOLATE_COPY=1` | Copies every `isolate.run` result instead of moving the worker's heap, to compare the two |
 
 ### Counters in programs
