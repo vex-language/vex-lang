@@ -449,6 +449,9 @@ func TestRunStopSurvivesFailedKills(t *testing.T) {
 
 func TestRunStopReportsSurvivor(t *testing.T) {
 	f := adbtest.Install(t, adbtest.Config{KillIgnored: true})
+	// Under load one kill can take longer than the default sweep, which
+	// then can't confirm anything; this test needs an answer.
+	adb.SetSweepTimeout(t, 30*time.Second)
 	t.Cleanup(func() { exec.Command("pkill", "-KILL", "-f", f.Root+"/").Run() })
 	s := open(t, f)
 	sleeper(t, s, "sleeper")

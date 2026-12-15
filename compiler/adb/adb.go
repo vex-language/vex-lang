@@ -524,7 +524,7 @@ func (s *Session) Run(c Cmd) (Result, error) {
 
 // How long [Session.sweep] may take to make sure a stopped run left
 // nothing behind; a scan of a busy device's processes can take seconds.
-const sweepTimeout = 10 * time.Second
+var sweepTimeout = 10 * time.Second
 
 // Sends [sig] to every process on the device running a file under
 // [scope], and returns how many it found; the command may take [limit].
