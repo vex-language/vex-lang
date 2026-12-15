@@ -37,6 +37,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          cache: false
       - name: Find the fuzz cache directory
         run: echo "FUZZ_CACHE=$(go env GOCACHE)/fuzz" >> "$GITHUB_ENV"
       - name: Restore the corpus
@@ -46,7 +47,9 @@ jobs:
           key: fuzz-${{ matrix.target }}-${{ github.run_id }}
           restore-keys: fuzz-${{ matrix.target }}-
       - name: Fuzz
+        shell: bash
         run: |
+          set -o pipefail
           go test -run='^$' -fuzz='^${{ matrix.target }}$' -fuzztime="$FUZZTIME" ./tests 2>&1 | tee fuzz.log
       - name: Save the corpus
         if: always()
