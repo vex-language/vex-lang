@@ -35,7 +35,8 @@ jobs:
           go test -count=1 -timeout 200m ./tests/ ./compiler/... 2>&1 | tee stress.log
       - name: Record the duration
         if: always()
-        run: echo "asan test step: $(( $(date +%s) - STARTED )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "asan test step: $(( $(date +%s) - STARTED )) s" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload the log
         if: failure()
         uses: actions/upload-artifact@v4
@@ -66,7 +67,8 @@ jobs:
           go test -count=1 -timeout 100m -run 'TestExamples/(async|isolates|net_|mqtt_|http_|sqlite|storage)|TestNet' ./tests 2>&1 | tee stress.log
       - name: Record the duration
         if: always()
-        run: echo "tsan test step: $(( $(date +%s) - STARTED )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "tsan test step: $(( $(date +%s) - STARTED )) s" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload the log
         if: failure()
         uses: actions/upload-artifact@v4
@@ -101,7 +103,8 @@ jobs:
           go test -count=1 -timeout 320m ./... 2>&1 | tee stress.log
       - name: Record the duration
         if: always()
-        run: echo "gc-stress test step on ${{ matrix.os }}: $(( $(date +%s) - STARTED )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "gc-stress test step on ${{ matrix.os }}: $(( $(date +%s) - STARTED )) s" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload the log
         if: failure()
         uses: actions/upload-artifact@v4
