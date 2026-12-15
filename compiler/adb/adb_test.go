@@ -427,6 +427,26 @@ func TestRunEarlyStopKillsOnDevice(t *testing.T) {
 	}
 }
 
+// A kill that fails is sent again, so a stop isn't lost with it.
+func TestRunStopSurvivesFailedKills(t *testing.T) {
+	f := adbtest.Install(t, adbtest.Config{KillFails: 3})
+	s := open(t, f)
+	sleeper(t, s, "sleeper")
+	started := marker(t)
+	stop := make(chan os.Signal, 1)
+	go func() {
+		waitFor(t, started)
+		stop <- os.Interrupt
+	}()
+	res, err := s.Run(adb.Cmd{Exe: "sleeper", Args: []string{started}, Stop: stop})
+	if err != nil || res.Stopped != os.Interrupt || res.Code != 130 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if running(filepath.Join(f.Root, s.Dir)) {
+		t.Error("the program still runs on the device")
+	}
+}
+
 func TestRunScopeKillsOnlyItsFolder(t *testing.T) {
 	f := adbtest.Install(t, adbtest.Config{})
 	s := open(t, f)
@@ -538,7 +558,8 @@ func TestRunKillHangs(t *testing.T) {
 		stop <- os.Interrupt
 	}()
 	res, _ := s.Run(adb.Cmd{Exe: "sleeper", Args: []string{started}, Stop: stop})
-	if d := time.Since(<-signaled); d > 12*time.Second {
+	// The forced kill comes after 10 s, then the sweep may take up to 5 s.
+	if d := time.Since(<-signaled); d > 17*time.Second {
 		t.Errorf("a hung kill held the second signal for %v", d)
 	}
 	if res.Stopped != os.Interrupt {

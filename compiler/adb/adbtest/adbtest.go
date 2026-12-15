@@ -38,6 +38,10 @@ type Config struct {
 
 	// Makes adb exit 0 for every program, as an old client does.
 	ExitZero bool
+
+	// Makes the first this many kill commands fail as a dropped
+	// connection does, before any of them signals a process.
+	KillFails int
 }
 
 // Starts a server that answers host:version, and returns its port. With
@@ -177,6 +181,7 @@ func Install(t testing.TB, c Config) *Fake {
 	t.Setenv("FAKE_ADB_VERSION", fmt.Sprint(c.ClientVersion))
 	t.Setenv("FAKE_ADB_EXIT_ZERO", map[bool]string{true: "1"}[c.ExitZero])
 	t.Setenv("FAKE_ADB_HANG_KILL", "")
+	t.Setenv("FAKE_ADB_KILL_FAILS", map[bool]string{true: fmt.Sprint(c.KillFails)}[c.KillFails > 0])
 	t.Setenv("ANDROID_NDK_ROOT", "")
 	t.Setenv("ANDROID_NDK_HOME", ndk)
 	t.Setenv("FAKE_ADB_ROOT", f.Root)
@@ -261,12 +266,18 @@ shell)
 	case $line in
 	*readlink*)
 		[ -n "$FAKE_ADB_HANG_KILL" ] && exec sleep 30
+		i=1
+		while [ "$i" -le "${FAKE_ADB_KILL_FAILS:-0}" ]; do
+			mkdir "$FAKE_ADB_ROOT/.killfail$i" 2>/dev/null && { echo "error: closed" >&2; exit 1; }
+			i=$((i+1))
+		done
 		if [ ! -d /proc/self ]; then
-			rm -rf "$FAKE_ADB_PROC"; mkdir -p "$FAKE_ADB_PROC"
+			# Each kill gets its own copy, since kills may run at once.
+			proc=$FAKE_ADB_PROC/$$; mkdir -p "$proc"
 			ps -axo pid=,comm= | grep -F " $FAKE_ADB_ROOT/" | while read -r pid comm; do
-				mkdir "$FAKE_ADB_PROC/$pid" && ln -s "$comm" "$FAKE_ADB_PROC/$pid/exe"
+				mkdir "$proc/$pid" && ln -s "$comm" "$proc/$pid/exe"
 			done
-			line=$(printf '%s' "$line" | sed "s#/proc/#$FAKE_ADB_PROC/#g")
+			line=$(printf '%s' "$line" | sed "s#/proc/#$proc/#g")
 		fi;;
 	esac
 	if [ -n "$FAKE_ADB_EXIT_ZERO" ]; then
