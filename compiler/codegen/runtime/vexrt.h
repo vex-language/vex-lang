@@ -443,6 +443,11 @@ typedef struct {
 // allocations.
 #define VX_PRE_SEEN 16
 
+// The phases of a collection that vex:runtime times: clearing marks,
+// reading the remembered set and scanning the stack, marking from the
+// other roots, sweeping, and returning pages to the system.
+#define VX_PHASES 4
+
 // The buckets of the pause histogram: four to an octave of nanoseconds,
 // up to 2^40 (about 18 minutes).
 #define VX_PAUSE_BUCKETS 160
@@ -493,6 +498,9 @@ typedef struct {
     int64_t pause_last, pause_max; // nanoseconds the collector held the thread
     uint32_t pause_hist[VX_PAUSE_BUCKETS]; // pauses by [vx_pause_bucket]
     double pause_rate[2];      // average nanoseconds per heap byte of minor and major collections, 0 until measured
+    int64_t pause_kind_max[2]; // the longest pauses of minor and major collections
+    int64_t phase_last[VX_PHASES], phase_max[VX_PHASES]; // nanoseconds of each [VX_PHASES] phase, in the last collection and at most
+    size_t scan_max;           // the most bytes one collection scanned
     bool pre_slow;             // whether [vx_pre_write] takes its slow path: only under VEX_GC_VERIFY
     size_t pre_at;             // [allocs] when [pre_seen] was last emptied
     size_t pre_len;            // holders pre-written since then
@@ -1761,15 +1769,23 @@ VX_FN void vx_mark_remembered(bool major) {
 // result before handing its heap over.
 VX_DATA VX_TLS const char *vx_only_lo, *vx_only_hi;
 
+VX_FN int64_t vx_time_ns(void);
+
+// When marking began in the running collection, taken after the stack
+// scan so the clock call can't overwrite stack words the scan reads.
+VX_DATA VX_TLS int64_t vx_mark_at;
+
 // Marks everything the program can reach directly, and what that reaches.
 VX_FN void vx_mark_roots(void) {
     if (vx_only_lo) {
+        vx_mark_at = vx_time_ns();
         vx_mark_range(vx_only_lo, vx_only_hi);
         vx_mark_gray();
         vx_gens_mark();
         return;
     }
     vx_mark_stack();
+    vx_mark_at = vx_time_ns();
     vx_mark_range((const char *)&vx_fs_entries, (const char *)(&vx_fs_entries + 1));
     vx_mark_range((const char *)&vx_thrown, (const char *)(&vx_thrown + 1));
     if (vx_kept) vx_mark_range((const char *)vx_kept, (const char *)(vx_kept + vx_kept_len));
@@ -2042,6 +2058,7 @@ VX_FN void vx_pause_note(int64_t ns, size_t bytes, bool major) {
     if (ns < 0) ns = 0;
     vx_h.pause_last = ns;
     if (ns > vx_h.pause_max) vx_h.pause_max = ns;
+    if (ns > vx_h.pause_kind_max[major]) vx_h.pause_kind_max[major] = ns;
     vx_h.pause_hist[vx_pause_bucket(ns)]++;
     if (ns == 0) return;
     double rate = (double)ns / (double)(bytes ? bytes : 1), *avg = &vx_h.pause_rate[major];
@@ -2119,6 +2136,9 @@ VX_FN void vx_collect_now(void) {
     vx_h.minors = major ? 0 : vx_h.minors + 1;
     vx_h.gc_majors += major;
     if (vx_gc_verify && !major) vx_verify_writes();
+    int64_t phase[VX_PHASES + 1];
+    size_t scanned = vx_h.gc_scanned;
+    phase[0] = vx_time_ns();
     vx_mark_remembered(major);
     if (major) {
         for (size_t p = 0; p < vx_pages_len; p++) {
@@ -2131,6 +2151,8 @@ VX_FN void vx_collect_now(void) {
     }
 
     vx_mark_roots();
+    phase[1] = vx_mark_at;
+    phase[2] = vx_time_ns();
     vx_gens_sweep();
     vx_res_sweep();
 
@@ -2178,7 +2200,14 @@ VX_FN void vx_collect_now(void) {
     // The young objects may grow as large as the old ones before a minor
     // collection.
     vx_gc_next = vx_heap_bytes + (vx_heap_bytes > VX_GC_MIN ? vx_heap_bytes : VX_GC_MIN);
+    phase[3] = vx_time_ns();
     vx_release_pages(major);
+    phase[4] = vx_time_ns();
+    for (int i = 0; i < VX_PHASES; i++) {
+        vx_h.phase_last[i] = phase[i + 1] - phase[i];
+        if (vx_h.phase_last[i] > vx_h.phase_max[i]) vx_h.phase_max[i] = vx_h.phase_last[i];
+    }
+    if (vx_h.gc_scanned - scanned > vx_h.scan_max) vx_h.scan_max = vx_h.gc_scanned - scanned;
     if (vx_gc_verify) vx_verify_copy();
 }
 
@@ -2626,8 +2655,10 @@ VX_FN size_t vx_allocated_bytes(void) { return vx_h.gc_total + vx_heap_bytes - v
 // Returns counter [which] of the running thread's heap for vex:runtime:
 // objects and bytes allocated, collections, major collections, live bytes
 // after the last collection, bytes held from the system, idle and
-// triggered collections, and the last, longest and 99th percentile
-// pauses. Reading the first one marks the start of a snapshot.
+// triggered collections, the last, longest and 99th percentile pauses,
+// the longest minor and major pauses, the last and longest time of each
+// [VX_PHASES] phase, and the bytes scanned in all and by one collection
+// at most. Reading the first one marks the start of a snapshot.
 VX_FN int64_t vx_rt_stat(int64_t which) {
     switch (which) {
     case 0:
@@ -2643,7 +2674,13 @@ VX_FN int64_t vx_rt_stat(int64_t which) {
     case 7: return (int64_t)vx_h.gc_triggered;
     case 8: return vx_h.pause_last;
     case 9: return vx_h.pause_max;
-    default: return vx_pause_p99();
+    case 10: return vx_pause_p99();
+    case 11: return vx_h.pause_kind_max[0];
+    case 12: return vx_h.pause_kind_max[1];
+    case 13: case 14: case 15: case 16: return vx_h.phase_last[which - 13];
+    case 17: case 18: case 19: case 20: return vx_h.phase_max[which - 17];
+    case 21: return (int64_t)vx_h.gc_scanned;
+    default: return (int64_t)vx_h.scan_max;
     }
 }
 
