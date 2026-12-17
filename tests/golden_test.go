@@ -62,12 +62,15 @@ func output(cmd *exec.Cmd) ([]byte, error) {
 		return nil, err
 	}
 	var stacks string
+	sampled := make(chan struct{})
 	timer := time.AfterFunc(programTimeout, func() {
+		defer close(sampled)
 		stacks = threadStacks(cmd.Process.Pid)
 		cmd.Process.Kill()
 	})
 	err = cmd.Wait()
 	if !timer.Stop() {
+		<-sampled
 		log, _ := os.ReadFile(turnLog.Name())
 		return stdout.Bytes(), fmt.Errorf("%s still running after %v, killed\n--- thread stacks\n%s--- SQLite turn log (end)\n%s", cmd.Path, programTimeout, stacks, lastLines(string(log), 40))
 	}
@@ -89,7 +92,9 @@ func threadStacks(pid int) string {
 		}
 		f.Close()
 		defer os.Remove(f.Name())
-		if out, err := exec.CommandContext(ctx, "sample", strconv.Itoa(pid), "1", "-file", f.Name()).CombinedOutput(); err != nil {
+		sample := exec.CommandContext(ctx, "sample", strconv.Itoa(pid), "1", "-file", f.Name())
+		sample.WaitDelay = 5 * time.Second
+		if out, err := sample.CombinedOutput(); err != nil {
 			return fmt.Sprintf("sample: %v\n%s", err, out)
 		}
 		report, err := os.ReadFile(f.Name())
@@ -107,6 +112,9 @@ func threadStacks(pid int) string {
 			}
 		}
 		cmd = exec.CommandContext(ctx, args[0], args[1:]...)
+		// When the context ends only sudo is killed; gdb may keep the
+		// output pipe open, so stop waiting for it.
+		cmd.WaitDelay = 5 * time.Second
 	default:
 		return "no stack sampler on " + runtime.GOOS + "\n"
 	}
