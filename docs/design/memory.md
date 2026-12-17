@@ -44,6 +44,7 @@ A struct the checker can prove is a plain value is not a heap object at all: its
 | `VEX_GC_STATS=1` | Prints collections, total bytes allocated, the peak heap and the live heap at exit, the memory held from the system then, the most it held, and how much was given back, the major collections, and the bytes of objects that marking scanned |
 | `VEX_GC_STRESS=N` | Collects every N allocations; `1` collects on every one, and every fourth collection is major. The tests run every program this way to catch objects freed too early |
 | `VEX_GC_VERIFY=1` | Each collection keeps a copy of the old objects, and the next minor collection fails if an old object changed since to point at a young one isn't in the remembered set, which would mean a write barrier is missing. The tests set it along with `VEX_GC_STRESS` |
+| `VEX_SQLITE_TURN_LOG=1` or a file path | vex:sqlite and vex:storage report write-turn waits that ran out, slow waits and slow steps (holder, connection, statement, hold times) to standard error, or append them to the named file; unset, nothing is reported |
 | `VEX_ISOLATE_COPY=1` | Copies every `isolate.run` result instead of moving the worker's heap, to compare the two |
 
 ### Counters in programs
@@ -83,3 +84,4 @@ After marking, the collector looks up each object of the table: the ones not mar
 ## Next stages
 
 1. **Threads**, when Vex gets them: per-thread allocation caches and stopping threads for a collection.
+2. **Bounded pauses** (V-900): proposed in [gc.md](gc.md).
