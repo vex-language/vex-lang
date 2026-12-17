@@ -1,0 +1,6 @@
+import "../lib"
+
+/// A method only files that import this module see.
+pub extension lib.Point {
+    fn shout() -> int => x
+}

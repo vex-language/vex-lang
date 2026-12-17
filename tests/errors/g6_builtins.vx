@@ -1,0 +1,64 @@
+// Misused built-ins: futures, Bytes, closures, JSON calls and hash.
+
+struct Wrapper {
+    n: int
+}
+
+async fn a() -> int {
+    return 1
+}
+
+fn helper() {}
+
+async fn work() {
+    let f: Future<int, int, int> = a()
+    let g: Future<int, Wrapper> = a()
+    let x = all(a(), a())
+    let y = all(list: [a()])
+    let z = run(5)
+    let ok = run(a())
+}
+
+fn plain() -> int {
+    let c = fn() { return helper() }
+    let d = fn() -> int { return }
+    let e = fn(n: int) {
+        if n > 0 {
+            return
+        }
+        return 1
+    }
+    fn inner() -> int {
+        return await a()
+    }
+    let g: Future<int, int> = a()
+    return 0
+}
+
+fn closures() {
+    let b = Bytes([1]) { 1 }
+    let h = hash(1, seed: 2) { 3 }
+}
+
+const minInt = -9223372036854775807 - 1
+const negated = -minInt
+
+fn main() {}
+
+// error: 14:12: Future takes 1 or 2 type arguments, found 3
+// error: 15:24: a future fails with Error or an enum, found Wrapper
+// error: 15:35: expected Future<int, Error>, found Future<int>
+// error: 16:13: all takes one argument
+// error: 17:13: all takes one argument
+// error: 18:13: run waits for the whole loop, so async functions can't use it
+// error: 18:17: run needs a future, found int
+// error: 19:14: run waits for the whole loop, so async functions can't use it
+// error: 23:27: this expression has no value to return
+// error: 24:27: missing return value: the closure must return int
+// error: 29:16: this closure doesn't return a value
+// error: 32:16: await is only allowed in async functions
+// error: 34:24: a future fails with Error or an enum, found int
+// error: 39:24: Bytes doesn't take a trailing block
+// error: 40:21: hash doesn't take named arguments
+// error: 40:30: hash doesn't take a trailing block
+// error: 44:17: this constant overflows int

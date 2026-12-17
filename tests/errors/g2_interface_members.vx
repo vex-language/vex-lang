@@ -1,0 +1,20 @@
+// Mistakes inside interface bodies.
+
+interface A {
+    static let x: int
+    pub fn m()
+    operator +(other: A) -> A
+    let y: int
+    var z: int
+    name: string
+    "text"
+}
+
+// Expected errors:
+// error: 4:12: expected 'fn' after 'static' in an interface, found 'let'
+// error: 5:5: interface methods can't be marked pub
+// error: 6:5: interfaces can't declare operators
+// error: 7:5: interfaces can't have fields
+// error: 8:5: interfaces can't have fields
+// error: 9:5: interfaces can't have fields
+// error: 10:5: expected a method, found a string

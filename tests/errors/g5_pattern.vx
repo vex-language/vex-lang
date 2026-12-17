@@ -1,0 +1,137 @@
+// Mistakes in patterns: literals, cases, structs, records and lists.
+
+struct Point {
+    x: int
+    y: int
+}
+
+struct Other { z: int }
+
+enum Shape {
+    circle(radius: int)
+    rect(width: int, height: int)
+    empty
+}
+
+interface Named { fn name() -> string }
+enum Kind: Named {
+    wide(v: int)
+    fn name() -> string => "kind"
+}
+struct Dog: Named {
+    fn name() -> string => "dog"
+}
+
+const none = Shape.empty
+
+fn main() {
+    let p = Point(x: 1, y: 2)
+    let s = Shape.empty
+    let t = (1, "a")
+    let xs = [1, 2]
+    let n: Named = Dog()
+    let a = match (1, "a") {
+        (x, 1) || (0, x) => 1
+        _ => 2
+    }
+    let b = match s {
+        1 => 1
+        _ => 2
+    }
+    let c = match p {
+        1 => 1
+        _ => 2
+    }
+    let d = match t {
+        "a" => 1
+        _ => 2
+    }
+    let e = match xs {
+        1 => 1
+        _ => 2
+    }
+    let f = match p {
+        > 1 => 1
+        _ => 2
+    }
+    let g = match s {
+        none => 1
+        _ => 2
+    }
+    let h = match s {
+        square => 1
+        _ => 2
+    }
+    let i = match s {
+        square(w) => 1
+        _ => 2
+    }
+    let j = match s {
+        empty() => 1
+        _ => 2
+    }
+    let k = match p {
+        Other(z: 1) => 1
+        _ => 2
+    }
+    let l = match 5 {
+        Point(x: 1) => 1
+        _ => 2
+    }
+    let m = match s {
+        rect(width: 1, 2) => 1
+        _ => 2
+    }
+    let o = match t {
+        (x: 1, y: 2) => 1
+        _ => 2
+    }
+    let w = match (a: 1, b: 2) {
+        (a: 1, b: 2, c: 3) => 1
+        _ => 2
+    }
+    let y = match n {
+        Kind(x) => 1
+        _ => 2
+    }
+    let q = match 5 {
+        [x] => 1
+        _ => 2
+    }
+    let r = match xs {
+        [..., ...] => 1
+        _ => 2
+    }
+    let u = match n {
+        Point(x: 1) => 1
+        _ => 2
+    }
+    let v = match n {
+        Dog(x) => 1
+        _ => 2
+    }
+    println(a, b, c, d, e, f, g, h, i, j, k, l, m, o, q, r, u, v, w, y)
+}
+
+// Expected errors:
+// error: 34:13: pattern: expected string, found int
+// error: 34:23: 'x' is a string here but an int in the first alternative
+// error: 38:9: a literal can't match a Shape value
+// error: 42:9: a literal can't match a value of type Point
+// error: 46:9: a literal can't match a value of type (int, string)
+// error: 50:9: a literal can't match a value of type [int]
+// error: 54:9: a comparison matches int, float or string values, found Point
+// error: 58:9: constant 'none' can't be a pattern: Shape values can't be compared with ==
+// error: 62:9: Shape has no case 'square'
+// error: 66:9: Shape has no case 'square'
+// error: 70:9: case 'empty' carries no values
+// error: 74:9: a Other pattern can't match a value of type Point
+// error: 78:9: 'Point(...)' can't match a value of type int
+// error: 82:24: case 'rect' mixes named and positional fields
+// error: 86:9: the pattern must match every field of (int, string)
+// error: 90:22: ({int a, int b}) has no field 'c'
+// error: 94:9: only a struct pattern can take Named apart
+// error: 98:9: a list pattern can't match a value of type int
+// error: 102:15: a list pattern can have only one ...
+// error: 106:9: Point doesn't implement Named, so a Named value is never one
+// error: 110:13: a struct pattern names its fields

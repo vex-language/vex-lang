@@ -1,0 +1,50 @@
+// Mistakes in calls of functions and the built-in functions.
+
+fn two(a: int, b: int, c: int) {}
+
+fn none() {}
+
+fn nothing() {}
+
+fn main() {
+    two(a: 1, a: 2, c: 3)
+    two()
+    none() {
+        println("block")
+    }
+    println("x") {
+        println("block")
+    }
+    expect(1 == 1)
+    str(x: 1)
+    println(nothing())
+    str(1, 2)
+    int(nothing())
+    float(true)
+    let xs = [1, 2, 3]
+    xs.map()
+    xs.map(fn(s: string) => s)
+    xs.flatMap()
+    xs.reduce(0)
+    xs.reduce(nothing(), fn(a: int, x: int) => a)
+    xs.reduce(0, fn(a: string, x: int) => a)
+}
+
+// error: 10:5: missing argument 'b' in call to two
+// error: 10:15: argument 'a' is given twice
+// error: 11:5: missing arguments 'a', 'b' and 'c' in call to two
+// error: 12:12: none takes no arguments, so it can't take a trailing block
+// error: 15:18: println doesn't take a trailing block
+// error: 18:5: expect only works in tests
+// error: 19:9: str doesn't take named arguments
+// error: 20:13: this expression has no value to print
+// error: 21:5: str takes 1 argument, found 2
+// error: 22:9: this expression has no value to convert
+// error: 23:11: can't convert bool to float
+// error: 25:8: map takes 1 function
+// error: 26:12: map needs a function that takes int, found fn(string) -> string
+// error: 27:8: flatMap takes 1 function
+// error: 28:8: reduce takes a starting value and a function
+// error: 29:15: this expression has no value to start from
+// error: 30:18: reduce needs fn(int, int) -> int, found fn(string, int) -> int
+// error: 30:43: closure result: expected int, found string

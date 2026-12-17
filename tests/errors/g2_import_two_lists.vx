@@ -1,0 +1,8 @@
+// An import with both a show and a hide list.
+
+import "vex:math" show sqrt hide abs
+
+fn main() {}
+
+// Expected errors:
+// error: 3:29: an import takes one list of names

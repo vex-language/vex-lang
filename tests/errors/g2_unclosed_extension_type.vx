@@ -1,0 +1,7 @@
+// An extension type body that is never closed.
+
+extension type Id(value: int) {
+    get doubled -> int => value * 2
+
+// Expected errors:
+// error: 3:31: unclosed extension type body

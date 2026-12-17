@@ -1,0 +1,10 @@
+// A line indented less than the closing quotes.
+
+fn main() {
+    let a = """
+      first
+  second
+      """
+}
+
+// error: 6:1: this line is indented less than the closing """ of its string

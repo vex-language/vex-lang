@@ -1,0 +1,60 @@
+// Extensions that add the wrong members, init reading too early and
+// generic enum cases without a type.
+interface Shape<T> {
+    fn area() -> T
+}
+
+extension Shape {
+    static const unit = 1
+    static fn make() -> int => 1
+    get size -> int => 1
+    fn half() -> int => 1
+}
+
+interface Named {
+    fn name() -> string
+}
+
+extension Named {
+    static const unit = 1
+}
+
+extension Shape<int> {
+    fn twice() -> int => 2
+}
+
+extension int {
+    fn toString() -> string => "n"
+}
+
+enum Opt<T> {
+    none
+    some(value: T)
+}
+
+struct Early {
+    let size: int
+    let twice: int
+
+    init {
+        println(self)
+        println(self.size)
+        twice = size
+        size = 1
+    }
+}
+
+fn main() {
+    let x = Opt.none
+}
+
+// error: 8:18: an extension of an interface can't add constants
+// error: 9:15: an extension of an interface can't add static methods
+// error: 10:9: an extension of an interface can only add methods
+// error: 19:18: an extension of an interface can't add constants
+// error: 22:11: an extension of a generic interface names it without type arguments
+// error: 27:8: int always prints in its built-in form, so an extension can't add toString
+// error: 40:17: self can't be used in init before it sets every let field
+// error: 41:22: 'size' is read before init sets it
+// error: 42:17: 'size' is read before init sets it
+// error: 48:17: can't tell the type of T for Opt.none

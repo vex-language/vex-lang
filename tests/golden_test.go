@@ -106,6 +106,20 @@ func projects(glob string) []string {
 
 var stressComment = regexp.MustCompile(`(?m)^// stress: (\d+)$`)
 
+// Marks a program whose plain run measures the collector's own timing or
+// counts, which a VEX_GC_STRESS set for the whole suite would change: that
+// run clears VEX_GC_STRESS and VEX_GC_VERIFY, and the stress run follows.
+var unstressedComment = regexp.MustCompile(`(?m)^// unstressed$`)
+
+// Returns the environment of the plain run of the program at [path].
+func plainEnv(path string) []string {
+	src, _ := os.ReadFile(path)
+	if unstressedComment.Match(src) {
+		return []string{"VEX_GC_STRESS=0", "VEX_GC_VERIFY=0"}
+	}
+	return nil
+}
+
 // Returns how often the program at [path] collects under GC stress: on
 // every allocation unless a `// stress: N` comment says otherwise.
 func stressInterval(path string) string {
@@ -208,7 +222,7 @@ func TestExamples(t *testing.T) {
 				t.Fatal(err)
 			}
 			in, _ := os.ReadFile(base + ".in")
-			got, stderr, err := runProgram(exe, in, nil)
+			got, stderr, err := runProgram(exe, in, plainEnv(path))
 			if err != nil {
 				t.Fatalf("%v\n%s", err, stderr)
 			}
@@ -283,8 +297,9 @@ func (l *skipList) add(name string) {
 	l.names = append(l.names, name)
 }
 
-// An expected error, written in the source as `// error: LINE:COL: message`.
-var expectRE = regexp.MustCompile(`(?m)^\s*// error: (\d+:\d+): (.*)$`)
+// An expected error, written in the source as `// error: LINE:COL: message`,
+// or `# error: LINE:COL: message` in a package.toml.
+var expectRE = regexp.MustCompile(`(?m)^\s*(?://|#) error: (\d+:\d+): (.*)$`)
 
 // An expected warning, written as `// warning: LINE:COL: message`. A test
 // with none of these doesn't check its warnings.
@@ -330,7 +345,7 @@ func TestErrors(t *testing.T) {
 			if project {
 				sources = nil
 				filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
-					if err == nil && strings.HasSuffix(p, ".vx") {
+					if err == nil && (strings.HasSuffix(p, ".vx") || d.Name() == "package.toml") {
 						sources = append(sources, p)
 					}
 					return nil

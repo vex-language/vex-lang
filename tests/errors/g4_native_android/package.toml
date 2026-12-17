@@ -1,0 +1,38 @@
+[package]
+name = "g4_native_android"
+owns = ["maps"]
+
+[native.android]
+dependencies = [{ coordinate = "a:b:1.0", version = "1.0" }, { coordinate = "not a coordinate", version = "1.0" }, { coordinate = "g:a", version = "1.0", extra = 1 }, { coordinate = "g:a" }, { coordinate = "g:b", version = "1.0" }, { coordinate = "g:b", version = "2.0" }, { coordinate = "g:c", version = "latest" }]
+register = "not a class"
+min-sdk = "24"
+sources = ["a.kt", "b.txt"]
+unknown = 1
+
+[native.android.manifest]
+permissions = ["android.permission.INTERNET", "bad perm"]
+features = "gps"
+other = 1
+
+[native.android.manifest.meta-data]
+"bad name!" = "x"
+"com.example.KEY" = "${missing}"
+"com.example.LIST" = [1]
+"com.example.OK" = true
+
+# error: 6:32: 'a:b:1.0' isn't a Maven coordinate
+# error: 6:77: 'not a coordinate' isn't a Maven coordinate
+# error: 6:155: unknown key 'extra' in a dependency
+# error: 6:168: a dependency needs version
+# error: 6:233: the dependency g:b is listed twice
+# error: 6:306: 'latest' is a dynamic version; native versions are exact, such as "19.2.0"
+# error: 7:12: 'not a class' isn't a Kotlin class name
+# error: 8:11: the value of 'min-sdk' must be an SDK level such as 24, without quotes
+# error: 9:20: 'b.txt' isn't a .kt, .java file
+# error: 10:1: unknown key 'unknown' in [native.android]
+# error: 13:47: 'bad perm' isn't a permission name
+# error: 14:12: the value of 'features' must be a list
+# error: 15:1: unknown key 'other' in [native.android.manifest]
+# error: 18:1: 'bad name!' isn't a meta-data name
+# error: 19:22: the placeholder 'missing' isn't declared
+# error: 20:22: the value of 'com.example.LIST' must be a string, number or boolean

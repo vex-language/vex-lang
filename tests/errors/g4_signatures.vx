@@ -1,0 +1,52 @@
+// Mistakes in names, parameters, accessors and type references.
+
+struct Reserved {
+    Error: int
+    self: int
+}
+
+fn twice(a: int, a: int) {}
+
+export fn shared(internal n: int = 0) -> int => n
+
+struct Temp {
+    get degrees -> int => 1
+    set degrees(v: string) {}
+}
+
+fn lanes(c: Channel) {}
+
+struct Wrapper<T> {
+    v: T
+}
+
+fn wrap(w: Wrapper) {}
+
+fn unknown(x: Missing) {}
+
+enum Maybe<T> {
+    some(v: T)
+    none
+}
+
+fn maybe(m: Maybe) {}
+
+fn generic(x: Missing<int>) {}
+
+fn main(args: [string]) -> int {
+    return 0
+}
+
+// error: 4:5: 'Error' is the built-in error type and can't be used as a field name
+// error: 5:5: 'self' can't be used as a field name
+// error: 8:18: parameter 'a' is declared twice
+// error: 8:18: 'a' is already declared on line 8
+// error: 10:18: parameters of export functions can't be internal
+// error: 14:20: setter 'degrees' takes string, but its getter returns int
+// error: 17:13: Channel needs a type argument
+// error: 23:12: Wrapper is generic, so it needs type arguments
+// error: 25:15: unknown type 'Missing'
+// error: 32:13: Maybe is generic, so it needs type arguments
+// error: 34:15: unknown type 'Missing'
+// error: 36:4: main can't take parameters
+// error: 36:28: main can't return a value

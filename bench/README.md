@@ -92,6 +92,7 @@ On an Apple M3 (8 cores, 16 GB), macOS 26.4, Apple clang 21, Go 1.23.2, on 2026-
 bin/vex build bench/micro/isolates.vx -o /tmp/isolates && /tmp/isolates   # [items] [runs]
 bin/vex build bench/micro/json.vx -o /tmp/json && /tmp/json                 # [records] [runs]
 bin/vex build bench/micro/isolate_move.vx -o /tmp/move && /tmp/move         # [items] [runs]
+bin/vex build bench/micro/gc_pause.vx -o /tmp/pause && /tmp/pause            # [trees] [frames]
 VEX_ISOLATE_COPY=1 /tmp/move                                                 # the same, copying
 ```
 
@@ -113,6 +114,8 @@ Decoding reads the text straight into the target type, and encoding writes into 
 | write Json | 61 | 297 | 125,600 (26.2 MB) | 1 object (1.0 MB) |
 
 The objects decoding allocates are now the result itself: each record, its strings, its list of tags and its point.
+
+`gc_pause.vx` measures the collector's pauses, for [docs/design/gc.md](../docs/design/gc.md): a live heap of binary trees of about 3 MB each (7 trees for 20 MB, 20 for 60 MB, the default 60 for 180 MB) and frames that allocate short-lived trees and store young subtrees into old ones, then frames that write into one large list of pointers, collections while many tasks are paused, and a major collection at the bottom of a 50,000-frame recursion. For each case it prints the count, median, 99th percentile and longest minor and major pauses, and the most bytes one collection has scanned.
 
 `go test ./bench` builds each one and checks the last line it prints at a tiny size, from the `micro` table in `bench_test.go`.
 

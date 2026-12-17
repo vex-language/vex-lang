@@ -1,0 +1,17 @@
+// Extern types and exports that C can't use.
+extern type int32
+
+extern fn listen(cb: fn(int) throws)
+
+extern union Bits {
+    a: int32
+    a: int64
+}
+
+export fn main() {}
+
+// error: 2:13: 'int32' is a C number type
+// error: 4:22: callbacks passed to C can't throw
+// error: 8:5: field 'a' is already declared on line 7
+// error: 11:11: export function 'main' would clash with the C library function of that name
+// error: 11:11: main can't be exported; it is where the program starts

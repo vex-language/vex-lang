@@ -5,7 +5,9 @@ import "vex:json"
 pub enum SqliteError {
     /// The database file can't be opened or created.
     cantOpen(message: string)
-    /// Another connection held a lock for longer than the busy timeout.
+    /// The write turn or the database lock wasn't free in time: one writer
+    /// of this program kept the turn past the busy timeout, the whole wait
+    /// passed the cap, or another process held the lock past the timeout.
     busy(message: string)
     /// A constraint failed, such as `UNIQUE`, `NOT NULL` or a foreign key.
     constraint(message: string)

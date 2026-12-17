@@ -1,0 +1,12 @@
+[package]
+name = "g4_native_tables"
+owns = ["maps"]
+
+[native.ios]
+info-plist = { a = 1 }
+
+[native.ios.info-plist]
+b = 2
+
+# error: 8:1: 'info-plist' is already set on line 6
+# error: 9:1: 'info-plist' is already set on line 6
