@@ -1,0 +1,9 @@
+major: 1
+phases fit the pause: true
+each phase counted: true
+longest phases: true
+longest major: true
+longest minor: true
+scanned: true
+most in one: true
+kept: 20000 20000

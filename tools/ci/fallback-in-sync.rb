@@ -1,5 +1,5 @@
 #!/usr/bin/env ruby
-# Fails if the macOS fallback job's steps, minus its guard step, differ
+# Fails if the macOS fallback job's steps differ
 # from the macos job's steps in .github/workflows/ci.yml, so the two can't
 # drift apart.
 require "yaml"
@@ -7,9 +7,7 @@ require "yaml"
 path = ARGV[0] || ".github/workflows/ci.yml"
 jobs = YAML.load_file(path)["jobs"]
 primary = jobs.fetch("macos")["steps"]
-fallback = jobs.fetch("macos-fallback")["steps"].reject do |s|
-  s["name"] == "Check that the macos-latest job never started"
-end
+fallback = jobs.fetch("macos-fallback")["steps"]
 if primary == fallback
   puts "macos-fallback runs the same #{primary.length} steps as macos"
   exit 0

@@ -158,11 +158,11 @@ func (g *gen) element(x ast.Expr, lit ast.Expr) {
 		}
 		v := g.temp()
 		g.line("%s = %s;", decl(t.Elem, v), g.expr(x))
-		barrier := ""
-		if !flat(t.Elem) {
-			barrier = fmt.Sprintf(" vx_remember(%s);", f.data)
+		if flat(t.Elem) {
+			g.line("%s[%s++] = %s;", f.data, f.len, v)
+		} else {
+			g.line("%s %s++;", heapStore(f.data, f.data+"["+f.len+"]", v, false), f.len)
 		}
-		g.line("%s[%s++] = %s;%s", f.data, f.len, v, barrier)
 	case *types.Map:
 		if s, ok := x.(*ast.SpreadExpr); ok {
 			g.spread(s, func(src string, _ types.Type) { g.line("vx_map_merge(%s, %s);", r, src) })

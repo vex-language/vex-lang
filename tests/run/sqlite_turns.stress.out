@@ -1,6 +1,14 @@
 -- writers
 ["w0: ok", "w1: ok", "w2: ok", "w3: ok", "w4: ok", "w5: ok"]
 146 [20, 20, 20, 20, 20, 20]
+-- a long line
+failed: []
+14
+-- the cap
+maxWaitMs 0: maxWaitMs must be above 0, not 0
+maxWaitMs -5: maxWaitMs must be above 0, not -5
+some failed on the cap: true every writer answered: true other errors: []
+rows are the writers that finished: true some finished: true
 -- tasks on one isolate
 40 40
 2
