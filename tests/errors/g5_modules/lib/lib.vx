@@ -1,0 +1,29 @@
+pub struct Plain {
+    pub n: int = 0
+}
+
+pub struct Gen<T> {
+    pub v: T
+}
+
+pub enum Choice<T> {
+    some(v: T)
+    none
+}
+
+pub interface Source<T> {
+    fn next() -> T
+}
+
+pub interface Shape {
+    fn area() -> int
+}
+
+pub typedef Pair<T> = Gen<T>
+
+pub enum Kind {
+    big
+    small
+}
+
+pub fn make() -> int => 1

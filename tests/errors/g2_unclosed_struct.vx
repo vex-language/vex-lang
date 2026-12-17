@@ -1,0 +1,7 @@
+// A struct body that is never closed.
+
+struct A {
+    x: int
+
+// Expected errors:
+// error: 3:10: unclosed struct body

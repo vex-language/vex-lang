@@ -1,0 +1,29 @@
+// Malformed numbers and stray characters.
+
+fn main() {
+    let a = 0x
+    let b = 0b
+    let c = 007
+    let d = 08
+    let e = 0
+    let f = 12abc
+    let g = 1.5x
+    let h = “hi”
+    let i = ​1
+    let j = é
+    let k = 1 ’
+    let l = 'abc
+}
+
+// error: 4:13: 0x has no digits
+// error: 5:13: 0b has no digits
+// error: 6:13: numbers can't start with 0
+// error: 7:13: numbers can't start with 0
+// error: 9:13: invalid number "12abc"
+// error: 10:13: invalid number "1.5x"
+// error: 11:13: unexpected character '“'
+// error: 11:16: unexpected character '”'
+// error: 12:13: unexpected zero-width space (U+200B)
+// error: 13:13: unexpected character 'é'
+// error: 14:15: unexpected character '’'
+// error: 15:13: unexpected character '

@@ -1,0 +1,15 @@
+[package]
+name = "g4_native_tables_order"
+owns = ["maps"]
+
+[native.ios.info-plist]
+a = 1
+
+[native.ios.info-plist.sub]
+x = 1
+
+[native.ios]
+info-plist = { b = 2 }
+
+# error: 8:1: unknown section [native.ios.info-plist.sub]
+# error: 12:1: 'info-plist' is already set on line 5

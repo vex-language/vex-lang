@@ -1,0 +1,33 @@
+// Mistakes in using the types and names of an imported module.
+import "lib"
+
+struct Mine: lib.Plain {}
+
+fn main() {
+    let a: nomod.Thing = 1
+    let b: lib.Gen = 1
+    let c: lib.Choice = 1
+    let d: lib.Source = 1
+    let e: lib.Plain<int> = 1
+    let f = lib.make<int>()
+    let g = lib.Shape()
+    let h = lib.Pair(v: 1)
+    let i = lib.Plain
+    let j = lib.Gen
+    let k = lib.Kind
+    println(a, b, c, d, e, f, g, h, i, j, k)
+}
+
+// Expected errors:
+// error: 4:14: 'lib.Plain' is not an interface
+// error: 7:12: unknown module 'nomod'
+// error: 8:12: lib.Gen is generic, so it needs type arguments
+// error: 9:12: lib.Choice is generic, so it needs type arguments
+// error: 10:12: lib.Source is generic, so it needs type arguments
+// error: 11:12: 'lib.Plain' is not generic, so it takes no type arguments
+// error: 12:22: 'lib.make' is not generic, so it takes no type arguments
+// error: 13:13: lib.Shape is an interface, so it can't be created
+// error: 14:13: lib.Pair is a generic typedef, so it can't be called
+// error: 15:13: 'lib.Plain' is a type, not a value
+// error: 16:13: 'lib.Gen' is a type, not a value
+// error: 17:13: 'lib.Kind' is a type, not a value

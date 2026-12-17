@@ -1,0 +1,7 @@
+[package]
+name = "g1section"
+
+[mystery]
+key = 1
+
+# error: 4:1: unknown section [mystery]

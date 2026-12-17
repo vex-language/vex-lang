@@ -1,0 +1,8 @@
+// An export with both a hide and a show list.
+
+export "src/core" hide x show y
+
+fn main() {}
+
+// Expected errors:
+// error: 3:26: an export takes one list of names
