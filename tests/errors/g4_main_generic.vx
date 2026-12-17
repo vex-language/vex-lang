@@ -1,0 +1,5 @@
+// The entry point can't be generic.
+
+fn main<T>() {}
+
+// error: 3:9: main can't be generic

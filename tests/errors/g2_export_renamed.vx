@@ -1,0 +1,8 @@
+// An export given a name with 'as'.
+
+export "src/core" as core
+
+fn main() {}
+
+// Expected errors:
+// error: 3:19: an export can't be renamed

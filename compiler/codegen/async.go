@@ -91,12 +91,14 @@ func (g *gen) spawnWrapper(f *types.Func) {
 	g.line("    vx_future_done(a->f, %s);", value)
 	g.line("}")
 	g.line("VX_PFN %s {", spawnSig(f))
+	// The future comes first, so the argument block is new while it is
+	// filled and needs no barrier.
+	g.line("    vx_future *vx_af = vx_future_new(%s, %s);", valueSize(f.Result), layoutOf(f.Result))
 	g.line("    ar_%s *a = vx_alloc_obj(sizeof(ar_%s), VXPM_ar_%s);", name, name, name)
-	g.line("    a->f = vx_future_new(%s, %s);", valueSize(f.Result), layoutOf(f.Result))
+	g.line("    a->f = vx_af;")
 	for _, n := range ns {
 		g.line("    a->%s = %s;", n, n)
 	}
-	g.line("    vx_remember(a);")
 	g.line("    vx_go_f(en_%s, a, a->f);", name)
 	g.line("    return a->f;")
 	g.line("}")
@@ -196,8 +198,8 @@ func (g *gen) valueSpawner(ft *types.FuncType) string {
 		b.WriteString("if (err) { vx_future_fail(a->f, err); return; } ")
 	}
 	fmt.Fprintf(&b, "vx_future_done(a->f, %s); }\n", value)
-	fmt.Fprintf(&b, "VX_FN vx_future *%s(%s) { arv_%s *a = vx_alloc_obj(sizeof(arv_%s), VXPM_arv_%s); a->f = vx_future_new(%s, %s); a->fn = fn; %s vx_remember(a); vx_go_f(env_%s, a, a->f); return a->f; }\n",
-		name, strings.Join(append([]string{"vx_fn fn"}, params...), ", "), m, m, m, valueSize(ft.Result), layoutOf(ft.Result), strings.Join(sets, " "), m)
+	fmt.Fprintf(&b, "VX_FN vx_future *%s(%s) { vx_future *vx_af = vx_future_new(%s, %s); arv_%s *a = vx_alloc_obj(sizeof(arv_%s), VXPM_arv_%s); a->f = vx_af; a->fn = fn; %s vx_go_f(env_%s, a, a->f); return a->f; }\n",
+		name, strings.Join(append([]string{"vx_fn fn"}, params...), ", "), valueSize(ft.Result), layoutOf(ft.Result), m, m, m, strings.Join(sets, " "), m)
 	g.codecDefs.WriteString(b.String())
 	return name
 }
@@ -275,8 +277,8 @@ func (g *gen) timeoutCall(e *ast.CallExpr, c *types.Call) string {
 			"switch (a->src->state) { case 0: { %s r = (%s){0}; vx_cancel(a->src); vx_future_done(a->f, &r); break; } "+
 			"case 1: { %s vx_future_done(a->f, &r); break; } case 2: vx_future_fail(a->f, a->src->err); break; default: vx_future_settle(a->f, 3); } vx_cancel(timer); }\n",
 			m, m, ctype(res.Elem), ctype(res.Elem), value)
-		fmt.Fprintf(&g.codecDefs, "VX_FN vx_future *%s(vx_future *src, int64_t ms) { artmo_%s *a = vx_alloc_obj(sizeof(artmo_%s), VX_FIELD(artmo_%s, f, 1) | VX_FIELD(artmo_%s, src, 1)); a->f = vx_future_new(sizeof(%s), %s); a->src = src; a->ms = ms; vx_remember(a); vx_go_f(entmo_%s, a, a->f); return a->f; }\n",
-			name, m, m, m, m, ctype(res.Elem), layoutOf(res.Elem), m)
+		fmt.Fprintf(&g.codecDefs, "VX_FN vx_future *%s(vx_future *src, int64_t ms) { vx_future *vx_af = vx_future_new(sizeof(%s), %s); artmo_%s *a = vx_alloc_obj(sizeof(artmo_%s), VX_FIELD(artmo_%s, f, 1) | VX_FIELD(artmo_%s, src, 1)); a->f = vx_af; a->src = src; a->ms = ms; vx_go_f(entmo_%s, a, a->f); return a->f; }\n",
+			name, ctype(res.Elem), layoutOf(res.Elem), m, m, m, m, m)
 	}
 	return g.ordered(c.Args, func(cs []string) string {
 		return fmt.Sprintf("%s(%s, %s)", name, cs[0], cs[1])

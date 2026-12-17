@@ -120,6 +120,10 @@ jobs:
         env:
           VEX_DAP_REQUIRED: ${{ matrix.cc == 'clang' && '1' || '' }}
           VEX_C_LIBS_REQUIRED: '1'
+      # Every diagnostic the compiler reports has a case in tests/errors.
+      - name: Diagnostics coverage
+        if: matrix.cc == 'clang'
+        run: tools/diagnostics-coverage.sh
 
   armv7:
     name: run programs (linux-armv7, qemu)
@@ -247,24 +251,28 @@ jobs:
       - name: Test
         run: go test -count=1 -timeout 45m ./...
 
-  # Runs the macOS job on the macos-14 pool only when the macos-latest
-  # job never got a runner (cancelled with no steps). A job that started
-  # and then timed out or was cancelled is not retried here.
-  macos-fallback:
-    name: test (macos-14 fallback, clang)
+  # Decides whether the macOS job runs again on the macos-14 pool: only
+  # when the macos-latest job never got a runner (cancelled with no steps
+  # and a "not acquired" annotation). A job that started and then timed
+  # out or was cancelled is not retried, since that would hide a hung
+  # test. It uses always() because GitHub counts a dependency that never
+  # got a runner as a cancellation, which makes cancelled() true.
+  macos-gate:
+    name: macOS fallback check
     needs: macos
-    if: ${{ !cancelled() && needs.macos.result == 'cancelled' }}
-    runs-on: macos-14
-    timeout-minutes: 60
+    if: ${{ always() && needs.macos.result == 'cancelled' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       actions: read
       checks: read
       contents: read
-    env:
-      CC: clang
+    outputs:
+      run: ${{ steps.check.outputs.run }}
     steps:
       - uses: actions/checkout@v4
       - name: Check that the macos-latest job never started
+        id: check
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -272,7 +280,22 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
           id=$(jq -r --arg name "$name" '[.jobs[] | select(.name == $name)] | last | .id' "$RUNNER_TEMP/jobs.json")
           gh api "repos/$GITHUB_REPOSITORY/check-runs/$id/annotations" > "$RUNNER_TEMP/annotations.json"
-          tools/ci/primary-not-started.sh "$name" "$RUNNER_TEMP/jobs.json" "$RUNNER_TEMP/annotations.json"
+          if tools/ci/primary-not-started.sh "$name" "$RUNNER_TEMP/jobs.json" "$RUNNER_TEMP/annotations.json"; then
+            echo run=true >> "$GITHUB_OUTPUT"
+          fi
+
+  macos-fallback:
+    name: test (macos-14 fallback, clang)
+    needs: macos-gate
+    if: ${{ always() && needs.macos-gate.outputs.run == 'true' }}
+    runs-on: macos-14
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod

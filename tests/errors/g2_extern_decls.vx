@@ -1,0 +1,37 @@
+// Mistakes in extern and export declarations.
+
+extern fn d(a: int, ...)
+extern fn f(...,  a: int)
+extern fn g<T>()
+extern fn h() throws
+extern fn i() {}
+extern struct j
+extern type K<T>
+extern type L { }
+extern type M as "m" release 5
+extern type N as "9n"
+extern type O as m
+extern union P { a: int; init { } }
+extern enum Q<T> { a }
+export async fn r() {}
+export fn s<T>() {}
+export fn t() throws {}
+extern 5
+
+// Expected errors:
+// error: 4:19: '...' must be the last parameter
+// error: 5:13: extern functions can't be generic
+// error: 6:15: extern functions can't throw
+// error: 7:11: extern functions have no body
+// error: 8:16: expected '{', found end of line
+// error: 9:14: extern types can't be generic
+// error: 10:15: extern types have no body
+// error: 11:30: expected the C function that releases it in quotes, found number 5
+// error: 12:18: '9n' isn't a valid C name
+// error: 13:18: expected the C name in quotes, found 'm'
+// error: 14:26: extern unions have no init block
+// error: 15:15: extern enums can't be generic
+// error: 16:8: export functions can't be async
+// error: 17:13: export functions can't be generic
+// error: 18:15: export functions can't throw
+// error: 19:8: expected 'fn' after 'extern', found number 5

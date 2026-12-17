@@ -1,0 +1,64 @@
+// Names declared twice, across plain and generic types and functions.
+
+struct Pair<T> {
+    a: T
+}
+struct Pair {}
+
+fn run() {}
+fn run() {}
+
+fn lift<T>(x: T) -> T => x
+fn lift() {}
+
+struct Slot<T> {
+    a: T
+}
+fn Slot() {}
+
+enum Mode<T> {
+    one(v: T)
+}
+fn Mode() {}
+
+struct Rect {}
+fn Rect() {}
+
+enum Dir {
+    up
+}
+fn Dir() {}
+
+interface Shape {
+    fn area() -> int
+}
+fn Shape() {}
+
+interface Holder<T> {
+    fn get() -> T
+}
+struct Holder {}
+
+struct Counter {
+    n: int
+    n: int
+    get total -> int => n
+    fn total() -> int => n
+    set total(v: int) {}
+    set total(v: int) {}
+}
+
+fn main() {}
+
+// error: 3:8: 'Pair' is already declared as a struct on line 6
+// error: 9:4: function 'run' is already declared on line 8
+// error: 12:4: function 'lift' is already declared on line 11
+// error: 17:4: 'Slot' is already declared as a struct on line 14
+// error: 22:4: 'Mode' is already declared as an enum on line 19
+// error: 25:4: 'Rect' is already declared as a struct on line 24
+// error: 30:4: 'Dir' is already declared as an enum on line 27
+// error: 35:4: 'Shape' is already declared as an interface on line 32
+// error: 40:8: 'Holder' is already declared as an interface on line 37
+// error: 44:5: field 'n' is already declared on line 43
+// error: 46:8: 'total' is already a getter of Counter, on line 45
+// error: 48:9: setter 'total' is already declared on line 47

@@ -63,4 +63,4 @@ A change to the runtime, code generation or the collector also passes its tests 
 
 Bugs and proposals go in [issues](https://github.com/vex-language/vex-lang/issues/new/choose). Security problems are reported privately, as [SECURITY.md](SECURITY.md) describes.
 
-Everyone taking part follows the [code of conduct](https://github.com/vex-language/.github/blob/main/CODE_OF_CONDUCT.md).
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).

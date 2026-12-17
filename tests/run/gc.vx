@@ -2,6 +2,7 @@
 // it. Every check is an assert; the program prints "ok" at the end.
 //
 // stress: 20011
+// unstressed
 
 struct Node {
     id: int

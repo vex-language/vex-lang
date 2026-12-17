@@ -1,0 +1,79 @@
+// Calling members that aren't methods, and creating what can't be created.
+
+interface Shape {
+    fn area() -> int
+}
+
+interface Holder<T> {
+    fn get() -> T
+}
+
+struct Gauge {
+    level: int = 0
+    get ratio -> int => level
+    let step: int = 1
+
+    fn check() -> int {
+        step()
+        return ratio()
+    }
+}
+
+struct Plain {
+    size: int = 0
+    get half -> int => size / 2
+    fn twice() -> int => size * 2
+    static fn make() -> Plain => Plain()
+}
+
+enum Mood {
+    calm
+    angry
+
+    fn label() -> string => "mood"
+    static fn parse() -> int {
+        return label()
+    }
+}
+
+interface Maker {
+    static fn create() -> int
+    fn value() -> int
+}
+
+fn generic<T: Maker>(x: T) {
+    T.value()
+    x.create()
+}
+
+fn main() {
+    let a = Shape()
+    let b = Holder()
+    let g = Gauge()
+    g.level()
+    g.ratio()
+    g.nothing()
+    Plain.twice()
+    Plain.absent()
+    Mood.label()
+    Mood.calm.nothing()
+    Mood.calm.parse()
+    println(a, b, g)
+}
+
+
+// error: 17:9: 'step' is a field, not a method
+// error: 18:16: 'ratio' is a property, not a method
+// error: 35:16: static method parse can't call method 'label'
+// error: 45:7: 'value' isn't a static requirement of Maker
+// error: 46:7: 'create' is a static requirement
+// error: 50:13: Shape is an interface, so it can't be created
+// error: 51:13: Holder is an interface, so it can't be created
+// error: 53:7: 'level' is a field, not a method
+// error: 54:7: 'ratio' is a property, not a method
+// error: 55:7: Gauge has no method 'nothing'
+// error: 56:11: 'twice' needs a Plain value
+// error: 57:11: Plain has no static method 'absent'
+// error: 58:10: 'label' needs a Mood value
+// error: 59:15: Mood has no method 'nothing'
+// error: 60:15: 'parse' is a static method

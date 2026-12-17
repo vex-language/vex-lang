@@ -1,0 +1,7 @@
+// An interface body that is never closed.
+
+interface A {
+    fn m()
+
+// Expected errors:
+// error: 3:13: unclosed interface body
