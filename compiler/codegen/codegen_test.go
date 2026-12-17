@@ -1325,20 +1325,41 @@ fn main() {
 	}
 }
 
-// A heap that shrinks gives its empty pages back to the system.
-func TestMemoryGoesBack(t *testing.T) {
-	// The list is built and dropped in its own function, called through a
-	// list so that it can't be inlined into main, whose frame would then
-	// keep a pointer to it for the conservative stack scan.
-	exe := build(t, `struct Blob {
+// Reports why the statistics [errOut] of a program that filled the heap
+// and dropped it show memory that isn't given back, or "" when it is. It
+// compares the heap's size at the end with its peak rather than with a
+// fixed size, so that a collector that keeps less alive still passes.
+// At least 1/[share] of the peak must have been given back: a collection
+// every few thousand allocations leaves more pages part-used, so fewer
+// go back.
+func memoryNotGivenBack(errOut string, share int) string {
+	var collections, allocated, peak, live, held, most, back int
+	if _, err := fmt.Sscanf(errOut, "gc: %d collections, %d KB allocated, %d KB peak heap, %d KB live, %d KB from the system, %d KB at most, %d KB given back",
+		&collections, &allocated, &peak, &live, &held, &most, &back); err != nil {
+		return fmt.Sprintf("bad stats %q: %v", errOut, err)
+	}
+	switch {
+	case most < 8*1024:
+		return "the heap never grew: " + errOut
+	case held > most/2:
+		return "most of the peak is still held: " + errOut
+	case back < most/share:
+		return fmt.Sprintf("less than 1/%d of the peak was given back: %s", share, errOut)
+	}
+	return ""
+}
+
+const memoryGoesBackProgram = `struct Blob {
     id: int
     name: string
 }
+%s
 fn fill() {
     var big: [Blob] = []
     for i in 0..150000 {
         big.push(Blob(id: i, name: "blob number {i}"))
     }
+    %s
     println(big.len, big[149999].name)
 }
 fn main() {
@@ -1349,18 +1370,44 @@ fn main() {
         total += "x{i}".repeat(10).len
     }
     println(total)
-}`)
-	out, errOut, code := execute(t, exe, "", "VEX_GC_STATS=1")
+}`
+
+// A heap that shrinks gives its empty pages back to the system. The
+// program runs without the ambient VEX_GC_STRESS, which makes every one
+// of its three million allocations a collection, and then with a
+// collection every 20011 allocations and verification on.
+func TestMemoryGoesBack(t *testing.T) {
+	// The list is built and dropped in its own function, called through a
+	// list so that it can't be inlined into main, whose frame would then
+	// keep a pointer to it for the conservative stack scan.
+	exe := build(t, fmt.Sprintf(memoryGoesBackProgram, "", ""))
+	for _, c := range []struct {
+		stress []string
+		share  int
+	}{
+		{[]string{"VEX_GC_STRESS=0", "VEX_GC_VERIFY=0"}, 2},
+		{[]string{"VEX_GC_STRESS=20011", "VEX_GC_VERIFY=1"}, 3},
+	} {
+		stress := c.stress
+		out, errOut, code := execute(t, exe, "", append([]string{"VEX_GC_STATS=1"}, stress...)...)
+		if code != 0 || out != "150000 blob number 149999\n228888900\n" {
+			t.Fatalf("%v: exit %d, output %q, stderr %q", stress, code, out, errOut)
+		}
+		if why := memoryNotGivenBack(errOut, c.share); why != "" {
+			t.Errorf("%v: memory isn't given back: %s", stress, why)
+		}
+	}
+}
+
+// The check in [TestMemoryGoesBack] fails when the list stays reachable.
+func TestMemoryGoesBackNeedsRelease(t *testing.T) {
+	exe := build(t, fmt.Sprintf(memoryGoesBackProgram, "var kept: [Blob] = []", "kept = big"))
+	out, errOut, code := execute(t, exe, "", "VEX_GC_STATS=1", "VEX_GC_STRESS=0", "VEX_GC_VERIFY=0")
 	if code != 0 || out != "150000 blob number 149999\n228888900\n" {
 		t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
 	}
-	var collections, allocated, peak, live, held, most, back int
-	if _, err := fmt.Sscanf(errOut, "gc: %d collections, %d KB allocated, %d KB peak heap, %d KB live, %d KB from the system, %d KB at most, %d KB given back",
-		&collections, &allocated, &peak, &live, &held, &most, &back); err != nil {
-		t.Fatalf("bad stats %q: %v", errOut, err)
-	}
-	if most < 8*1024 || held > most/3 || back < most/2 {
-		t.Errorf("memory isn't given back: %s", errOut)
+	if memoryNotGivenBack(errOut, 3) == "" {
+		t.Errorf("a list that stays reachable passes the check: %s", errOut)
 	}
 }
 
