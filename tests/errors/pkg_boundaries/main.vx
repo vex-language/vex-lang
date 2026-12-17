@@ -1,0 +1,24 @@
+import "package:ui"
+
+struct Mine: ui.Shape {}
+
+struct Circle: ui.Round {}
+
+struct Other: ui.Open {}
+
+fn main() {
+    let k = ui.Key(name: "a", tag: 3)
+    k.count = 4
+    println(ui.hidden())
+    let g = ui.id
+    println(ui.id("a", at: "b"))
+}
+
+// error: 3:14: ui.Shape is sealed, so only types in package ui can implement it
+// error: 5:16: ui.Round is sealed, so only types in package ui can implement it
+// error: 7:15: ui.Open extends ui.Shape, which is sealed, so only types in package ui can implement it
+// error: 10:31: field 'tag' of ui.Key is internal to its package, so it isn't a parameter of the initializer here
+// error: 11:7: can't set 'count' outside the package of ui.Key: it's internal(set)
+// error: 12:13: function 'hidden' is internal to its package
+// error: 13:13: ui.id has the internal parameter 'at', so outside its package it can only be called, not used as a value
+// error: 14:24: parameter 'at' of ui.id is internal to its package, so it isn't an argument here

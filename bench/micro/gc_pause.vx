@@ -1,0 +1,190 @@
+/// Measures the collector's pauses. Builds a live heap of N binary trees
+/// of about 3 MB each (7 for 20 MB, 20 for 60 MB, 60 for 180 MB), then
+/// runs frames that each allocate short-lived trees and store young
+/// subtrees into old ones, and records the pause of every frame in which
+/// one collection ran. Three harder cases follow: frames that write into
+/// one large list of pointers, collections while many tasks are paused,
+/// and a collection at the bottom of a 50,000-frame recursion. For each
+/// case it prints, per kind of pause, the count, median, 99th percentile
+/// and longest in microseconds, and the most bytes one collection scanned.
+///
+/// Usage: gc_pause [trees] [frames]
+import "vex:os"
+import "vex:runtime"
+import "vex:time"
+
+struct Node {
+    left: Node?
+    right: Node?
+    value: int
+}
+
+fn build(depth: int) -> Node {
+    if depth == 0 {
+        return Node(left: nil, right: nil, value: 0)
+    }
+    return Node(left: build(depth - 1), right: build(depth - 1), value: depth)
+}
+
+fn check(node: Node) -> int {
+    var count = 1
+    if let l = node.left {
+        count += check(l)
+    }
+    if let r = node.right {
+        count += check(r)
+    }
+    return count
+}
+
+/// The pauses of one case, by kind.
+struct Pauses {
+    minors: [int]
+    majors: [int]
+}
+
+/// Records the pause of the frame between [before] and [after] in [p],
+/// when exactly one collection ran in it.
+fn record(p: Pauses, before: runtime.GcStats, after: runtime.GcStats) {
+    let d = after.since(before)
+    if d.collections != 1 {
+        return
+    }
+    if d.majorCollections == 1 {
+        p.majors.push(after.lastPauseNs)
+    } else {
+        p.minors.push(after.lastPauseNs)
+    }
+}
+
+fn line(kind: string, xs: [int]) -> string {
+    if xs.isEmpty {
+        return "{kind} n 0"
+    }
+    let s = xs.sorted()
+    let p99 = s[if s.len * 99 / 100 < s.len - 1 { s.len * 99 / 100 } else { s.len - 1 }]
+    return "{kind} n {s.len} p50_us {s[s.len / 2] / 1000} p99_us {p99 / 1000} max_us {s[s.len - 1] / 1000}"
+}
+
+fn report(name: string, p: Pauses, scanned: int) {
+    println("{name}: {line("minor", p.minors)}; {line("major", p.majors)}; max_scanned_kb {scanned / 1024}")
+}
+
+var seed = 12345
+
+fn next() -> int {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    return seed
+}
+
+/// The frame loop over [trees] trees for [frames] frames.
+fn frameLoop(trees: int, frames: int) -> int {
+    var live: [Node] = []
+    for _ in 0..trees {
+        live.push(build(16))
+    }
+    let p = Pauses(minors: [], majors: [])
+    let start = runtime.stats()
+    var sum = 0
+    for _ in 0..frames {
+        let before = runtime.stats()
+        for _ in 0..16 {
+            sum += check(build(10))
+        }
+        for _ in 0..64 {
+            let t = live[next() % trees]
+            if seed % 2 == 0 {
+                t.left?.left = build(2)
+            } else {
+                t.right?.right = build(2)
+            }
+        }
+        record(p, before, runtime.stats())
+    }
+    let s = runtime.stats()
+    println("frames: trees {trees} live_mb {s.liveBytes / 1048576} collections {s.since(start).collections}")
+    report("frames", p, s.maxScannedBytes)
+    let t0 = time.nanos()
+    runtime.collect()
+    println("frames: forced_major_us {(time.nanos() - t0) / 1000} last_mark_us {runtime.stats().lastMarkNs / 1000}")
+    for t in live {
+        sum += check(t)
+    }
+    return sum
+}
+
+/// Frames that write young nodes into a list of [n] pointers.
+fn bigList(n: int, frames: int) -> int {
+    var big: [Node] = []
+    for i in 0..n {
+        big.push(Node(left: nil, right: nil, value: i))
+    }
+    let p = Pauses(minors: [], majors: [])
+    var sum = 0
+    for _ in 0..frames {
+        let before = runtime.stats()
+        for _ in 0..16 {
+            sum += check(build(8))
+        }
+        for _ in 0..64 {
+            big[next() % n] = build(2)
+        }
+        record(p, before, runtime.stats())
+    }
+    report("big_list", p, runtime.stats().maxScannedBytes)
+    for x in big {
+        sum += x.value
+    }
+    return sum
+}
+
+async fn hold(i: int) -> int {
+    let mine = build(4)
+    await time.sleep(1)
+    return check(mine) + i % 2
+}
+
+/// Frames that collect while [n] tasks are paused.
+async fn pausedTasks(n: int, frames: int) -> int {
+    var tasks: [Future<int>] = []
+    for i in 0..n {
+        tasks.push(hold(i))
+    }
+    let p = Pauses(minors: [], majors: [])
+    var sum = 0
+    for _ in 0..frames {
+        let before = runtime.stats()
+        for _ in 0..16 {
+            sum += check(build(8))
+        }
+        record(p, before, runtime.stats())
+    }
+    report("paused_tasks", p, runtime.stats().maxScannedBytes)
+    for v in await all(tasks) {
+        sum += v
+    }
+    return sum
+}
+
+/// Returns the pause of a major collection [n] frames deep, each frame
+/// holding a live node.
+fn down(n: int, keep: Node) -> int {
+    if n == 0 {
+        runtime.collect()
+        return runtime.stats().lastPauseNs
+    }
+    let mine = Node(left: keep, right: nil, value: n)
+    return down(n - 1, mine) + (if mine.left == nil { 1 } else { 0 })
+}
+
+fn main() {
+    let args = os.args()
+    let trees = if args.isEmpty { 60 } else { int(args[0]) }
+    let frames = if args.len < 2 { 2000 } else { int(args[1]) }
+    var sum = frameLoop(trees, frames)
+    sum += bigList(trees * 20000, frames)
+    sum += run(pausedTasks(trees * 20, frames))
+    let deep = down(50000, Node(left: nil, right: nil, value: 0))
+    println("deep_stack: frames 50000 major_us {deep / 1000}")
+    println("gc_pause({trees}) = {sum % 1000003}")
+}

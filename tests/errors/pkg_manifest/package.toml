@@ -1,0 +1,9 @@
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+fn = { path = "x" }
+ok = { path = "x", version = "1" }
+# error: 6:1: 'fn' isn't a valid package name
+# error: 7:1: the path dependency 'ok' takes no version; it uses the files in its folder

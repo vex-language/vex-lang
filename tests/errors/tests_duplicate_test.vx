@@ -1,0 +1,7 @@
+test "same" {}
+
+test "other" {}
+
+test "same" {}
+
+// error: 5:6: a test named 'same' is already on line 1
