@@ -2,8 +2,8 @@ name: CI
 
 # Linux jobs pin ubuntu-24.04: ubuntu-latest moved to 26.04, where the
 # apt packages below differ. Moving to 26.04 is a deliberate change.
-# Before each apt-get update they drop the runner image's Microsoft
-# package lists, which apt rejects when their signing lapses.
+# Before each apt-get update they drop every package list that points at
+# packages.microsoft.com, which apt rejects when its signing lapses.
 
 # Runs on every pull request and main push except those touching only docs,
 # Markdown, demos, QA notes, assets or benchmarks; new folders are covered
@@ -59,11 +59,11 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install OpenSSL headers for vex:crypto, and SQLite and libcurl for examples/c, and Mosquitto for vex:mqtt
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft* && sudo apt-get update && sudo apt-get install -y libssl-dev libsqlite3-dev libcurl4-openssl-dev mosquitto ${{ matrix.cc }}
+        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y libssl-dev libsqlite3-dev libcurl4-openssl-dev mosquitto ${{ matrix.cc }}
       - name: Set up the linux-arm64 and linux-armv7 cross builds
         if: matrix.cc == 'clang' && runner.arch == 'X64'
         run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft* && sudo apt-get update -q && sudo apt-get install -y lld qemu-user
+          grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update -q && sudo apt-get install -y lld qemu-user
           for target in linux-arm64 linux-armv7; do
             tools/sysroot.sh $target "$RUNNER_TEMP/sysroot-$target"
           done
@@ -135,7 +135,7 @@ jobs:
           go-version-file: go.mod
       - name: Set up the linux-armv7 cross build
         run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft* && sudo apt-get update -q && sudo apt-get install -y lld qemu-user
+          grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update -q && sudo apt-get install -y lld qemu-user
           tools/sysroot.sh linux-armv7 "$RUNNER_TEMP/sysroot-linux-armv7"
           echo "VEX_SYSROOT_LINUX_ARMV7=$RUNNER_TEMP/sysroot-linux-armv7" >> "$GITHUB_ENV"
       # Two programs at a time: four emulated programs under VEX_GC_STRESS,
@@ -214,7 +214,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install OpenSSL headers for vex:crypto
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft* && sudo apt-get update && sudo apt-get install -y libssl-dev
+        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y libssl-dev
       # Under the sanitizers ./tests takes about 10 minutes, go test's
       # default limit.
       - name: Test generated programs under ASan and UBSan
@@ -247,24 +247,28 @@ jobs:
       - name: Test
         run: go test -count=1 -timeout 45m ./...
 
-  # Runs the macOS job on the macos-14 pool only when the macos-latest
-  # job never got a runner (cancelled with no steps). A job that started
-  # and then timed out or was cancelled is not retried here.
-  macos-fallback:
-    name: test (macos-14 fallback, clang)
+  # Decides whether the macOS job runs again on the macos-14 pool: only
+  # when the macos-latest job never got a runner (cancelled with no steps
+  # and a "not acquired" annotation). A job that started and then timed
+  # out or was cancelled is not retried, since that would hide a hung
+  # test. It uses always() because GitHub counts a dependency that never
+  # got a runner as a cancellation, which makes cancelled() true.
+  macos-gate:
+    name: macOS fallback check
     needs: macos
-    if: ${{ !cancelled() && needs.macos.result == 'cancelled' }}
-    runs-on: macos-14
-    timeout-minutes: 60
+    if: ${{ always() && needs.macos.result == 'cancelled' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       actions: read
       checks: read
       contents: read
-    env:
-      CC: clang
+    outputs:
+      run: ${{ steps.check.outputs.run }}
     steps:
       - uses: actions/checkout@v4
       - name: Check that the macos-latest job never started
+        id: check
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -272,7 +276,22 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
           id=$(jq -r --arg name "$name" '[.jobs[] | select(.name == $name)] | last | .id' "$RUNNER_TEMP/jobs.json")
           gh api "repos/$GITHUB_REPOSITORY/check-runs/$id/annotations" > "$RUNNER_TEMP/annotations.json"
-          tools/ci/primary-not-started.sh "$name" "$RUNNER_TEMP/jobs.json" "$RUNNER_TEMP/annotations.json"
+          if tools/ci/primary-not-started.sh "$name" "$RUNNER_TEMP/jobs.json" "$RUNNER_TEMP/annotations.json"; then
+            echo run=true >> "$GITHUB_OUTPUT"
+          fi
+
+  macos-fallback:
+    name: test (macos-14 fallback, clang)
+    needs: macos-gate
+    if: ${{ always() && needs.macos-gate.outputs.run == 'true' }}
+    runs-on: macos-14
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -300,7 +319,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install clang, lld, llvm-ar and QEMU
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft* && sudo apt-get update -q && sudo apt-get install -y clang lld llvm qemu-system-arm
+        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update -q && sudo apt-get install -y clang lld llvm qemu-system-arm
       - name: Cache the builtins for ARMv6-M
         uses: actions/cache@v4
         with:
@@ -330,6 +349,7 @@ jobs:
           tarball="$RUNNER_TEMP/renode-1.17.1.tar.gz"
           test -s "$tarball" || curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$tarball" \
             https://github.com/renode/renode/releases/download/v1.17.1/renode-1.17.1.linux-portable.tar.gz
+          echo "ac94177678f0ad8f76f0a95bb1b8ad666b448d9a71545b1a06c80b3a847f8d9c  $tarball" | sha256sum -c - || { rm -f "$tarball"; exit 1; }
           tar -xzf "$tarball" -C "$RUNNER_TEMP"
           echo "RENODE=$(echo "$RUNNER_TEMP"/renode_*/renode)" >> "$GITHUB_ENV"
       - name: Blink and read the sensor on an emulated RP2040

@@ -88,6 +88,9 @@ type File struct {
 	// along a long line don't recount the line from its start.
 	mu   sync.Mutex
 	last Pos
+
+	// Bytes scanned by [PosOf] so far.
+	work int
 }
 
 // Creates a [File] from its name and contents.
@@ -126,6 +129,14 @@ func ByteOrderMark(src string) string {
 	return ""
 }
 
+// Returns the number of bytes [PosOf] has scanned to compute columns. Tests
+// use it to check that position lookups stay linear.
+func (f *File) PosWork() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.work
+}
+
 // Returns the [Pos] for a byte offset in the file.
 func (f *File) PosOf(offset int) Pos {
 	line := sort.Search(len(f.lineStarts), func(i int) bool { return f.lineStarts[i] > offset })
@@ -139,6 +150,7 @@ func (f *File) PosOf(offset int) Pos {
 	if f.last.Line == line && f.last.Offset >= start && f.last.Offset <= offset {
 		from, col = f.last.Offset, f.last.Col
 	}
+	f.work += offset - from
 	p := Pos{Offset: offset, Line: line, Col: col + utf8.RuneCountInString(f.Src[from:offset])}
 	f.last = p
 	return p

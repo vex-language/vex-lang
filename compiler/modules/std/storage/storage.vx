@@ -5,6 +5,13 @@
 /// Each write is saved to disk before it returns, whole or not at all.
 /// Stores are SQLite databases with one table, so a crash or power cut
 /// mid-write leaves the value from before it.
+///
+/// Writes from several isolates of one program take turns. A write waits
+/// for the turn up to the 5 second busy timeout of the underlying
+/// [sqlite.Database.open], which bounds each holder's turn, not the whole
+/// line; a write also fails once its total wait passes a cap, the larger
+/// of 4 times the timeout and 30 seconds. Another process writing the same
+/// file is bounded by the timeout as a total wait.
 
 import "vex:fs"
 import "vex:json"
