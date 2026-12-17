@@ -1,0 +1,64 @@
+// Misused generics: type arguments as values, constraints, interface
+// declarations and method type arguments.
+enum Opt<T> {
+    none
+    some(value: T)
+}
+
+interface Shape<T> {
+    fn area() -> T
+    set size(v: int)
+    get size -> string => "s"
+}
+
+interface Loop: Loop {}
+interface Dup: Shape<int>, Shape<int> {}
+interface Twice {
+    fn go()
+    fn go()
+}
+
+struct Sq {
+    fn side() -> int => 1
+}
+
+fn zero<T>() -> int => 0
+fn pick<T: Bogus>(x: T) -> T => x
+fn flag<T: Sq>(x: T) -> T => x
+fn many<T: Opt<int>>(x: T) -> T => x
+
+enum Boxed<T> { one }
+typedef Boxed<T> = [T]
+
+fn show<T: Shape<int>>(x: T) {}
+fn named<T: Named>(x: T) {}
+
+interface Named {}
+
+fn main() {
+    named(Sq())
+    show(Sq())
+    let a = Opt<int>
+    let b = Shape<int>
+    let c = main<int>
+    let d = zero
+    let e: Shape<int, int>? = nil
+    let f = Sq().side<int>()
+}
+
+// error: 10:17: setter 'size' takes int, but its getter returns string
+// error: 14:17: interface Loop can't extend itself
+// error: 15:28: Shape<int> is listed twice
+// error: 18:8: 'go' is already declared on line 17
+// error: 26:12: unknown constraint 'Bogus'
+// error: 27:12: unknown constraint 'Sq'
+// error: 28:12: 'Opt<int>' is not an interface
+// error: 30:6: 'Boxed' is already declared as a typedef on line 31
+// error: 39:5: named needs T to implement Named, but Sq doesn't
+// error: 40:5: show needs T to implement Shape<int>, but Sq doesn't
+// error: 41:13: 'Opt' is a type, not a value
+// error: 42:13: 'Shape' is a type, not a value
+// error: 43:13: only generic functions can be given type arguments here
+// error: 44:13: can't tell the type of T for generic function 'zero'
+// error: 45:12: Shape takes 1 type argument, found 2
+// error: 46:23: 'side' is not generic, so it takes no type arguments

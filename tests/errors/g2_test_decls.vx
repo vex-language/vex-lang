@@ -1,0 +1,18 @@
+// Mistakes in test declarations and attributes before declarations.
+
+test "" {}
+fn a() {}
+test "returns" -> int {}
+fn b() {}
+@deprecated("old")
+test "old" {}
+@expectFatal("boom")
+fn c() {}
+fn d {}
+
+// Expected errors:
+// error: 3:6: a test needs a name
+// error: 5:16: a test can't return a value
+// error: 8:1: @deprecated can't be used here
+// error: 10:1: @expectFatal can't be used here
+// error: 11:6: expected '(', found '{'

@@ -1,0 +1,54 @@
+// Mistakes in match patterns.
+
+enum Color { red }
+
+fn a(x: Color) -> int {
+    return match x {
+        Color.red => 1
+    }
+}
+fn b(x: int) -> int {
+    return match x {
+        () => 1
+    }
+}
+fn c(x: int) -> int {
+    return match x {
+        .red => 1
+    }
+}
+fn d(x: int) -> int {
+    return match x {
+        + => 1
+    }
+}
+fn e(x: int) -> int {
+    return match x {
+        - a => 1
+    }
+}
+fn f(x: int) -> int {
+    return match x {
+        < a => 1
+    }
+}
+fn g(x: int) -> int {
+    return match x {
+        1.. a => 1
+    }
+}
+
+// Expected errors:
+// error: 7:9: patterns can't use qualified names such as Color.red
+// error: 12:9: a record pattern needs at least one field
+// error: 14:1: expected 'fn', 'struct', 'enum' or 'interface', found '}'
+// error: 17:9: patterns don't start with '.'
+// error: 19:1: expected 'fn', 'struct', 'enum' or 'interface', found '}'
+// error: 22:9: expected a pattern, found '+'
+// error: 24:1: expected 'fn', 'struct', 'enum' or 'interface', found '}'
+// error: 27:11: expected a number after '-' in a pattern, found 'a'
+// error: 29:1: expected 'fn', 'struct', 'enum' or 'interface', found '}'
+// error: 32:11: expected a literal, found 'a'
+// error: 34:1: expected 'fn', 'struct', 'enum' or 'interface', found '}'
+// error: 37:13: expected a literal, found 'a'
+// error: 39:1: expected 'fn', 'struct', 'enum' or 'interface', found '}'

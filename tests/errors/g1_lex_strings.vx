@@ -1,0 +1,13 @@
+// Strings that never close.
+
+fn main() {
+    let a = "abc
+    let b = r"raw
+    let c = "x {1 + 2
+    let d = "x {1}"y"
+}
+
+// error: 4:13: unterminated string
+// error: 5:13: unterminated string
+// error: 6:13: unterminated string interpolation
+// error: 7:21: unterminated string

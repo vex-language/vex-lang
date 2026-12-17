@@ -1,0 +1,12 @@
+// Needless syntax the parser warns about.
+
+fn main() {
+    let x = 1;
+    if (x < 1) { }
+    while (x < 1) { }
+}
+
+// Expected errors:
+// warning: 4:14: a ; isn't needed at the end of a line
+// warning: 5:8: the if condition doesn't need parentheses
+// warning: 6:11: the while condition doesn't need parentheses

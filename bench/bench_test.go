@@ -76,6 +76,7 @@ var micro = map[string]struct {
 	args []string
 	want string
 }{
+	"gc_pause":     {[]string{"1", "20"}, "gc_pause(1) = 555505"},
 	"isolates":     {[]string{"100", "3"}, "isolates(100) = 4195367"},
 	"isolate_move": {[]string{"100", "3"}, "isolate_move(100) = 33370"},
 	"json":         {[]string{"200", "3"}, "json(200) = 58921"},

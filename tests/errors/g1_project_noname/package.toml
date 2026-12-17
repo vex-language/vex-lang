@@ -1,0 +1,4 @@
+[package]
+version = "0.1.0"
+
+# error: 1:1: the project file needs a package name

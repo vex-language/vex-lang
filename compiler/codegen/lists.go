@@ -110,7 +110,7 @@ func (g *gen) listMember(e *ast.CallExpr, c *types.Call, l *types.List, cs []str
 		f, n, k, capacity, drop := g.temp(), g.temp(), g.temp(), g.temp(), g.temp()
 		tail := ""
 		if !flat(l.Elem) {
-			tail = fmt.Sprintf(" memset(&((%s*)%s->data)[%s], 0, (size_t)(%s - %s) * sizeof(%s)); vx_remember(%s->data);", elem, list, k, n, k, elem, list)
+			tail = fmt.Sprintf(" vx_pre_write_range(%s->data, (size_t)%s * sizeof(%s), (size_t)%s * sizeof(%s)); memset(&((%s*)%s->data)[%s], 0, (size_t)(%s - %s) * sizeof(%s)); vx_remember(%s->data);", list, k, elem, n, elem, elem, list, k, n, k, elem, list)
 		}
 		return fmt.Sprintf("({ vx_list *%s = vx_list_mut(%s, %d); vx_fn %s = %s; int64_t %s = %s->len, %s = %s->cap, %s = 0; "+
 			"bool %s_small[256], *%s = %s <= 256 ? %s_small : vx_alloc_atomic((size_t)%s); %s->cap = VX_CAP_REMOVING; "+
@@ -147,9 +147,9 @@ func (g *gen) listMember(e *ast.CallExpr, c *types.Call, l *types.List, cs []str
 		}
 		n := g.temp()
 		return fmt.Sprintf("({ vx_list *%s = %s; vx_str %s = %s; %s vx_str *%s = vx_alloc_t(sizeof(vx_str) * (size_t)(2 * %s + 1), VX_PM_STR, sizeof(vx_str)); int %s = 0; "+
-			"for (int64_t %s = 0; %s < %s; %s++) { if (%s > 0) %s[%s++] = %s; %s[%s++] = %s; vx_remember(%s); } %s vx_str_join(%s, %s); })",
+			"for (int64_t %s = 0; %s < %s; %s++) { if (%s > 0) { %s %s++; } %s %s++; } %s vx_str_join(%s, %s); })",
 			list, cs[0], sep, separator, shareList(list, elem, n, data, old), parts, n, k,
-			i, i, n, i, i, parts, k, sep, parts, k, show(l.Elem, data+"["+i+"]"), parts, done, k, parts)
+			i, i, n, i, i, heapStore(parts, parts+"["+k+"]", sep, false), k, heapStore(parts, parts+"["+k+"]", show(l.Elem, data+"["+i+"]"), false), k, done, k, parts)
 	case "clear":
 		return fmt.Sprintf("vx_list_clear(vx_list_mut(%s, %d))", cs[0], line)
 	case "min", "max":
