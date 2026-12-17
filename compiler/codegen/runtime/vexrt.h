@@ -443,9 +443,9 @@ typedef struct {
 // allocations.
 #define VX_PRE_SEEN 16
 
-// The phases of a collection that vex:runtime times: clearing marks,
-// reading the remembered set and scanning the stack, marking from the
-// other roots, sweeping, and returning pages to the system.
+// The phases of a collection that vex:runtime times: reading the
+// remembered set, clearing marks and scanning the stack; marking from the
+// other roots; sweeping; and returning pages to the system.
 #define VX_PHASES 4
 
 // The buckets of the pause histogram: four to an octave of nanoseconds,

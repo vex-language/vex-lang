@@ -182,6 +182,8 @@ The verifier only finds a missing barrier when a test happens to exercise it. So
 
 Checks 1 to 3 can land with the barrier itself, before any behaviour changes; check 4 needs incremental marking, behind the flag.
 
+**What the static checks can't see.** Check 2 matches stores through `->f_`, `->c` and `->u.c_`; it does not see element stores (`data[i]`), box stores and other stores through a dereferenced pointer (`*p = v`) in generated code. Check 1 matches `vx_remember`, `memmove`, `memcpy` and `vx_realloc`; it does not see a plain pointer assignment in the runtime (`obj->field = ptr`). For those stores the only cover is check 3 and check 4 (`VEX_GC_STRESS` with `VEX_GC_VERIFY`) on the paths the tests exercise; a missing barrier on a path no test runs is not found.
+
 ## 4. Root scanning and stacks
 
 **Stacks stay conservative; objects stay precise.** The reasons in memory.md still hold: precise stacks need a shadow stack (13 to 27% measured) or stack maps a C compiler doesn't give, and a non-moving collector gains nothing from them.
