@@ -1,0 +1,47 @@
+// Top-level and static declarations that clash or aren't allowed, plus
+// misused methods and local functions.
+struct Item {
+    n: int
+}
+
+struct Holder<T> {
+    static const size = 1
+    value: T
+}
+
+enum Kind<T> {
+    one
+    static const count = 1
+}
+
+extension Holder {
+    static const extra = 1
+}
+
+extension Kind {
+    static const more = 1
+}
+
+extension<T> [T] {
+    fn tagged<U>() -> int => 1
+}
+
+interface Task {
+    fn run() {
+        fn missing()
+    }
+}
+
+const Item = 1
+
+fn main() {
+    let f = [1].tagged
+}
+
+// error: 8:18: a generic struct can't have constants
+// error: 14:18: a generic enum can't have constants
+// error: 18:18: a generic struct can't have constants
+// error: 22:18: a generic enum can't have constants
+// error: 31:12: local function 'missing' has no body
+// error: 35:7: 'Item' is already declared on line 3
+// error: 38:17: generic method 'tagged' can't be used as a value

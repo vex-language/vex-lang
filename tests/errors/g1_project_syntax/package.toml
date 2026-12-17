@@ -1,0 +1,5 @@
+[package]
+name = "g1syntax"
+bogus = 1
+
+# error: 3:9: the value of 'bogus' must be a string in quotes

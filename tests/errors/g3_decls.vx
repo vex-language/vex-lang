@@ -1,0 +1,33 @@
+// Mistakes in extensions, typedefs, constants and attributes.
+
+extension int {
+    count: int = 0
+    pub(set) other: int = 0
+}
+
+let total
+
+const limit
+
+typedef Id int
+
+struct S {
+    @expectFatal("x")
+    fn f() {}
+}
+
+@ 5
+fn g() {}
+
+@expectFatal @expectFatal
+test "twice" {}
+
+// Expected errors:
+// error: 4:5: extensions can't add fields
+// error: 5:5: extensions can't add fields
+// error: 8:10: 'let total' needs a value
+// error: 10:12: expected '=' after the constant's name, found end of line
+// error: 12:12: expected '=' after the type's name, found 'int'
+// error: 15:5: @expectFatal can't be used here
+// error: 19:3: expected an attribute name after '@', found number 5
+// error: 22:15: @expectFatal is written twice

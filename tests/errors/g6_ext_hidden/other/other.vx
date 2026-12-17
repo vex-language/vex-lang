@@ -1,0 +1,4 @@
+import "../ext"
+import "../lib"
+
+pub fn make() -> lib.Point => lib.Point(x: 1)

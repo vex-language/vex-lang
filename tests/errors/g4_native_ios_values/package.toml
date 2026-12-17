@@ -1,0 +1,12 @@
+[package]
+name = "g4_native_ios_values"
+owns = ["maps"]
+
+[native.ios]
+swift-packages = [{ url = "https://a.org/x", version = "^1.0", products = ["A"] }]
+info-plist = "text"
+placeholders = { a = "$X", a = "$Y" }
+
+# error: 6:56: '^1.0' is a range; native versions are exact, such as "1.0"
+# error: 7:14: the value of 'info-plist' must be a table
+# error: 8:28: 'a' is given twice in 'placeholders'

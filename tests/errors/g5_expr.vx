@@ -1,0 +1,75 @@
+// Mistakes in expressions: literals, names, operators.
+
+extern type Db
+
+struct Point { x: int }
+struct Box<T> { v: T }
+interface Shape { fn area() -> int }
+interface Holder<T> { fn get() -> T }
+enum Color { red, green }
+
+struct Level {
+    raw: int = 0
+    set level(value: int) { raw = value }
+
+    fn read() -> int {
+        return level
+    }
+}
+
+fn noValue() {}
+
+fn use(x: int) {}
+
+fn main() {
+    println(9223372036854775808)
+    println("a {noValue()} b")
+    println(self)
+    use(Point)
+    use(Box)
+    use(Shape)
+    use(Holder)
+    use(Db)
+    use(Color)
+    use(int)
+    use(println)
+    let early = later
+    fn later() {}
+    later()
+    println(early)
+    println([1, noValue()])
+    println(!1)
+    println(-"a")
+    println(1 && true)
+    println(true || "x")
+    println(noValue() == noValue())
+    println(1 < "a")
+    println(1 &+ 2.5)
+    println(1.5 &* 2)
+    println(Level().level)
+}
+
+// Expected errors:
+// error: 16:16: 'level' has a setter but no getter, so it can't be read
+// error: 25:13: number 9223372036854775808 is too big for int
+// error: 26:17: this expression has no value to put in a string
+// error: 27:13: 'self' can only be used inside a method
+// error: 28:9: 'Point' is a type, not a value
+// error: 29:9: 'Box' is a type, not a value
+// error: 30:9: 'Shape' is a type, not a value
+// error: 31:9: 'Holder' is a type, not a value
+// error: 32:9: 'Db' is a type, not a value
+// error: 33:9: 'Color' is a type, not a value
+// error: 34:9: 'int' is a type, not a value
+// error: 35:9: built-in function 'println' must be called
+// error: 36:17: local function 'later' is used before it is declared
+// error: 40:17: this expression has no value
+// error: 41:14: '!' needs a bool, found int
+// error: 42:14: '-' needs a number, found string
+// error: 43:13: '&&' needs bool on both sides, found int
+// error: 44:21: '||' needs bool on both sides, found string
+// error: 45:13: '==' can't be used on an expression with no value
+// error: 46:13: can't compare int with string
+// error: 47:13: '&+' works only on int, found float and float
+// error: 48:13: '&*' works only on int, found float and float
+// error: 49:21: 'level' has a setter but no getter, so it can't be read

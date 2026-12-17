@@ -1,0 +1,4 @@
+/// A struct that other modules extend.
+pub struct Point {
+    pub x: int
+}
