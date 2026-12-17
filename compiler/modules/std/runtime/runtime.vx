@@ -40,9 +40,36 @@ pub struct GcStats {
     /// The pause no more than 1 in 100 collections exceeded, in
     /// nanoseconds, estimated to within a fifth.
     pub p99PauseNs: int
+    /// The longest pause of a minor collection, in nanoseconds.
+    pub maxMinorPauseNs: int
+    /// The longest pause of a major collection, in nanoseconds.
+    pub maxMajorPauseNs: int
+    /// The nanoseconds the last collection spent clearing marks, reading
+    /// the objects written since the one before and scanning the stack.
+    pub lastClearNs: int
+    /// The nanoseconds the last collection spent marking from the roots.
+    pub lastMarkNs: int
+    /// The nanoseconds the last collection spent sweeping.
+    pub lastSweepNs: int
+    /// The nanoseconds the last collection spent returning memory to the
+    /// system.
+    pub lastReleaseNs: int
+    /// The longest [lastClearNs] of any collection.
+    pub maxClearNs: int
+    /// The longest [lastMarkNs] of any collection.
+    pub maxMarkNs: int
+    /// The longest [lastSweepNs] of any collection.
+    pub maxSweepNs: int
+    /// The longest [lastReleaseNs] of any collection.
+    pub maxReleaseNs: int
+    /// The bytes of objects marking scanned, counted from the start of the
+    /// isolate.
+    pub scannedBytes: int
+    /// The most bytes of objects one collection scanned.
+    pub maxScannedBytes: int
 
     /// Returns the counts between [earlier] and this snapshot, keeping
-    /// this snapshot's [liveBytes], [heapBytes] and pauses.
+    /// this snapshot's [liveBytes], [heapBytes], pauses and phase times.
     pub fn since(earlier: GcStats) -> GcStats => GcStats(
         allocations: allocations - earlier.allocations,
         allocatedBytes: allocatedBytes - earlier.allocatedBytes,
@@ -55,6 +82,18 @@ pub struct GcStats {
         lastPauseNs: lastPauseNs,
         maxPauseNs: maxPauseNs,
         p99PauseNs: p99PauseNs,
+        maxMinorPauseNs: maxMinorPauseNs,
+        maxMajorPauseNs: maxMajorPauseNs,
+        lastClearNs: lastClearNs,
+        lastMarkNs: lastMarkNs,
+        lastSweepNs: lastSweepNs,
+        lastReleaseNs: lastReleaseNs,
+        maxClearNs: maxClearNs,
+        maxMarkNs: maxMarkNs,
+        maxSweepNs: maxSweepNs,
+        maxReleaseNs: maxReleaseNs,
+        scannedBytes: scannedBytes - earlier.scannedBytes,
+        maxScannedBytes: maxScannedBytes,
     )
 }
 
@@ -91,6 +130,18 @@ pub fn stats() -> GcStats {
         lastPauseNs: cStat(8),
         maxPauseNs: cStat(9),
         p99PauseNs: cStat(10),
+        maxMinorPauseNs: cStat(11),
+        maxMajorPauseNs: cStat(12),
+        lastClearNs: cStat(13),
+        lastMarkNs: cStat(14),
+        lastSweepNs: cStat(15),
+        lastReleaseNs: cStat(16),
+        maxClearNs: cStat(17),
+        maxMarkNs: cStat(18),
+        maxSweepNs: cStat(19),
+        maxReleaseNs: cStat(20),
+        scannedBytes: cStat(21),
+        maxScannedBytes: cStat(22),
     )
     cStatsEnd()
     return s

@@ -48,12 +48,14 @@ func (g *gen) streamFunction(f *types.Func) {
 	g.line("    vx_future_done(a->s->done, NULL);")
 	g.line("}")
 	g.line("VX_PFN vx_stream *%s(%s) {", name, strings.Join(sig, ", "))
+	// The stream comes first, so the argument block is new while it is
+	// filled and needs no barrier.
+	g.line("    vx_stream *vx_as = vx_stream_new(%s, %s);", valueSize(elem), layoutOf(elem))
 	g.line("    ar_%s *a = vx_alloc_obj(sizeof(ar_%s), VXPM_ar_%s);", name, name, name)
 	for _, n := range ns {
 		g.line("    a->%s = %s;", n, n)
 	}
-	g.line("    a->s = vx_stream_new(%s, %s);", valueSize(elem), layoutOf(elem))
-	g.line("    vx_remember(a);")
+	g.line("    a->s = vx_as;")
 	g.line("    vx_stream_start(a->s, en_%s, a);", name)
 	g.line("    return a->s;")
 	g.line("}")

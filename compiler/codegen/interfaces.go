@@ -113,10 +113,10 @@ func (g *gen) descriptor(t implementer) {
 			case f != nil:
 				g.thunk(thunk, im, func(args []string) string {
 					store := fmt.Sprintf("%s *o = self; ", t.ctype)
-					set := fmt.Sprintf("o->f_%s = %s;", f.Name, args[1])
-					if !flat(f.Type) {
-						set += " vx_remember(o);"
-					}
+					// Flat fields get the barrier too: it costs a few
+					// instructions, is correct for any value, and keeps
+					// every field store inside heapStore.
+					set := heapStore("o", "o->f_"+f.Name, args[1], false)
 					if f.DidSet == nil {
 						return store + set
 					}
