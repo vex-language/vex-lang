@@ -1,0 +1,7 @@
+// An extension body that is never closed.
+
+extension int {
+    fn twice() -> int => self * 2
+
+// Expected errors:
+// error: 3:15: unclosed extension body

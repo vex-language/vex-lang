@@ -1,0 +1,8 @@
+// A multi-line string that never closes.
+
+fn main() {
+    let a = """
+    text
+}
+
+// error: 4:13: unterminated multi-line string

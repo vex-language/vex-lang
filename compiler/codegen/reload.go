@@ -145,10 +145,10 @@ func (g *gen) snapshotter(t types.Type) string {
 		for _, f := range t.Fields {
 			c := g.snapshotter(f.Type)
 			fmt.Fprintf(&snp, " snp_%s(s, v->f_%s);", c, f.Name)
-			fmt.Fprintf(&rst, " o->f_%s = rst_%s(r); vx_remember(o);", f.Name, c)
+			fmt.Fprintf(&rst, " %s", heapStore("o", "o->f_"+f.Name, "rst_"+c+"(r)", false))
 		}
 		for i, v := range g.debugDefaults(t) {
-			fmt.Fprintf(&rst, " o->f_%s = %s; vx_remember(o);", t.DebugFields[i].Name, v)
+			fmt.Fprintf(&rst, " %s", heapStore("o", "o->f_"+t.DebugFields[i].Name, v, false))
 		}
 		rst.WriteString(" return o;")
 	case *types.Enum:
@@ -179,7 +179,7 @@ func (g *gen) snapshotter(t types.Type) string {
 			for _, f := range cs.Fields {
 				c := g.snapshotter(f.Type)
 				fmt.Fprintf(&snp, " snp_%s(s, v->u.c_%s.f_%s);", c, cs.Name, f.Name)
-				fmt.Fprintf(&rst, " o->u.c_%s.f_%s = rst_%s(r); vx_remember(o);", cs.Name, f.Name, c)
+				fmt.Fprintf(&rst, " %s", heapStore("o", "o->u.c_"+cs.Name+".f_"+f.Name, "rst_"+c+"(r)", false))
 			}
 			snp.WriteString(" break;")
 			rst.WriteString(" break;")

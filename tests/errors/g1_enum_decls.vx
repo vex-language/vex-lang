@@ -1,0 +1,47 @@
+// Enum declarations that clash with other names.
+
+struct Point {
+    x: int
+}
+
+enum Point {
+    a
+}
+
+enum Color {
+    red
+    green
+    red
+}
+
+enum Color {
+    blue
+}
+
+enum Shape {
+    circle(radius: int, radius: int)
+    square
+
+    fn square() {}
+    fn name() {}
+    fn name() {}
+}
+
+enum Option<T> {
+    some(value: T)
+    none
+}
+
+enum Option {
+    other
+}
+
+fn main() {}
+
+// error: 7:6: 'Point' is already declared as a struct on line 3
+// error: 14:5: case 'red' is already declared on line 12
+// error: 17:6: enum 'Color' is already declared on line 11
+// error: 22:25: case value 'radius' is declared twice
+// error: 25:8: 'square' is already a case of Shape
+// error: 27:8: 'name' is already declared on line 26
+// error: 35:6: enum 'Option' is already declared on line 30

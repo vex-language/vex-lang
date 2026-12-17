@@ -1,0 +1,8 @@
+// An import with an empty path.
+
+import ""
+
+fn main() {}
+
+// Expected errors:
+// error: 3:8: empty import path

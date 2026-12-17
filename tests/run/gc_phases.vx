@@ -1,0 +1,25 @@
+// The collector's phase counters: a forced major collection marks the
+// live lists, and its phases fit inside its pause.
+// stress: 5000
+import "vex:runtime"
+
+fn main() {
+    var keep: [[int]] = []
+    for i in 0..20000 {
+        keep.push([i, i + 1])
+    }
+    let before = runtime.stats()
+    runtime.collect()
+    let s = runtime.stats()
+    let d = s.since(before)
+    let phases = s.lastClearNs + s.lastMarkNs + s.lastSweepNs + s.lastReleaseNs
+    println("major: {d.majorCollections}")
+    println("phases fit the pause: {phases >= 0 && phases <= s.lastPauseNs}")
+    println("each phase counted: {s.lastClearNs >= 0 && s.lastMarkNs >= 0 && s.lastSweepNs >= 0 && s.lastReleaseNs >= 0}")
+    println("longest phases: {s.maxClearNs >= s.lastClearNs && s.maxMarkNs >= s.lastMarkNs && s.maxSweepNs >= s.lastSweepNs && s.maxReleaseNs >= s.lastReleaseNs}")
+    println("longest major: {s.maxMajorPauseNs >= s.lastPauseNs && s.maxMajorPauseNs <= s.maxPauseNs}")
+    println("longest minor: {s.maxMinorPauseNs <= s.maxPauseNs}")
+    println("scanned: {d.scannedBytes >= 20000 * 32}")
+    println("most in one: {s.maxScannedBytes >= d.scannedBytes && s.maxScannedBytes <= s.scannedBytes}")
+    println("kept: {keep.len} {keep[19999][1]}")
+}

@@ -1,0 +1,33 @@
+// Mistakes inside enum bodies.
+
+interface Shape {}
+
+enum A: Shape, int {
+    a
+}
+
+enum B {
+    static x
+    const k = 1
+    set name(v: int) {}
+    pub c
+    "text"
+    d: int
+    e(v)
+    f(v: int = 1)
+    g 5
+    lazy let h: int = 1
+}
+
+// Expected errors:
+// error: 5:16: the raw type must come before the interfaces
+// error: 10:12: expected 'fn', 'const', 'let' or 'var' after 'static', found 'x'
+// error: 11:5: a const inside an enum must be static
+// error: 12:5: enums can't have setters, since their values never change
+// error: 13:9: cases can't be marked pub
+// error: 14:5: expected a case or method, found a string
+// error: 15:6: enum cases don't have a type
+// error: 16:8: case value 'v' needs a type
+// error: 17:14: case values can't have default values
+// error: 18:7: expected end of case, found number 5
+// error: 19:5: enums can't have lazy fields: their cases have nowhere to keep the value
