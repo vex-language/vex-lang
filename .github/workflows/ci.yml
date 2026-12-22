@@ -238,6 +238,7 @@ jobs:
     timeout-minutes: 60
     env:
       CC: clang
+      TEST_TIMEOUT: 45m
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -253,7 +254,7 @@ jobs:
           xcrun --find swiftc
           xcrun --sdk iphonesimulator --show-sdk-path
       - name: Test
-        run: go test -count=1 -timeout 45m ./...
+        run: go test -count=1 -timeout "$TEST_TIMEOUT" ./...
 
   # Decides whether the macOS job runs again on the Intel macOS pool: only
   # when the macos-latest job never got a runner (cancelled with no steps
@@ -296,11 +297,14 @@ jobs:
     needs: macos-gate
     if: ${{ always() && needs.macos-gate.outputs.run == 'true' }}
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    # Intel runners are slower: cmd/vex alone took more than 45 minutes
+    # there (run 51058366289).
+    timeout-minutes: 120
     permissions:
       contents: read
     env:
       CC: clang
+      TEST_TIMEOUT: 90m
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -316,7 +320,7 @@ jobs:
           xcrun --find swiftc
           xcrun --sdk iphonesimulator --show-sdk-path
       - name: Test
-        run: go test -count=1 -timeout 45m ./...
+        run: go test -count=1 -timeout "$TEST_TIMEOUT" ./...
 
   microcontroller:
     name: microcontroller (qemu, renode)
