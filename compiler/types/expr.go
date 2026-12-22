@@ -109,7 +109,7 @@ func (c *checker) exprType(e ast.Expr, want Type) Type {
 		for i, x := range e.Exprs {
 			t := c.expr(x, nil)
 			if !printable(t) {
-				c.errorAt(x, "", "this expression has no value to put in a string")
+				c.errorAt(x, "", "%s has no value to put in a string", c.valueless(x))
 			} else if i < len(e.Specs) && e.Specs[i] != nil {
 				c.formatSpec(e.Specs[i], t)
 			}
@@ -464,7 +464,7 @@ func (c *checker) listLit(e *ast.ListLit, want Type) Type {
 		}
 		t := c.expr(x, elem)
 		if t == Void {
-			c.errorAt(x, "", "this expression has no value")
+			c.errorAt(x, "", "%s has no value", c.valueless(x))
 			continue
 		}
 		if elem == nil || elem == Invalid {
@@ -706,17 +706,13 @@ func (c *checker) binary(e *ast.BinaryExpr, want Type) Type {
 		case x == Bool && y == Bool && e.Op == lexer.Pipe:
 			hint = "use || for logical or"
 		}
-		if bitwise(e.Op) {
-			// An int literal beside a float has already become a float, so
-			// only the operand that isn't an int is named.
-			bad := x
-			if x == Int {
-				bad = y
-			}
-			c.errorAt(e, hint, "'%s' works only on int, found %s", op, bad)
-			return Invalid
+		// An int literal beside a float has already become a float, so
+		// only the operand that isn't an int is named.
+		bad := x
+		if x == Int {
+			bad = y
 		}
-		c.errorAt(e, hint, "'%s' works only on int, found %s and %s", op, x, y)
+		c.errorAt(e, hint, "'%s' works only on int, found %s", op, bad)
 		return Invalid
 	}
 	if Identical(x, y) {

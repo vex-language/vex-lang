@@ -32,7 +32,7 @@ fn main() {
 fn takes(xs: [int]) {}
 
 // Expected errors:
-// error: 10:25: this expression has no value to add
+// error: 10:25: noValue() has no value to add
 // error: 11:28: this [int] may be nil
 // error: 12:14: '...?' needs an optional, found [int]
 // error: 13:33: can't add the elements of a list to a map

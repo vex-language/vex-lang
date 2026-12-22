@@ -296,7 +296,7 @@ func TestErrors(t *testing.T) {
 		{"interpolation in format spec", `"{x:{w}}"`, "1:5", "a format spec can't contain an interpolation", "write the width and precision as numbers, as in {x:8.2}"},
 		{"dollar", "a $ b", "1:3", `unexpected character '$'`, ""},
 		{"single quotes", "'hi'", "1:1", "single quotes are not used for strings", `strings use double quotes: "text"`},
-		{"lone single quote", "it's", "1:3", "unexpected character '", `strings use double quotes: "text"`},
+		{"lone single quote", "it's", "1:3", "unexpected single quote", `strings use double quotes: "text"`},
 		{"hash comment", "# hi", "1:1", `unexpected character '#'`, "comments start with //"},
 		{"curly quotes", "“hi”", "1:1", `unexpected character '“'`, `use straight quotes: "text"`},
 		{"unicode name", "let ñ = 1", "1:5", `unexpected character 'ñ'`, "names may use only ASCII letters, digits and _"},

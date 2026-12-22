@@ -119,7 +119,7 @@ func (c *checker) mapLit(e *ast.MapLit, want Type) Type {
 		}
 		vt := c.expr(e.Values[i], value)
 		if vt == Void {
-			c.errorAt(e.Values[i], "", "this expression has no value")
+			c.errorAt(e.Values[i], "", "%s has no value", c.valueless(e.Values[i]))
 			continue
 		}
 		if value == nil || value == Invalid {

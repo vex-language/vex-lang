@@ -213,7 +213,7 @@ func fitsRecord(want, got *Record) bool {
 // that is missing.
 func (c *checker) recordValue(x ast.Expr, t Type) Type {
 	if t == Void {
-		c.errorAt(x, "", "this expression has no value to store in a record")
+		c.errorAt(x, "", "%s has no value to store in a record", c.valueless(x))
 		return Invalid
 	}
 	if _, ok := x.(*ast.NilLit); ok && t == Invalid {

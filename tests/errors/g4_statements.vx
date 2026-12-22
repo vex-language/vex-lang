@@ -67,7 +67,7 @@ fn main() {}
 // error: 30:9: a map loop takes the key and the value as two names, not a pattern
 // error: 37:13: can't change 'text': names bound by a match pattern can't be changed
 // error: 43:5: missing return value: give must return int
-// error: 47:13: this expression has no value to store
-// error: 49:9: this expression has no value
+// error: 47:13: nothing() has no value to store
+// error: 49:9: nothing() has no value
 // warning: 56:5: this future can fail, but nothing waits for it
 // warning: 58:5: this code is never reached

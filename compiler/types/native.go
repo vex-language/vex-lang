@@ -18,7 +18,7 @@ var cNumbers = map[string]string{
 }
 
 func (c *checker) declareHandle(d *ast.ExternTypeDecl) {
-	if c.reserved(d.Name, "an extern type") || c.taken(d.Name) {
+	if c.reserved(d.Name, "an extern type") || c.taken(d.Name, "an extern type") {
 		return
 	}
 	if cNumbers[d.Name.Name] != "" {

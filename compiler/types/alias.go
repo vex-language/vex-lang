@@ -18,7 +18,7 @@ type typeAlias struct {
 
 // Registers the alias [d], whose type is resolved when first used.
 func (c *checker) declareAlias(d *ast.TypeAliasDecl) {
-	if c.reserved(d.Name, "a type") || c.taken(d.Name) || c.ifaceTaken(d.Name) {
+	if c.reserved(d.Name, "a type") || c.taken(d.Name, "a typedef") || c.ifaceTaken(d.Name, "a typedef") {
 		return
 	}
 	a := &typeAlias{decl: d}

@@ -12,7 +12,7 @@ import (
 
 func (c *checker) declareEnum(ed *ast.EnumDecl) {
 	e := &Enum{Name: ed.Name.Name, Module: c.mod, Decl: ed}
-	if c.reserved(ed.Name, "an enum") || c.ifaceTaken(ed.Name) {
+	if c.reserved(ed.Name, "an enum") || c.ifaceTaken(ed.Name, "an enum") {
 		return
 	}
 	if prev := c.structs[e.Name]; prev != nil {

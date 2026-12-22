@@ -699,7 +699,10 @@ func (p *parser) funcDecl(static bool) *ast.FuncDecl {
 	}
 	fn := &ast.FuncDecl{Name: p.ident("a function name"), Static: static, Async: async}
 	fn.TypeParams = p.typeParams()
-	open := p.expect(lexer.LParen)
+	if !p.at(lexer.LParen) {
+		p.fail(p.tok(), "", "expected '(' to start the parameters of %s, found %s", fn.Name.Name, describe(p.tok()))
+	}
+	open := p.next()
 	p.list(open, lexer.RParen, func() {
 		if fn.Variadic {
 			p.fail(p.tok(), "move '...' to the end", "'...' must be the last parameter")
@@ -784,7 +787,7 @@ func (p *parser) externType() *ast.ExternTypeDecl {
 	d.CName = p.cName()
 	if t := p.tok(); t.Kind == lexer.Ident && t.Text == "release" {
 		p.next()
-		d.Release = p.cString(`e.g. release "sqlite3_close"`, "the C function that releases it")
+		d.Release = p.cString(`e.g. release "sqlite3_close"`, "the name of the C release function")
 	}
 	d.Span = p.span(start)
 	return d
@@ -982,7 +985,10 @@ func (p *parser) structRest(start diag.Pos, what string) *ast.StructDecl {
 	s := &ast.StructDecl{Name: p.ident(what)}
 	s.TypeParams = p.typeParams()
 	s.Interfaces = p.ifaceList()
-	open := p.expect(lexer.LBrace)
+	if !p.at(lexer.LBrace) {
+		p.fail(p.tok(), "", "expected '{' to start the body of %s, found %s", s.Name.Name, describe(p.tok()))
+	}
+	open := p.next()
 	for {
 		for p.at(lexer.Semi) || p.at(lexer.Comma) {
 			p.next()
@@ -2222,7 +2228,7 @@ func (p *parser) stmt() ast.Stmt {
 	case lexer.Throw:
 		p.next()
 		if p.at(lexer.Semi) || p.at(lexer.RBrace) {
-			p.fail(p.tok(), `e.g. throw Error("file not found")`, "throw needs an error to throw")
+			p.fail(t, `e.g. throw Error("file not found")`, "throw needs an error to throw")
 		}
 		value := p.expr()
 		return &ast.ThrowStmt{Value: value, Span: p.span(t.Pos)}

@@ -420,10 +420,27 @@ func elementHint(want, got Type, kind string) string {
 	return ""
 }
 
+// Returns how errors name the valueless expression [n]: the call, such
+// as `nothing()`, or "this expression".
+func (c *checker) valueless(n ast.Node) string {
+	if t, ok := n.(*ast.TryExpr); ok {
+		n = t.X
+	}
+	call, ok := n.(*ast.CallExpr)
+	if !ok {
+		return "this expression"
+	}
+	fn := c.file.Src[call.Fn.Pos().Offset:call.Fn.EndOffset()]
+	if len(call.Args) > 0 || call.Trailing != nil {
+		return fn + "(...)"
+	}
+	return fn + "()"
+}
+
 // Checks that a [got] value can be used where [want] is expected.
 func (c *checker) assignable(want, got Type, n ast.Node, what string) {
 	if got == Void {
-		c.errorAt(n, "", "this expression has no value")
+		c.errorAt(n, "", "%s has no value", c.valueless(n))
 		return
 	}
 	if !assignableType(want, got) {
@@ -609,7 +626,7 @@ func (c *checker) collect() {
 
 func (c *checker) declareStruct(sd *ast.StructDecl) {
 	s := &Struct{Name: sd.Name.Name, Module: c.mod, Decl: sd, identity: c.listsIdentity(sd.Interfaces)}
-	if c.reserved(sd.Name, "a struct") || c.ifaceTaken(sd.Name) {
+	if c.reserved(sd.Name, "a struct") || c.ifaceTaken(sd.Name, "a struct") {
 		return
 	}
 	if prev := c.structs[s.Name]; prev != nil {
@@ -627,7 +644,7 @@ func (c *checker) declareStruct(sd *ast.StructDecl) {
 func (c *checker) declareFunc(fd *ast.FuncDecl) {
 	f := &Func{Name: fd.Name.Name, Module: c.mod, Decl: fd}
 	c.info.FuncOf[fd] = f
-	if c.reserved(fd.Name, "a function") || c.ifaceTaken(fd.Name) {
+	if c.reserved(fd.Name, "a function") || c.ifaceTaken(fd.Name, "a function") {
 		return
 	}
 	switch {
@@ -779,25 +796,26 @@ func (c *checker) memberTaken(s *Struct, md *ast.FuncDecl) bool {
 	return false
 }
 
-// Reports, and returns true, if [id] names an interface.
-func (c *checker) ifaceTaken(id *ast.Ident) bool {
-	if i := c.interfaces[id.Name]; i != nil {
-		c.errorAt(id, "", "'%s' is already declared as an interface on line %d", id.Name, i.Decl.Pos().Line)
-		return true
+// Reports, and returns true, if [id], which declares [kind], names an
+// interface, an extern type or a typedef.
+func (c *checker) ifaceTaken(id *ast.Ident, kind string) bool {
+	var d ast.Node
+	var prev *ast.Ident
+	what := ""
+	switch name := id.Name; {
+	case c.interfaces[name] != nil:
+		d, prev, what = c.interfaces[name].Decl, c.interfaces[name].Decl.Name, "an interface"
+	case c.genIfaces[name] != nil:
+		d, prev, what = c.genIfaces[name].decl, c.genIfaces[name].decl.Name, "an interface"
+	case c.handles[name] != nil:
+		d, prev, what = c.handles[name].Decl, c.handles[name].Decl.Name, "an extern type"
+	case c.aliases[name] != nil:
+		d, prev, what = c.aliases[name].decl, c.aliases[name].decl.Name, "a typedef"
+	default:
+		return false
 	}
-	if g := c.genIfaces[id.Name]; g != nil {
-		c.errorAt(id, "", "'%s' is already declared as an interface on line %d", id.Name, g.decl.Pos().Line)
-		return true
-	}
-	if h := c.handles[id.Name]; h != nil {
-		c.errorAt(id, "", "'%s' is already declared as an extern type on line %d", id.Name, h.Decl.Pos().Line)
-		return true
-	}
-	if a := c.aliases[id.Name]; a != nil {
-		c.errorAt(id, "", "'%s' is already declared as a typedef on line %d", id.Name, a.decl.Pos().Line)
-		return true
-	}
-	return false
+	c.nameClash(id, kind, d, prev, what)
+	return true
 }
 
 // Resolves the parameter and result types of [f].
@@ -1442,7 +1460,7 @@ func (c *checker) stmt(s ast.Stmt) {
 		}
 		t := c.expr(s.Value, want)
 		if t == Void {
-			c.errorAt(s.Value, "", "this expression has no value to store")
+			c.errorAt(s.Value, "", "%s has no value to store", c.valueless(s.Value))
 			t = Invalid
 		}
 		if want != nil {

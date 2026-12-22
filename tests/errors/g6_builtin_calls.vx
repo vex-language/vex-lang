@@ -53,7 +53,7 @@ fn main() {}
 // error: 26:13: AnyHashable takes one value
 // error: 27:28: AnyHashable doesn't take a trailing block
 // error: 31:34: reload.snapshot takes one type argument
-// error: 32:29: this expression has no value
+// error: 32:29: nothing() has no value
 // error: 33:13: reload.restore takes the Bytes a snapshot gave
 // error: 34:15: isSubset takes one set or list
 // error: 35:15: union takes one set or list

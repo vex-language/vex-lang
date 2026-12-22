@@ -158,7 +158,7 @@ func (c *checker) elemValue(x ast.Expr, want Type) Type {
 func (c *checker) entryType(slot *Type, t Type, n ast.Expr, what string) {
 	switch {
 	case t == Void:
-		c.errorAt(n, "each line of a builder block adds its value; move calls without one out of the block", "this expression has no value to add")
+		c.errorAt(n, "each line of a builder block adds its value; move calls without one out of the block", "%s has no value to add", c.valueless(n))
 	case *slot == nil:
 		*slot = t
 	case !assignableType(*slot, t) && *slot != Invalid && t != Invalid:
