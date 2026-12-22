@@ -11,12 +11,11 @@ import (
 	"github.com/vex-language/vex-lang/compiler/cc"
 )
 
-// Checks that a pointer into the middle of an object keeps it alive, the
-// property the runtime and generated C rely on wherever they hold only a
-// pointer to string bytes, list items or map entries across a call that
-// can collect. Each substring below points into the middle of the text it
-// was cut from, and nothing else points at that text: one is held in a
-// local, one in a list. Under VEX_GC_STRESS the program prints "bad 0";
+// Checks that a pointer into the middle of a string's text keeps the text
+// alive, as the runtime and generated C rely on wherever they hold only a
+// pointer to string bytes across a call that can collect. Each substring
+// below points into the middle of the text it was cut from, and nothing
+// else points at that text: one is held in a local, one in a list. Under VEX_GC_STRESS the program prints "bad 0";
 // built with VX_GC_PLANT_START_ONLY, where a pointer keeps only the
 // object it points to the start of, the texts are reused and it doesn't.
 func TestInteriorRoots(t *testing.T) {
