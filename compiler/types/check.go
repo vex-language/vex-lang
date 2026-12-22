@@ -1848,6 +1848,14 @@ func (c *checker) returnStmt(s *ast.ReturnStmt) {
 		return
 	}
 	f := c.fn
+	if f == nil {
+		// Such as in a field's default value.
+		if s.Value != nil {
+			c.expr(s.Value, nil)
+		}
+		c.errorAt(s, "give the value itself, or compute it in a function", "return only works inside a function")
+		return
+	}
 	switch {
 	case f.Streams() && s.Value != nil:
 		c.expr(s.Value, nil)
