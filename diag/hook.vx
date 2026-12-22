@@ -1,0 +1,19 @@
+// Endless recursion reaches the hook, which runs on the stack kept for
+// the fault handler.
+import "vex:os"
+
+fn deep(n: int) -> int {
+    return deep(n + 1) + 1
+}
+
+fn main() {
+    os.onFatalError { e in
+        println("hook: {e.message}")
+        if let top = e.frames.first {
+            println("{e.frames.len} frames, innermost {top.function} ({top.file}:{top.line})")
+        } else {
+            println("no frames")
+        }
+    }
+    println(deep(0))
+}

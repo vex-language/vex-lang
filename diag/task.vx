@@ -1,0 +1,12 @@
+fn deep(n: int) -> int {
+    return deep(n + 1) + 1
+}
+
+async fn run() -> int {
+    return deep(0)
+}
+
+async fn main() {
+    println("start")
+    println(await run())
+}

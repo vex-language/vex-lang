@@ -1,0 +1,8 @@
+fn deep(n: int) -> int {
+    return deep(n + 1) + 1
+}
+
+fn main() {
+    println("start")
+    println(deep(0))
+}
