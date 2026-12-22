@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -115,7 +114,7 @@ func (t Target) sdkName() string {
 
 // Returns the folder of the Xcode SDK for [t], found with xcrun.
 func sdkPath(t Target) (string, error) {
-	out, err := exec.Command("xcrun", "--sdk", t.sdkName(), "--show-sdk-path").Output()
+	out, err := traced("xcrun", "--sdk", t.sdkName(), "--show-sdk-path").Output()
 	path := strings.TrimSpace(string(out))
 	if err != nil || path == "" {
 		return "", fmt.Errorf("building for %s needs Xcode with its %s SDK; install Xcode and select it with xcode-select -s", t, t.sdkName())
@@ -262,7 +261,7 @@ func crossFor(command []string, t Target, sysroot, minOS string) (crossArgs, err
 // stops before compiling anything. Other failures are left to the build.
 func checkCrossHeaders(command []string, t Target, args crossArgs) error {
 	probe := slices.Concat(command[1:], args.front, []string{"-E", "-x", "c", "-o", os.DevNull, "-"})
-	cmd := exec.Command(command[0], probe...)
+	cmd := traced(command[0], probe...)
 	cmd.Stdin = strings.NewReader("#include <ctype.h>\n")
 	out, err := cmd.CombinedOutput()
 	if err == nil {
@@ -329,7 +328,7 @@ func linuxArgs(command []string, t Target, sysroot string) (crossArgs, error) {
 // none.
 func findBuiltins(command []string, t Target, sysroot string) string {
 	args := append(command[1:len(command):len(command)], "--target="+t.triple(), "--rtlib=compiler-rt", "-print-libgcc-file-name")
-	if out, err := exec.Command(command[0], args...).Output(); err == nil {
+	if out, err := traced(command[0], args...).Output(); err == nil {
 		if path := strings.TrimSpace(string(out)); filepath.IsAbs(path) {
 			if info, err := os.Stat(path); err == nil && !info.IsDir() {
 				return path

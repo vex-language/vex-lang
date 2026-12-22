@@ -241,7 +241,7 @@ func compileUnit(command, args []string, name, text, key string, lines func(stri
 	tmp.Close()
 	defer os.Remove(tmp.Name())
 	cargs := slices.Concat(command[1:], args, []string{"-c", "-o", tmp.Name(), cfile})
-	cmd := exec.Command(command[0], cargs...)
+	cmd := traced(command[0], cargs...)
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Run(); err != nil {
@@ -287,7 +287,7 @@ func precompileRuntime(command, args []string, text, cache, key string) (string,
 	tmp.Close()
 	defer os.Remove(tmp.Name())
 	cargs := slices.Concat(command[1:], args, []string{"-Xclang", "-fno-pch-timestamp", "-x", "c-header", "-o", tmp.Name(), header})
-	if out, err := exec.Command(command[0], cargs...).CombinedOutput(); err != nil {
+	if out, err := traced(command[0], cargs...).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("precompiling the runtime: %v\n%s", err, out)
 	}
 	if err := publish(tmp.Name(), pch); err != nil {
@@ -371,7 +371,7 @@ func isClang(command []string) bool {
 	if v, ok := clangs.Load(stamp); ok {
 		return v.(bool)
 	}
-	out, err := exec.Command(command[0], slices.Concat(command[1:], []string{"--version"})...).Output()
+	out, err := traced(command[0], slices.Concat(command[1:], []string{"--version"})...).Output()
 	is := err == nil && strings.Contains(string(out), "clang")
 	clangs.Store(stamp, is)
 	return is

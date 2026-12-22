@@ -1,18 +1,1 @@
-# Diagnostics real programs can reach but TestErrors cannot: it loads without tests or dependency packages. Fields: file, function, message, tab-separated.
-compiler/modules/modules.go	folder	diag.Diagnostic literal
-compiler/modules/modules.go	mirroredTests	diag.Diagnostic literal
-compiler/modules/modules.go	resolveImports	a module can't export itself
-compiler/modules/packages.go	packageC	diag.Diagnostic literal
-compiler/modules/packages.go	packageModule	module '%s' is private to package '%s'
-compiler/modules/packages.go	packageModule	package '%s' doesn't depend on '%s'
-compiler/modules/sections.go	owners	diag.Diagnostic literal
-compiler/modules/toolchain.go	CheckToolchain	diag.Diagnostic literal
-compiler/packages/manifest.go	parseManifest	diag.Diagnostic literal
-compiler/types/call.go	hiddenArg	field '%s' of %s is internal to its package, so it isn't a parameter of %s here
-compiler/types/call.go	hiddenArg	parameter '%s' of %s is internal to its package, so it isn't an argument here
-compiler/types/check.go	checkTests	a test named '%s' is already on line %d
-compiler/types/fields.go	fieldWrite	can't set '%s' outside the package of %s: it's internal(set)
-compiler/types/interfaces.go	checkSealed	%s extends %s, which is sealed, so only types in %s can implement it
-compiler/types/interfaces.go	checkSealed	%s is sealed, so only types in %s can implement it
-compiler/types/modules.go	private	%s is internal to its package
-compiler/types/native.go	internalValue	%s has the internal parameter '%s', so outside its package it can only be called, not used as a value
+# Diagnostics real programs can reach but TestErrors cannot. Empty: it loads path dependencies, tests and the toolchain check. Fields: file, function, message, tab-separated.

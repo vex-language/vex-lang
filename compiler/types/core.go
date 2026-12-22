@@ -2,8 +2,10 @@ package types
 
 import (
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
+	"github.com/vex-language/vex-lang/compiler/diag"
 	"github.com/vex-language/vex-lang/compiler/modules"
 )
 
@@ -79,6 +81,18 @@ func (c *checker) coreArgsOK(g *genericIface, args []Type, at ast.Node) bool {
 	o, ok := args[0].(*Optional)
 	if !ok {
 		return true
+	}
+	if site := c.instSite; site != nil && site.file != nil {
+		// The generic is fine; the call chose an optional for it.
+		start, end := site.at.Pos().Offset, site.at.EndOffset()
+		length := 1
+		if end > start && end <= len(site.file.Src) {
+			length = utf8.RuneCountInString(site.file.Src[start:end])
+		}
+		c.errs = append(c.errs, diag.Diagnostic{File: site.file, Pos: site.at.Pos(), Len: length,
+			Message: fmt.Sprintf("%s can't take %s: %s<%s> can't hold optionals, since nil from next marks the end", site.name, site.chose(o), g.decl.Name.Name, o),
+			Hint:    fmt.Sprintf("%s is declared %s; pass a value of %s, or wrap each one in an enum or a struct", site.name, site.where(), o.Elem)})
+		return false
 	}
 	c.errorAt(at, fmt.Sprintf("give values of %s, or wrap each one in an enum or a struct", o.Elem), "%s<%s> can't hold optionals, since nil from next marks the end", g.decl.Name.Name, o)
 	return false
