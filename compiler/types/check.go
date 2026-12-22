@@ -1473,7 +1473,7 @@ func (c *checker) stmt(s ast.Stmt) {
 			if f, ok := t.(*Future); ok && f.Throws != nil {
 				c.warnAt(s.X, "write try await to handle its error, or keep the future with let", "this future can fail, but nothing waits for it")
 			}
-		case *ast.AwaitExpr:
+		case *ast.AwaitExpr, *ast.SpreadExpr:
 		default:
 			c.errorAt(s.X, "store it with let, or remove it", "this value isn't used")
 		}

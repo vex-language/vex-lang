@@ -1,3 +1,1 @@
 # Diagnostics no source can reach: shadowed by an earlier check or unreachable by construction. Fields: file, function, message, tab-separated.
-compiler/types/expr.go	exprType	'...' can only be used in a list or map literal
-compiler/types/builder.go	buildStmt	a builder block can only hold elements, let, var, if and for
