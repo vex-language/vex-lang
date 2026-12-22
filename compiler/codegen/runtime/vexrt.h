@@ -1534,6 +1534,11 @@ VX_FN inline void vx_mark_word(vx_marker *m, uintptr_t p) {
         if (pg->size == 0) return;
         size_t i = (size_t)(((uint64_t)(p - (uintptr_t)pg->start) * pg->recip) >> 32);
         if (i >= pg->count || pg->marks[i]) return;
+#ifdef VX_GC_PLANT_START_ONLY
+        // The negative control of the interior pointer test: a word marks
+        // only the object it points to the start of.
+        if (p != (uintptr_t)pg->start + i * pg->size) return;
+#endif
         pg->marks[i] = 1;
         pg->live++;
         if (!pg->atomic) {
@@ -1544,6 +1549,9 @@ VX_FN inline void vx_mark_word(vx_marker *m, uintptr_t p) {
     }
     vx_large *l = vx_large_of(p);
     if (!l || l->mark) return;
+#ifdef VX_GC_PLANT_START_ONLY
+    if (p != (uintptr_t)(l + 1)) return;
+#endif
     l->mark = 1;
     if (!l->atomic) vx_gray_push((char *)(l + 1), vx_large_info(l));
 }

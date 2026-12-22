@@ -251,7 +251,7 @@ A later LLVM backend or a fast development backend must be able to use this coll
 
 Rules a backend must keep, which the C backend keeps today through clang:
 
-- Every live pointer is on the stack or in a register at each call into the runtime; no pointer is hidden by tagging, compression or arithmetic that moves it outside its object (an interior pointer is fine).
+- Every live pointer is on the stack or in a register at each call into the runtime; no pointer is hidden by tagging, compression or arithmetic that moves it outside its object (an interior pointer is fine). TestInteriorRoots checks that an interior pointer alone keeps its object, with `VX_GC_PLANT_START_ONLY` as its negative control.
 - Pointer stores into heap objects go through the barrier calls, with the value computed first.
 - If a backend ever wants precise stacks (for example to move objects), LLVM statepoints can produce stack maps; the runtime reserves a per-frame scan hook whose default is the conservative scan. Nothing in this design requires it.
 
