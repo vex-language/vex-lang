@@ -49,6 +49,14 @@
 // turn past it, so a line that keeps moving never runs out. A waiter also
 // gives up once its total wait passes the cap, the larger of 4 busy
 // timeouts and 30 seconds. Other processes still wait through SQLite's busy handler.
+//
+// BEGIN takes the turn even for a transaction that only reads. Taking it
+// at the first write instead would have a deferred transaction wait for
+// the turn while holding a read lock: in rollback-journal mode that keeps
+// the holder from committing until one of them times out, and in WAL mode
+// the write then fails with SQLITE_BUSY_SNAPSHOT whenever another writer
+// committed meanwhile. Reads meant to run beside writers run outside a
+// transaction.
 
 #ifdef _WIN32
 typedef SRWLOCK vxsql_mutex;
