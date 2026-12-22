@@ -82,8 +82,11 @@
 // one unit defines and others call, and VX_RT_BODY is 1 in the unit that
 // emits the runtime's code, such as the assembly VX_ASM holds.
 #if !defined(VX_SPLIT)
+// A program uses only part of the runtime and of the helpers generated
+// for its types; the rest is no warning.
+#pragma GCC diagnostic ignored "-Wunused-function"
 #define VX_FN static
-#define VX_DATA static
+#define VX_DATA static __attribute__((unused))
 #define VX_INIT(...) = __VA_ARGS__
 #define VX_PUB
 #define VX_PFN static
@@ -8750,7 +8753,8 @@ VX_FN void vx_future_settle(vx_future *f, int32_t state) {
 VX_FN void vx_future_done(vx_future *f, const void *value) {
     if (f->state != 0) return;
     vx_pre_write(f);
-    if (f->size > 0) memcpy((char *)f + offsetof(vx_future, value), value, (size_t)f->size);
+    // A future with no value is completed with NULL.
+    if (f->size > 0 && value) memcpy((char *)f + offsetof(vx_future, value), value, (size_t)f->size);
     vx_remember(f);
     vx_future_settle(f, 1);
 }
