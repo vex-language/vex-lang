@@ -82,8 +82,11 @@
 // one unit defines and others call, and VX_RT_BODY is 1 in the unit that
 // emits the runtime's code, such as the assembly VX_ASM holds.
 #if !defined(VX_SPLIT)
+// A program uses only part of the runtime and of the helpers generated
+// for its types; the rest is no warning.
+#pragma GCC diagnostic ignored "-Wunused-function"
 #define VX_FN static
-#define VX_DATA static
+#define VX_DATA static __attribute__((unused))
 #define VX_INIT(...) = __VA_ARGS__
 #define VX_PUB
 #define VX_PFN static
