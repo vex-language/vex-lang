@@ -3293,7 +3293,7 @@ VX_FN void vx_catch_quit(void) {
     vx_quit_on = true;
     vx_quit_register();
     struct sigaction sa;
-    memset(&sa, 0, sizeof(sa));
+    memset(&sa, 0, sizeof(sa)); // gc: atomic: stack
     sa.sa_handler = vx_on_quit;
     sa.sa_flags = SA_ONSTACK | SA_RESTART;
     sigemptyset(&sa.sa_mask);
