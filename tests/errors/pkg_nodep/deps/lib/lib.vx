@@ -1,0 +1,4 @@
+import "package:other"
+
+pub fn f() {}
+// error: 1:8: package 'lib' doesn't depend on 'other'

@@ -151,7 +151,7 @@ Every path is inside the extension folder, written with `/`. A manifest with a p
 2. Otherwise a command of an installed extension, run as `<exec> <cmd> args...`.
 3. Otherwise a program named `vex-<cmd>` on `PATH`, run as `vex-<cmd> args...`, as git and cargo do.
 
-The child runs in the current folder with the terminal's input and output and `VEX` (the path of this `vex`), `VEX_SDK` (the SDK folder) and `VEX_EXTENSION` (the extension's name, or `vex-<cmd>` for a program on `PATH`) added to its environment; its exit status is `vex`'s. A `vex` started with `VEX_EXTENSION` set never hands a command on: claimed built-ins run as built-ins and extension and `PATH` commands are unknown, so an extension calls `"$VEX" build ...` to compile without coming back to itself.
+The child runs in the current folder with the terminal's input and output and `VEX` (the path of this `vex`), `VEX_SDK` (the SDK folder) and `VEX_EXTENSION` (the extension's name, or `vex-<cmd>` for a program on `PATH`) added to its environment; its exit status is `vex`'s. With `-v` or `--verbose` (before any `--`), `vex` prints the hand-off to stderr on lines starting `vex:` (the extension, its executable and the variables it adds), passes `--verbose` in place of `-v`, and sets `VEX_VERBOSE=1` for the extension and the tools it starts, which print their own steps on lines starting `ui:` (agreed with vex-ui, P9.7). A `vex` started with `VEX_EXTENSION` set never hands a command on: claimed built-ins run as built-ins and extension and `PATH` commands are unknown, so an extension calls `"$VEX" build ...` to compile without coming back to itself.
 
 ### Claimed projects
 

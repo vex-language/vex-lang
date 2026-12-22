@@ -16,6 +16,19 @@ func TestGeneratedCWarningFree(t *testing.T) {
 	if _, err := cc.Command(); err != nil {
 		t.Skip(err)
 	}
+	// Warnings must reach -Werror: an unknown warning flag fails the build.
+	t.Run("warnings on", func(t *testing.T) {
+		path := projects("warnings/*")[0]
+		src, opts, err := compileFor(path, cc.Host())
+		if err != nil {
+			t.Fatalf("compile errors:\n%v", err)
+		}
+		opts.Warnings = true
+		opts.Flags = append(opts.Flags, "-Werror", "-Wvex-unknown-warning")
+		if err := cc.CompileWith(src, filepath.Join(t.TempDir(), cc.Executable("bogus")), opts); err == nil {
+			t.Fatal("built with an unknown warning flag and -Werror; warnings are off")
+		}
+	})
 	for _, path := range projects("warnings/*") {
 		name := filepath.Base(path)
 		t.Run(name, func(t *testing.T) {
@@ -23,6 +36,7 @@ func TestGeneratedCWarningFree(t *testing.T) {
 			if err != nil {
 				t.Fatalf("compile errors:\n%v", err)
 			}
+			opts.Warnings = true
 			opts.Flags = append(opts.Flags, "-Wall", "-Wextra", "-Werror")
 			exe := filepath.Join(t.TempDir(), cc.Executable(name))
 			if err := cc.CompileWith(src, exe, opts); err != nil {

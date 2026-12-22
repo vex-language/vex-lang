@@ -1,0 +1,5 @@
+export "package:app"
+
+test "t" {}
+
+// error: 1:8: a module can't export itself

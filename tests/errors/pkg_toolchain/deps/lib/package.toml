@@ -1,0 +1,5 @@
+[package]
+name = "lib"
+version = "2.0.0"
+vex = ">=50.0.0"
+# error: 4:7: package:lib 2.0.0 needs vex >=50.0.0, but this is vex 1.0.0 (toolchain); install a matching toolchain

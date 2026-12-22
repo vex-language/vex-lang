@@ -1,0 +1,5 @@
+[package]
+name = "b"
+version = "0.1.0"
+owns = ["assets"]
+# error: 4:8: [assets] is owned by both package:a and package:b
