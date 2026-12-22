@@ -332,7 +332,7 @@ func (c *checker) caseValue(x ast.Expr, e *Enum, name *ast.Ident, written string
 		} else if m != nil {
 			c.errorAt(name, fmt.Sprintf("tear it off a value instead: value.%s", name.Name), "method '%s' isn't static, so it needs a value of type %s", name.Name, e.Name)
 		} else {
-			c.errorAt(name, didYouMean(name.Name, enumNames(e)), "%s has no case '%s'", e.Name, name.Name)
+			c.errorAt(name, c.orHidden(e.Name, hasCase(name.Name), didYouMean(name.Name, enumNames(e))), "%s has no case '%s'", e.Name, name.Name)
 		}
 		return Invalid
 	}
@@ -353,7 +353,7 @@ func (c *checker) caseCall(e *ast.CallExpr, en *Enum, name *ast.Ident, written s
 	cs := en.Case(name.Name)
 	if cs == nil {
 		c.checkArgs(e)
-		c.errorAt(name, didYouMean(name.Name, enumNames(en)), "%s has no case '%s'", en.Name, name.Name)
+		c.errorAt(name, c.orHidden(en.Name, hasCase(name.Name), didYouMean(name.Name, enumNames(en))), "%s has no case '%s'", en.Name, name.Name)
 		return Invalid
 	}
 	if len(cs.Fields) == 0 {

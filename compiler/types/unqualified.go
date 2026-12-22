@@ -416,3 +416,150 @@ func (c *checker) namelessPrefix(name string) *ast.Import {
 func identByte(b byte) bool {
 	return b == '_' || '0' <= b && b <= '9' || 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
 }
+
+// Returns the hint for an error about [name], written alone, when it
+// means a type of this module that hides a type an import gives, and
+// [fits] reports that the imported one would have been right, or "".
+func (c *checker) hiddenImportHint(name string, fits func(obj any) bool) string {
+	u := c.unit
+	if u == nil || len(u.decls) == 0 || c.mod == nil {
+		return ""
+	}
+	own := c.mod.lookupName(name)
+	what := typeKind(own)
+	if what == "" {
+		return ""
+	}
+	for _, h := range c.importsGiving(u, name) {
+		if h.obj == own || !typeObject(h.obj) || !fits(h.obj) {
+			continue
+		}
+		if modules.Nameless(h.key) {
+			return fmt.Sprintf("%s %s in this module hides %s from %s; rename it to use the imported one", what, name, name, h.mod)
+		}
+		return fmt.Sprintf("%s %s in this module hides %s from %s; write %s.%s for the imported one", what, name, name, h.mod, h.key, name)
+	}
+	return ""
+}
+
+// Returns [hint], or the hint of [hiddenImportHint] for [name] when it
+// gives one.
+func (c *checker) orHidden(name string, fits func(obj any) bool, hint string) string {
+	if h := c.hiddenImportHint(name, fits); h != "" {
+		return h
+	}
+	return hint
+}
+
+// Returns the kind of the type declaration [obj], such as "struct", or ""
+// when it is not a type.
+func typeKind(obj any) string {
+	switch x := obj.(type) {
+	case *Struct:
+		if x.Decl != nil {
+			return kindName(x.Decl)
+		}
+	case *genericStruct:
+		return kindName(x.decl)
+	case *Enum, *genericEnum:
+		return "enum"
+	case *Interface, *genericIface:
+		return "interface"
+	case *typeAlias:
+		return "typedef"
+	case *Handle:
+		return "extern type"
+	}
+	return ""
+}
+
+// Returns the type parameters of the type declaration [obj], or nil.
+func typeParamsOf(obj any) []*TypeParam {
+	switch x := obj.(type) {
+	case *genericStruct:
+		return x.params
+	case *genericEnum:
+		return x.params
+	case *genericIface:
+		return x.params
+	case *typeAlias:
+		return x.params
+	}
+	return nil
+}
+
+// Reports whether the type declaration [obj] is generic.
+func isGenericType(obj any) bool { return len(typeParamsOf(obj)) > 0 }
+
+// Reports whether the type declaration [obj] is not generic.
+func notGenericType(obj any) bool { return !isGenericType(obj) }
+
+// Returns a check that a type declaration takes [n] type arguments.
+func takesTypeArgs(n int) func(obj any) bool {
+	return func(obj any) bool {
+		ps := typeParamsOf(obj)
+		return n >= requiredParams(ps) && n <= len(ps)
+	}
+}
+
+// Returns a check that a struct declaration has a field called [name].
+func hasField(name string) func(obj any) bool {
+	return func(obj any) bool {
+		var d *ast.StructDecl
+		switch x := obj.(type) {
+		case *Struct:
+			d = x.Decl
+		case *genericStruct:
+			d = x.decl
+		}
+		if d == nil {
+			return false
+		}
+		for _, f := range d.Fields {
+			if f.Name.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// Returns a check that an enum declaration has a case called [name].
+func hasCase(name string) func(obj any) bool {
+	return func(obj any) bool {
+		var d *ast.EnumDecl
+		switch x := obj.(type) {
+		case *Enum:
+			d = x.Decl
+		case *genericEnum:
+			d = x.decl
+		}
+		if d == nil {
+			return false
+		}
+		for _, cs := range d.Cases {
+			if cs.Name.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// Returns [hint], or the hint of [hiddenImportHint] for the type [te]
+// when it is written without a module prefix.
+func (c *checker) hiddenTypeHint(te *ast.NamedType, fits func(obj any) bool, hint string) string {
+	if te.Module != "" {
+		return hint
+	}
+	return c.orHidden(te.Name, fits, hint)
+}
+
+// Returns the hint of [hiddenImportHint] for [n] type arguments written
+// at [at] for [callee], when [at] is a type named without a prefix.
+func (c *checker) typeArgsHint(at ast.Node, callee string, n int) string {
+	if te, ok := at.(*ast.NamedType); ok && te.Name == callee {
+		return c.hiddenTypeHint(te, takesTypeArgs(n), "")
+	}
+	return ""
+}

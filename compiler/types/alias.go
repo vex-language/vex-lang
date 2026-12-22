@@ -71,11 +71,11 @@ func (c *checker) aliasType(te *ast.NamedType, a *typeAlias) Type {
 		name = te.Module + "." + name
 	}
 	if len(a.params) == 0 && len(te.Args) > 0 {
-		c.errorAt(te, "", "'%s' is not generic, so it takes no type arguments", name)
+		c.errorAt(te, c.hiddenTypeHint(te, takesTypeArgs(len(te.Args)), ""), "'%s' is not generic, so it takes no type arguments", name)
 		return Invalid
 	}
 	if len(a.params) > 0 && len(te.Args) == 0 {
-		c.errorAt(te, fmt.Sprintf("write its type arguments, e.g. %s<%s>", name, typeParamExample(a.params)), "%s is generic, so it needs type arguments", name)
+		c.errorAt(te, c.hiddenTypeHint(te, notGenericType, fmt.Sprintf("write its type arguments, e.g. %s<%s>", name, typeParamExample(a.params))), "%s is generic, so it needs type arguments", name)
 		return Invalid
 	}
 	args := c.typeArgs(te)
@@ -88,7 +88,7 @@ func (c *checker) aliasType(te *ast.NamedType, a *typeAlias) Type {
 		return t
 	}
 	if len(args) != len(a.params) {
-		c.errorAt(te, "", "%s takes %s, found %d", name, plural(len(a.params), "type argument"), len(args))
+		c.errorAt(te, c.hiddenTypeHint(te, takesTypeArgs(len(args)), ""), "%s takes %s, found %d", name, plural(len(a.params), "type argument"), len(args))
 		return Invalid
 	}
 	bound := bindOf(a.params, args)
