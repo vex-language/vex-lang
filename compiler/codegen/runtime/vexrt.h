@@ -11627,9 +11627,10 @@ VX_FN char *vx_chan_take(vx_chan_core *c) {
 // Returns a future of the next message as an optional of [size] bytes,
 // which [fill] decodes; it is nil once the channel is closed and empty.
 VX_FN vx_future *vx_chan_receive(vx_chan *h, void (*fill)(const char *, void *), int64_t size, uint64_t mask) {
-    // The allocation may collect, and a collection releases the channels
-    // it finds unreachable at once; [h] is kept to the end so the
-    // isolate's reference outlives every use of [c].
+    // The allocation may collect: vx_res_sweep queues the release of the
+    // channels it finds unreachable, and vx_res_run runs it after the
+    // collection, still inside vx_future_new. [h] is kept to the end so
+    // the isolate's reference outlives every use of [c].
     vx_future *f = vx_future_new(size, mask);
     vx_chan_core *c = h->ptr;
     vx_mutex_lock(&c->mu);
