@@ -16,6 +16,10 @@ on:
       - ".github/workflows/perf-guard.yml"
   workflow_dispatch:
 
+# Jobs that need more than read access grant it in their own block.
+permissions:
+  contents: read
+
 jobs:
   guard:
     runs-on: ubuntu-24.04
