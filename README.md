@@ -112,7 +112,7 @@ Memory is managed by a garbage collector built into the runtime, with Go-like sp
 
 ## Getting started
 
-> Vex 1.0 is at release candidate: the language, the standard library and the package format change only for bug fixes until 1.0. Programs compile and run on macOS, Linux and Windows (x86-64).
+> Vex 1.0 is at release candidate. Until 1.0 the language, the standard library and the package format change only to fix bugs, plus the few changes the release notes list. Programs compile and run on macOS, Linux and Windows (x86-64).
 
 **Install the SDK**
 
