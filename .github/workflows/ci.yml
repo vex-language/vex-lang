@@ -255,12 +255,13 @@ jobs:
   # when the macos-latest job never got a runner (cancelled with no steps
   # and a "not acquired" annotation). A job that started and then timed
   # out or was cancelled is not retried, since that would hide a hung
-  # test. It uses always() because GitHub counts a dependency that never
-  # got a runner as a cancellation, which makes cancelled() true.
+  # test. It runs after every macos-latest job, whatever its result: a
+  # check on needs.macos.result skipped it when no runner was acquired, so
+  # the jobs API decides instead.
   macos-gate:
     name: macOS fallback check
     needs: macos
-    if: ${{ always() && needs.macos.result == 'cancelled' }}
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -275,7 +276,9 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
+          MACOS_RESULT: ${{ needs.macos.result }}
         run: |
+          echo "needs.macos.result: $MACOS_RESULT"
           name="test (macos-latest, clang)"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
           id=$(jq -r --arg name "$name" '[.jobs[] | select(.name == $name)] | last | .id' "$RUNNER_TEMP/jobs.json")
