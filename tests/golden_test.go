@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +27,7 @@ import (
 	"github.com/vex-language/vex-lang/compiler/codegen"
 	"github.com/vex-language/vex-lang/compiler/diag"
 	"github.com/vex-language/vex-lang/compiler/modules"
+	"github.com/vex-language/vex-lang/compiler/packages"
 	"github.com/vex-language/vex-lang/compiler/types"
 )
 
@@ -386,8 +388,8 @@ var warningRE = regexp.MustCompile(`(?m)^\s*// warning: (\d+:\d+): (.*)$`)
 
 // Orders the [sources] of the project at [path] as errors are listed:
 // the root module first, then module by module, by name within each.
-func sortByModule(path string, sources []string) {
-	prog, _ := modules.Load(path)
+func sortByModule(path string, sources []string, opts modules.Options) {
+	prog, _ := modules.LoadWith(path, opts)
 	if prog == nil {
 		return
 	}
@@ -406,30 +408,60 @@ func sortByModule(path string, sources []string) {
 	})
 }
 
+// The version a project's `vex` constraints are checked against in
+// TestErrors.
+const errorsToolchain = "1.0.0"
+
 // Checks that each tests/errors/*.vx, and each project in tests/errors,
 // fails with exactly the errors listed in its comments, in order, and
 // gives the warnings listed, if any are. In a project, each error and
 // warning is listed in the file it is in. A test that lists only warnings
 // must build.
+//
+// A project loads the path dependencies its package.toml lists, and is
+// checked against its `vex` constraints. A program with a file ending in
+// _test.vx loads its tests, as `vex test` does.
 func TestErrors(t *testing.T) {
 	paths, _ := filepath.Glob("errors/*.vx")
 	paths = append(paths, projects("errors/*")...)
 	if len(paths) == 0 {
 		t.Fatal("no error tests found")
 	}
+	t.Run("unreadable_files", testUnreadableFiles)
 	for _, path := range paths {
 		t.Run(strings.TrimSuffix(filepath.Base(path), ".vx"), func(t *testing.T) {
 			sources := []string{path}
 			project := !strings.HasSuffix(path, ".vx")
+			abs, _ := filepath.Abs(path)
 			if project {
 				sources = nil
 				filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
-					if err == nil && (strings.HasSuffix(p, ".vx") || d.Name() == "package.toml") {
+					if err == nil && d.Type().IsRegular() && (strings.HasSuffix(p, ".vx") || d.Name() == "package.toml") {
 						sources = append(sources, p)
 					}
 					return nil
 				})
-				sortByModule(path, sources)
+			}
+			withTests := false
+			for _, p := range sources {
+				withTests = withTests || strings.HasSuffix(p, "_test.vx")
+			}
+			var pkgs map[string]*modules.Package
+			var resolveErr error
+			if project {
+				pkgs, resolveErr = packages.Resolve(abs, io.Discard)
+			}
+			opts := modules.Options{Tests: withTests, Packages: pkgs}
+			if project {
+				sortByModule(path, sources, opts)
+			}
+			shown := func(name string) string {
+				for _, root := range []string{path, abs} {
+					if rel, ok := strings.CutPrefix(name, root+string(filepath.Separator)); ok {
+						return filepath.ToSlash(rel) + ":"
+					}
+				}
+				return ""
 			}
 			var want, wantWarnings []string
 			for _, p := range sources {
@@ -457,14 +489,21 @@ func TestErrors(t *testing.T) {
 				for _, d := range list {
 					prefix := ""
 					if project && d.File != nil {
-						prefix = filepath.ToSlash(strings.TrimPrefix(d.File.Name, path+string(filepath.Separator))) + ":"
+						prefix = shown(d.File.Name)
 					}
 					got = append(got, fmt.Sprintf("%s%s: %s", prefix, d.Pos, d.Message))
 				}
 				return strings.Join(got, "\n")
 			}
-			prog, err := modules.Load(path)
 			var list, warnings diag.List
+			var prog *modules.Program
+			err := resolveErr
+			if err == nil && project {
+				_, err = modules.CheckToolchain(abs, pkgs, errorsToolchain, "toolchain")
+			}
+			if err == nil {
+				prog, err = modules.LoadWith(path, opts)
+			}
 			if err == nil {
 				warnings = prog.Warnings()
 				var info *types.Info
@@ -486,6 +525,55 @@ func TestErrors(t *testing.T) {
 				t.Errorf("warnings differ\n--- got\n%s\n--- want\n%s", got, strings.Join(wantWarnings, "\n"))
 			}
 		})
+	}
+}
+
+// Checks the errors for source files that can't be read, which the
+// checked-in cases can't hold: a file in a module folder, and a file of the
+// project's test folder. It skips where a mode of 000 doesn't stop reading.
+func testUnreadableFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes don't make a file unreadable on Windows")
+	}
+	dir := t.TempDir()
+	write := func(name, src string, mode os.FileMode) {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("package.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n", 0o644)
+	write("main.vx", "import \"sub\"\n\nfn main() {}\n", 0o644)
+	write("main_test.vx", "test \"t\" {}\n", 0o644)
+	write("sub/s.vx", "pub fn f() {}\n", 0o644)
+	write("sub/gone.vx", "pub fn g() {}\n", 0o000)
+	write("test/gone_test.vx", "test \"u\" {}\n", 0o000)
+	if f, err := os.Open(filepath.Join(dir, "sub", "gone.vx")); err == nil {
+		f.Close()
+		t.Skip("file modes don't stop this user reading")
+	}
+	_, err := modules.LoadWith(dir, modules.Options{Tests: true})
+	var list diag.List
+	if !errors.As(err, &list) {
+		t.Fatalf("expected errors, got %v", err)
+	}
+	var got []string
+	root := strings.TrimPrefix(filepath.ToSlash(dir), "/") + "/"
+	for _, d := range list {
+		got = append(got, fmt.Sprintf("%s: %s", d.Pos, strings.ReplaceAll(d.Message, root, "$DIR/")))
+	}
+	want := []string{
+		"0:0: open $DIR/test/gone_test.vx: permission denied",
+		"0:0: open $DIR/sub/gone.vx: permission denied",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("errors differ\n--- got\n%s\n--- want\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 

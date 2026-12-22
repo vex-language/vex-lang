@@ -1,0 +1,8 @@
+[package]
+name = "app"
+version = "0.1.0"
+vex = ">=99.0.0"
+
+[dependencies]
+lib = { path = "deps/lib" }
+# error: 4:7: package:app 0.1.0 needs vex >=99.0.0, but this is vex 1.0.0 (toolchain); install a matching toolchain

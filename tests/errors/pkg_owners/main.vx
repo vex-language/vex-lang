@@ -1,0 +1,7 @@
+import "package:a"
+import "package:b"
+
+fn main() {
+    a.f()
+    b.f()
+}
