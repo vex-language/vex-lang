@@ -127,7 +127,7 @@ func TestWindowsArchive(t *testing.T) {
 		line = strings.TrimSpace(line)
 		if name, ok := strings.CutSuffix(line, ":"); ok {
 			member = name
-		} else if f := strings.Fields(line); len(f) == 3 && strings.HasPrefix(member, "main-") {
+		} else if f := strings.Fields(line); len(f) == 3 && strings.HasPrefix(member, "main") {
 			symbols = append(symbols, f[2])
 		}
 	}
