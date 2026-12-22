@@ -82,7 +82,7 @@ func buildHostArchive(command []string, target Target, cross crossArgs, opts Opt
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("the C compiler (%s) failed on the host sources; check the C code and the [c] section of package.toml\n%s", command[0], strings.TrimSpace(output.String()))
 	}
-	if err := archive(command[0], target, obj, opts.HostArchive); err != nil {
+	if err := archive(command[0], target, opts.HostArchive, obj); err != nil {
 		return nil, err
 	}
 	if inputs == 0 {

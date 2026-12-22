@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -476,9 +477,6 @@ func CompileWith(src, out string, opts Options) error {
 	if target.OS == "ios" && opts.Output == Program {
 		return fmt.Errorf("an iOS app is built and launched by Xcode, so vex can't build a program for %s; build a static library with --archive and link it into the app", target)
 	}
-	if target.OS == "windows" && opts.Output == Archive {
-		return fmt.Errorf("a static library for %s can't be built yet: it is linked into one object with ld -r, which the MinGW linker lacks; build a DLL with --shared", target)
-	}
 	if target.OS == "android" {
 		// The NDK's clang knows Android's headers and libraries; another
 		// clang would need them named.
@@ -538,10 +536,16 @@ func CompileWith(src, out string, opts Options) error {
 	args = append(args, strings.Fields(os.Getenv("VEX_CFLAGS"))...)
 	args = append(args, opts.Flags...)
 	final := out
+	// MinGW's linker can't link objects into one, so a static library for
+	// Windows holds the object of each of [inputs] instead.
+	members := opts.Output == Archive && target.OS == "windows"
+	var inputs []string
 	switch opts.Output {
 	case Archive:
-		out = filepath.Join(dir, strings.TrimSuffix(filepath.Base(final), filepath.Ext(final))+".o")
-		args = append(args, "-r")
+		if !members {
+			out = filepath.Join(dir, strings.TrimSuffix(filepath.Base(final), filepath.Ext(final))+".o")
+			args = append(args, "-r")
+		}
 	case Shared, Reloadable:
 		args = append(args, "-shared")
 		switch target.OS {
@@ -617,6 +621,7 @@ func CompileWith(src, out string, opts Options) error {
 		// A failed compile leaves the C compiler to report it below.
 		opts = opts.Merged()
 		args = append(args, "-o", out, input)
+		inputs = append(inputs, input)
 	}
 	if target.OS == "android" {
 		for _, n := range orig.Natives {
@@ -635,6 +640,7 @@ func CompileWith(src, out string, opts Options) error {
 		switch filepath.Ext(f.Name) {
 		case ".c":
 			args = append(args, path)
+			inputs = append(inputs, path)
 		case ".swift":
 			obj, err := compileSwift(path, target, opts.MinOS)
 			if err != nil {
@@ -652,6 +658,7 @@ func CompileWith(src, out string, opts Options) error {
 			return err
 		}
 		args = append(args, obj)
+		inputs = append(inputs, obj)
 	}
 	var archives []string
 	if len(opts.Packages) > 0 {
@@ -672,6 +679,7 @@ func CompileWith(src, out string, opts Options) error {
 			return err
 		}
 		args = append(args, objs...)
+		inputs = append(inputs, objs...)
 		if opts.Output == Reloadable {
 			// The host sources stay in the app, which the library finds
 			// them in when it is loaded.
@@ -700,8 +708,10 @@ func CompileWith(src, out string, opts Options) error {
 		}
 		args = append(args, s)
 	}
+	inputs = append(inputs, opts.Sources...)
 	// After the program's own sources, which may use them.
 	args = append(args, archives...)
+	inputs = append(inputs, archives...)
 	for _, l := range opts.Libs {
 		args = append(args, "-l"+l)
 	}
@@ -730,10 +740,22 @@ func CompileWith(src, out string, opts Options) error {
 	if opts.Output == Archive {
 		args = withoutLibraries(args, len(command)-1)
 	}
-	cmd := exec.Command(command[0], args...)
 	var output bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &output, &output
-	if err := cmd.Run(); err != nil {
+	var objects []string
+	if members {
+		compile := slices.Concat(command[1:], flags, compileOnly(cross.front), opts.modeFlags(), strings.Fields(os.Getenv("VEX_CFLAGS")), opts.Flags)
+		compile = slices.DeleteFunc(compile, func(f string) bool { return f == "-pthread" })
+		if len(files) > 0 {
+			compile = append(compile, "-I", dir)
+		}
+		objects, err = memberObjects(command[0], compile, inputs, dir, &output)
+	} else {
+		objects = []string{out}
+		cmd := exec.Command(command[0], args...)
+		cmd.Stdout, cmd.Stderr = &output, &output
+		err = cmd.Run()
+	}
+	if err != nil {
 		if opts.Output != Archive && slices.ContainsFunc(orig.Natives, func(n *Native) bool { return n.Dropped }) {
 			for _, n := range orig.Natives {
 				n.Dropped = false
@@ -765,9 +787,32 @@ func CompileWith(src, out string, opts Options) error {
 		return fmt.Errorf("running the C compiler (%s): %w", command[0], err)
 	}
 	if opts.Output == Archive {
-		return archive(command[0], target, out, final)
+		return archive(command[0], target, final, objects...)
 	}
 	return nil
+}
+
+// Returns the objects and libraries of [inputs], compiling each source
+// file among them with [compiler] and [args] into [dir] and writing the
+// compiler's messages to [output].
+func memberObjects(compiler string, args, inputs []string, dir string, output io.Writer) ([]string, error) {
+	out := make([]string, len(inputs))
+	for i, in := range inputs {
+		switch filepath.Ext(in) {
+		case ".o", ".obj", ".a", ".lib":
+			out[i] = in
+			continue
+		}
+		stem := strings.TrimSuffix(filepath.Base(in), filepath.Ext(in))
+		// Numbered, since sources in different folders may share a name.
+		out[i] = filepath.Join(dir, fmt.Sprintf("%s-%d.o", stem, i))
+		cmd := exec.Command(compiler, slices.Concat(args, []string{"-c", "-o", out[i], in})...)
+		cmd.Stdout, cmd.Stderr = output, output
+		if err := cmd.Run(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // Reports whether a build of [o] for [target] that compiles the program
@@ -811,9 +856,10 @@ func withoutLibraries(args []string, keep int) []string {
 	return out
 }
 
-// Writes the static library [out] holding the object [obj], with the
-// archiver of the C compiler [compiler], or llvm-ar or ar on PATH.
-func archive(compiler string, target Target, obj, out string) error {
+// Writes the static library [out] holding [objects], and the members of
+// those that are libraries themselves, with the archiver of the C compiler
+// [compiler], or llvm-ar or ar on PATH.
+func archive(compiler string, target Target, out string, objects ...string) error {
 	tools := []string{"llvm-ar"}
 	if target.OS == Host().OS || target.Apple() && Host().OS == "macos" {
 		tools = append(tools, "ar")
@@ -834,7 +880,12 @@ func archive(compiler string, target Target, obj, out string) error {
 		return fmt.Errorf("building a static library for %s needs llvm-ar; install LLVM, such as with brew install llvm or apt install llvm", target)
 	}
 	os.Remove(out)
-	cmd := exec.Command(ar, "rcs", out, obj)
+	mode := "rcs"
+	if slices.ContainsFunc(objects, func(o string) bool { return filepath.Ext(o) == ".a" || filepath.Ext(o) == ".lib" }) {
+		// Only llvm-ar, which Windows needs, takes a library's members.
+		mode = "qcsL"
+	}
+	cmd := exec.Command(ar, append([]string{mode, out}, objects...)...)
 	// Apple's ar records no timestamps then, so equal code gives an equal
 	// library; llvm-ar records none anyway.
 	cmd.Env = append(os.Environ(), "ZERO_AR_DATE=1")
