@@ -1,0 +1,46 @@
+// Mistakes in getters, setters, operators and observers.
+
+struct Box {
+    let size: int = 0
+    get a
+    set b
+    set c(x: int, y: int) {}
+    set d(x: int) -> int {}
+    get e -> int throws { return 1 }
+    get f -> int
+    operator != (o: Box) -> bool { return true }
+    operator > (o: Box) -> bool { return true }
+    operator & (o: Box) -> Box { return o }
+    operator + <T>(o: Box) -> Box { return o }
+    operator + (a: Box, b: Box) -> Box { return a }
+    operator - (a: Box, b: Box, c: Box) -> Box { return a }
+    operator + (o: Box) throws -> Box { return o }
+    operator + (o: Box) -> Box
+    w: int = 0 { willSet { } }
+}
+
+struct Watched {
+    v: int = 0 { didSet { } println("x") }
+}
+
+fn main() {}
+
+// Expected errors:
+// error: 5:10: getter 'a' needs a result type
+// error: 6:10: expected '(' after 'set b', found end of line
+// error: 7:10: setter 'c' takes exactly one parameter, the new value
+// error: 8:19: setters don't return a value
+// error: 9:18: getters can't throw
+// error: 10:17: expected '{' or '=>' to start the body of f, found end of line
+// error: 11:14: '!=' can't be defined
+// error: 12:14: '>' can't be defined
+// error: 13:14: expected an operator after 'operator', found '&'
+// error: 14:16: operators can't take type parameters
+// error: 15:16: operator '+' takes 1 parameter, found 2
+// error: 16:16: operator '-' takes 1 parameter, found 3
+// error: 17:25: operators can't throw
+// error: 18:31: expected '{' or '=>' to start the body of operator +, found end of line
+// error: 19:18: expected 'didSet' in the block of field 'w', found 'willSet'
+// error: 20:1: expected 'fn', 'struct', 'enum' or 'interface', found '}'
+// error: 23:29: expected '}' after didSet, found 'println'
+// error: 24:1: expected 'fn', 'struct', 'enum' or 'interface', found '}'

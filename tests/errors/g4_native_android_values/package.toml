@@ -1,0 +1,10 @@
+[package]
+name = "g4_native_android_values"
+owns = ["maps"]
+
+[native.android]
+manifest = 1
+min-sdk = 0
+
+# error: 6:12: the value of 'manifest' must be a table
+# error: 7:11: the value of 'min-sdk' must be an SDK level such as 24, without quotes

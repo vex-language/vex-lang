@@ -175,7 +175,7 @@ func (g *gen) patBinds(vars []*types.Var) []string {
 		value := g.patTemps[v]
 		if v.Boxed() {
 			name := g.declare(v)
-			out = append(out, fmt.Sprintf("%s *%s = %s; vx_remember(%s);", g.boxDecl(v, name), name, value, name))
+			out = append(out, fmt.Sprintf("%s %s", g.boxDecl(v, name), heapStore(name, "*"+name, value, false)))
 			g.vals[v], g.boxes[v] = "(*"+name+")", name
 			continue
 		}

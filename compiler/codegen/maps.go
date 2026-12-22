@@ -117,9 +117,9 @@ func (g *gen) mapMember(e *ast.CallExpr, c *types.Call, m *types.Map, cs []strin
 		// The block may remove the key, which then stays removed.
 		r, p, o := g.temp(), g.temp(), g.optOf(e)
 		return fmt.Sprintf("({ vx_map *%s = vx_map_mut(%s, %d); %s = %s; vx_fn %s = %s; %s %s = {0}; %s = vx_map_find(%s, &%s); "+
-			"if (%s) { %s = %s; %s = vx_map_find(%s, &%s); if (%s) { *%s = %s; vx_remember(%s->entries); %s = %s; } } %s; })",
+			"if (%s) { %s = %s; %s = vx_map_find(%s, &%s); if (%s) { %s %s = %s; } } %s; })",
 			mv, cs[0], line, decl(m.Key, k), cs[1], f, cs[2], ctype(o), r, declPtr(m.Value, p), mv, k,
-			p, decl(m.Value, v), call(c.Args[1], "*"+p), p, mv, k, p, p, v, mv, r, wrapOpt(o, v), r)
+			p, decl(m.Value, v), call(c.Args[1], "*"+p), p, mv, k, p, heapStore(mv+"->entries", "*"+p, v, false), r, wrapOpt(o, v), r)
 	case "filter":
 		out := g.temp()
 		return fmt.Sprintf("({ vx_map *%s = %s; vx_fn %s = %s; vx_map *%s = %s; %sif (%s) *(%s*)vx_map_set(%s, &%s) = %s; } %s; })",

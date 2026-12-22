@@ -1,0 +1,9 @@
+// An interpolation that runs past the closing quotes, or past its line.
+
+fn main() {
+    let a = """
+    {1 +
+    """
+}
+
+// error: 5:5: unterminated string interpolation

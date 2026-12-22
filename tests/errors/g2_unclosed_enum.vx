@@ -1,0 +1,7 @@
+// An enum body that is never closed.
+
+enum A {
+    a
+
+// Expected errors:
+// error: 3:8: unclosed enum body
