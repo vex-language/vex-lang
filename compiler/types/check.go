@@ -568,6 +568,7 @@ func (c *checker) collect() {
 	})
 	c.reexport(true)
 	c.checkImportLists()
+	c.warnHiddenImports()
 	c.queueGenericBodies()
 	for _, i := range c.info.Interfaces {
 		c.ifaceMembers(i)

@@ -35,20 +35,7 @@ func (c *checker) warnHiddenBuiltins(d ast.Decl) {
 	if strings.HasPrefix(c.mod.Path, "vex:") {
 		return
 	}
-	var name *ast.Ident
-	what := ""
-	switch d := d.(type) {
-	case *ast.StructDecl:
-		name, what = d.Name, kindName(d)
-	case *ast.EnumDecl:
-		name, what = d.Name, "enum"
-	case *ast.InterfaceDecl:
-		name, what = d.Name, "interface"
-	case *ast.TypeAliasDecl:
-		name, what = d.Name, "typedef"
-	case *ast.ExternTypeDecl:
-		name, what = d.Name, "extern type"
-	}
+	name, what := typeDeclName(d)
 	if name == nil || !hideableBuiltins[name.Name] && !coreNames[name.Name] {
 		return
 	}
@@ -116,30 +103,10 @@ func (c *checker) importedName(at ast.Node, name string, value bool) string {
 	if u == nil || len(u.decls) == 0 || builtinName(name) || c.declaredHere(name, value) {
 		return ""
 	}
-	type found struct {
-		key string
-		mod *Module
-		obj any
-	}
-	var hits []found
-	for key, d := range u.decls {
-		m := u.imports[key]
-		if d.As != nil || m == nil || !passes(d, name) {
-			continue
-		}
-		obj := m.lookupName(name)
-		if obj == nil {
-			continue
-		}
-		if pub, internal := declFlags(obj); !pub || internal && !samePackage(m, c.mod) {
-			continue
-		}
-		hits = append(hits, found{key, m, obj})
-	}
+	hits := c.importsGiving(u, name)
 	if len(hits) == 0 {
 		return ""
 	}
-	sort.Slice(hits, func(i, j int) bool { return hits[i].key < hits[j].key })
 	var mods, written []string
 	seen := map[any]bool{}
 	for _, h := range hits {
@@ -162,6 +129,103 @@ func (c *checker) importedName(at ast.Node, name string, value bool) string {
 		u.used[hits[0].key] = true
 	}
 	return hits[0].key
+}
+
+// A declaration that an import without `as` gives by its name alone.
+type importHit struct {
+	key string
+	mod *Module
+	obj any
+}
+
+// Returns the public declarations called [name] that the imports of [u]
+// without `as` give, sorted by import key.
+func (c *checker) importsGiving(u *unit, name string) []importHit {
+	var hits []importHit
+	for key, d := range u.decls {
+		m := u.imports[key]
+		if d.As != nil || m == nil || !passes(d, name) {
+			continue
+		}
+		obj := m.lookupName(name)
+		if obj == nil {
+			continue
+		}
+		if pub, internal := declFlags(obj); !pub || internal && !samePackage(m, u.mod) {
+			continue
+		}
+		hits = append(hits, importHit{key, m, obj})
+	}
+	sort.Slice(hits, func(i, j int) bool { return hits[i].key < hits[j].key })
+	return hits
+}
+
+// Warns at each type a module declares that hides a type an import gives
+// by the same name, in any file of the module, generic or not.
+func (c *checker) warnHiddenImports() {
+	files := map[*Module][]*unit{}
+	for _, u := range c.files {
+		if len(u.decls) > 0 {
+			files[u.mod] = append(files[u.mod], u)
+		}
+	}
+	for _, d := range c.decls {
+		u := c.units[d]
+		name, what := typeDeclName(d)
+		if u == nil || name == nil || files[u.mod] == nil || strings.HasPrefix(u.mod.Path, "vex:") || builtinName(name.Name) {
+			continue
+		}
+		var mods, written []string
+		found := map[any]bool{}
+		for _, fu := range files[u.mod] {
+			for _, h := range c.importsGiving(fu, name.Name) {
+				if !typeObject(h.obj) || found[h.obj] {
+					continue
+				}
+				found[h.obj] = true
+				mods = append(mods, h.mod.String())
+				if !modules.Nameless(h.key) {
+					written = append(written, h.key+"."+name.Name)
+				}
+			}
+		}
+		if len(mods) == 0 {
+			continue
+		}
+		hint := fmt.Sprintf("rename it to use the imported %s", name.Name)
+		if len(written) > 0 {
+			hint = fmt.Sprintf("rename it, or write %s for the imported one", orList(written))
+		}
+		back := c.enter(d)
+		c.warnAt(name, hint, "%s %s hides %s from %s in this module", what, name.Name, name.Name, andList(mods))
+		back()
+	}
+}
+
+// Returns the name of type declaration [d] and what kind it is, or nil.
+func typeDeclName(d ast.Decl) (*ast.Ident, string) {
+	switch d := d.(type) {
+	case *ast.StructDecl:
+		return d.Name, kindName(d)
+	case *ast.EnumDecl:
+		return d.Name, "enum"
+	case *ast.InterfaceDecl:
+		return d.Name, "interface"
+	case *ast.TypeAliasDecl:
+		return d.Name, "typedef"
+	case *ast.ExternTypeDecl:
+		return d.Name, "extern type"
+	}
+	return nil, ""
+}
+
+// Reports whether [obj], a declaration of a module, is a type.
+func typeObject(obj any) bool {
+	switch obj.(type) {
+	case *Func, *genericFunc, *Const:
+		return false
+	}
+	return true
 }
 
 // Returns the hint for an unknown [name] that an import renamed with
