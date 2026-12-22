@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"syscall"
@@ -67,8 +68,12 @@ func fakeExtension(name string, args []string) int {
 		return runClean(args[1:], os.Stdout, os.Stderr)
 	}
 	wd, _ := os.Getwd()
-	fmt.Printf("%s args=%s VEX_EXTENSION=%s VEX_SDK=%s VEX=%t cwd=%s\n", name, strings.Join(args, "|"),
+	fmt.Printf("%s args=%s VEX_EXTENSION=%s VEX_SDK=%s VEX=%t cwd=%s", name, strings.Join(args, "|"),
 		os.Getenv("VEX_EXTENSION"), os.Getenv("VEX_SDK"), os.Getenv("VEX") != "", filepath.Base(wd))
+	if v := os.Getenv("VEX_VERBOSE"); v != "" {
+		fmt.Printf(" VEX_VERBOSE=%s", v)
+	}
+	fmt.Println()
 	for _, a := range args {
 		switch a {
 		case "fail":
@@ -271,6 +276,32 @@ func TestClaimedProjects(t *testing.T) {
 	chdir(t, base)
 	if code, out, errOut := runCLI("check", "plain"); code != exitOK || strings.Contains(out, "vex-fake") {
 		t.Errorf("check isn't claimed: %d %q %q", code, out, errOut)
+	}
+}
+
+// With -v, vex prints the hand-off, which extension and executable get
+// the command and the variables they get, passes --verbose, which every
+// extension takes, and sets VEX_VERBOSE=1. A -v after -- is the
+// program's and stays.
+func TestClaimedProjectVerbose(t *testing.T) {
+	t.Setenv(extensionEnv, "")
+	fakeSDK(t, "ui", modules.Version(), "devices")
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{"package.toml": "[package]\nname = \"app\"\n\n[app]\nios = \"26.0\"\n"})
+	chdir(t, dir)
+	for _, flag := range []string{"-v", "--verbose"} {
+		code, out, errOut := runCLI("run", flag, "--", "-v")
+		if code != exitOK || !strings.Contains(out, "args=run|--verbose|--|-v ") || !strings.Contains(out, "VEX_VERBOSE=1") {
+			t.Errorf("%s: code %d, output %q", flag, code, out)
+		}
+		if !regexp.MustCompile(`(?m)^vex: handing vex run --verbose -- -v to the extension ui: \S+$`).MatchString(errOut) ||
+			!regexp.MustCompile(`(?m)^vex: with VEX=\S+ VEX_SDK=\S+ VEX_EXTENSION=ui VEX_VERBOSE=1$`).MatchString(errOut) {
+			t.Errorf("%s: stderr %q", flag, errOut)
+		}
+	}
+	// Without it, no trace and no VEX_VERBOSE.
+	if _, out, errOut := runCLI("run"); strings.Contains(out, "VEX_VERBOSE") || strings.Contains(errOut, "handing") {
+		t.Errorf("without -v: output %q, stderr %q", out, errOut)
 	}
 }
 

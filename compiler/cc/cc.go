@@ -63,6 +63,18 @@ const (
 	FromSDK
 )
 
+// Returns where the compiler came from, for messages: "on PATH", "from
+// $CC" or "bundled with the SDK".
+func (o Origin) String() string {
+	switch o {
+	case FromEnv:
+		return "from $CC"
+	case FromSDK:
+		return "bundled with the SDK"
+	}
+	return "on PATH"
+}
+
 // A C compiler command, which may include arguments, and where it came
 // from.
 type Compiler struct {
@@ -83,6 +95,14 @@ func Command() ([]string, error) {
 
 // Returns the C compiler like [Command], with where it came from.
 func Find() (Compiler, error) {
+	c, err := find()
+	if err == nil {
+		Tracef("C compiler %s (%s)", strings.Join(c.Command, " "), c.Origin)
+	}
+	return c, err
+}
+
+func find() (Compiler, error) {
 	env := os.Getenv("CC")
 	// A path with spaces, such as C:\Program Files\LLVM\bin\clang.exe,
 	// names the compiler alone.
@@ -609,7 +629,7 @@ func CompileWith(src, out string, opts Options) error {
 				probe = append(probe, "-I", dir)
 			}
 			probe = append(probe, "-c", "-o", obj, cfile)
-			if err := exec.Command(command[0], probe...).Run(); err == nil {
+			if err := traced(command[0], probe...).Run(); err == nil {
 				input = obj
 				opts = opts.chooseNatives(target, []string{obj})
 			}
@@ -730,7 +750,7 @@ func CompileWith(src, out string, opts Options) error {
 	if opts.Output == Archive {
 		args = withoutLibraries(args, len(command)-1)
 	}
-	cmd := exec.Command(command[0], args...)
+	cmd := traced(command[0], args...)
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Run(); err != nil {
@@ -834,7 +854,7 @@ func archive(compiler string, target Target, obj, out string) error {
 		return fmt.Errorf("building a static library for %s needs llvm-ar; install LLVM, such as with brew install llvm or apt install llvm", target)
 	}
 	os.Remove(out)
-	cmd := exec.Command(ar, "rcs", out, obj)
+	cmd := traced(ar, "rcs", out, obj)
 	// Apple's ar records no timestamps then, so equal code gives an equal
 	// library; llvm-ar records none anyway.
 	cmd.Env = append(os.Environ(), "ZERO_AR_DATE=1")
@@ -909,7 +929,7 @@ func compileSwift(path string, target Target, minOS string) (string, error) {
 		}
 		args = append(args, "-target", target.cpu()+"-"+rest)
 	}
-	cmd := exec.Command(swiftc, args...)
+	cmd := traced(swiftc, args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("swiftc failed on %s; this is a bug in vex\n%s", filepath.Base(path), strings.TrimSpace(string(out)))
 	}
@@ -919,7 +939,7 @@ func compileSwift(path string, target Target, minOS string) (string, error) {
 // Returns the target triple [swiftc] builds for by default, such as
 // arm64-apple-macosx26.0.
 func swiftTriple(swiftc string) (string, error) {
-	out, err := exec.Command(swiftc, "-print-target-info").Output()
+	out, err := traced(swiftc, "-print-target-info").Output()
 	if err != nil {
 		return "", fmt.Errorf("running swiftc: %w", err)
 	}
