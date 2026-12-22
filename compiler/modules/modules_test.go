@@ -599,7 +599,7 @@ func TestCryptoCOptions(t *testing.T) {
 }
 
 // A program that imports vex:process gets its C file, which needs no
-// libraries, on every system.
+// libraries but Winsock on Windows.
 func TestProcessCOptions(t *testing.T) {
 	prog, err := LoadFS(fstest.MapFS{"app.vx": {Data: []byte("import \"vex:process\"\nfn main() {}\n")}}, "app.vx", "app.vx", false)
 	if err != nil {
@@ -612,7 +612,11 @@ func TestProcessCOptions(t *testing.T) {
 		for _, f := range opts.Files {
 			names = append(names, f.Name)
 		}
-		if got := strings.Join(names, " "); got != "process.c" || len(opts.LinkArgs) > 0 {
+		want := ""
+		if os == "windows" {
+			want = "-lws2_32"
+		}
+		if got := strings.Join(names, " "); got != "process.c" || strings.Join(opts.LinkArgs, " ") != want {
 			t.Errorf("%s: files %q, links %v", os, got, opts.LinkArgs)
 		}
 	}
