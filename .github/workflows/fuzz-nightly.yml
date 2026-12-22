@@ -14,6 +14,10 @@ on:
         description: "Time per target, as go test -fuzztime takes it"
         default: "30m"
 
+# Jobs that need more than read access grant it in their own block.
+permissions:
+  contents: read
+
 jobs:
   fuzz:
     name: fuzz (${{ matrix.target }})
