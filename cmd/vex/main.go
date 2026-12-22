@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,7 +26,13 @@ const (
 	exitOK    = 0
 	exitError = 1
 	exitUsage = 2
+	// A bug in vex itself, as sysexits' EX_SOFTWARE; programs that vex run
+	// starts keep their own codes.
+	exitInternal = 70
 )
+
+// Where bugs in vex are reported.
+const issuesURL = "https://github.com/vex-language/vex-lang/issues"
 
 // A subcommand such as `vex version`.
 type command struct {
@@ -328,8 +335,15 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-// Runs the command line [args] and returns the exit code.
-func run(args []string, stdout, stderr io.Writer) int {
+// Runs the command line [args] and returns the exit code. A panic, which
+// is a bug in vex, becomes an internal error with a report link rather
+// than a Go stack dump.
+func run(args []string, stdout, stderr io.Writer) (code int) {
+	defer func() {
+		if r := recover(); r != nil {
+			code = internalError(r, debug.Stack(), stderr)
+		}
+	}()
 	if len(args) == 0 {
 		printUsage(stderr)
 		return exitUsage
@@ -350,6 +364,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	return runExternal(args[0], args[1:], stdout, stderr)
+}
+
+// Reports the panic [r], whose stack is [stack], as a bug in vex: the
+// message and where to report it on [stderr], and the stack in a file
+// beside the report, and returns the exit code for it.
+func internalError(r any, stack []byte, stderr io.Writer) int {
+	fmt.Fprintf(stderr, "vex: internal error: %v\nThis is a bug in vex %s. Please report it at %s with the command you ran", r, modules.Version(), issuesURL)
+	if f, err := os.CreateTemp("", "vex-crash-*.txt"); err == nil {
+		fmt.Fprintf(f, "vex %s\nargs: %q\npanic: %v\n\n%s", modules.Version(), os.Args, r, stack)
+		f.Close()
+		fmt.Fprintf(stderr, " and the file %s", f.Name())
+	}
+	fmt.Fprintln(stderr, ".")
+	return exitInternal
 }
 
 func runVersion(_ []string, stdout, _ io.Writer) int {

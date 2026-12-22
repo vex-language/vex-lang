@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -285,6 +286,39 @@ func TestClaimedProjectWithoutExtension(t *testing.T) {
 	code, out, errOut := runCLI("run")
 	if code != exitError || out != "" || !strings.Contains(errOut, "has [app], which makes the project an app of the app framework") || !strings.Contains(errOut, "Install the Vex UI SDK") {
 		t.Errorf("code %d, output %q, stderr %q", code, out, errOut)
+	}
+}
+
+// With --json, which the tools that drive vex pass, a failure before the
+// hand-off is also the error event of their JSON lines protocol, on
+// standard output; the message stays on standard error.
+func TestClaimedProjectWithoutExtensionJSON(t *testing.T) {
+	t.Setenv(extensionEnv, "")
+	root := t.TempDir()
+	old := sdkRoot
+	sdkRoot = func() string { return root }
+	t.Cleanup(func() { sdkRoot = old })
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{"package.toml": "[package]\nname = \"app\"\n\n[app]\n", "main.vx": "fn main() {}\n"})
+	chdir(t, dir)
+	code, out, errOut := runCLI("build", "--json")
+	if code != exitError || !strings.Contains(errOut, "Install the Vex UI SDK") {
+		t.Fatalf("code %d, stderr %q", code, errOut)
+	}
+	var event map[string]any
+	if err := json.Unmarshal([]byte(out), &event); err != nil || strings.Count(out, "\n") != 1 {
+		t.Fatalf("stdout %q isn't one JSON line: %v", out, err)
+	}
+	msg, _ := event["message"].(string)
+	if event["event"] != "error" || event["source"] != "vex" || event["code"] != float64(exitError) || !strings.Contains(msg, "has [app]") || strings.HasPrefix(msg, "vex:") {
+		t.Errorf("event %v", event)
+	}
+	if !strings.HasPrefix(out, `{"event":"error","message":`) {
+		t.Errorf("fields out of the protocol's order: %s", out)
+	}
+	// Without --json, no JSON.
+	if _, out, _ := runCLI("build"); out != "" {
+		t.Errorf("stdout without --json: %q", out)
 	}
 }
 
