@@ -22,6 +22,10 @@ on:
 env:
   CC: clang
 
+# Jobs that need more than read access grant it in their own block.
+permissions:
+  contents: read
+
 jobs:
   seed:
     runs-on: ubuntu-24.04
