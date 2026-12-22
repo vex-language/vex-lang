@@ -22,12 +22,12 @@ closed in a savepoint: true
 6
 free: ok
 read meanwhile: 7
-by hand: waited true, open write transaction true
+by hand: held past the timeout true, open write transaction true
 after commit: ok
-after a comment: waited true, open write transaction true
+after a comment: held past the timeout true, open write transaction true
 after its commit: ok
-immediate after a comment: waited true, open write transaction true
-abandoned: waited true, open write transaction true
+immediate after a comment: held past the timeout true, open write transaction true
+abandoned: held past the timeout true, open write transaction true
 after close: ok
 vetoed: true false
 after veto: ok

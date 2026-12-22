@@ -252,10 +252,14 @@ fn prober(path: string, asks: Channel<string>, answers: Channel<string>) {
         let start = time.nanos()
         try db.execute("INSERT INTO t VALUES (?, 3)", [.text(ask)]) catch e {
             let waited = (time.nanos() - start) / 1_000_000
-            // At least the busy timeout, and done well before a generous
-            // limit that emulation and GC stress don't reach.
+            // The busy timeout runs from when the holder took the turn, not
+            // from this ask, so a late ask waits less: check that the holder
+            // kept the turn past the timeout, and that the wait ended well
+            // before a generous limit that emulation and GC stress don't reach.
             let text = "{e}"
-            answers.send("waited {waited >= 250 && waited < 30_000}, open write transaction {text.contains("an open write transaction on") && text.contains(".db")}")
+            let parts = text.split("kept the write turn for ")
+            let held = if parts.len > 1 { int(parts[1].split(" ms")[0]) } else { -1 }
+            answers.send("held past the timeout {held >= 300 && waited < 30_000}, open write transaction {text.contains("an open write transaction on") && text.contains(".db")}")
             continue
         }
         answers.send("ok")
