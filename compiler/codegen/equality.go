@@ -245,13 +245,15 @@ func (g *gen) newTable(key types.Type, value string) string {
 	if kind := keyKind(key); kind != "" {
 		return fmt.Sprintf("vx_map_new(%s, sizeof(%s), %s, %s)", kind, ctype(key), layoutOf(key), value)
 	}
+	// The key's slot is read-only, not what a boxed key points to, so
+	// const follows the C type.
 	k := ctype(key)
 	id := mangle(key)
 	if !g.codecs["khash_"+id] {
 		g.codecs["khash_"+id] = true
-		fmt.Fprintf(&g.codecDefs, "VX_FN uint64_t khash_%s(const void *k) { return %s; }\n", id, g.hashOf(key, fmt.Sprintf("(*(const %s *)k)", k)))
+		fmt.Fprintf(&g.codecDefs, "VX_FN uint64_t khash_%s(const void *k) { return %s; }\n", id, g.hashOf(key, fmt.Sprintf("(*(%s const *)k)", k)))
 		fmt.Fprintf(&g.codecDefs, "VX_FN bool keq_%s(const void *a, const void *b) { return %s; }\n", id,
-			g.eq(key, fmt.Sprintf("(*(const %s *)a)", k), fmt.Sprintf("(*(const %s *)b)", k)))
+			g.eq(key, fmt.Sprintf("(*(%s const *)a)", k), fmt.Sprintf("(*(%s const *)b)", k)))
 	}
 	return fmt.Sprintf("vx_map_new_custom(khash_%s, keq_%s, sizeof(%s), %s, %s)", id, id, k, layoutOf(key), value)
 }
