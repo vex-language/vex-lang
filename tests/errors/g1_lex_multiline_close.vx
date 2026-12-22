@@ -1,0 +1,8 @@
+// The closing quotes of a multi-line string share a line with text.
+
+fn main() {
+    let a = """
+    text"""
+}
+
+// error: 5:9: the closing """ of a multi-line string goes on its own line

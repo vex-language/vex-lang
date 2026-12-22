@@ -1,0 +1,8 @@
+// A block comment that never closes.
+
+fn main() {
+}
+
+/* open /* nested */ still open
+
+// error: 6:1: unterminated block comment

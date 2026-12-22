@@ -439,6 +439,15 @@ typedef struct {
 #define VX_SPAN_ALL 1
 #define VX_SPAN_LARGE 2
 
+// The holders [vx_pre_write] records under VEX_GC_VERIFY between two
+// allocations.
+#define VX_PRE_SEEN 16
+
+// The phases of a collection that vex:runtime times: reading the
+// remembered set, clearing marks and scanning the stack; marking from the
+// other roots; sweeping; and returning pages to the system.
+#define VX_PHASES 4
+
 // The buckets of the pause histogram: four to an octave of nanoseconds,
 // up to 2^40 (about 18 minutes).
 #define VX_PAUSE_BUCKETS 160
@@ -489,6 +498,13 @@ typedef struct {
     int64_t pause_last, pause_max; // nanoseconds the collector held the thread
     uint32_t pause_hist[VX_PAUSE_BUCKETS]; // pauses by [vx_pause_bucket]
     double pause_rate[2];      // average nanoseconds per heap byte of minor and major collections, 0 until measured
+    int64_t pause_kind_max[2]; // the longest pauses of minor and major collections
+    int64_t phase_last[VX_PHASES], phase_max[VX_PHASES]; // nanoseconds of each [VX_PHASES] phase, in the last collection and at most
+    size_t scan_max;           // the most bytes one collection scanned
+    bool pre_slow;             // whether [vx_pre_write] takes its slow path: only under VEX_GC_VERIFY
+    size_t pre_at;             // [allocs] when [pre_seen] was last emptied
+    size_t pre_len;            // holders pre-written since then
+    const void *pre_seen[VX_PRE_SEEN]; // the last of them, for the pairing check of [vx_remember]
 } vx_heap;
 
 
@@ -748,7 +764,7 @@ VX_FN void *vx_logcat_pump(void *arg) {
                 vx_logcat_line(prio[i], start, rest);
                 rest = 0;
             }
-            memmove(buf[i], start, rest);
+            memmove(buf[i], start, rest); // gc: atomic: stack text
             len[i] = rest;
         }
     }
@@ -885,7 +901,7 @@ VX_FN bool vx_fatal_append(char **buf, size_t *len, size_t *cap, const char *s) 
         *buf = p;
         *cap = c;
     }
-    memcpy(*buf + *len, s, n + 1);
+    memcpy(*buf + *len, s, n + 1); // gc: atomic: malloc text
     *len += n;
     return true;
 }
@@ -1018,7 +1034,7 @@ VX_FN void vx_fatal_signal_record(const char *msg, int overflow, int sig, unsign
         size_t len;
         const char *full = vx_overflow_text(overflow == 2, &len);
         len = len - 8 < sizeof vx_fatal_text - 1 ? len - 8 : sizeof vx_fatal_text - 1;
-        memcpy(vx_fatal_text, full + 7, len);
+        memcpy(vx_fatal_text, full + 7, len); // gc: atomic: static text
         vx_fatal_text[len] = 0;
         msg = vx_fatal_text;
     }
@@ -1350,6 +1366,74 @@ VX_FN void vx_rem_full(void) {
     else vx_rem_compact();
 }
 
+// Records under VEX_GC_VERIFY that the object holding [p] is about to be
+// written, for the pairing check of [vx_remember].
+__attribute__((noinline, cold))
+VX_FN void vx_pre_write_slow(const void *p) {
+    vx_heap *h = &vx_h;
+    if (h->pre_at != h->allocs) {
+        h->pre_at = h->allocs;
+        h->pre_len = 0;
+    }
+    h->pre_seen[h->pre_len++ % VX_PRE_SEEN] = p;
+}
+
+// The barrier before a pointer is stored into the heap object holding [p].
+// No collection marks incrementally yet, so only VEX_GC_VERIFY takes the
+// slow path.
+__attribute__((always_inline))
+VX_FN inline void vx_pre_write(const void *p) {
+    if (__builtin_expect(vx_h.pre_slow, 0)) vx_pre_write_slow(p);
+}
+
+// The barrier before the bytes from offset [lo] to [hi] of the heap object
+// [obj] change in bulk, as by memmove, memcpy or memset.
+__attribute__((always_inline))
+VX_FN inline void vx_pre_write_range(const void *obj, size_t lo, size_t hi) {
+    (void)lo;
+    (void)hi;
+    vx_pre_write(obj);
+}
+
+// Returns the start of the heap object holding [p], or NULL outside the
+// heap. Large objects are searched one by one, since they are sorted only
+// during a collection.
+VX_FN const char *vx_holder_of(const void *p) {
+    uintptr_t a = (uintptr_t)p;
+    if (a < vx_h.lo || a >= vx_h.hi) return NULL;
+    vx_page *pg = vx_page_of(a);
+    if (pg && pg->size) {
+        size_t j = (size_t)(a - (uintptr_t)pg->start) / pg->size;
+        return j < pg->count ? pg->start + j * pg->size : NULL;
+    }
+    for (size_t i = 0; i < vx_h.larges_len; i++) {
+        const char *start = (const char *)(vx_h.larges[i] + 1);
+        if (a >= (uintptr_t)start && a < (uintptr_t)start + vx_h.larges[i]->size) return start;
+    }
+    return NULL;
+}
+
+// Stops the program unless the object holding [p] was pre-written since
+// the last allocation: a store with the old barrier after it but not the
+// new one before it.
+__attribute__((noinline, cold))
+VX_FN void vx_pair_check(const void *p) {
+    vx_heap *h = &vx_h;
+    size_t n = h->pre_at == h->allocs ? h->pre_len : 0;
+    if (n > VX_PRE_SEEN) n = VX_PRE_SEEN;
+    for (size_t i = 0; i < n; i++) {
+        if (h->pre_seen[i] == p) return;
+    }
+    const char *obj = vx_holder_of(p);
+    if (!obj) return;
+    for (size_t i = 0; i < n; i++) {
+        if (vx_holder_of(h->pre_seen[i]) == obj) return;
+    }
+    fprintf(stderr, "error: a write barrier is missing: %p, in the object at %p, was remembered without vx_pre_write "
+        "since the last allocation\n", p, (const void *)obj);
+    abort();
+}
+
 // The write barrier: records that the object holding [p] was written, so
 // the next minor collection scans it again if it is old. It runs after the
 // write, so that no collection can come between them. Writing the same
@@ -1357,10 +1441,34 @@ VX_FN void vx_rem_full(void) {
 __attribute__((always_inline))
 VX_FN inline void vx_remember(const void *p) {
     vx_heap *h = &vx_h;
+    if (__builtin_expect(h->pre_slow, 0)) vx_pair_check(p);
     if (h->rem_len > 0 && h->rem[h->rem_len - 1] == p) return;
     if (__builtin_expect(h->rem_len == h->rem_cap, 0)) vx_rem_full();
     h->rem[h->rem_len++] = p;
 }
+
+// Stores the value after [lvalue], a word of the heap object [holder],
+// between the barriers. Generated code stores pointers into objects that
+// may be old only through this. The value is worked out first, so nothing
+// allocates between the barriers and the store.
+#define VX_STORE(holder, lvalue, ...) do { \
+    __typeof__(lvalue) vx_sv_ = (__VA_ARGS__); \
+    vx_pre_write(holder); \
+    (lvalue) = vx_sv_; \
+    vx_remember(holder); \
+} while (0)
+
+#ifdef VX_GC_PLANT_MISSING_BARRIER
+// The negative control of the barrier checks: list element stores lose
+// their pre-write, which VEX_GC_VERIFY must catch.
+#define VX_STORE_ELEM(holder, lvalue, ...) do { \
+    (lvalue) = (__VA_ARGS__); \
+    vx_remember(holder); \
+} while (0)
+#else
+// Like [VX_STORE], for an element of a list.
+#define VX_STORE_ELEM VX_STORE
+#endif
 
 VX_FN void vx_gray_push(char *ptr, uintptr_t info) {
     if (vx_gray_len == vx_gray_cap) vx_gray = vx_grow(vx_gray, &vx_gray_cap, sizeof(vx_span));
@@ -1661,15 +1769,23 @@ VX_FN void vx_mark_remembered(bool major) {
 // result before handing its heap over.
 VX_DATA VX_TLS const char *vx_only_lo, *vx_only_hi;
 
+VX_FN int64_t vx_time_ns(void);
+
+// When marking began in the running collection, taken after the stack
+// scan so the clock call can't overwrite stack words the scan reads.
+VX_DATA VX_TLS int64_t vx_mark_at;
+
 // Marks everything the program can reach directly, and what that reaches.
 VX_FN void vx_mark_roots(void) {
     if (vx_only_lo) {
+        vx_mark_at = vx_time_ns();
         vx_mark_range(vx_only_lo, vx_only_hi);
         vx_mark_gray();
         vx_gens_mark();
         return;
     }
     vx_mark_stack();
+    vx_mark_at = vx_time_ns();
     vx_mark_range((const char *)&vx_fs_entries, (const char *)(&vx_fs_entries + 1));
     vx_mark_range((const char *)&vx_thrown, (const char *)(&vx_thrown + 1));
     if (vx_kept) vx_mark_range((const char *)vx_kept, (const char *)(vx_kept + vx_kept_len));
@@ -1765,14 +1881,14 @@ VX_FN void vx_verify_copy(void) {
         if (!pg->size || pg->atomic || !pg->live) continue;
         vx_verify_pages[p] = malloc(VX_PAGE_SIZE);
         if (!vx_verify_pages[p]) vx_out_of_memory();
-        memcpy(vx_verify_pages[p], pg->start, (size_t)pg->count * pg->size);
+        memcpy(vx_verify_pages[p], pg->start, (size_t)pg->count * pg->size); // gc: atomic: malloc copy
     }
     for (size_t i = 0; i < vx_larges_len; i++) {
         vx_large *l = vx_larges[i];
         if (!l->mark || l->atomic) continue;
         char *copy = malloc(l->size + 1);
         if (!copy) vx_out_of_memory();
-        memcpy(copy, l + 1, l->size);
+        memcpy(copy, l + 1, l->size); // gc: atomic: malloc copy
         vx_verify_larges[vx_verify_larges_len] = l;
         vx_verify_large_copies[vx_verify_larges_len++] = copy;
     }
@@ -1817,7 +1933,7 @@ VX_FN void vx_pages_trim(void) {
     if (kept == vx_pages_len) return;
     vx_pages_len = kept;
     vx_h.page_scan = 0;
-    memset(vx_page_table, 0, vx_page_table_cap * sizeof(vx_page *));
+    memset(vx_page_table, 0, vx_page_table_cap * sizeof(vx_page *)); // gc: atomic: malloc table
     for (size_t i = 0; i < kept; i++) vx_page_table_put(vx_pages[i]);
 }
 #endif
@@ -1859,7 +1975,7 @@ VX_FN void vx_chunks_trim(void) {
     }
     vx_pages_len = n;
     vx_h.page_scan = 0;
-    memset(vx_page_table, 0, vx_page_table_cap * sizeof(vx_page *));
+    memset(vx_page_table, 0, vx_page_table_cap * sizeof(vx_page *)); // gc: atomic: malloc table
     for (size_t i = 0; i < n; i++) vx_page_table_put(vx_pages[i]);
 }
 #endif
@@ -1907,7 +2023,7 @@ VX_FN void vx_clear_stack(void) {
 #else
     char pad[4096];
 #endif
-    memset(pad, 0, sizeof pad);
+    memset(pad, 0, sizeof pad); // gc: atomic: stack
     __asm__ volatile("" : : "r"(pad) : "memory");
 }
 
@@ -1942,6 +2058,7 @@ VX_FN void vx_pause_note(int64_t ns, size_t bytes, bool major) {
     if (ns < 0) ns = 0;
     vx_h.pause_last = ns;
     if (ns > vx_h.pause_max) vx_h.pause_max = ns;
+    if (ns > vx_h.pause_kind_max[major]) vx_h.pause_kind_max[major] = ns;
     vx_h.pause_hist[vx_pause_bucket(ns)]++;
     if (ns == 0) return;
     double rate = (double)ns / (double)(bytes ? bytes : 1), *avg = &vx_h.pause_rate[major];
@@ -2019,18 +2136,23 @@ VX_FN void vx_collect_now(void) {
     vx_h.minors = major ? 0 : vx_h.minors + 1;
     vx_h.gc_majors += major;
     if (vx_gc_verify && !major) vx_verify_writes();
+    int64_t phase[VX_PHASES + 1];
+    size_t scanned = vx_h.gc_scanned;
+    phase[0] = vx_time_ns();
     vx_mark_remembered(major);
     if (major) {
         for (size_t p = 0; p < vx_pages_len; p++) {
             vx_page *pg = vx_pages[p];
             if (pg->size == 0 || pg->live == 0) continue;
-            memset(pg->marks, 0, pg->count);
+            memset(pg->marks, 0, pg->count); // gc: atomic: mark bytes
             pg->live = 0;
         }
         for (size_t i = 0; i < vx_larges_len; i++) vx_larges[i]->mark = 0;
     }
 
     vx_mark_roots();
+    phase[1] = vx_mark_at;
+    phase[2] = vx_time_ns();
     vx_gens_sweep();
     vx_res_sweep();
 
@@ -2078,7 +2200,14 @@ VX_FN void vx_collect_now(void) {
     // The young objects may grow as large as the old ones before a minor
     // collection.
     vx_gc_next = vx_heap_bytes + (vx_heap_bytes > VX_GC_MIN ? vx_heap_bytes : VX_GC_MIN);
+    phase[3] = vx_time_ns();
     vx_release_pages(major);
+    phase[4] = vx_time_ns();
+    for (int i = 0; i < VX_PHASES; i++) {
+        vx_h.phase_last[i] = phase[i + 1] - phase[i];
+        if (vx_h.phase_last[i] > vx_h.phase_max[i]) vx_h.phase_max[i] = vx_h.phase_last[i];
+    }
+    if (vx_h.gc_scanned - scanned > vx_h.scan_max) vx_h.scan_max = vx_h.gc_scanned - scanned;
     if (vx_gc_verify) vx_verify_copy();
 }
 
@@ -2201,7 +2330,7 @@ VX_FN void *vx_alloc_block(size_t n, uint64_t mask, size_t esz) {
             if (n > 32) q[4] = q[5] = 0;
             if (n > 48) q[6] = q[7] = 0;
         } else {
-            memset(p, 0, n);
+            memset(p, 0, n); // gc: atomic: a new object
         }
     }
     h->heap_bytes += n;
@@ -2269,7 +2398,7 @@ VX_FN inline void *vx_alloc_obj(size_t n, uint64_t mask) {
     // An object without pointers may reuse a dead one's bytes, and fields
     // its constructor leaves unset, such as a lazy field's state, must
     // read as zero.
-    if (mask == 0 && n > sizeof(void *)) memset((char *)p + sizeof(void *), 0, n - sizeof(void *));
+    if (mask == 0 && n > sizeof(void *)) memset((char *)p + sizeof(void *), 0, n - sizeof(void *)); // gc: atomic: a new object
     return p;
 }
 
@@ -2467,7 +2596,7 @@ VX_FN void *vx_realloc(void *p, size_t n, size_t esz) {
     vx_page *pg = vx_page_of((uintptr_t)p);
     size_t old = pg ? pg->size : ((vx_large *)p - 1)->size;
     char *q = vx_alloc_t(n, vx_mask_of(p, esz), esz);
-    memcpy(q, p, old < n ? old : n);
+    memcpy(q, p, old < n ? old : n); // gc: atomic: the copy is new
     return q;
 }
 
@@ -2526,8 +2655,10 @@ VX_FN size_t vx_allocated_bytes(void) { return vx_h.gc_total + vx_heap_bytes - v
 // Returns counter [which] of the running thread's heap for vex:runtime:
 // objects and bytes allocated, collections, major collections, live bytes
 // after the last collection, bytes held from the system, idle and
-// triggered collections, and the last, longest and 99th percentile
-// pauses. Reading the first one marks the start of a snapshot.
+// triggered collections, the last, longest and 99th percentile pauses,
+// the longest minor and major pauses, the last and longest time of each
+// [VX_PHASES] phase, and the bytes scanned in all and by one collection
+// at most. Reading the first one marks the start of a snapshot.
 VX_FN int64_t vx_rt_stat(int64_t which) {
     switch (which) {
     case 0:
@@ -2543,7 +2674,13 @@ VX_FN int64_t vx_rt_stat(int64_t which) {
     case 7: return (int64_t)vx_h.gc_triggered;
     case 8: return vx_h.pause_last;
     case 9: return vx_h.pause_max;
-    default: return vx_pause_p99();
+    case 10: return vx_pause_p99();
+    case 11: return vx_h.pause_kind_max[0];
+    case 12: return vx_h.pause_kind_max[1];
+    case 13: case 14: case 15: case 16: return vx_h.phase_last[which - 13];
+    case 17: case 18: case 19: case 20: return vx_h.phase_max[which - 17];
+    case 21: return (int64_t)vx_h.gc_scanned;
+    default: return (int64_t)vx_h.scan_max;
     }
 }
 
@@ -2578,6 +2715,7 @@ VX_FN void vx_gc_thread_init(void *base) {
     vx_main_task.top = base;
     vx_cur = &vx_main_task;
     vx_gc_countdown = vx_gc_stress;
+    vx_h.pre_slow = vx_gc_verify;
 }
 
 // Set once the collector reports its statistics at exit.
@@ -2591,12 +2729,12 @@ VX_FN void vx_gc_init(void *base) {
     }
     const char *stress = getenv("VEX_GC_STRESS");
     if (stress) vx_gc_stress = (size_t)strtoull(stress, NULL, 10);
+    const char *verify = getenv("VEX_GC_VERIFY");
+    vx_gc_verify = verify && *verify && strcmp(verify, "0") != 0;
     vx_gc_thread_init(base);
 #ifdef VX_FREESTANDING
     vx_mcu_on_full = vx_collect_full;
 #endif
-    const char *verify = getenv("VEX_GC_VERIFY");
-    vx_gc_verify = verify && *verify && strcmp(verify, "0") != 0;
     const char *copy = getenv("VEX_ISOLATE_COPY");
     vx_move_off = copy && *copy && strcmp(copy, "0") != 0;
     const char *stats = getenv("VEX_GC_STATS");
@@ -2831,7 +2969,20 @@ VX_FN void vx_stack_reserve(void) {
 
 VX_FN void vx_catch_stack_overflow(void) {
     vx_stack_reserve();
-    AddVectoredExceptionHandler(1, vx_on_fault);
+    // Under the address sanitizer the handler goes after the sanitizer's,
+    // which commits shadow memory when a read of it faults. Ahead of it,
+    // this instrumented handler faulted on the same uncommitted shadow, in
+    // a thread whose stack no checked code had touched, again and again
+    // until the stack ran out and the program died silently.
+    ULONG first = 1;
+#if defined(__SANITIZE_ADDRESS__)
+    first = 0;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+    first = 0;
+#endif
+#endif
+    AddVectoredExceptionHandler(first, vx_on_fault);
     SetUnhandledExceptionFilter(vx_on_crash);
 }
 #elif defined(VX_FREESTANDING)
@@ -3001,7 +3152,7 @@ VX_FN void vx_catch_stack_overflow(void) {
         ? (size_t)rl.rlim_cur : (size_t)1 << 30;
     if (!vx_signal_stack(NULL)) return;
     struct sigaction sa;
-    memset(&sa, 0, sizeof(sa));
+    memset(&sa, 0, sizeof(sa)); // gc: atomic: stack
     sa.sa_sigaction = vx_on_fault;
     // SA_NODEFER lets a crash inside the fatal error hook reach the
     // handler again, which ends the program with the first crash.
@@ -3039,7 +3190,7 @@ VX_FN void vx_init(void *base) {
 // Returns a NUL-terminated copy of [s] for C code.
 VX_FN const char *vx_cstr(vx_str s) {
     char *buf = vx_alloc_text((int64_t)s.len + 1);
-    if (s.len > 0) memcpy(buf, s.ptr, (size_t)s.len);
+    if (s.len > 0) memcpy(buf, s.ptr, (size_t)s.len); // gc: atomic: text
     buf[s.len] = 0;
     return buf;
 }
@@ -3053,7 +3204,7 @@ VX_FN const char *vx_cstr(vx_str s) {
 // Returns a string that owns a copy of [n] bytes at [p].
 VX_FN vx_str vx_str_new(const char *p, int64_t n) {
     char *buf = vx_alloc_text((int64_t)n + 1);
-    memcpy(buf, p, (size_t)n);
+    memcpy(buf, p, (size_t)n); // gc: atomic: text
     buf[n] = 0;
     return (vx_str){buf, n};
 }
@@ -3099,7 +3250,9 @@ VX_FN inline const char *vx_cstr_borrow(vx_str s) {
 VX_FN const char **vx_cstr_array(vx_list *l) {
     const char **a = (const char **)vx_alloc(((size_t)l->len + 1) * sizeof(char *));
     for (int64_t i = 0; i < l->len; i++) {
-        a[i] = vx_cstr_borrow(((vx_str *)l->data)[i]);
+        const char *c = vx_cstr_borrow(((vx_str *)l->data)[i]);
+        vx_pre_write(a);
+        a[i] = c;
         vx_remember(a);
     }
     return a;
@@ -3228,8 +3381,8 @@ VX_FN vx_str vx_str_concat(vx_str a, vx_str b) {
     if (a.len == 0) return b;
     if (b.len == 0) return a;
     char *buf = vx_alloc_text((int64_t)(a.len + b.len) + 1);
-    memcpy(buf, a.ptr, (size_t)a.len);
-    memcpy(buf + a.len, b.ptr, (size_t)b.len);
+    memcpy(buf, a.ptr, (size_t)a.len); // gc: atomic: text
+    memcpy(buf + a.len, b.ptr, (size_t)b.len); // gc: atomic: text
     return (vx_str){buf, a.len + b.len};
 }
 
@@ -3240,7 +3393,7 @@ VX_FN vx_str vx_str_join(int n, const vx_str *parts) {
     char *buf = vx_alloc_text((int64_t)total + 1);
     int64_t at = 0;
     for (int i = 0; i < n; i++) {
-        memcpy(buf + at, parts[i].ptr, (size_t)parts[i].len);
+        memcpy(buf + at, parts[i].ptr, (size_t)parts[i].len); // gc: atomic: text
         at += parts[i].len;
     }
     return (vx_str){buf, total};
@@ -3331,7 +3484,7 @@ VX_FN int vx_utf8_put(char *out, int32_t cp) {
     else if (cp < 0x800) { b[0] = (unsigned char)(0xC0 | cp >> 6); b[1] = (unsigned char)(0x80 | (cp & 0x3F)); n = 2; }
     else if (cp < 0x10000) { b[0] = (unsigned char)(0xE0 | cp >> 12); b[1] = (unsigned char)(0x80 | (cp >> 6 & 0x3F)); b[2] = (unsigned char)(0x80 | (cp & 0x3F)); n = 3; }
     else { b[0] = (unsigned char)(0xF0 | cp >> 18); b[1] = (unsigned char)(0x80 | (cp >> 12 & 0x3F)); b[2] = (unsigned char)(0x80 | (cp >> 6 & 0x3F)); b[3] = (unsigned char)(0x80 | (cp & 0x3F)); n = 4; }
-    if (out) memcpy(out, b, (size_t)n);
+    if (out) memcpy(out, b, (size_t)n); // gc: atomic: text
     return n;
 }
 
@@ -3368,7 +3521,7 @@ VX_FN int64_t vx_uni_case(char *out, int32_t cp, int kind) {
                    : vx_uni_special_find(vx_uni_special_title, VX_LEN(vx_uni_special_title), cp);
     if (sp) {
         int64_t n = (int64_t)strlen(sp);
-        if (out) memcpy(out, sp, (size_t)n);
+        if (out) memcpy(out, sp, (size_t)n); // gc: atomic: text
         return n;
     }
     int32_t m;
@@ -3431,7 +3584,7 @@ VX_FN int64_t vx_str_case_into(char *out, vx_str s, int64_t from, int64_t to, in
         int64_t w = vx_utf8_width(s, i);
         int32_t cp = vx_utf8_decode(s, i, w);
         if (cp < 0) {
-            if (out) memcpy(out + n, s.ptr + i, (size_t)w);
+            if (out) memcpy(out + n, s.ptr + i, (size_t)w); // gc: atomic: text
             n += w;
         } else if (cp == 0x3A3 && kind == VX_CASE_LOWER && vx_cased_near(s, i, true) && !vx_cased_near(s, i + w, false)) {
             n += vx_utf8_put(out ? out + n : NULL, 0x3C2);
@@ -3452,7 +3605,7 @@ VX_FN vx_str vx_str_case(vx_str s, int first, int rest) {
     int64_t b = rest < 0 ? tail.len : vx_str_case_into(NULL, s, w, s.len, rest);
     char *buf = vx_alloc_text((int64_t)(a + b) + 1);
     vx_str_case_into(buf, s, 0, w, first);
-    if (rest < 0) memcpy(buf + a, tail.ptr, (size_t)tail.len);
+    if (rest < 0) memcpy(buf + a, tail.ptr, (size_t)tail.len); // gc: atomic: text
     else vx_str_case_into(buf + a, s, w, s.len, rest);
     buf[a + b] = 0;
     return (vx_str){buf, a + b};
@@ -3551,7 +3704,10 @@ VX_FN vx_list *vx_list_make(int64_t esz, int64_t n, int64_t cap, const void *ite
     l->len = n;
     l->cap = cap < 4 ? 4 : cap;
     size_t size = vx_size_of(l->cap, esz);
-    l->data = vx_alloc_t(size, mask, (size_t)esz);
+    char *data = vx_alloc_t(size, mask, (size_t)esz);
+    vx_pre_write(l);
+    l->data = data;
+    vx_pre_write_range(l->data, 0, (size_t)n * (size_t)esz);
     if (n > 0) memcpy(l->data, items, (size_t)n * (size_t)esz);
     vx_remember(l);
     vx_remember(l->data);
@@ -3603,8 +3759,14 @@ VX_FN bool vx_is_atomic(void *p) {
 // then recorded by the write barrier.
 #define VX_PUSH_REF(T, l, v) ({ \
     vx_list *vx_ref_l = (l); \
-    VX_PUSH(T, vx_ref_l, v); \
-    vx_remember(vx_ref_l->data); \
+    T vx_ref_v = (v); \
+    if (__builtin_expect(vx_ref_l->len < vx_ref_l->cap, 1)) { \
+        vx_pre_write(vx_ref_l->data); \
+        ((T *)vx_ref_l->data)[vx_ref_l->len++] = vx_ref_v; \
+        vx_remember(vx_ref_l->data); \
+    } else { \
+        vx_list_push(vx_ref_l, &vx_ref_v); \
+    } \
 })
 
 // Returns a pointer to element [i], stopping the program if it is out of range.
@@ -3645,7 +3807,9 @@ VX_FN void vx_list_unshare_for_change(vx_list *l, int line) {
     int64_t cap = VX_CAP_SHARED - l->cap;
     size_t size = vx_size_of(cap, l->esz);
     char *data = vx_alloc_t(size, vx_mask_of(l->data, (size_t)l->esz), (size_t)l->esz);
+    vx_pre_write_range(data, 0, (size_t)l->len * (size_t)l->esz);
     memcpy(data, l->data, (size_t)l->len * (size_t)l->esz);
+    vx_pre_write(l);
     l->data = data;
     l->cap = cap;
     vx_remember(l);
@@ -3672,10 +3836,13 @@ VX_FN void vx_list_push(vx_list *l, const void *item) {
         if (l->cap < 0) vx_list_unshare_for_change(l, 0);
         if (l->len >= l->cap) {
             l->cap *= 2;
-            l->data = vx_realloc(l->data, vx_size_of(l->cap, l->esz), (size_t)l->esz);
+            char *data = vx_realloc(l->data, vx_size_of(l->cap, l->esz), (size_t)l->esz);
+            vx_pre_write(l);
+            l->data = data;
             vx_remember(l);
         }
     }
+    vx_pre_write_range(l->data, (size_t)(l->len * l->esz), (size_t)((l->len + 1) * l->esz));
     memcpy(l->data + l->len * l->esz, item, (size_t)l->esz);
     l->len++;
     vx_remember(l->data);
@@ -3718,13 +3885,15 @@ VX_FN void vx_list_pop(vx_list *l, int line, void *out) {
     if (l->len == 0) vx_fail(line, "can't pop from an empty list");
     l->len--;
     char *p = l->data + l->len * l->esz;
-    memcpy(out, p, (size_t)l->esz);
+    memcpy(out, p, (size_t)l->esz); // gc: atomic: out is the caller's local
     // A cleared slot no longer keeps what it held alive.
+    vx_pre_write_range(l->data, (size_t)(p - l->data), (size_t)(p - l->data) + (size_t)l->esz);
     memset(p, 0, (size_t)l->esz);
 }
 
 // Empties [l], which [vx_list_mut] prepared, letting go of its elements.
 VX_FN void vx_list_clear(vx_list *l) {
+    vx_pre_write_range(l->data, 0, (size_t)l->len * (size_t)l->esz);
     memset(l->data, 0, (size_t)l->len * (size_t)l->esz);
     l->len = 0;
 }
@@ -3747,7 +3916,7 @@ VX_FN void vx_list_sort(vx_list *l, vx_less_fn less, void *ctx) {
     size_t size = (size_t)n * (size_t)esz;
     char *a = vx_alloc_t(size, mask, (size_t)esz);
     char *b = vx_alloc_t(size, mask, (size_t)esz);
-    memcpy(a, l->data, size);
+    memcpy(a, l->data, size); // gc: atomic: a new copy; l->data still holds every element
     for (int64_t w = 1; w < n; w *= 2) {
         for (int64_t lo = 0; lo < n; lo += 2 * w) {
             int64_t mid = lo + w < n ? lo + w : n, hi = lo + 2 * w < n ? lo + 2 * w : n;
@@ -3757,10 +3926,12 @@ VX_FN void vx_list_sort(vx_list *l, vx_less_fn less, void *ctx) {
             // A comparison may collect, after which [b] is old, so each
             // write goes through the barrier.
             while (i < mid && j < hi) {
-                if (less(ctx, a + j * esz, a + i * esz)) memcpy(b + k++ * esz, a + j++ * esz, (size_t)esz);
-                else memcpy(b + k++ * esz, a + i++ * esz, (size_t)esz);
+                bool right = less(ctx, a + j * esz, a + i * esz);
+                vx_pre_write_range(b, (size_t)(k * esz), (size_t)((k + 1) * esz));
+                memcpy(b + k++ * esz, right ? a + j++ * esz : a + i++ * esz, (size_t)esz);
                 if (!atomic) vx_remember(b);
             }
+            vx_pre_write_range(b, (size_t)(k * esz), (size_t)(hi * esz));
             memcpy(b + k * esz, a + i * esz, (size_t)((mid - i) * esz));
             k += mid - i;
             memcpy(b + k * esz, a + j * esz, (size_t)((hi - j) * esz));
@@ -3771,6 +3942,7 @@ VX_FN void vx_list_sort(vx_list *l, vx_less_fn less, void *ctx) {
         b = t;
     }
     l->cap = cap;
+    vx_pre_write_range(l->data, 0, size);
     memcpy(l->data, a, size);
     if (!atomic) vx_remember(l->data);
 }
@@ -3781,6 +3953,7 @@ VX_FN void vx_list_insert(vx_list *l, const void *item, int64_t at, int line) {
     }
     vx_list_push(l, item);
     char *p = l->data + at * l->esz;
+    vx_pre_write_range(l->data, (size_t)(p - l->data), (size_t)(l->len * l->esz));
     memmove(p + l->esz, p, (size_t)((l->len - 1 - at) * l->esz));
     memcpy(p, item, (size_t)l->esz);
 }
@@ -3788,7 +3961,8 @@ VX_FN void vx_list_insert(vx_list *l, const void *item, int64_t at, int line) {
 // Removes the element at [at], storing it in [out].
 VX_FN void vx_list_remove_at(vx_list *l, int64_t at, int line, void *out) {
     char *p = vx_list_at(l, at, line);
-    memcpy(out, p, (size_t)l->esz);
+    memcpy(out, p, (size_t)l->esz); // gc: atomic: out is the caller's local
+    vx_pre_write_range(l->data, (size_t)(p - l->data), (size_t)(l->len * l->esz));
     memmove(p, p + l->esz, (size_t)((l->len - 1 - at) * l->esz));
     l->len--;
     memset(l->data + l->len * l->esz, 0, (size_t)l->esz);
@@ -3807,9 +3981,9 @@ VX_FN vx_list *vx_list_reversed(vx_list *l) {
     vx_list *r = vx_list_copy(l);
     for (int64_t i = 0, j = r->len - 1; i < j; i++, j--) {
         char t[r->esz];
-        memcpy(t, r->data + i * r->esz, (size_t)r->esz);
-        memcpy(r->data + i * r->esz, r->data + j * r->esz, (size_t)r->esz);
-        memcpy(r->data + j * r->esz, t, (size_t)r->esz);
+        memcpy(t, r->data + i * r->esz, (size_t)r->esz); // gc: atomic: stack
+        memcpy(r->data + i * r->esz, r->data + j * r->esz, (size_t)r->esz); // gc: atomic: a new list, nothing allocated since
+        memcpy(r->data + j * r->esz, t, (size_t)r->esz); // gc: atomic: a new list, nothing allocated since
     }
     return r;
 }
@@ -3820,9 +3994,12 @@ VX_FN void vx_list_append(vx_list *l, vx_list *src) {
     if (l->len + n > l->cap) {
         if (l->cap < 0) vx_list_unshare_for_change(l, 0);
         while (l->len + n > l->cap) l->cap *= 2;
-        l->data = vx_realloc(l->data, vx_size_of(l->cap, l->esz), (size_t)l->esz);
+        char *data = vx_realloc(l->data, vx_size_of(l->cap, l->esz), (size_t)l->esz);
+        vx_pre_write(l);
+        l->data = data;
         vx_remember(l);
     }
+    vx_pre_write_range(l->data, (size_t)(l->len * l->esz), (size_t)((l->len + n) * l->esz));
     if (n > 0) memcpy(l->data + l->len * l->esz, src->data, (size_t)(n * l->esz));
     l->len += n;
     vx_remember(l->data);
@@ -3858,17 +4035,17 @@ VX_FN vx_str vx_str_replace(vx_str s, vx_str old, vx_str with, int line) {
         int64_t need = n + (at - start) + with.len + (s.len - at);
         if (need > cap) {
             cap = need * 2;
-            buf = vx_realloc(buf, (size_t)cap + 1, 1);
+            buf = vx_realloc(buf, (size_t)cap + 1, 1); // gc: atomic: text
         }
-        memcpy(buf + n, s.ptr + start, (size_t)(at - start));
+        memcpy(buf + n, s.ptr + start, (size_t)(at - start)); // gc: atomic: text
         n += at - start;
-        if (with.len > 0) memcpy(buf + n, with.ptr, (size_t)with.len);
+        if (with.len > 0) memcpy(buf + n, with.ptr, (size_t)with.len); // gc: atomic: text
         n += with.len;
         start = at + old.len;
         at = vx_str_find(s, old, start);
     }
-    if (n + (s.len - start) > cap) buf = vx_realloc(buf, (size_t)(n + s.len - start) + 1, 1);
-    memcpy(buf + n, s.ptr + start, (size_t)(s.len - start));
+    if (n + (s.len - start) > cap) buf = vx_realloc(buf, (size_t)(n + s.len - start) + 1, 1); // gc: atomic: text
+    memcpy(buf + n, s.ptr + start, (size_t)(s.len - start)); // gc: atomic: text
     n += s.len - start;
     buf[n] = 0;
     return (vx_str){buf, n};
@@ -3950,7 +4127,7 @@ VX_FN vx_str vx_str_repeat(vx_str s, int64_t n, int line) {
     if (n <= 0 || s.len == 0) return VX_LIT("");
     if (n > (INT64_MAX - 1) / s.len) vx_fail(line, "repeat(%" PRId64 ") makes a string too long", n);
     char *buf = vx_alloc_text((int64_t)(s.len * n) + 1);
-    for (int64_t i = 0; i < n; i++) memcpy(buf + i * s.len, s.ptr, (size_t)s.len);
+    for (int64_t i = 0; i < n; i++) memcpy(buf + i * s.len, s.ptr, (size_t)s.len); // gc: atomic: text
     buf[s.len * n] = 0;
     return (vx_str){buf, s.len * n};
 }
@@ -3966,9 +4143,9 @@ VX_FN vx_str vx_str_pad(vx_str s, int64_t width, vx_str fill, bool start, int li
     int64_t pad = whole * fill.len + rest, n = s.len + pad;
     char *buf = vx_alloc_text((int64_t)n + 1);
     char *p = start ? buf : buf + s.len;
-    for (int64_t i = 0; i < whole; i++) memcpy(p + i * fill.len, fill.ptr, (size_t)fill.len);
-    memcpy(p + whole * fill.len, fill.ptr, (size_t)rest);
-    memcpy(start ? buf + pad : buf, s.ptr, (size_t)s.len);
+    for (int64_t i = 0; i < whole; i++) memcpy(p + i * fill.len, fill.ptr, (size_t)fill.len); // gc: atomic: text
+    memcpy(p + whole * fill.len, fill.ptr, (size_t)rest); // gc: atomic: text
+    memcpy(start ? buf + pad : buf, s.ptr, (size_t)s.len); // gc: atomic: text
     buf[n] = 0;
     return (vx_str){buf, n};
 }
@@ -3979,7 +4156,7 @@ VX_FN vx_str vx_str_reversed(vx_str s) {
     char *buf = vx_alloc_text((int64_t)s.len + 1);
     for (int64_t i = 0; i < s.len;) {
         int64_t j = vx_grapheme_end(s, i);
-        memcpy(buf + s.len - j, s.ptr + i, (size_t)(j - i));
+        memcpy(buf + s.len - j, s.ptr + i, (size_t)(j - i)); // gc: atomic: text
         i = j;
     }
     buf[s.len] = 0;
@@ -4058,7 +4235,7 @@ VX_FN int vx_range_form(char *buf, size_t size, int64_t start, int64_t end, bool
     int n = snprintf(buf, size, incl ? "%" PRId64 "..=%" PRId64 : "%" PRId64 "..%" PRId64, start, end);
     if (step == 1 && !reversed) return n;
     char inner[64];
-    memcpy(inner, buf, (size_t)n + 1);
+    memcpy(inner, buf, (size_t)n + 1); // gc: atomic: stack
     n = snprintf(buf, size, "(%s)", inner);
     if (reversed == 1) n += snprintf(buf + n, size - (size_t)n, ".reversed()");
     if (step != 1) n += snprintf(buf + n, size - (size_t)n, ".step(%" PRId64 ")", step);
@@ -4126,7 +4303,7 @@ VX_FN vx_list *vx_slice_range(vx_list *l, vx_range r, int line, const char *what
     }
     vx_list *out = vx_list_make(l->esz, 0, n, NULL, flat);
     for (int64_t k = 0; k < n; k++) {
-        memcpy(out->data + k * out->esz, l->data + vx_range_at(r, (uint64_t)k) * l->esz, (size_t)l->esz);
+        memcpy(out->data + k * out->esz, l->data + vx_range_at(r, (uint64_t)k) * l->esz, (size_t)l->esz); // gc: atomic: a new list, nothing allocated since
     }
     out->len = n;
     return out;
@@ -4167,7 +4344,7 @@ VX_FN vx_str vx_str_slice_range(vx_str s, vx_range r, int line) {
     int64_t at = 0;
     for (int64_t k = 0; k < n; k++) {
         int64_t i = vx_range_at(r, (uint64_t)k);
-        memcpy(buf + at, s.ptr + offs[i], (size_t)(offs[i + 1] - offs[i]));
+        memcpy(buf + at, s.ptr + offs[i], (size_t)(offs[i + 1] - offs[i])); // gc: atomic: text
         at += offs[i + 1] - offs[i];
     }
     buf[at] = 0;
@@ -4188,7 +4365,7 @@ VX_FN vx_list *vx_bytes_count(int64_t n, int line) {
     vx_list *b = vx_list_make(1, 0, n, NULL, 0);
     // A large object comes zeroed from the system, which hands out its
     // pages only once they are touched.
-    if ((size_t)b->cap <= VX_SMALL_MAX) memset(b->data, 0, (size_t)n);
+    if ((size_t)b->cap <= VX_SMALL_MAX) memset(b->data, 0, (size_t)n); // gc: atomic: Bytes
     b->len = n;
     return b;
 }
@@ -4298,7 +4475,7 @@ VX_FN vx_str vx_bytes_str(vx_list *b) {
         buf[n++] = vx_hex_digits[c & 15];
     }
     if (b->len > shown) {
-        memcpy(buf + n, " ...", 4);
+        memcpy(buf + n, " ...", 4); // gc: atomic: text
         n += 4;
     }
     buf[n++] = ')';
@@ -4435,11 +4612,11 @@ VX_FN uint64_t vx_hash_bytes(const char *p, int64_t n) {
     uint64_t h = 0x9e3779b97f4a7c15ULL ^ (uint64_t)n;
     for (; n >= 8; p += 8, n -= 8) {
         uint64_t w;
-        memcpy(&w, p, 8);
+        memcpy(&w, p, 8); // gc: atomic: stack
         h = (h ^ vx_mix(w)) * 0x100000001b3ULL;
     }
     uint64_t w = 0;
-    if (n > 0) memcpy(&w, p, (size_t)n);
+    if (n > 0) memcpy(&w, p, (size_t)n); // gc: atomic: stack
     return vx_mix(h ^ w);
 }
 
@@ -4452,7 +4629,7 @@ VX_FN inline uint64_t vx_hash_add(uint64_t h, uint64_t v) {
 VX_FN inline uint64_t vx_hash_float(double v) {
     if (v == 0) v = 0;
     uint64_t bits;
-    memcpy(&bits, &v, 8);
+    memcpy(&bits, &v, 8); // gc: atomic: stack
     return vx_mix(bits);
 }
 
@@ -4526,6 +4703,7 @@ VX_FN void vx_map_resize(vx_map *m, int64_t cap) {
     if (cap > INT32_MAX / 2) vx_fail(0, "map is too big");
     char *entries = cap == m->cap ? m->entries : vx_alloc_t((size_t)(cap * m->esz), m->emask, (size_t)m->esz);
     int64_t n = 0;
+    vx_pre_write_range(entries, 0, (size_t)(m->used * m->esz));
     for (int64_t i = 0; i < m->used; i++) {
         char *e = VX_MAP_ENTRY(m, i);
         if (VX_MAP_SEQ(e) == 0) continue;
@@ -4533,15 +4711,18 @@ VX_FN void vx_map_resize(vx_map *m, int64_t cap) {
         n++;
     }
     if (n != m->used) m->epoch++;
-    if (entries == m->entries) memset(VX_MAP_ENTRY(m, n), 0, (size_t)((m->used - n) * m->esz));
+    if (entries == m->entries) memset(VX_MAP_ENTRY(m, n), 0, (size_t)((m->used - n) * m->esz)); // gc: atomic: pre-written above as entries
+    vx_pre_write(m);
     m->entries = entries;
     vx_remember(m);
     m->used = n;
     m->cap = cap;
     size_t slots = 16;
     while (slots < (size_t)cap * 2) slots *= 2;
-    m->index = vx_alloc_atomic(slots * sizeof(int32_t));
-    memset(m->index, 0xff, slots * sizeof(int32_t));
+    int32_t *index = vx_alloc_atomic(slots * sizeof(int32_t));
+    memset(index, 0xff, slots * sizeof(int32_t)); // gc: atomic: the index holds numbers
+    vx_pre_write(m);
+    m->index = index;
     m->mask = (int64_t)slots - 1;
     for (int64_t i = 0; i < n; i++) {
         size_t s = *(uint64_t *)VX_MAP_ENTRY(m, i) & (size_t)m->mask;
@@ -4577,6 +4758,7 @@ VX_FN void *vx_map_set(vx_map *m, const void *key) {
     int64_t s = vx_map_slot(m, key, h);
     if (s >= 0) {
         // The caller writes the value next, with nothing allocated between.
+        vx_pre_write(m->entries);
         vx_remember(m->entries);
         return VX_MAP_ENTRY(m, m->index[s]) + m->voff;
     }
@@ -4584,6 +4766,7 @@ VX_FN void *vx_map_set(vx_map *m, const void *key) {
     size_t i = h & (size_t)m->mask;
     while (m->index[i] >= 0) i = (i + 1) & (size_t)m->mask;
     char *e = VX_MAP_ENTRY(m, m->used);
+    vx_pre_write_range(m->entries, (size_t)(e - m->entries), (size_t)(e - m->entries) + (size_t)m->esz);
     ((uint64_t *)e)[0] = h;
     VX_MAP_SEQ(e) = m->next_seq++;
     memcpy(e + VX_MAP_KEY, key, (size_t)m->ksz);
@@ -4599,7 +4782,8 @@ VX_FN bool vx_map_remove(vx_map *m, const void *key, void *out) {
     int64_t s = vx_map_slot(m, key, vx_key_hash(m, key));
     if (s < 0) return false;
     char *e = VX_MAP_ENTRY(m, m->index[s]);
-    memcpy(out, e + m->voff, (size_t)m->vsz);
+    memcpy(out, e + m->voff, (size_t)m->vsz); // gc: atomic: out is the caller's local
+    vx_pre_write_range(m->entries, (size_t)(e - m->entries), (size_t)(e - m->entries) + (size_t)m->esz);
     memset(e, 0, (size_t)m->esz);
     m->index[s] = VX_MAP_REMOVED;
     m->len--;
@@ -4610,8 +4794,9 @@ VX_FN bool vx_map_remove(vx_map *m, const void *key, void *out) {
 // ends, since the entries it would visit are gone.
 VX_FN void vx_map_clear(vx_map *m) {
     if (m->used == 0) return;
+    vx_pre_write_range(m->entries, 0, (size_t)(m->used * m->esz));
     memset(m->entries, 0, (size_t)(m->used * m->esz));
-    memset(m->index, 0xff, (size_t)(m->mask + 1) * sizeof(int32_t));
+    memset(m->index, 0xff, (size_t)(m->mask + 1) * sizeof(int32_t)); // gc: atomic: the index holds numbers
     m->used = 0;
     m->len = 0;
     m->epoch++;
@@ -4664,7 +4849,10 @@ VX_FN vx_list *vx_map_list(vx_map *m, bool values) {
 VX_FN void vx_map_merge(vx_map *m, vx_map *src) {
     for (int64_t i = 0; i < src->used; i++) {
         char *e = VX_MAP_ENTRY(src, i);
-        if (VX_MAP_SEQ(e) != 0) memcpy(vx_map_set(m, e + VX_MAP_KEY), e + src->voff, (size_t)src->vsz);
+        if (VX_MAP_SEQ(e) == 0) continue;
+        char *slot = vx_map_set(m, e + VX_MAP_KEY);
+        vx_pre_write(slot);
+        memcpy(slot, e + src->voff, (size_t)src->vsz);
     }
 }
 
@@ -4896,7 +5084,7 @@ VX_FN char *vx_buf_reserve(vx_buf *b, int64_t n) {
         int64_t cap = b->cap ? b->cap * 2 : 64;
         while (cap < b->len + n) cap *= 2;
         char *p = vx_alloc_text((int64_t)cap + 1);
-        if (b->len > 0) memcpy(p, b->ptr, (size_t)b->len);
+        if (b->len > 0) memcpy(p, b->ptr, (size_t)b->len); // gc: atomic: text
         b->ptr = p;
         b->cap = cap;
     }
@@ -4905,7 +5093,7 @@ VX_FN char *vx_buf_reserve(vx_buf *b, int64_t n) {
 
 VX_FN void vx_buf_add(vx_buf *b, vx_str s) {
     if (s.len == 0) return;
-    memcpy(vx_buf_reserve(b, s.len), s.ptr, (size_t)s.len);
+    memcpy(vx_buf_reserve(b, s.len), s.ptr, (size_t)s.len); // gc: atomic: text
     b->len += s.len;
 }
 
@@ -4941,7 +5129,7 @@ VX_FN char *vx_cstr_trim(vx_str s, int64_t *len) {
     while (a < b && (s.ptr[a] == ' ' || s.ptr[a] == '\t' || s.ptr[a] == '\n' || s.ptr[a] == '\r')) a++;
     while (b > a && (s.ptr[b - 1] == ' ' || s.ptr[b - 1] == '\t' || s.ptr[b - 1] == '\n' || s.ptr[b - 1] == '\r')) b--;
     char *buf = vx_alloc_text((int64_t)(b - a) + 1);
-    memcpy(buf, s.ptr + a, (size_t)(b - a));
+    memcpy(buf, s.ptr + a, (size_t)(b - a)); // gc: atomic: text
     buf[b - a] = '\0';
     *len = b - a;
     return buf;
@@ -5104,13 +5292,13 @@ VX_FN vx_str vx_fmt_num(bool neg, const char *prefix, vx_str digits, int flags, 
     int64_t n = (sign != 0) + plen + zeros + digits.len + (comma ? (whole - 1) / 3 : 0);
     char *buf = vx_alloc_text((int64_t)n), *p = buf;
     if (sign) *p++ = sign;
-    memcpy(p, prefix, (size_t)plen);
+    memcpy(p, prefix, (size_t)plen); // gc: atomic: text
     p += plen;
     for (int64_t i = 0; i < whole; i++) {
         if (comma && i > 0 && (whole - i) % 3 == 0) *p++ = ',';
         *p++ = i < zeros ? '0' : digits.ptr[i - zeros];
     }
-    memcpy(p, digits.ptr + lead, (size_t)(digits.len - lead));
+    memcpy(p, digits.ptr + lead, (size_t)(digits.len - lead)); // gc: atomic: text
     return (vx_str){buf, n};
 }
 
@@ -5137,10 +5325,10 @@ VX_FN vx_str vx_fmt_pad(vx_str s, int64_t width, char align, const char *fill) {
     int64_t pad = width - chars, left = align == '>' ? pad : align == '^' ? pad / 2 : 0;
     int64_t flen = (int64_t)strlen(fill);
     char *buf = vx_alloc_text((int64_t)(s.len + pad * flen)), *p = buf;
-    for (int64_t i = 0; i < left; i++, p += flen) memcpy(p, fill, (size_t)flen);
-    memcpy(p, s.ptr, (size_t)s.len);
+    for (int64_t i = 0; i < left; i++, p += flen) memcpy(p, fill, (size_t)flen); // gc: atomic: text
+    memcpy(p, s.ptr, (size_t)s.len); // gc: atomic: text
     p += s.len;
-    for (int64_t i = left; i < pad; i++, p += flen) memcpy(p, fill, (size_t)flen);
+    for (int64_t i = left; i < pad; i++, p += flen) memcpy(p, fill, (size_t)flen); // gc: atomic: text
     return (vx_str){buf, s.len + pad * flen};
 }
 
@@ -5162,10 +5350,10 @@ VX_FN vx_str vx_fmt_int_fixed(int64_t v, int64_t precision, int flags, int64_t w
     char tmp[24];
     int n = snprintf(tmp, sizeof tmp, "%" PRIu64, v < 0 ? 0 - (uint64_t)v : (uint64_t)v);
     char *digits = vx_alloc_text((int64_t)(n + 1 + precision));
-    memcpy(digits, tmp, (size_t)n);
+    memcpy(digits, tmp, (size_t)n); // gc: atomic: text
     if (precision > 0) {
         digits[n++] = '.';
-        memset(digits + n, '0', (size_t)precision);
+        memset(digits + n, '0', (size_t)precision); // gc: atomic: text
         n += (int)precision;
     }
     return vx_fmt_num(v < 0, "", (vx_str){digits, n}, flags, width);
@@ -5190,7 +5378,7 @@ VX_FN void vx_uncaught(vx_str message, void *err) {
     fflush(stdout);
     char *msg = malloc((size_t)message.len + 1);
     if (msg) {
-        memcpy(msg, message.ptr, (size_t)message.len);
+        memcpy(msg, message.ptr, (size_t)message.len); // gc: atomic: malloc text
         msg[message.len] = 0;
     }
     static const vx_trace_buf none;
@@ -5366,7 +5554,7 @@ VX_FN ssize_t vx_getline(char **line, size_t *cap, FILE *f) {
         while (ReadConsoleW(in, buf, 1024, &got, NULL) && got > 0) {
             w = realloc(w, (size_t)(len + (int)got) * sizeof(wchar_t));
             if (!w) vx_out_of_memory();
-            memcpy(w + len, buf, got * sizeof(wchar_t));
+            memcpy(w + len, buf, got * sizeof(wchar_t)); // gc: atomic: malloc text
             len += (int)got;
             if (w[len - 1] == L'\n') break;
         }
@@ -5430,7 +5618,7 @@ VX_FN ssize_t vx_getline(char **line, size_t *cap, FILE *f) {
             *line = realloc(*line, *cap);
             if (!*line) vx_out_of_memory();
         }
-        memcpy(*line + n, start, take);
+        memcpy(*line + n, start, take); // gc: atomic: malloc text
         n += take;
         vx_in_pos += take;
         if (nl) break;
@@ -5457,7 +5645,7 @@ VX_FN vx_str vx_input(vx_str prompt) {
     if (line[n - 1] == '\n') n--;
     if (n > 0 && line[n - 1] == '\r') n--;
     char *buf = vx_alloc_text((int64_t)n + 1);
-    memcpy(buf, line, (size_t)n);
+    memcpy(buf, line, (size_t)n); // gc: atomic: text
     free(line);
     return (vx_str){buf, (int64_t)n};
 }
@@ -5585,7 +5773,7 @@ VX_FN vx_str vx_fs_read(const char *path) {
     while ((n = fread(buf + len, 1, cap - len - 1, f)) > 0) {
         len += n;
         if (cap - len < 2) {
-            buf = vx_realloc(buf, cap * 2, 1);
+            buf = vx_realloc(buf, cap * 2, 1); // gc: atomic: text
             cap *= 2;
         }
     }
@@ -5612,6 +5800,7 @@ VX_FN vx_list *vx_fs_read_bytes(const char *path) {
     vx_str s = vx_fs_read(path);
     if (!s.ptr) return NULL;
     vx_list *b = vx_alloc_obj(sizeof(vx_list), VX_PM_LIST);
+    vx_pre_write(b);
     *b = (vx_list){s.len, s.len + 1, 1, (char *)s.ptr};
     vx_remember(b);
     return b;
@@ -5664,7 +5853,7 @@ VX_FN int vx_mkdir(const char *p) {
 VX_FN bool vx_fs_make_dir(const char *path) {
     size_t n = strlen(path);
     char *p = vx_alloc_atomic(n + 1);
-    memcpy(p, path, n + 1);
+    memcpy(p, path, n + 1); // gc: atomic: text
     for (size_t i = 1; i <= n; i++) {
         if (!VX_IS_SEP(p[i]) && p[i] != 0) continue;
         char saved = p[i];
@@ -5694,8 +5883,8 @@ VX_FN vx_dir *vx_opendir(const char *path) {
     size_t n = strlen(path);
     char *pattern = malloc(n + 3);
     if (!pattern) vx_out_of_memory();
-    memcpy(pattern, path, n);
-    memcpy(pattern + n, n > 0 && VX_IS_SEP(path[n - 1]) ? "*" : "\\*", 3);
+    memcpy(pattern, path, n); // gc: atomic: malloc text
+    memcpy(pattern + n, n > 0 && VX_IS_SEP(path[n - 1]) ? "*" : "\\*", 3); // gc: atomic: malloc text
     wchar_t *w = vx_utf16_of(pattern);
     free(pattern);
     vx_dir *d = calloc(1, sizeof(vx_dir));
@@ -5747,13 +5936,15 @@ VX_FN int64_t vx_fs_list_open(const char *path) {
     while ((name = vx_readdir(d)) != NULL) {
         if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
         if (n == cap) {
-            names = vx_realloc(names, (size_t)cap * 2 * sizeof(char *), sizeof(char *));
+            names = vx_realloc(names, (size_t)cap * 2 * sizeof(char *), sizeof(char *)); // gc: atomic: the copy is new and names is a local
             cap *= 2;
         }
         size_t len = strlen(name);
-        names[n] = vx_alloc_atomic(len + 1);
+        char *copy = vx_alloc_atomic(len + 1);
+        vx_pre_write(names);
+        names[n] = copy;
         vx_remember(names);
-        memcpy(names[n], name, len + 1);
+        memcpy(copy, name, len + 1); // gc: atomic: text
         n++;
     }
     vx_closedir(d);
@@ -5926,9 +6117,9 @@ VX_FN vx_str vx_json_path(const vx_jpath *p) {
     bool dot = p->key.ptr && up.len > 0;
     int64_t len = up.len + dot + seg.len;
     char *buf = vx_alloc_text((int64_t)len + 1);
-    memcpy(buf, up.ptr, (size_t)up.len);
+    memcpy(buf, up.ptr, (size_t)up.len); // gc: atomic: text
     if (dot) buf[up.len] = '.';
-    memcpy(buf + up.len + dot, seg.ptr, (size_t)seg.len);
+    memcpy(buf + up.len + dot, seg.ptr, (size_t)seg.len); // gc: atomic: text
     buf[len] = 0;
     return (vx_str){buf, len};
 }
@@ -5940,9 +6131,9 @@ VX_FN vx_str vx_json_join(vx_str outer, vx_str inner) {
     bool dot = inner.ptr[0] != '[';
     int64_t len = outer.len + dot + inner.len;
     char *buf = vx_alloc_text((int64_t)len + 1);
-    memcpy(buf, outer.ptr, (size_t)outer.len);
+    memcpy(buf, outer.ptr, (size_t)outer.len); // gc: atomic: text
     if (dot) buf[outer.len] = '.';
-    memcpy(buf + outer.len + dot, inner.ptr, (size_t)inner.len);
+    memcpy(buf + outer.len + dot, inner.ptr, (size_t)inner.len); // gc: atomic: text
     buf[len] = 0;
     return (vx_str){buf, len};
 }
@@ -6142,7 +6333,7 @@ VX_FN inline bool vx_jd_strend(vx_jd *d, bool *esc) {
     for (;;) {
         while (end - p >= 8) {
             uint64_t w;
-            memcpy(&w, p, 8);
+            memcpy(&w, p, 8); // gc: atomic: stack
             uint64_t m = vx_jd_special8(w);
             if (m) {
                 p += vx_jd_first8(m);
@@ -6223,7 +6414,7 @@ VX_FN double vx_json_strtod(const char *s, int64_t n) {
     char small[64];
     char *buf = n < (int64_t)sizeof small ? small : malloc((size_t)n + 1);
     if (!buf) vx_out_of_memory();
-    memcpy(buf, s, (size_t)n);
+    memcpy(buf, s, (size_t)n); // gc: atomic: malloc text
     buf[n] = 0;
     double v = strtod(buf, NULL);
     if (buf != small) free(buf);
@@ -6384,7 +6575,7 @@ VX_FN inline char *vx_jw_room(vx_jw *w, int64_t n) {
 }
 
 VX_FN inline void vx_jw_put(vx_jw *w, const char *s, int64_t n) {
-    memcpy(vx_jw_room(w, n), s, (size_t)n);
+    memcpy(vx_jw_room(w, n), s, (size_t)n); // gc: atomic: text
     w->len += n;
 }
 
@@ -6399,7 +6590,7 @@ VX_FN inline void vx_jw_line(vx_jw *w, int64_t depth) {
     int64_t n = w->indent * depth;
     char *p = vx_jw_room(w, n + 1);
     p[0] = '\n';
-    memset(p + 1, ' ', (size_t)n);
+    memset(p + 1, ' ', (size_t)n); // gc: atomic: text
     w->len += n + 1;
 }
 
@@ -6422,7 +6613,7 @@ VX_FN inline void vx_jw_int(vx_jw *w, int64_t v) {
         *p++ = '-';
         w->len++;
     }
-    memcpy(p, tmp + sizeof tmp - n, (size_t)n);
+    memcpy(p, tmp + sizeof tmp - n, (size_t)n); // gc: atomic: text
     w->len += n;
 }
 
@@ -6493,7 +6684,7 @@ VX_FN void vx_jw_str(vx_jw *w, vx_str s) {
         const char *run = p;
         while (end - p >= 8) {
             uint64_t x;
-            memcpy(&x, p, 8);
+            memcpy(&x, p, 8); // gc: atomic: stack
             uint64_t m = vx_jd_special8(x);
             if (m) {
                 p += vx_jd_first8(m);
@@ -6512,7 +6703,7 @@ VX_FN void vx_jw_str(vx_jw *w, vx_str s) {
             }
             p++;
         }
-        memcpy(o, run, (size_t)(p - run));
+        memcpy(o, run, (size_t)(p - run)); // gc: atomic: text
         o += p - run;
         if (p == end) break;
         // An escape takes up to 6 bytes in place of 1.
@@ -6520,7 +6711,7 @@ VX_FN void vx_jw_str(vx_jw *w, vx_str s) {
         o = vx_jw_room(w, (end - p) + 6 + 1);
         unsigned char c = (unsigned char)*p++;
         if (c >= 0x80) {
-            memcpy(o, "\xEF\xBF\xBD", 3);
+            memcpy(o, "\xEF\xBF\xBD", 3); // gc: atomic: text
             o += 3;
             continue;
         }
@@ -6569,7 +6760,7 @@ VX_FN void vx_os_exit(int64_t code) {
 VX_FN const char *vx_collected(char *s) {
     size_t n = strlen(s);
     char *out = vx_alloc_atomic(n + 1);
-    memcpy(out, s, n + 1);
+    memcpy(out, s, n + 1); // gc: atomic: text
     free(s);
     return out;
 }
@@ -6619,7 +6810,7 @@ VX_FN const char *vx_os_cwd(void) {
     if (!getcwd(buf, sizeof buf)) { vx_errno = errno; return NULL; }
     size_t n = strlen(buf);
     char *out = vx_alloc_atomic(n + 1);
-    memcpy(out, buf, n + 1);
+    memcpy(out, buf, n + 1); // gc: atomic: text
     return out;
 }
 
@@ -6668,7 +6859,7 @@ VX_FN pid_t vx_os_spawn(const char *cmd, int out) {
     pid_t pid = fork();
     if (pid != 0) return pid;
     struct sigaction dfl;
-    memset(&dfl, 0, sizeof dfl);
+    memset(&dfl, 0, sizeof dfl); // gc: atomic: stack
     dfl.sa_handler = SIG_DFL;
     sigaction(SIGINT, &dfl, NULL);
     sigaction(SIGQUIT, &dfl, NULL);
@@ -6727,7 +6918,7 @@ VX_FN int vx_os_reap(pid_t pid) {
 VX_FN int64_t vx_os_run(const char *cmd) {
     fflush(stdout);
     struct sigaction ign, old_int, old_quit;
-    memset(&ign, 0, sizeof ign);
+    memset(&ign, 0, sizeof ign); // gc: atomic: stack
     ign.sa_handler = SIG_IGN;
     sigemptyset(&ign.sa_mask);
     sigaction(SIGINT, &ign, &old_int);
@@ -6777,7 +6968,7 @@ VX_FN const char *vx_os_output(const char *cmd) {
         if (n <= 0) break;
         len += (size_t)n;
         if (cap - len < 2) {
-            buf = vx_realloc(buf, cap * 2, 1);
+            buf = vx_realloc(buf, cap * 2, 1); // gc: atomic: text
             cap *= 2;
         }
     }
@@ -6819,7 +7010,7 @@ VX_FN const char *vx_os_output(const char *cmd) {
     while ((n = fread(buf + len, 1, cap - len - 1, p)) > 0) {
         len += n;
         if (cap - len < 2) {
-            buf = vx_realloc(buf, cap * 2, 1);
+            buf = vx_realloc(buf, cap * 2, 1); // gc: atomic: text
             cap *= 2;
         }
     }
@@ -6984,7 +7175,7 @@ VX_FN void vx_re_complement(vx_re_parser *ps, int start) {
         next = ps->ranges[k + 1] + 1;
     }
     vx_re_range(ps, next, 0x10FFFF);
-    memmove(ps->ranges + start, ps->ranges + end, (size_t)(ps->nr - end) * sizeof(uint32_t));
+    memmove(ps->ranges + start, ps->ranges + end, (size_t)(ps->nr - end) * sizeof(uint32_t)); // gc: atomic: malloc ranges
     ps->nr -= end - start;
 }
 
@@ -7451,7 +7642,7 @@ VX_FN vx_re_prog *vx_re_get(vx_str pattern) {
     vx_re_prog_free(slot->prog);
     slot->pattern = malloc((size_t)pattern.len + 1);
     if (!slot->pattern) abort();
-    memcpy(slot->pattern, pattern.ptr, (size_t)pattern.len);
+    memcpy(slot->pattern, pattern.ptr, (size_t)pattern.len); // gc: atomic: malloc text
     slot->len = pattern.len;
     slot->prog = p;
     slot->used = ++vx_re_clock;
@@ -7512,12 +7703,12 @@ VX_FN void vx_re_memo(size_t rows, int prog_len) {
             if (!vx_re_gens) abort();
             vx_re_gens_cap = rows;
         }
-        memset(vx_re_gens, 0, vx_re_gens_cap * sizeof(uint32_t));
+        memset(vx_re_gens, 0, vx_re_gens_cap * sizeof(uint32_t)); // gc: atomic: malloc table
         vx_re_row_bytes = row_bytes;
         vx_re_gen_now = 0;
     }
     if (++vx_re_gen_now == 0) {
-        memset(vx_re_gens, 0, vx_re_gens_cap * sizeof(uint32_t));
+        memset(vx_re_gens, 0, vx_re_gens_cap * sizeof(uint32_t)); // gc: atomic: malloc table
         vx_re_gen_now = 1;
     }
 }
@@ -7526,7 +7717,7 @@ VX_FN void vx_re_memo(size_t rows, int prog_len) {
 VX_FN inline bool vx_re_seen(int32_t pc, int64_t pos) {
     uint8_t *row = vx_re_bits + (size_t)pos * vx_re_row_bytes;
     if (vx_re_gens[pos] != vx_re_gen_now) {
-        memset(row, 0, vx_re_row_bytes);
+        memset(row, 0, vx_re_row_bytes); // gc: atomic: malloc table
         vx_re_gens[pos] = vx_re_gen_now;
     }
     uint8_t bit = (uint8_t)(1u << (pc & 7));
@@ -8139,7 +8330,7 @@ VX_FN void vx_on_thread_stack(void (*fn)(void *), void *arg) {
     // Past any red zone below the main task's saved registers.
     c.to = (void *)(((uintptr_t)vx_main_task.sp - 256) & ~(uintptr_t)15);
 #ifdef VX_FRAME_TIB
-    memcpy(c.tib, (char *)vx_main_task.sp + VX_FRAME_TIB, sizeof c.tib);
+    memcpy(c.tib, (char *)vx_main_task.sp + VX_FRAME_TIB, sizeof c.tib); // gc: atomic: stack
 #endif
     char *base = vx_stack_base;
     vx_stack_base = vx_main_task.top;
@@ -8314,7 +8505,7 @@ VX_FN vx_task *vx_task_make(void (*entry)(void *), void *arg) {
 #else
     char *sp = t->top - VX_FRAME;
 #endif
-    memset(sp, 0, VX_FRAME);
+    memset(sp, 0, VX_FRAME); // gc: atomic: a task stack
     *(void **)(sp + VX_FRAME_TASK) = t;
     *(void **)(sp + VX_FRAME_RET) = (void *)vx_task_boot;
 #ifdef VX_FRAME_TIB
@@ -8420,13 +8611,15 @@ VX_FN void vx_future_settle(vx_future *f, int32_t state) {
 // Completes [f] with the [f->size] bytes at [value].
 VX_FN void vx_future_done(vx_future *f, const void *value) {
     if (f->state != 0) return;
-    if (f->size > 0) memcpy(f->value, value, (size_t)f->size);
+    vx_pre_write(f);
+    if (f->size > 0) memcpy((char *)f + offsetof(vx_future, value), value, (size_t)f->size);
     vx_remember(f);
     vx_future_settle(f, 1);
 }
 
 VX_FN void vx_future_fail(vx_future *f, void *err) {
     if (f->state != 0) return;
+    vx_pre_write(f);
     f->err = err;
     vx_remember(f);
     vx_future_settle(f, 2);
@@ -8604,6 +8797,7 @@ VX_FN vx_future *vx_scope_idle(void *p) {
         vx_future_done(f, NULL);
         return f;
     }
+    vx_pre_write(s);
     s->idle = f;
     vx_remember(s);
     return f;
@@ -9339,7 +9533,9 @@ typedef struct {
 // Returns a stream of values of [esz] bytes laid out as [mask].
 VX_FN vx_stream *vx_stream_new(int64_t esz, uint64_t mask) {
     vx_stream *s = vx_alloc_obj(sizeof(vx_stream), VX_FIELD(vx_stream, queue, 1) | VX_FIELD(vx_stream, arg, 1) | VX_FIELD(vx_stream, done, 1));
-    s->queue = vx_list_new(esz, mask, 0, NULL);
+    vx_list *queue = vx_list_new(esz, mask, 0, NULL);
+    vx_pre_write(s);
+    s->queue = queue;
     vx_remember(s);
     return s;
 }
@@ -9347,9 +9543,11 @@ VX_FN vx_stream *vx_stream_new(int64_t esz, uint64_t mask) {
 // Makes [s] the stream of a stream function, whose body [entry] runs with
 // [arg] once the stream is first read.
 VX_FN void vx_stream_start(vx_stream *s, void (*entry)(void *), void *arg) {
+    vx_future *done = vx_future_new(0, 0);
+    vx_pre_write(s);
     s->entry = entry;
     s->arg = arg;
-    s->done = vx_future_new(0, 0);
+    s->done = done;
     vx_remember(s);
 }
 
@@ -9397,7 +9595,8 @@ VX_FN bool vx_stream_next(vx_stream *s, void *out, int line) {
         if (vx_cur->cancelled) return false;
         if (s->queue->len > 0) {
             int64_t esz = s->queue->esz;
-            memcpy(out, s->queue->data, (size_t)esz);
+            memcpy(out, s->queue->data, (size_t)esz); // gc: atomic: out is the caller's local
+            vx_pre_write_range(s->queue->data, 0, (size_t)(s->queue->len * esz));
             memmove(s->queue->data, s->queue->data + esz, (size_t)((s->queue->len - 1) * esz));
             s->queue->len--;
             vx_stream_wake(&s->producer);
@@ -9452,6 +9651,7 @@ VX_FN vx_future *vx_first(vx_future *x, vx_future *y) {
     vx_future *in[2] = {x, y};
     for (int i = 0; i < 2 && out->state == 0; i++) {
         vx_first_arg *a = vx_alloc_obj(sizeof(vx_first_arg), VX_ONES(sizeof(vx_first_arg)));
+        vx_pre_write(a);
         *a = (vx_first_arg){out, in[i]};
         vx_remember(a);
         vx_go(vx_first_task, a);
@@ -9485,7 +9685,9 @@ VX_FN void vx_all_task(void *p) {
 
 VX_FN vx_future *vx_all(vx_list *futures, int64_t esz, uint64_t mask) {
     vx_all_arg *a = vx_alloc_obj(sizeof(vx_all_arg), VX_FIELD(vx_all_arg, result, 1) | VX_FIELD(vx_all_arg, futures, 1));
-    *a = (vx_all_arg){vx_future_new(esz > 0 ? (int64_t)sizeof(vx_list *) : 0, 1), futures, esz, mask};
+    vx_future *result = vx_future_new(esz > 0 ? (int64_t)sizeof(vx_list *) : 0, 1);
+    vx_pre_write(a);
+    *a = (vx_all_arg){result, futures, esz, mask};
     vx_remember(a);
     vx_go_f(vx_all_task, a, a->result);
     return a->result;
@@ -9515,6 +9717,7 @@ VX_FN vx_future *vx_any(vx_list *futures, int64_t esz, uint64_t mask, int line) 
     vx_future *result = vx_future_new(esz, mask);
     for (int64_t i = 0; i < futures->len && result->state == 0; i++) {
         vx_any_arg *a = vx_alloc_obj(sizeof(vx_any_arg), VX_ONES(sizeof(vx_any_arg)));
+        vx_pre_write(a);
         *a = (vx_any_arg){result, ((vx_future **)futures->data)[i]};
         vx_remember(a);
         vx_go(vx_any_task, a);
@@ -9637,7 +9840,7 @@ VX_FN void vx_enc_put(vx_enc *e, const void *p, size_t n) {
         e->buf = realloc(e->buf, e->cap);
         if (!e->buf) vx_out_of_memory();
     }
-    memcpy(e->buf + e->len, p, n);
+    memcpy(e->buf + e->len, p, n); // gc: atomic: malloc message
     e->len += n;
 }
 
@@ -9690,7 +9893,7 @@ VX_FN void vx_enc_defer(vx_enc *e, void *p, vx_enc_body fn) {
     if (e->work_len == e->work_cap) {
         if (e->work_head > e->work_cap / 2) {
             e->work_len -= e->work_head;
-            memmove(e->work, e->work + e->work_head, e->work_len * sizeof(*e->work));
+            memmove(e->work, e->work + e->work_head, e->work_len * sizeof(*e->work)); // gc: atomic: malloc work list
             e->work_head = 0;
         } else {
             e->work = vx_grow(e->work, &e->work_cap, sizeof(*e->work));
@@ -9724,7 +9927,7 @@ VX_FN char *vx_enc_done(vx_enc *e) {
     head[1] = (int64_t)e->len;
     if (e->chans_len) vx_enc_put(e, e->chans, e->chans_len * sizeof(void *));
     free(e->chans);
-    memcpy(e->buf, head, sizeof head);
+    memcpy(e->buf, head, sizeof head); // gc: atomic: malloc message
     return e->buf + VX_MSG_HEAD;
 }
 
@@ -9735,7 +9938,7 @@ VX_FN char *vx_enc_done(vx_enc *e) {
 // Reports whether the message [m] moves a heap.
 VX_FN bool vx_msg_moved(const char *m) {
     int64_t chans;
-    memcpy(&chans, m - VX_MSG_HEAD, sizeof chans);
+    memcpy(&chans, m - VX_MSG_HEAD, sizeof chans); // gc: atomic: stack
     return chans == VX_MSG_MOVED;
 }
 
@@ -9761,10 +9964,10 @@ VX_FN void vx_msg_drop(char *m) {
     }
     char *base = m - VX_MSG_HEAD;
     int64_t head[2];
-    memcpy(head, base, sizeof head);
+    memcpy(head, base, sizeof head); // gc: atomic: stack
     for (int64_t i = 0; i < head[0]; i++) {
         void *c;
-        memcpy(&c, base + head[1] + i * (int64_t)sizeof c, sizeof c);
+        memcpy(&c, base + head[1] + i * (int64_t)sizeof c, sizeof c); // gc: atomic: stack
         vx_chan_unref(c);
     }
     free(base);
@@ -9794,7 +9997,7 @@ struct vx_dec {
 };
 
 VX_FN void vx_dec_get(vx_dec *d, void *out, size_t n) {
-    memcpy(out, d->p, n);
+    memcpy(out, d->p, n); // gc: atomic: numbers and Bytes
     d->p += n;
 }
 
@@ -9823,10 +10026,11 @@ VX_FN void vx_dec_obj(vx_dec *d, void *o) {
     if (d->len == d->cap) {
         int64_t cap = d->cap ? d->cap * 2 : 16;
         void **objs = vx_alloc((size_t)cap * sizeof(void *));
-        if (d->len) memcpy(objs, d->objs, (size_t)d->len * sizeof(void *));
+        if (d->len) memcpy(objs, d->objs, (size_t)d->len * sizeof(void *)); // gc: atomic: the copy is new
         d->objs = objs;
         d->cap = cap;
     }
+    vx_pre_write(d->objs);
     d->objs[d->len++] = o;
     vx_remember(d->objs);
 }
@@ -9837,10 +10041,11 @@ VX_FN void vx_dec_pend(vx_dec *d, void *m, void *cell, void (*add)(void *, void 
     if (d->pend_len + 3 > d->pend_cap) {
         int64_t cap = d->pend_cap ? d->pend_cap * 2 : 48;
         void **pend = vx_alloc((size_t)cap * sizeof(void *));
-        if (d->pend_len) memcpy(pend, d->pend, (size_t)d->pend_len * sizeof(void *));
+        if (d->pend_len) memcpy(pend, d->pend, (size_t)d->pend_len * sizeof(void *)); // gc: atomic: the copy is new
         d->pend = pend;
         d->pend_cap = cap;
     }
+    vx_pre_write(d->pend);
     d->pend[d->pend_len++] = m;
     d->pend[d->pend_len++] = cell;
     d->pend[d->pend_len++] = (void *)add;
@@ -9856,7 +10061,7 @@ VX_FN void vx_dec_defer(vx_dec *d, vx_dec_body fn) {
     if (d->work_len == d->work_cap) {
         if (d->work_head > d->work_cap / 2) {
             d->work_len -= d->work_head;
-            memmove(d->work, d->work + d->work_head, d->work_len * sizeof(*d->work));
+            memmove(d->work, d->work + d->work_head, d->work_len * sizeof(*d->work)); // gc: atomic: malloc work list
             d->work_head = 0;
         } else {
             d->work = vx_grow(d->work, &d->work_cap, sizeof(*d->work));
@@ -9911,7 +10116,7 @@ VX_FN void vx_snp_u8(vx_snp *s, uint8_t v) { vx_enc_put(&s->e, &v, 1); }
 
 VX_FN void vx_snp_f64(vx_snp *s, double v) {
     uint64_t u;
-    memcpy(&u, &v, 8);
+    memcpy(&u, &v, 8); // gc: atomic: stack
     vx_snp_u64(s, u);
 }
 
@@ -9991,7 +10196,7 @@ VX_FN bool vx_rst_bool(vx_rst *r) {
 VX_FN double vx_rst_f64(vx_rst *r) {
     uint64_t u = vx_rst_u64(r);
     double v;
-    memcpy(&v, &u, 8);
+    memcpy(&v, &u, 8); // gc: atomic: stack
     return v;
 }
 
@@ -10036,13 +10241,14 @@ VX_FN void vx_rst_obj(vx_rst *r, void *o, uint64_t shape) {
     if (r->len == r->cap) {
         int64_t cap = r->cap ? r->cap * 2 : 16;
         void **objs = vx_alloc((size_t)cap * sizeof(void *));
-        if (r->len) memcpy(objs, r->objs, (size_t)r->len * sizeof(void *));
+        if (r->len) memcpy(objs, r->objs, (size_t)r->len * sizeof(void *)); // gc: atomic: the copy is new
         r->objs = objs;
         r->shapes = realloc(r->shapes, (size_t)cap * sizeof(uint64_t));
         if (!r->shapes) vx_out_of_memory();
         r->cap = cap;
     }
     r->shapes[r->len] = shape;
+    vx_pre_write(r->objs);
     r->objs[r->len++] = o;
     vx_remember(r->objs);
 }
@@ -10198,7 +10404,7 @@ VX_FN char *vx_cb_copy(const void *p, size_t n) {
     if (!p) return NULL;
     char *q = malloc(n ? n : 1);
     if (!q) vx_out_of_memory();
-    memcpy(q, p, n);
+    memcpy(q, p, n); // gc: atomic: malloc copy
     return q;
 }
 
@@ -10290,7 +10496,7 @@ VX_FN int64_t vx_sig_catch(int64_t i) {
         }
     }
     struct sigaction sa;
-    memset(&sa, 0, sizeof sa);
+    memset(&sa, 0, sizeof sa); // gc: atomic: stack
     sa.sa_handler = vx_sig_note;
     sa.sa_flags = SA_RESTART;
     sigemptyset(&sa.sa_mask);
@@ -10375,6 +10581,7 @@ VX_FN bool vx_drain(void) {
                     m->fill(m->buf, m->f->value);
                     read = true;
                 } else if (m->f->size > 0) {
+                    vx_pre_write(m->f->value);
                     memset(m->f->value, 0, (size_t)m->f->size);
                 }
                 vx_future_settle(m->f, 1);
@@ -11173,11 +11380,11 @@ VX_FN bool vx_move_result(vx_inbox *to, vx_future *f, const void *value, size_t 
     char *base = malloc(VX_MSG_HEAD + sizeof(vx_moved) + size);
     if (!base) vx_out_of_memory();
     int64_t head[2] = {VX_MSG_MOVED, 0};
-    memcpy(base, head, sizeof head);
+    memcpy(base, head, sizeof head); // gc: atomic: malloc message
     vx_moved *mv = (vx_moved *)(base + VX_MSG_HEAD);
-    memset(mv, 0, sizeof *mv);
+    memset(mv, 0, sizeof *mv); // gc: atomic: malloc message
     mv->size = size;
-    memcpy(mv->value, value, size);
+    memcpy(mv->value, value, size); // gc: atomic: malloc message
     vx_only_lo = mv->value;
     vx_only_hi = mv->value + size;
     vx_collect_full();
@@ -11231,7 +11438,7 @@ VX_FN void vx_verify_adopt(size_t first, size_t first_large) {
         if (!pg->size || pg->atomic || !pg->live) continue;
         pages[p] = malloc(VX_PAGE_SIZE);
         if (!pages[p]) vx_out_of_memory();
-        memcpy(pages[p], pg->start, (size_t)pg->count * pg->size);
+        memcpy(pages[p], pg->start, (size_t)pg->count * pg->size); // gc: atomic: malloc copy
     }
     size_t n = vx_verify_larges_len + (vx_larges_len - first_large) + 1;
     vx_large **larges = realloc(vx_verify_larges, n * sizeof(vx_large *));
@@ -11244,7 +11451,7 @@ VX_FN void vx_verify_adopt(size_t first, size_t first_large) {
         if (!l->mark || l->atomic) continue;
         char *copy = malloc(l->size + 1);
         if (!copy) vx_out_of_memory();
-        memcpy(copy, l + 1, l->size);
+        memcpy(copy, l + 1, l->size); // gc: atomic: malloc copy
         larges[vx_verify_larges_len] = l;
         copies[vx_verify_larges_len++] = copy;
     }
@@ -11298,12 +11505,14 @@ VX_FN void vx_moved_fill(const char *buf, void *out) {
     mv->larges = NULL;
     mv->pages_len = mv->chunks_len = mv->larges_len = 0;
     mv->adopted = true;
+    vx_pre_write(out);
     memcpy(out, mv->value, mv->size);
     vx_remember(out);
     for (size_t i = 0; i < mv->chans_len; i++) {
         char *slot = (char *)mv->chans[i].slot;
         if (slot >= mv->value && slot < mv->value + mv->size) slot = (char *)out + (slot - mv->value);
         vx_chan *v = vx_chan_adopt(mv->chans[i].core);
+        vx_pre_write(slot);
         *(vx_chan **)slot = v;
         vx_remember(slot);
     }
@@ -11418,8 +11627,11 @@ VX_FN char *vx_chan_take(vx_chan_core *c) {
 // Returns a future of the next message as an optional of [size] bytes,
 // which [fill] decodes; it is nil once the channel is closed and empty.
 VX_FN vx_future *vx_chan_receive(vx_chan *h, void (*fill)(const char *, void *), int64_t size, uint64_t mask) {
-    vx_chan_core *c = h->ptr;
+    // The allocation may collect, and a collection releases the channels
+    // it finds unreachable at once; [h] is kept to the end so the
+    // isolate's reference outlives every use of [c].
     vx_future *f = vx_future_new(size, mask);
+    vx_chan_core *c = h->ptr;
     vx_mutex_lock(&c->mu);
     if (c->head) {
         char *buf = vx_chan_take(c);
@@ -11446,6 +11658,7 @@ VX_FN vx_future *vx_chan_receive(vx_chan *h, void (*fill)(const char *, void *),
         vx_remote_add(f);
         vx_mutex_unlock(&c->mu);
     }
+    VX_KEEP(h);
     return f;
 }
 

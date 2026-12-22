@@ -1,0 +1,68 @@
+// Misused built-in calls: records, snapshots, task scopes, sets, streams,
+// types and optional chains.
+import "vex:isolate"
+import "vex:runtime/reload"
+
+struct User {
+    name: string
+}
+
+enum Mode {
+    fast
+    slow
+}
+
+fn nothing() {}
+
+fn record(q: ({int $1})) {}
+
+async fn numbers() -> Stream<int> {
+    yield 1
+}
+
+fn tests(t: Type, a: AnyHashable) {
+    t.name = "x"
+    t.declaredAt = t.declaredAt
+    let b = AnyHashable(1, 2)
+    let c = AnyHashable(1) { 2 }
+}
+
+fn calls(u: User, s: Set<int>, other: Set<string>, scope: TaskScope) {
+    let a = reload.snapshot<int, int>(1)
+    let b = reload.snapshot(nothing())
+    let c = reload.restore()
+    let d = s.isSubset()
+    let e = s.union([1], [2])
+    let f = s.union(other)
+    let g = StreamController<int>(1)
+    let h = isolate.spawn()
+    let i = Channel<int, int>()
+    let j = Mode?.fast
+    let k = u[1..]
+    let l = scope.launch(5)
+    let m = scope.launch(numbers)
+}
+
+fn main() {}
+
+// error: 17:20: names starting with $ are the positional fields of records
+// error: 24:7: a type's name can't be changed
+// error: 24:7: type.name can't be changed
+// error: 25:7: a type's declaredAt can't be changed
+// error: 25:7: type.declaredAt can't be changed
+// error: 26:13: AnyHashable takes one value
+// error: 27:28: AnyHashable doesn't take a trailing block
+// error: 31:34: reload.snapshot takes one type argument
+// error: 32:29: this expression has no value
+// error: 33:13: reload.restore takes the Bytes a snapshot gave
+// error: 34:15: isSubset takes one set or list
+// error: 35:15: union takes one set or list
+// error: 36:21: union needs items of type int, found Set<string>
+// error: 37:13: StreamController<T>() takes no arguments
+// error: 38:13: isolate.spawn takes one function
+// error: 39:13: Channel takes 1 type argument, found 2
+// error: 40:19: ?. is only for optional values, not types
+// error: 41:13: can't index a value of type User
+// error: 41:15: a range needs both ends
+// error: 42:26: launch needs a function that takes no parameters, found int
+// error: 43:26: launch can't start a stream function

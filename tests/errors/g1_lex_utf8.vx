@@ -1,0 +1,7 @@
+// Invalid UTF-8 in a comment.
+
+fn main() {
+    // bad ÿ byte
+}
+
+// error: 4:12: invalid UTF-8 in source

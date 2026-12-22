@@ -15,6 +15,7 @@ extern fn cOpen(path: string, flags: int, out: Pointer<Handle>) -> int as "vxsql
 extern fn cErrmsg(db: Handle) -> string as "vxsql_errmsg"
 extern fn cErrstr(code: int) -> string as "vxsql_errstr"
 extern fn cBusyTimeout(db: Handle, ms: int) -> int as "vxsql_busy_timeout"
+extern fn cMaxWait(db: Handle, ms: int) -> int as "vxsql_max_wait"
 extern fn cChanges(db: Handle) -> int as "vxsql_changes"
 extern fn cTotalChanges(db: Handle) -> int as "vxsql_total_changes"
 extern fn cLastInsertId(db: Handle) -> int as "vxsql_last_insert_rowid"
@@ -49,18 +50,27 @@ pub struct Database {
     savepoints = 0
 
     /// Opens the database file at [path], creating it unless [readOnly] is
-    /// set. A connection waits up to [busyTimeoutMs] milliseconds for
-    /// another connection that holds a lock before throwing
-    /// [SqliteError.busy].
-    pub static fn open(path: string, readOnly: bool = false, busyTimeoutMs: int = 5000) throws(SqliteError) -> Database {
+    /// set. [busyTimeoutMs] bounds the waits for a write, which throw
+    /// [SqliteError.busy] when it runs out. Among the writers of this
+    /// program it bounds each holder's turn: a waiter fails when one holder
+    /// keeps the turn longer than that, so a line of short writes never
+    /// runs out. A waiter also fails once its whole wait passes a cap, the
+    /// larger of 4 times [busyTimeoutMs] and 30 seconds, or [maxWaitMs]
+    /// when it's given; a [maxWaitMs] of 0 or less is a misuse error.
+    /// Against another process [busyTimeoutMs] bounds the total wait,
+    /// through SQLite's busy handler.
+    pub static fn open(path: string, readOnly: bool = false, busyTimeoutMs: int = 5000, maxWaitMs: int? = nil) throws(SqliteError) -> Database {
+        if let m = maxWaitMs, m <= 0 {
+            throw .misuse(message: "maxWaitMs must be above 0, not {m}")
+        }
         let flags = if readOnly { openReadOnly } else { openReadWrite | openCreate }
-        return try connect(path, flags | openUri, busyTimeoutMs)
+        return try connect(path, flags | openUri, busyTimeoutMs, maxWaitMs)
     }
 
     /// Opens a new, empty database that lives in memory until it is closed.
-    pub static fn inMemory() throws(SqliteError) -> Database => try connect(":memory:", openReadWrite | openCreate | openMemory, 0)
+    pub static fn inMemory() throws(SqliteError) -> Database => try connect(":memory:", openReadWrite | openCreate | openMemory, 0, nil)
 
-    static fn connect(path: string, flags: int, busyTimeoutMs: int) throws(SqliteError) -> Database {
+    static fn connect(path: string, flags: int, busyTimeoutMs: int, maxWaitMs: int?) throws(SqliteError) -> Database {
         if path.contains("\u{0}") {
             throw .cantOpen(message: "the path holds a NUL character")
         }
@@ -79,6 +89,12 @@ pub struct Database {
         }
         if busyTimeoutMs > 0 {
             cBusyTimeout(h, busyTimeoutMs)
+        }
+        if let m = maxWaitMs {
+            if cMaxWait(h, m) != 0 {
+                h.close()
+                throw .failed(code: 7, message: "out of memory setting maxWaitMs")
+            }
         }
         return Database(h: h, path: path)
     }

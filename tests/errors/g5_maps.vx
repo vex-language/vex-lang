@@ -1,0 +1,27 @@
+// Mistakes with map types, entries and literals.
+
+fn noValue() {}
+
+fn main() {
+    let a: [string: int?] = [:]
+    var m = ["a": 1]
+    m["b"] = nil
+    m["c"] += 1
+    let e = [:]
+    let k = [[1]: 2]
+    let v = ["a": noValue()]
+    let maybe: int? = 1
+    let w = ["a": maybe]
+    let z = m.mapValues(fn(s: string) => s)
+    println(a, e, k, v, w, z)
+}
+
+// Expected errors:
+// error: 6:21: map values can't be optional, since a missing key already reads as nil
+// error: 8:14: a map entry can't be set to nil
+// error: 9:5: the key may be missing, so '+=' can't be used on a map entry
+// error: 10:13: can't tell the type of an empty map
+// error: 11:14: [int] can't be a map key
+// error: 12:19: this expression has no value
+// error: 14:19: map values can't be optional, since a missing key already reads as nil
+// error: 15:25: mapValues needs a function that takes int, found fn(string) -> string

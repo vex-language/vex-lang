@@ -1,0 +1,19 @@
+// Bad escape sequences in strings.
+
+fn main() {
+    let a = "a\qb"
+    let b = "\u41"
+    let c = "\u{}"
+    let d = "\u{1F600"
+    let e = "\u{1234567}"
+    let f = "\u{D800}"
+    let g = "\u{110000}"
+}
+
+// error: 4:15: unknown escape sequence \q
+// error: 5:14: invalid unicode escape
+// error: 6:14: invalid unicode escape
+// error: 7:14: invalid unicode escape
+// error: 8:14: invalid unicode escape
+// error: 9:14: invalid unicode code point U+D800
+// error: 10:14: invalid unicode code point U+110000
