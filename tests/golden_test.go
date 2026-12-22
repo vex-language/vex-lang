@@ -5,6 +5,7 @@ package tests
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -41,20 +43,97 @@ const programTimeout = 3 * time.Minute
 
 // Runs [cmd] and returns its standard output, like [exec.Cmd.Output],
 // killing it if it runs longer than [programTimeout] so a hung program
-// fails its test by name instead of stalling the whole run.
+// fails its test by name instead of stalling the whole run. Before the
+// kill it takes the stack of every thread, and the error carries them
+// with the end of the program's SQLite turn log.
 func output(cmd *exec.Cmd) ([]byte, error) {
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.WaitDelay = 5 * time.Second
+	turnLog, err := os.CreateTemp("", "vex-turns-*.log")
+	if err != nil {
+		return nil, err
+	}
+	turnLog.Close()
+	defer os.Remove(turnLog.Name())
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	cmd.Env = append(cmd.Env, "VEX_SQLITE_TURN_LOG="+turnLog.Name())
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	timer := time.AfterFunc(programTimeout, func() { cmd.Process.Kill() })
-	err := cmd.Wait()
+	var stacks string
+	sampled := make(chan struct{})
+	timer := time.AfterFunc(programTimeout, func() {
+		defer close(sampled)
+		stacks = threadStacks(cmd.Process.Pid)
+		cmd.Process.Kill()
+	})
+	err = cmd.Wait()
 	if !timer.Stop() {
-		return stdout.Bytes(), fmt.Errorf("%s still running after %v, killed", cmd.Path, programTimeout)
+		<-sampled
+		log, _ := os.ReadFile(turnLog.Name())
+		return stdout.Bytes(), fmt.Errorf("%s still running after %v, killed\n--- thread stacks\n%s--- SQLite turn log (end)\n%s", cmd.Path, programTimeout, stacks, lastLines(string(log), 40))
 	}
 	return stdout.Bytes(), err
+}
+
+// Returns the stack of every thread of the running process [pid], or
+// why they couldn't be taken.
+func threadStacks(pid int) string {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		// sample keeps a copy of its report unless told where to write it.
+		f, err := os.CreateTemp("", "vex-sample-*.txt")
+		if err != nil {
+			return err.Error() + "\n"
+		}
+		f.Close()
+		defer os.Remove(f.Name())
+		sample := exec.CommandContext(ctx, "sample", strconv.Itoa(pid), "1", "-file", f.Name())
+		sample.WaitDelay = 5 * time.Second
+		if out, err := sample.CombinedOutput(); err != nil {
+			return fmt.Sprintf("sample: %v\n%s", err, out)
+		}
+		report, err := os.ReadFile(f.Name())
+		if err != nil {
+			return err.Error() + "\n"
+		}
+		return string(report)
+	case "linux":
+		// Attaching to a process that isn't gdb's child needs root where
+		// ptrace is restricted, as on CI runners.
+		args := []string{"gdb", "-p", strconv.Itoa(pid), "-batch", "-nx", "-ex", "thread apply all bt"}
+		if os.Geteuid() != 0 {
+			if _, err := exec.LookPath("sudo"); err == nil {
+				args = append([]string{"sudo", "-n"}, args...)
+			}
+		}
+		cmd = exec.CommandContext(ctx, args[0], args[1:]...)
+		// When the context ends only sudo is killed; gdb may keep the
+		// output pipe open, so stop waiting for it.
+		cmd.WaitDelay = 5 * time.Second
+	default:
+		return "no stack sampler on " + runtime.GOOS + "\n"
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Sprintf("%s: %v\n%s", cmd.Path, err, out)
+	}
+	return string(out)
+}
+
+// Returns the last [n] lines of [s].
+func lastLines(s string, n int) string {
+	lines := strings.SplitAfter(s, "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "")
 }
 
 // Loads and checks the program at [path], a file or a project folder,
@@ -107,6 +186,20 @@ func projects(glob string) []string {
 }
 
 var stressComment = regexp.MustCompile(`(?m)^// stress: (\d+)$`)
+
+// Marks a program whose plain run measures the collector's own timing or
+// counts, which a VEX_GC_STRESS set for the whole suite would change: that
+// run clears VEX_GC_STRESS and VEX_GC_VERIFY, and the stress run follows.
+var unstressedComment = regexp.MustCompile(`(?m)^// unstressed$`)
+
+// Returns the environment of the plain run of the program at [path].
+func plainEnv(path string) []string {
+	src, _ := os.ReadFile(path)
+	if unstressedComment.Match(src) {
+		return []string{"VEX_GC_STRESS=0", "VEX_GC_VERIFY=0"}
+	}
+	return nil
+}
 
 // Returns how often the program at [path] collects under GC stress: on
 // every allocation unless a `// stress: N` comment says otherwise.
@@ -210,7 +303,7 @@ func TestExamples(t *testing.T) {
 				t.Fatal(err)
 			}
 			in, _ := os.ReadFile(base + ".in")
-			got, stderr, err := runProgram(exe, in, nil)
+			got, stderr, err := runProgram(exe, in, plainEnv(path))
 			if err != nil {
 				t.Fatalf("%v\n%s", err, stderr)
 			}
