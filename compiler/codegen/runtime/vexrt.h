@@ -8615,7 +8615,8 @@ VX_FN void vx_future_settle(vx_future *f, int32_t state) {
 VX_FN void vx_future_done(vx_future *f, const void *value) {
     if (f->state != 0) return;
     vx_pre_write(f);
-    if (f->size > 0) memcpy((char *)f + offsetof(vx_future, value), value, (size_t)f->size);
+    // A future with no value is completed with NULL.
+    if (f->size > 0 && value) memcpy((char *)f + offsetof(vx_future, value), value, (size_t)f->size);
     vx_remember(f);
     vx_future_settle(f, 1);
 }
