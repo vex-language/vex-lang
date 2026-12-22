@@ -1,0 +1,23 @@
+// Constant int expressions that are certain to fail, outside constants.
+fn pass(n: int) -> int => n
+
+fn limit() -> int {
+    return int.max + 1
+}
+
+fn main() {
+    print(1 << 64)
+    let x = 1 << -1
+    print(9223372036854775807 * 2)
+    print(pass(1 << 64))
+    print(x, limit(), 10 / (5 - 5))
+    let n = 64
+    print(1 << n, n * 2)
+}
+
+// error: 5:12: this constant overflows int
+// error: 9:16: this constant shifts by 64, outside 0 to 63
+// error: 10:18: this constant shifts by -1, outside 0 to 63
+// error: 11:11: this constant overflows int
+// error: 12:21: this constant shifts by 64, outside 0 to 63
+// error: 13:23: this constant divides by zero
