@@ -156,12 +156,15 @@ package.toml follow --target.
   linux-armv7       32-bit ARM with hardware floating point (ARMv7-A, VFPv3),
                     such as a Raspberry Pi 2 or later running a 32-bit system
   windows-x64       on another system, set CC to the clang of LLVM-MinGW
-  ios-arm64         an iPhone or iPad, built on a Mac with Xcode's iOS SDK;
-                    only --archive and --shared, since Xcode builds the app
+  ios-arm64         an iPhone or iPad, built on a Mac with Xcode's iOS SDK
   ios-sim-arm64     the iOS Simulator on Apple silicon, or on an Intel Mac
-  ios-sim-x64       (x64), with the simulator SDK. os.target is ios and
-                    os.isSimulator is true. vex:process and os.run throw,
-                    since iOS apps can't start programs
+  ios-sim-x64       (x64), with the simulator SDK. iOS builds a library
+                    only, never a program: use --archive, --shared,
+                    --reloadable or --xcode, and Xcode builds the app.
+                    os.target is ios, and os.isSimulator is true in a
+                    simulator build. By platform design an iOS app can't
+                    start other programs, so vex:process, os.run and
+                    os.output throw there
   android-arm64     Android phones and tablets (arm64-v8a), older 32-bit
   android-armv7     ones (armeabi-v7a) and the x86-64 emulator (x86_64),
   android-x64       built by the clang of the Android NDK, found through
