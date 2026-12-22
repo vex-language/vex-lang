@@ -61,7 +61,7 @@ A change to the runtime, code generation or the collector also passes its tests 
 
 ## Tool use
 
-You may use any tools you like, but issues and pull requests must say whether automated writing tools were used, and how; answers in Discussions must be your own. [AI_POLICY.md](AI_POLICY.md) has the details.
+Issues, pull requests and Discussions posts follow [AI_POLICY.md](AI_POLICY.md), which says which tools you may use and what to disclose.
 
 ## Joining the team
 

@@ -1,5 +1,7 @@
 # AI tool use in contributions
 
+This policy applies to contributions from the community: issues, pull requests and Discussions posts.
+
 You may use AI tools when you contribute to Vex: to write or change code, tests and docs, and to draft issues and pull requests. What matters is that the contribution is correct and that you stand behind it.
 
 ## Disclose it
