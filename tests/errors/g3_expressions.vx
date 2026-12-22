@@ -1,0 +1,45 @@
+// Mistakes in expressions, which the parser reports one by one.
+
+fn ranges(xs: [int], x: int) {
+    let a = xs[1..=]
+    let b = (1..)
+    let c = 1..2..3
+    let d = ..5
+}
+
+fn operators(x: int, xs: [int?], v: any) {
+    let a = v as int
+    let b = --x
+    let e = xs? [0]
+    let f = x ? 1 : 2
+    let g = foo(x?)
+    let c = x--
+}
+
+fn force(x: int) {
+    let d = x!
+}
+
+fn atoms() {
+    let a = ()
+    let b = ...xs
+    let c = ?x
+    let d = )
+}
+
+// Expected errors:
+// error: 4:17: a range with ..= needs an end
+// error: 5:15: a range needs an end
+// error: 6:17: ranges can't be chained
+// error: 7:13: a range needs a start
+// error: 11:15: Vex has only as?, not as
+// error: 12:13: Vex has no -- operator
+// error: 13:15: unexpected '?'
+// error: 14:15: Vex has no ? : operator
+// error: 15:18: unexpected '?'
+// error: 16:14: Vex has no -- operator
+// error: 20:14: Vex has no ! to force an optional open
+// error: 24:14: expected an expression inside ( )
+// error: 25:13: '...' can only be used in a list or map literal
+// error: 26:13: '?' before a value can only be used in a list or map literal
+// error: 27:13: expected an expression, found ')'

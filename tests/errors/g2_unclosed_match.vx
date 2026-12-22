@@ -1,0 +1,10 @@
+// A match that is never closed.
+
+fn main() {
+    let x = 1
+    let y = match x {
+        1 => 2
+
+// Expected errors:
+// error: 3:11: unclosed block
+// error: 5:21: unclosed match

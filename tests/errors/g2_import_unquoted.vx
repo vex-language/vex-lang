@@ -1,0 +1,8 @@
+// A module path in an import that is not quoted.
+
+import math
+
+fn main() {}
+
+// Expected errors:
+// error: 3:8: expected the path of a module in quotes, found 'math'

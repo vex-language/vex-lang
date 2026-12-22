@@ -1224,6 +1224,18 @@ func (g *gen) function(f *types.Func) {
 	g.line("}")
 }
 
+// Returns the C statement that stores [value] into [lvalue], a word of the
+// heap object [holder] that may be old, between the write barriers; with
+// [VX_STORE_ELEM] when [elem], for an element of a list. Every such store
+// the generator emits goes through here, which barrier_test.go checks.
+func heapStore(holder, lvalue, value string, elem bool) string {
+	macro := "VX_STORE"
+	if elem {
+		macro = "VX_STORE_ELEM"
+	}
+	return fmt.Sprintf("%s(%s, %s, %s);", macro, holder, lvalue, value)
+}
+
 // Writes the body of the getter of the lazy field [f]: the value kept by
 // an earlier read, or the value worked out now and kept. Reading the
 // field while working it out stops the program rather than recursing.
@@ -1234,8 +1246,7 @@ func (g *gen) lazyBody(f *types.Func) {
 	g.enterFrame(traceName(f))
 	g.line("%s = 1;", state)
 	g.line("%s = %s;", decl(f.Result, "vx_lz"), g.expr(f.Decl.ExprBody))
-	g.line("%s = vx_lz;", value)
-	g.line("vx_remember(self);")
+	g.line("%s", heapStore("self", value, "vx_lz", false))
 	g.line("%s = 2;", state)
 	g.line("return vx_lz;")
 }
@@ -1941,7 +1952,7 @@ func (g *gen) assign(s *ast.AssignStmt) {
 	// Whether the target is in an object, which the write barrier records,
 	// and what it records: the object, the list's elements, or the target
 	// itself.
-	inHeap, barrier := true, ""
+	inHeap, barrier, elem := true, "", false
 	// For a byte of Bytes, the line that checks the value is a byte.
 	byteLine := 0
 	// For an element of a pointer to an extern type, the Vex type of the
@@ -1980,7 +1991,7 @@ func (g *gen) assign(s *ast.AssignStmt) {
 			target, byteLine = fmt.Sprintf("(*VX_BYTE(%s, %s, %d))", list, idx, g.lineOf(x)), g.lineOf(x)
 			break
 		}
-		barrier = list + "->data"
+		barrier, elem = list+"->data", true
 		if g.rng != nil && !g.constMode && g.rng.inBounds(x.X, x.Index) {
 			// A list that keeps its length was made by a literal here, so
 			// it isn't a constant's.
@@ -2030,12 +2041,11 @@ func (g *gen) assign(s *ast.AssignStmt) {
 			return
 		}
 		if barrier != "" {
-			g.line("%s = %s;", target, value)
-			g.line("vx_remember(%s);", barrier)
+			g.line("%s", heapStore(barrier, target, value, elem))
 			return
 		}
 		p := g.temp()
-		g.line("{ %s *%s = &%s; *%s = %s; vx_remember(%s); }", ctype(t), p, target, p, value, p)
+		g.line("{ %s *%s = &%s; %s }", ctype(t), p, target, heapStore(p, "*"+p, value, false))
 	}
 	observer := g.info.Observers[s]
 	op, compound := compoundOps[s.Op]
@@ -3462,8 +3472,7 @@ func (g *gen) localFunc(s *ast.LocalFuncStmt) {
 	name := g.declare(v)
 	g.line("%s = %s;", declPtr(v.Type, name), boxAlloc(v.Type))
 	g.vals[v], g.boxes[v] = "(*"+name+")", name
-	g.line("*%s = %s;", name, g.expr(s.Lit))
-	g.line("vx_remember(%s);", name)
+	g.line("%s", heapStore(name, "*"+name, g.expr(s.Lit), false))
 }
 
 // Declares the local variable [v] with the C value [value], on the heap
@@ -3472,9 +3481,10 @@ func (g *gen) bindVar(v *types.Var, value string) {
 	if v.Boxed() {
 		name := g.declare(v)
 		g.line("%s", g.boxDecl(v, name))
-		g.line("*%s = %s;", name, value)
-		if !flat(v.Type) {
-			g.line("vx_remember(%s);", name)
+		if flat(v.Type) {
+			g.line("*%s = %s;", name, value)
+		} else {
+			g.line("%s", heapStore(name, "*"+name, value, false))
 		}
 		g.vals[v], g.boxes[v] = "(*"+name+")", name
 		return

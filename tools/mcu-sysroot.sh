@@ -11,6 +11,7 @@ set -eu
 
 [ $# -eq 1 ] || { echo "usage: $0 <dir>" >&2; exit 2; }
 version=19.1.7
+sha256=c12b6e764202c615c1a3af9a13d477846878757ae0e29e5f8979215a6958fffc
 cc=${CC:-clang}
 ar=${AR:-}
 if [ -z "$ar" ]; then
@@ -25,7 +26,11 @@ out=$(cd "$1" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 echo "Downloading compiler-rt $version"
-curl -fsSL "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/compiler-rt-$version.src.tar.xz" | tar -xJf - -C "$work"
+tarball="$work/compiler-rt.tar.xz"
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$tarball" "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/compiler-rt-$version.src.tar.xz"
+got=$(shasum -a 256 "$tarball" 2>/dev/null || sha256sum "$tarball")
+[ "${got%% *}" = "$sha256" ] || { echo "error: compiler-rt $version has sha256 ${got%% *}, want $sha256" >&2; exit 1; }
+tar -xJf "$tarball" -C "$work"
 src="$work/compiler-rt-$version.src/lib/builtins"
 cp "$work/compiler-rt-$version.src/LICENSE.TXT" "$out/lib/LICENSE-compiler-rt.txt"
 

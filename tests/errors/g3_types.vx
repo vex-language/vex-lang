@@ -1,0 +1,35 @@
+// Mistakes in written types.
+
+fn doubleOptional(a: int??) {}
+
+fn spacedOptional(a: int? ?) {}
+
+fn spacedArgs(a: List <int>) {}
+
+fn asyncType(a: async int) {}
+
+fn missingType(a: ) {}
+
+fn unclosed() {
+    let x = foo(1, 2
+}
+
+struct EmptyParams<> {}
+
+fn emptyArgs(a: List<>) {}
+
+fn emptyBraces(a: ({})) {}
+
+fn emptyRecord(a: ()) {}
+
+// Expected errors:
+// error: 3:25: a type can only be optional once
+// error: 5:27: a type can only be optional once
+// error: 7:23: type arguments go right after the type's name
+// error: 9:23: expected 'fn' after 'async', found 'int'
+// error: 11:19: expected a type, found ')'
+// error: 14:16: unclosed '('
+// error: 17:19: empty type parameter list
+// error: 19:21: empty type argument list
+// error: 21:20: the braces of a record type need at least one field
+// error: 23:20: a record type needs at least one field

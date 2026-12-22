@@ -1,0 +1,42 @@
+// Mistakes in list and map literals with conditional elements and spreads.
+
+fn noValue() {}
+fn nilable() -> [int]? => nil
+
+fn main() {
+    let ints = [2]
+    let strs = ["x"]
+    let nums: int? = nil
+    println([if true 1, noValue()])
+    println([if true 1, ...nilable()])
+    println([...?ints])
+    println([if true "a": 1, ...ints])
+    println([if true 1, ...["a": 1]])
+    println([if true 1, ...3])
+    println([...ints, ...strs])
+    println([...ints, ...strs, ...ints])
+    println([if true "a": nums])
+    println([if true [1]: 1])
+    println([if true 1.5: 1])
+    println([...["a": 1], ...[1: 1]])
+    println([...["a": 1], ...["a": "b"]])
+    println([if true 1, for i in nothing i])
+    println([...nothing, if true 1])
+}
+
+// Expected errors:
+// error: 10:25: this expression has no value to add
+// error: 11:28: this [int] may be nil
+// error: 12:14: '...?' needs an optional, found [int]
+// error: 13:33: can't add the elements of a list to a map
+// error: 14:28: can't add the entries of a map to a list
+// error: 15:28: '...' needs a list or a map, found int
+// error: 16:26: can't add elements of type string where int is expected
+// error: 17:26: can't add elements of type string where int is expected
+// error: 18:27: map values can't be optional, since a missing key already reads as nil
+// error: 19:22: [int] can't be a map key
+// error: 20:22: float can't be a map key
+// error: 21:31: key 1: expected string, found int
+// error: 22:36: value 1: expected int, found string
+// error: 23:34: unknown name 'nothing'
+// error: 24:17: unknown name 'nothing'

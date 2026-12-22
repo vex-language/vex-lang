@@ -1,0 +1,11 @@
+// Format specs that end too soon or hold an interpolation.
+
+fn main() {
+    let x = 1
+    let a = "{x:.2"
+    let b = "{x:{x}}"
+}
+
+// error: 5:16: unterminated format spec
+// error: 5:19: unterminated string
+// error: 6:17: a format spec can't contain an interpolation

@@ -1,0 +1,32 @@
+// Mistakes inside struct bodies.
+
+struct A {
+    static operator +(other: A) -> A { return other }
+    static x
+    const k = 1
+    pub pub y: int
+    var z: int
+    init(a: int) {}
+    private(set) let w: int
+    n
+    b: int : x
+    c: int : 0
+    let l: int { didSet {} }
+    q: int r
+    5
+}
+
+// Expected errors:
+// error: 4:12: operators can't be static
+// error: 5:12: expected 'fn', 'const', 'let' or 'var' after 'static', found 'x'
+// error: 6:5: a const inside a struct must be static
+// error: 7:9: unexpected 'pub'
+// error: 8:5: fields don't use 'var'
+// error: 9:9: init takes no parameters
+// error: 10:18: a let field can't be private(set)
+// error: 11:6: field 'n' needs a type
+// error: 12:14: expected the bitfield's width, found 'x'
+// error: 13:14: '0' isn't a valid bitfield width
+// error: 14:16: a let field never changes, so it can't have didSet
+// error: 15:12: expected end of field, found 'r'
+// error: 16:5: expected a field or method, found number 5

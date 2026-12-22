@@ -1,0 +1,38 @@
+[package]
+name = "g4_native_ios"
+owns = ["maps"]
+
+[native.ios]
+swift-packages = [{ url = "ftp://x", version = "1.0.0", products = ["A"] }, { url = "https://a.org/b", version = "1.0.0", products = ["A"], extra = 1 }, { url = "https://a.org/c" }, { url = "https://a.org/d", version = "1.0.0", products = ["A"] }, { url = "https://a.org/d", version = "2.0.0", products = ["A"] }]
+sources = "platform/ios"
+frameworks = ["CoreLocation", 3, "CoreLocation"]
+info-plist = { "bad key!" = "x", ok = "${nowhere}", nested = 1 }
+placeholders = { "bad name" = "maps.key", a = "$bad-env", b = "nodot", c = "other.key", d = 5 }
+register = "not a name"
+min-ios = "sixteen"
+env = { "lower-case" = "maps.key", GOOD = "maps.key", BAD = "nodot" }
+bogus = 1
+
+[native.ios.sub]
+x = 1
+
+# error: 6:27: 'ftp://x' isn't a URL
+# error: 6:141: unknown key 'extra' in a Swift package
+# error: 6:154: a Swift package needs version, products
+# error: 6:249: the Swift package https://a.org/d is listed twice
+# error: 7:11: the value of 'sources' must be a list
+# error: 8:31: the items of 'frameworks' must be strings in quotes
+# error: 8:34: 'CoreLocation' is listed twice in 'frameworks'
+# error: 9:16: 'bad key!' isn't an Info.plist key
+# error: 9:40: the placeholder 'nowhere' isn't declared
+# error: 10:18: 'bad name' isn't a placeholder name
+# error: 10:47: '$bad-env' isn't an environment variable
+# error: 10:63: 'nodot' isn't a key of a section
+# error: 10:76: the package doesn't own [other]
+# error: 10:93: the value of 'd' must be a string in quotes
+# error: 11:12: 'not a name' isn't a function name
+# error: 12:11: 'sixteen' isn't an iOS version
+# error: 13:9: 'lower-case' isn't an environment variable name
+# error: 13:61: 'nodot' isn't a key of a section
+# error: 14:1: unknown key 'bogus' in [native.ios]
+# error: 16:1: unknown section [native.ios.sub]

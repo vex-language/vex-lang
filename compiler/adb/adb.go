@@ -402,7 +402,7 @@ type Result struct {
 }
 
 // How long a command that kills what runs on the device may take.
-const killTimeout = 5 * time.Second
+const killTimeout = 10 * time.Second
 
 var envKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -467,15 +467,13 @@ func (s *Session) Run(c Cmd) (Result, error) {
 	defer close(over)
 	// A kill that hangs mustn't stop the loop from seeing more signals.
 	// One that finds nothing to signal came before the program started on
-	// the device, so it's sent again until it finds the program or the
-	// run ends.
+	// the device, and one that fails or runs out of time may not have
+	// signaled it, so either is sent again until it finds the program or
+	// the run ends.
 	kill := func(sig string) {
 		go func() {
 			for {
-				ctx, cancel := context.WithTimeout(context.Background(), killTimeout)
-				out, _ := exec.CommandContext(ctx, s.ADB, "-s", s.Serial, "shell", "-T", killCommand(scope, sig)).Output()
-				cancel()
-				if n, err := strconv.Atoi(strings.TrimSpace(string(out))); err != nil || n > 0 {
+				if n, err := s.signal(scope, sig, killTimeout); err == nil && n > 0 {
 					return
 				}
 				select {
@@ -489,7 +487,15 @@ func (s *Session) Run(c Cmd) (Result, error) {
 	for {
 		select {
 		case err := <-done:
-			return s.finish(res, err, status)
+			res, err := s.finish(res, err, status)
+			// A stop or a timeout may end adb before the program, and the
+			// signals sent so far may not have reached it.
+			if res.Stopped != nil || res.TimedOut {
+				if werr := s.sweep(scope); werr != nil && err == nil {
+					err = werr
+				}
+			}
+			return res, err
 		case <-timeout:
 			// A Vex program prints the stack of every task on SIGQUIT,
 			// then ends; one that doesn't is killed soon after.
@@ -515,6 +521,54 @@ func (s *Session) Run(c Cmd) (Result, error) {
 			kill("KILL")
 			cmd.Process.Kill()
 		}
+	}
+}
+
+// How long [Session.sweep] may take to make sure a stopped run left
+// nothing behind; a scan of a busy device's processes can take seconds.
+var sweepTimeout = 10 * time.Second
+
+// Sends [sig] to every process on the device running a file under
+// [scope], and returns how many it found; the command may take [limit].
+func (s *Session) signal(scope, sig string, limit time.Duration) (int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, s.ADB, "-s", s.Serial, "shell", "-T", killCommand(scope, sig)).Output()
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(string(out)))
+}
+
+// Kills what still runs under [scope] until the device reports nothing
+// left. It returns an error only when the program is still there after a
+// KILL the device confirmed sending, within [sweepTimeout]; a device that
+// doesn't answer in time leaves that unknown.
+func (s *Session) sweep(scope string) error {
+	deadline := time.Now().Add(sweepTimeout)
+	killed := false
+	for {
+		left := time.Until(deadline)
+		if left <= 0 {
+			return nil
+		}
+		n, err := s.signal(scope, "KILL", left)
+		switch {
+		case err != nil:
+			// An attempt that fails or runs out of time says nothing.
+			time.Sleep(50 * time.Millisecond)
+			continue
+		case n == 0:
+			return nil
+		case killed:
+			// An earlier answered KILL reached the program, and it is
+			// still there.
+			return fmt.Errorf("the program still runs on device %s after the run was stopped", s.Serial)
+		}
+		// This KILL found the program; give it time to end before looking
+		// again.
+		killed = true
+		time.Sleep(500 * time.Millisecond)
 	}
 }
 

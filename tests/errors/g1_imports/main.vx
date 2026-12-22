@@ -1,0 +1,42 @@
+// Imports that can't be resolved.
+
+import "vex:core"
+import "vex:nothing"
+import "nofolder"
+import "emptydir"
+import "sub"
+import "./sub"
+import "helper"
+import "net:thing"
+import "/etc"
+import "a\\b"
+import "../outside"
+import "."
+import "test/support"
+import "integration_test/support"
+import "bench/prog"
+import "package:bad-name"
+import "package:g1imports/../x"
+import "package:other"
+import "package:g1imports"
+
+fn main() {}
+
+// error: 3:8: vex:core is always available
+// error: 4:8: unknown module 'vex:nothing'
+// error: 5:8: no folder 'nofolder'
+// error: 6:8: folder 'emptydir' has no .vx files
+// error: 8:8: 'sub' is already imported on line 7
+// error: 9:8: helper uses vex:testing, so only tests can import it
+// error: 10:8: unknown import scheme in 'net:thing'
+// error: 11:8: import paths must be relative
+// error: 12:8: import paths must be relative
+// error: 13:8: '../outside' is outside the project
+// error: 14:8: a module can't import its own folder
+// error: 15:8: only tests can import 'test/support'
+// error: 16:8: only modules in integration_test/ can import 'integration_test/support'
+// error: 17:8: only programs in bench/ can import 'bench/prog'
+// error: 18:8: 'bad-name' isn't a package name
+// error: 19:8: '../x' isn't a folder inside the package
+// error: 20:8: no package 'other' in package.toml
+// error: 21:8: no package 'g1imports' in package.toml

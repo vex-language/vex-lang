@@ -1,0 +1,23 @@
+// Using enum methods and cases the wrong way.
+
+enum Mode {
+    fast
+    slow(rate: int)
+
+    fn describe() -> int => 1
+}
+
+fn main() {
+    let a = Mode.describe
+    let b = Mode.fast()
+    let c = Mode.fast
+    let d = Mode.slow(rate: 1)
+    let e = match d {
+        fast => 1
+        slow(rate) => { println(rate) }
+    }
+}
+
+// error: 11:18: method 'describe' isn't static, so it needs a value of type Mode
+// error: 12:18: case 'fast' carries no values
+// error: 17:23: a match used as a value needs an expression after =>
