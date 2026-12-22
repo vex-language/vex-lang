@@ -39,3 +39,18 @@ body:
     attributes:
       label: Alternatives
       description: Other ways to solve it, including how other languages do it.
+  - type: dropdown
+    id: ai-use
+    attributes:
+      label: AI tool use
+      description: Did you use AI tools to write this issue or the code in it? See [AI_POLICY.md](https://github.com/vex-language/vex-lang/blob/main/AI_POLICY.md).
+      options:
+        - "No"
+        - "Yes, described below"
+    validations:
+      required: true
+  - type: textarea
+    id: ai-use-details
+    attributes:
+      label: How AI tools were used
+      description: If you used them, say which part they helped with and how you checked it.

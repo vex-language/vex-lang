@@ -59,6 +59,10 @@ A change to the runtime, code generation or the collector also passes its tests 
 - Identifiers are referenced in square brackets: `[Token]`, `[Parser.parseExpr]`.
 - The first sentence is a short summary; more lines only when they say something the code doesn't. No placeholder or TODO comments.
 
+## Tool use
+
+Issues, pull requests and Discussions posts follow [AI_POLICY.md](AI_POLICY.md), which says which tools you may use and what to disclose.
+
 ## Joining the team
 
 Anyone who contributes well and keeps contributing can join the team: core contributors and maintainers are invited for their work and are featured on the [team page](https://vexlang.org/team). [GOVERNANCE.md](GOVERNANCE.md) describes the roles, how invitations work and how decisions are made. Issues labelled [good first issue](https://github.com/vex-language/vex-lang/labels/good%20first%20issue) are a good place to start.
