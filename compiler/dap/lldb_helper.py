@@ -105,12 +105,15 @@ def launch_cmd(req):
     if not err.Success() or not p or not p.IsValid():
         raise Exception(err.GetCString() or "the program didn't start")
     state["process"] = p
-    signals = p.GetUnixSignals()
-    sigint = signals.GetSignalNumberFromName("SIGINT")
-    # The adapter pauses the program with SIGINT, which it never sees.
-    signals.SetShouldStop(sigint, True)
-    signals.SetShouldSuppress(sigint, True)
-    signals.SetShouldNotify(sigint, True)
+    # The program stops at its entry on its first thread.
+    state["main"] = p.GetSelectedThread().GetThreadID()
+    if os.name != "nt":
+        signals = p.GetUnixSignals()
+        sigint = signals.GetSignalNumberFromName("SIGINT")
+        # The adapter pauses the program with SIGINT, which it never sees.
+        signals.SetShouldStop(sigint, True)
+        signals.SetShouldSuppress(sigint, True)
+        signals.SetShouldNotify(sigint, True)
     if req.get("stopAtMain"):
         bp = t.BreakpointCreateByName("fn_main")
         bp.SetOneShot(True)
@@ -211,16 +214,36 @@ def status():
         return {"state": "exited", "exitCode": p.GetExitStatus() or 1}
     threads = []
     stop = None
-    for i in range(p.GetNumThreads()):
-        t = p.GetThreadAtIndex(i)
+    for t in program_threads(p):
         threads.append({"id": t.GetThreadID(), "name": t.GetName() or ("thread %d" % t.GetIndexID())})
         reason = t.GetStopReason()
         if stop is None and reason not in (lldb.eStopReasonNone, lldb.eStopReasonInvalid):
             stop = stop_info(t)
     if stop is None:
-        t = p.GetSelectedThread()
+        t = p.GetThreadByID(state["main"])
+        if not t.IsValid():
+            t = p.GetSelectedThread()
+        p.SetSelectedThread(t)
         stop = {"thread": t.GetThreadID(), "reason": "pause", "description": ""}
     return {"state": "stopped", "pid": p.GetProcessID(), "threads": threads, "stop": stop}
+
+
+def program_threads(p):
+    # The main thread first, as lldb on Windows orders threads by their IDs.
+    ts = [p.GetThreadAtIndex(i) for i in range(p.GetNumThreads())]
+    ts = [t for t in ts if t.GetThreadID() == state["main"] or not is_break_in(t)]
+    ts.sort(key=lambda t: t.GetThreadID() != state["main"])
+    return ts
+
+
+def is_break_in(t):
+    # Windows pauses a program by starting a thread in it that breaks into
+    # the debugger in ntdll; it isn't one of the program's.
+    if os.name != "nt" or t.GetStopReason() != lldb.eStopReasonException:
+        return False
+    if "0x80000003" not in (t.GetStopDescription(256) or ""):
+        return False
+    return (t.GetFrameAtIndex(0).GetModule().GetFileSpec().GetFilename() or "").lower() == "ntdll.dll"
 
 
 def stop_info(t):

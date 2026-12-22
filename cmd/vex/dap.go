@@ -34,8 +34,8 @@ Launch arguments:
                     another in the debugged process, without a time limit
 
 It needs lldb with Python, such as that of Xcode's command line tools on
-macOS or the lldb package on Linux; VEX_LLDB names another one. Pausing a
-running program isn't supported on Windows.
+macOS, the lldb package on Linux or LLVM-MinGW on Windows; VEX_LLDB names
+another one.
 
 In VS Code, the Vex extension (editors/vscode) registers the "vex" debug
 type; a launch.json configuration:
