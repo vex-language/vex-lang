@@ -19,6 +19,14 @@ import (
 // instead of being undefined; `-w` hides warnings about generated code.
 var flags = []string{"-std=gnu11", "-fwrapv", "-w", "-pthread"}
 
+// Returns [flags], without -w when [Options.Warnings] is set.
+func (o Options) baseFlags() []string {
+	if !o.Warnings {
+		return flags
+	}
+	return slices.DeleteFunc(slices.Clone(flags), func(f string) bool { return f == "-w" })
+}
+
 // The sanitizers `--sanitize` accepts.
 var sanitizers = []string{"address", "undefined", "thread"}
 
@@ -212,6 +220,11 @@ type Options struct {
 
 	// The sanitizers to build in, such as address and undefined.
 	Sanitize []string
+
+	// Set to keep the C compiler's warnings for the generated C, which
+	// are otherwise turned off with -w, so [Flags] such as -Wall -Werror
+	// take effect.
+	Warnings bool
 
 	// Whether the C compiler is GCC, which spells some sanitizer flags
 	// differently from clang; set by [CompileWith].
@@ -525,7 +538,7 @@ func CompileWith(src, out string, opts Options) error {
 	if err := os.WriteFile(cfile, []byte(src), 0o644); err != nil {
 		return err
 	}
-	args := append(command[1:len(command):len(command)], flags...)
+	args := append(command[1:len(command):len(command)], opts.baseFlags()...)
 	args = append(args, cross.front...)
 	if target.OS == "windows" {
 		// The runtime uses Win32 threads, so programs don't need the
@@ -571,7 +584,7 @@ func CompileWith(src, out string, opts Options) error {
 	if opts.incremental(target) {
 		// Data without a starting value gets a definition of its own, not
 		// a common symbol, so it stays hidden like the rest.
-		compile := slices.Concat(flags, []string{"-fno-common"}, compileOnly(cross.front), opts.modeFlags(), strings.Fields(os.Getenv("VEX_CFLAGS")), opts.Flags)
+		compile := slices.Concat(opts.baseFlags(), []string{"-fno-common"}, compileOnly(cross.front), opts.modeFlags(), strings.Fields(os.Getenv("VEX_CFLAGS")), opts.Flags)
 		include := ""
 		if len(files) > 0 {
 			include = dir
@@ -601,7 +614,7 @@ func CompileWith(src, out string, opts Options) error {
 			// The generated C is compiled first, so the symbols it calls
 			// tell which modules' C to build in.
 			obj := filepath.Join(dir, "main.o")
-			probe := slices.Concat(command[1:], flags, compileOnly(cross.front), opts.modeFlags(), strings.Fields(os.Getenv("VEX_CFLAGS")), opts.Flags)
+			probe := slices.Concat(command[1:], opts.baseFlags(), compileOnly(cross.front), opts.modeFlags(), strings.Fields(os.Getenv("VEX_CFLAGS")), opts.Flags)
 			if target.OS == "windows" {
 				probe = slices.DeleteFunc(probe, func(f string) bool { return f == "-pthread" })
 			}
