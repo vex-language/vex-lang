@@ -15,6 +15,8 @@ import (
 	"github.com/vex-language/vex-lang/compiler/cc"
 	"github.com/vex-language/vex-lang/compiler/codegen"
 	"github.com/vex-language/vex-lang/compiler/modules"
+
+	"github.com/vex-language/vex-lang/compiler/panics"
 )
 
 // The slices an xcframework has unless --target narrows them: iPhones and
@@ -233,11 +235,20 @@ func runXCFramework(b xcframeworkBuild, stdout, stderr io.Writer) int {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var errs []string
+	n := 0
+	for _, group := range groups {
+		n += len(group)
+	}
+	caught := make([]*panics.Worker, n)
+	n = 0
 	for _, group := range groups {
 		for _, s := range group {
 			wg.Add(1)
+			w := &caught[n]
+			n++
 			go func() {
 				defer wg.Done()
+				defer panics.Catch(w)
 				if err := cc.CompileWith(s.src, s.lib, s.opts); err != nil {
 					mu.Lock()
 					errs = append(errs, fmt.Sprintf("vex: %s: %v", s.target, err))
@@ -247,6 +258,7 @@ func runXCFramework(b xcframeworkBuild, stdout, stderr io.Writer) int {
 		}
 	}
 	wg.Wait()
+	panics.Rethrow(caught)
 	if len(errs) > 0 {
 		slices.Sort(errs)
 		fmt.Fprintln(stderr, strings.Join(errs, "\n"))
