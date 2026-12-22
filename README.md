@@ -842,6 +842,10 @@ To compare speed with Go, `bench/run.sh` builds the programs in [bench](bench) i
 
 The detailed task list lives in [BACKLOG.md](BACKLOG.md).
 
+## Contributing
+
+Contributions are welcome: start with [CONTRIBUTING.md](CONTRIBUTING.md) and the issues labelled [good first issue](https://github.com/vex-language/vex-lang/labels/good%20first%20issue). Contributors who keep contributing are invited onto the team and featured on the [team page](https://vexlang.org/team); [GOVERNANCE.md](GOVERNANCE.md) says how.
+
 ## Project layout
 
 ```
