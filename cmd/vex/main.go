@@ -8,11 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
+	"github.com/vex-language/vex-lang/compiler/cc"
 	"github.com/vex-language/vex-lang/compiler/diag"
 	"github.com/vex-language/vex-lang/compiler/extensions"
 	"github.com/vex-language/vex-lang/compiler/lexer"
@@ -25,7 +27,13 @@ const (
 	exitOK    = 0
 	exitError = 1
 	exitUsage = 2
+	// A bug in vex itself, as sysexits' EX_SOFTWARE; programs that vex run
+	// starts keep their own codes.
+	exitInternal = 70
 )
+
+// Where bugs in vex are reported.
+const issuesURL = "https://github.com/vex-language/vex-lang/issues"
 
 // A subcommand such as `vex version`.
 type command struct {
@@ -47,6 +55,11 @@ const modeHelp = `  --debug           compile without optimizations and with deb
   --sanitize=list   build in sanitizers that stop the program at memory and
                     other errors: address, undefined and thread, e.g.
                     --sanitize=address,undefined
+  -v, --verbose     print to stderr, on lines starting vex:, the C compiler
+                    chosen and why, each command the build runs, how long it
+                    took and the program started; in a project an extension
+                    claims, the hand-off and the variables it passes, with
+                    --verbose and VEX_VERBOSE=1 passed on to the extension
 
 Environment:
   CC                the C compiler (default: the clang of the Vex SDK, found
@@ -329,8 +342,18 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-// Runs the command line [args] and returns the exit code.
-func run(args []string, stdout, stderr io.Writer) int {
+// Runs the command line [args] and returns the exit code. A panic, which
+// is a bug in vex, becomes an internal error with a report link rather
+// than a Go stack dump.
+func run(args []string, stdout, stderr io.Writer) (code int) {
+	defer func() {
+		if r := recover(); r != nil {
+			code = internalError(r, debug.Stack(), stderr)
+		}
+	}()
+	// -v traces one command; vex called again in the same process, as
+	// tests do, starts quiet.
+	defer func() { cc.Trace = nil }()
 	if len(args) == 0 {
 		printUsage(stderr)
 		return exitUsage
@@ -351,6 +374,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	return runExternal(args[0], args[1:], stdout, stderr)
+}
+
+// Reports the panic [r], whose stack is [stack], as a bug in vex: the
+// message and where to report it on [stderr], and the stack in a file
+// beside the report, and returns the exit code for it.
+func internalError(r any, stack []byte, stderr io.Writer) int {
+	fmt.Fprintf(stderr, "vex: internal error: %v\nThis is a bug in vex %s. Please report it at %s with the command you ran", r, modules.Version(), issuesURL)
+	if f, err := os.CreateTemp("", "vex-crash-*.txt"); err == nil {
+		fmt.Fprintf(f, "vex %s\nargs: %q\npanic: %v\n\n%s", modules.Version(), os.Args, r, stack)
+		f.Close()
+		fmt.Fprintf(stderr, " and the file %s", f.Name())
+	}
+	fmt.Fprintln(stderr, ".")
+	return exitInternal
 }
 
 func runVersion(_ []string, stdout, _ io.Writer) int {
