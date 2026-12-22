@@ -9,7 +9,8 @@
 # The archive is a .tar.xz or .zip built by tools/sdk/build.sh; the folder
 # is an unpacked vex-sdk (or its parent). Nothing outside a scratch folder is
 # read or written: HOME, VEX_HOME, VEX_CACHE and the XDG and temp folders
-# all point into it, and it is removed on exit.
+# (on Windows also the profile and AppData folders) all point into it, and
+# it is removed on exit. On Windows it runs in Git Bash.
 set -u
 
 [ $# -eq 1 ] || { echo "usage: $0 <sdk-archive | sdk-folder>" >&2; exit 2; }
@@ -38,14 +39,26 @@ export XDG_DATA_HOME="$home/.local/share"
 export TMPDIR="$root/tmp"
 unset CC VEX_CFLAGS VEX_FLAGS
 
+system=/usr/bin:/bin:/usr/sbin:/sbin
 case $(uname -s) in
-MINGW* | MSYS* | CYGWIN*) exe=.exe ;;
+MINGW* | MSYS* | CYGWIN*)
+	exe=.exe
+	system=/usr/bin:/bin:/c/Windows/System32:/c/Windows
+	# Native programs look here rather than at HOME and TMPDIR.
+	mkdir -p "$home/AppData/Roaming" "$home/AppData/Local"
+	USERPROFILE=$(cygpath -w "$home")
+	APPDATA=$(cygpath -w "$home/AppData/Roaming")
+	LOCALAPPDATA=$(cygpath -w "$home/AppData/Local")
+	TMP=$(cygpath -w "$root/tmp")
+	TEMP=$TMP
+	export USERPROFILE APPDATA LOCALAPPDATA TMP TEMP
+	;;
 *) exe= ;;
 esac
 
 sdk=$VEX_HOME/vex-sdk
 # The same PATH a fresh shell has after install.sh, plus the system folders.
-PATH=$sdk/bin:/usr/bin:/bin:/usr/sbin:/sbin
+PATH=$sdk/bin:$system
 export PATH
 
 failed=0
