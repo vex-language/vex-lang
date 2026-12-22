@@ -612,10 +612,6 @@ func (c *checker) declareStruct(sd *ast.StructDecl) {
 	if c.reserved(sd.Name, "a struct") || c.ifaceTaken(sd.Name) {
 		return
 	}
-	if g := c.genStructs[s.Name]; g != nil {
-		c.errorAt(sd.Name, "", "%s '%s' is already declared on line %d", kindName(sd), s.Name, g.decl.Pos().Line)
-		return
-	}
 	if prev := c.structs[s.Name]; prev != nil {
 		c.errorAt(sd.Name, "", "%s '%s' is already declared on line %d", kindName(sd), s.Name, prev.Decl.Pos().Line)
 		return
@@ -813,19 +809,6 @@ func (c *checker) signature(f *Func) {
 	if self := selfOf(f); self != nil {
 		saved := c.env
 		c.env = withSelf(c.env, self)
-		defer func() { c.env = saved }()
-	}
-	if len(f.Decl.TypeParams) > 0 && f.Decl.Accessor != ast.Method {
-		c.errorAt(f.Decl.TypeParams[0], "make it a method of a struct or enum", "accessors can't have their own type parameters")
-		env := map[string]Type{}
-		for n, t := range c.env {
-			env[n] = t
-		}
-		for _, tp := range f.Decl.TypeParams {
-			env[tp.Name.Name] = Invalid
-		}
-		saved := c.env
-		c.env = env
 		defer func() { c.env = saved }()
 	}
 	seen := map[string]bool{}

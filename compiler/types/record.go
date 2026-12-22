@@ -128,12 +128,6 @@ func (c *checker) recordType(te *ast.RecordType) Type {
 		bad = bad || t == Invalid
 		r.Named = append(r.Named, RecordField{f.Name.Name, t})
 	}
-	for _, t := range r.FieldTypes() {
-		if t == Void {
-			c.errorAt(te, "", "a record field can't be void")
-			bad = true
-		}
-	}
 	if bad {
 		return Invalid
 	}

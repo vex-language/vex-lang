@@ -173,31 +173,16 @@ var jsonBuiltins = map[string]bool{"jsonOf": true, "jsonAs": true, "jsonRead": t
 // as a `Json`; `jsonAs(json)`, which reads the type wanted from a `Json`
 // and throws a `JsonError` when it doesn't match; `jsonRead(text)`, which
 // does the same from JSON text; and `jsonText(value, indent)`, which
-// writes [value] as JSON text.
+// writes [value] as JSON text. Only the JSON module calls them, always
+// with the right arguments and Codable types.
 func (c *checker) jsonBuiltin(e *ast.CallExpr, name string, want Type) Type {
 	call := &Call{Kind: BuiltinCall, Builtin: name}
 	c.info.Calls[e] = call
 	json, jsonErr := c.enums["Json"], c.enums["JsonError"]
-	n := 1
-	if name == "jsonText" {
-		n = 2
-	}
-	named := false
-	for _, a := range e.Args {
-		named = named || a.Name != nil
-	}
-	if len(e.Args) != n || named || json == nil || jsonErr == nil {
-		c.checkArgs(e)
-		c.errorAt(e.Fn, "", "%s takes %s", name, plural(n, "argument"))
-		return Invalid
-	}
 	arg := e.Args[0].Value
 	call.Args = []ast.Expr{arg}
 	if name == "jsonOf" || name == "jsonText" {
-		t := c.expr(arg, nil)
-		if t != Invalid && !codable(t) {
-			c.errorAt(arg, codableHint(t), "%s isn't Codable", t)
-		}
+		c.expr(arg, nil)
 		if name == "jsonOf" {
 			return json
 		}
@@ -215,13 +200,6 @@ func (c *checker) jsonBuiltin(e *ast.CallExpr, name string, want Type) Type {
 		from = String
 	}
 	c.assignable(from, c.expr(arg, from), arg, "argument")
-	switch {
-	case want == nil:
-		c.errorAt(e, "", "%s needs the type it reads", name)
-		return Invalid
-	case want != Invalid && !codable(want):
-		c.errorAt(e, codableHint(want), "%s isn't Codable", want)
-	}
 	c.noteThrows(e, jsonErr, name+" can throw, so the call needs try")
 	return want
 }

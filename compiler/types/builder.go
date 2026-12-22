@@ -13,7 +13,6 @@ type build struct {
 	// The element type of a list, or the key and value types of a map;
 	// nil until known.
 	elem, key, value Type
-	count            int
 }
 
 // Checks a literal whose elements are the statements of [body], or a
@@ -33,17 +32,11 @@ func (c *checker) collection(lit ast.Expr, body *ast.Block, want Type, isMap boo
 	c.buildBlock(body, b)
 	if b.isMap {
 		if b.key == nil || b.value == nil {
-			if b.count == 0 {
-				c.errorAt(lit, "give the type, e.g. let m: [string: int] = [:]", "can't tell the type of this map")
-			}
 			return Invalid
 		}
 		return &Map{Key: b.key, Value: b.value}
 	}
 	if b.elem == nil {
-		if b.count == 0 {
-			c.errorAt(lit, "give the type, e.g. let xs: [int] = []", "can't tell the type of this list")
-		}
 		return Invalid
 	}
 	return &List{Elem: b.elem}
@@ -106,19 +99,12 @@ func (c *checker) buildStmt(s ast.Stmt, b *build) {
 
 // Checks the element [x] and adds its type to [b].
 func (c *checker) element(x ast.Expr, b *build) {
-	b.count++
 	switch x := x.(type) {
 	case *ast.SpreadExpr:
 		c.spread(x, b)
 		return
 	case *ast.MapEntry:
 		c.info.Types[x] = Void
-		if !b.isMap {
-			c.expr(x.Key, nil)
-			c.expr(x.Value, nil)
-			c.errorAt(x, "a list holds values, a map holds key: value pairs", "unexpected 'key: value' in a list")
-			return
-		}
 		kt := c.elemValue(x.Key, b.key)
 		c.entryType(&b.key, kt, x.Key, "map key")
 		if b.key != nil && b.key != Invalid && !mapKeyType(b.key) {

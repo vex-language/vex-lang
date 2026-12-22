@@ -139,15 +139,6 @@ func (c *checker) exprType(e ast.Expr, want Type) Type {
 		c.expr(e.X, nil)
 		c.errorAt(e, "use it inside a list or map literal, e.g. [...xs, 4]", "'...' can only be used in a list or map literal")
 		return Invalid
-	case *ast.OptionalElem:
-		c.expr(e.X, nil)
-		c.errorAt(e, "use ?x inside a list or map literal, e.g. [a, ?b]", "'?' before a value can only be used in a list or map literal")
-		return Invalid
-	case *ast.MapEntry:
-		c.expr(e.Key, nil)
-		c.expr(e.Value, nil)
-		c.errorAt(e, "", "unexpected 'key: value' outside a map literal")
-		return Invalid
 	case *ast.UnaryExpr:
 		return c.unary(e, want)
 	case *ast.BinaryExpr:
