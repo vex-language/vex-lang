@@ -129,7 +129,7 @@ func (g *gen) codec(t types.Type) string {
 			c := g.codec(f.Type)
 			walk = walk || needsWalk(f.Type)
 			fmt.Fprintf(&sb, " snd_%s(e, v->f_%s);", c, f.Name)
-			fmt.Fprintf(&rb, " o->f_%s = rcv_%s(d); vx_remember(o);", f.Name, c)
+			fmt.Fprintf(&rb, " %s", heapStore("o", "o->f_"+f.Name, "rcv_"+c+"(d)", false))
 		}
 		if !walk {
 			fmt.Fprintf(&snd, "if (vx_enc_ref(e, v)) return;%s", sb.String())
@@ -168,7 +168,7 @@ func (g *gen) codec(t types.Type) string {
 				c := g.codec(f.Type)
 				walk = walk || needsWalk(f.Type)
 				fmt.Fprintf(&sb, " snd_%s(e, v->u.c_%s.f_%s);", c, cs.Name, f.Name)
-				fmt.Fprintf(&rb, " o->u.c_%s.f_%s = rcv_%s(d); vx_remember(o);", cs.Name, f.Name, c)
+				fmt.Fprintf(&rb, " %s", heapStore("o", "o->u.c_"+cs.Name+".f_"+f.Name, "rcv_"+c+"(d)", false))
 			}
 			sb.WriteString(" break;")
 			rb.WriteString(" break;")
@@ -229,7 +229,8 @@ func (g *gen) pendEntry(key, value types.Type, m string) string {
 	if value != nil {
 		put += " c->x = x;"
 	}
-	return fmt.Sprintf("pnd_%s *c = vx_alloc(sizeof(pnd_%s)); %s vx_remember(c); vx_dec_pend(d, o, c, add_%s);", m, m, put, m)
+	// The cell is new while it is filled, so it needs no barrier.
+	return fmt.Sprintf("pnd_%s *c = vx_alloc(sizeof(pnd_%s)); %s vx_dec_pend(d, o, c, add_%s);", m, m, put, m)
 }
 
 // Returns the name of the function that decodes a message holding a
@@ -246,10 +247,10 @@ func (g *gen) filler(t types.Type, opt bool) string {
 	g.codecs[name] = true
 	if opt {
 		fmt.Fprintf(&g.codecDefs, "VX_FN void %s(const char *buf, void *out) { vx_dec d = {.p = buf}; %s = rcv_%s(&d); "+
-			"*(%s *)out = %s; vx_remember(out); }\n", name, decl(t, "v"), m, ctype(&types.Optional{Elem: t}), wrapOpt(&types.Optional{Elem: t}, "v"))
+			"%s }\n", name, decl(t, "v"), m, heapStore("out", "*("+ctype(&types.Optional{Elem: t})+" *)out", wrapOpt(&types.Optional{Elem: t}, "v"), false))
 	} else {
-		fmt.Fprintf(&g.codecDefs, "VX_FN void %s(const char *buf, void *out) { vx_dec d = {.p = buf}; *(%s *)out = rcv_%s(&d); vx_remember(out); }\n",
-			name, ctype(t), m)
+		fmt.Fprintf(&g.codecDefs, "VX_FN void %s(const char *buf, void *out) { vx_dec d = {.p = buf}; %s }\n",
+			name, heapStore("out", "*("+ctype(t)+" *)out", "rcv_"+m+"(&d)", false))
 	}
 	return name
 }
@@ -502,10 +503,11 @@ func (g *gen) isolateCall(e *ast.CallExpr, c *types.Call) string {
 				field := fmt.Sprintf("((struct env_%s *)%s.env)->c%d", lam, fv, i)
 				if v.Boxed() {
 					fmt.Fprintf(&pre, "snd_%s(&%s, *%s); ", m, enc, field)
-					fmt.Fprintf(&body, " env->c%d = %s; vx_remember(env); *env->c%d = rcv_%s(d); vx_remember(env->c%d);", i, boxAlloc(v.Type), i, m, i)
+					box := fmt.Sprintf("env->c%d", i)
+					fmt.Fprintf(&body, " %s %s", heapStore("env", box, boxAlloc(v.Type), false), heapStore(box, "*"+box, "rcv_"+m+"(d)", false))
 				} else {
 					fmt.Fprintf(&pre, "snd_%s(&%s, %s); ", m, enc, field)
-					fmt.Fprintf(&body, " env->c%d = rcv_%s(d); vx_remember(env);", i, m)
+					fmt.Fprintf(&body, " %s", heapStore("env", fmt.Sprintf("env->c%d", i), "rcv_"+m+"(d)", false))
 				}
 			}
 			args = append(args, "env")

@@ -1,0 +1,9 @@
+// A multi-line string with text after its opening quotes.
+
+fn main() {
+    let a = """text
+    more
+    """
+}
+
+// error: 4:16: a multi-line string starts on the line after its opening """

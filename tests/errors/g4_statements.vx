@@ -1,0 +1,73 @@
+// Mistakes in assignments, loops, returns and discarded values.
+
+struct Meter {
+    count: int = 0
+    get half -> int => count / 2
+    set raw(v: int) {}
+
+    fn reset() {
+        self = Meter()
+    }
+}
+
+enum Token {
+    word(text: string)
+}
+
+fn nothing() {}
+
+fn bump(m: Meter) {
+    var other = m
+    other.half = 3
+    other.raw += 1
+}
+
+fn loops() {
+    for i, x in 0..3 {
+        println(i, x)
+    }
+    let m = ["a": 1]
+    for (k, v) in m {
+    }
+}
+
+fn pick(t: Token) {
+    match t {
+        word(text) => {
+            text = "other"
+        }
+    }
+}
+
+fn give() -> int {
+    return
+}
+
+fn store() {
+    let x = nothing()
+    var y: int = 1
+    y = nothing()
+    println(x, y)
+}
+
+async fn pending() throws -> int => 1
+
+async fn unused() throws {
+    pending()
+    return
+    println("never")
+}
+
+fn main() {}
+
+// error: 9:9: can't assign to self
+// error: 21:11: can't assign to 'half': it has a getter but no setter
+// error: 22:11: 'raw' has a setter but no getter, so += can't read it
+// error: 26:9: a range has no separate index
+// error: 30:9: a map loop takes the key and the value as two names, not a pattern
+// error: 37:13: can't change 'text': names bound by a match pattern can't be changed
+// error: 43:5: missing return value: give must return int
+// error: 47:13: this expression has no value to store
+// error: 49:9: this expression has no value
+// warning: 56:5: this future can fail, but nothing waits for it
+// warning: 58:5: this code is never reached

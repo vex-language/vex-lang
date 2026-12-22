@@ -71,6 +71,113 @@ async fn writers(dir: string) throws {
     prefs.close()
 }
 
+// Once [go] says so, writes one transaction on its own connection that
+// holds the turn for [holdMs] milliseconds, under the busy timeout of
+// [timeoutMs].
+fn liner(path: string, name: string, holdMs: int, timeoutMs: int, maxWaitMs: int?, ready: Channel<string>, go: Channel<string>, done: Channel<string>) {
+    let db = try sqlite.Database.open(path, busyTimeoutMs: timeoutMs, maxWaitMs: maxWaitMs) catch e {
+        ready.send(name)
+        done.send("{name}: {e}")
+        return
+    }
+    ready.send(name)
+    let _ = go.receiveSync()
+    try db.transaction {
+        try db.execute("INSERT INTO t VALUES (?, 0)", [.text(name)])
+        let until = time.nanos() + holdMs * 1_000_000
+        while time.nanos() < until {}
+    } catch e {
+        done.send("{name}: {e}")
+        db.close()
+        return
+    }
+    db.close()
+    done.send("{name}: ok")
+}
+
+// The busy timeout bounds how long one writer holds the turn, not the
+// whole wait: the last of 14 writers that ask at once waits for 13 holds,
+// longer than the timeout, but the line keeps moving.
+async fn line(dir: string) throws {
+    println("-- a long line")
+    let path = dir + sep() + "line.db"
+    let db = try sqlite.Database.open(path)
+    try db.execute("PRAGMA journal_mode = WAL; CREATE TABLE t (name TEXT, i INTEGER)")
+    let ready = Channel<string>()
+    let go = Channel<string>()
+    let done = Channel<string>()
+    for w in 0..14 {
+        let name = "l{w}"
+        isolate.spawn(fn() { liner(path, name, 300, 3000, nil, ready, go, done) })
+    }
+    for _ in 0..14 {
+        let _ = await ready.receive()
+    }
+    for _ in 0..14 {
+        go.send("go")
+    }
+    var failed: [string] = []
+    for _ in 0..14 {
+        let reply = await done.receive() ?? "closed"
+        if !reply.endsWith(": ok") {
+            failed.push(reply)
+        }
+    }
+    failed.sort()
+    println("failed:", failed)
+    println(try db.queryOne("SELECT count(*) AS c FROM t")?.getInt("c") ?? -1)
+    db.close()
+}
+
+// The whole wait is capped, and the test sets maxWaitMs to 1200: 40
+// writers that each hold the turn for 40 ms take 1600 ms together, so the
+// last ones run into the cap. The busy timeout of 3000 ms stays far above
+// any one hold, even with a slow disk, so no holder reaches it.
+async fn cap(dir: string) throws {
+    println("-- the cap")
+    for bad in [0, -5] {
+        let _ = try sqlite.Database.open(dir + sep() + "bad.db", maxWaitMs: bad) catch e {
+            println("maxWaitMs {bad}:", e)
+            continue
+        }
+        println("maxWaitMs {bad} was accepted")
+    }
+    let path = dir + sep() + "cap.db"
+    let db = try sqlite.Database.open(path)
+    try db.execute("PRAGMA journal_mode = WAL; CREATE TABLE t (name TEXT, i INTEGER)")
+    let ready = Channel<string>()
+    let go = Channel<string>()
+    let done = Channel<string>()
+    let n = 40
+    for w in 0..n {
+        let name = "c{w}"
+        isolate.spawn(fn() { liner(path, name, 40, 3000, 1200, ready, go, done) })
+    }
+    for _ in 0..n {
+        let _ = await ready.receive()
+    }
+    for _ in 0..n {
+        go.send("go")
+    }
+    var ok = 0
+    var capped = 0
+    var other: [string] = []
+    for _ in 0..n {
+        let reply = await done.receive() ?? "closed"
+        if reply.endsWith(": ok") {
+            ok += 1
+        } else if reply.contains("writers for the write turn on") && reply.contains("past the cap on the whole wait (1200 ms)") {
+            capped += 1
+        } else {
+            other.push(reply)
+        }
+    }
+    let rows = try db.queryOne("SELECT count(*) AS c FROM t")?.getInt("c") ?? -1
+    println("some failed on the cap:", capped > 0, "every writer answered:", ok + capped == n, "other errors:", other)
+    println("rows are the writers that finished:", rows == ok, "some finished:", ok > 0)
+    db.close()
+}
+
 // Transactions of two tasks on one isolate, with awaits between them, and
 // on two connections to the same file.
 async fn interleave(db: sqlite.Database, other: sqlite.Database, name: string) throws {
@@ -310,6 +417,8 @@ async fn busyCommit(dir: string) throws {
 async fn main() throws {
     let dir = try tempDir()
     try await writers(dir)
+    try await line(dir)
+    try await cap(dir)
     try await tasks(dir)
     try await exits(dir)
     try await busyCommit(dir)

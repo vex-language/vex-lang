@@ -2,6 +2,8 @@ package lexer
 
 import (
 	"fmt"
+	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -396,15 +398,40 @@ func TestScanDocs(t *testing.T) {
 	}
 }
 
+// Counts work rather than time: lexing a line four times longer must take
+// at most 4.5 times the steps, where a quadratic lexer needs about sixteen.
+// Steps are the bytes the file scans to compute columns plus the tokens
+// produced. Wall times are logged for information only.
 func TestLongLineLexesInLinearTime(t *testing.T) {
-	src := "let xs = [" + strings.Repeat("1,", 300_000) + "1]\n"
-	start := time.Now()
+	line := func(n int) string { return "let xs = [" + strings.Repeat("1,", n) + "1]\n" }
+	run := func(src string) (steps int, d time.Duration) {
+		f := diag.NewFile("a.vx", src)
+		start := time.Now()
+		toks, err := Tokenize(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.PosWork() + len(toks), time.Since(start)
+	}
+	short, shortTime := run(line(75_000))
+	long, longTime := run(line(300_000))
+	ratio := float64(long) / float64(short)
+	report := fmt.Sprintf("lexer on %s/%s: 150 KB line %d steps (%v), 600 KB line %d steps (%v), ratio %.2f",
+		runtime.GOOS, runtime.GOARCH, short, shortTime, long, longTime, ratio)
+	t.Log(report)
+	if path := os.Getenv("GITHUB_STEP_SUMMARY"); path != "" {
+		if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+			fmt.Fprintln(f, report)
+			f.Close()
+		}
+	}
+	if ratio > 4.5 {
+		t.Fatalf("a line 4 times longer took %.2f times the steps, more than linear growth allows", ratio)
+	}
+	src := line(300_000)
 	toks, err := Tokenize(diag.NewFile("a.vx", src))
 	if err != nil {
 		t.Fatal(err)
-	}
-	if d := time.Since(start); d > 3*time.Second {
-		t.Fatalf("lexing a %d-byte line took %v", len(src), d)
 	}
 	last := toks[len(toks)-3]
 	if last.Kind != RBracket || last.Pos.Col != len(src)-1 {

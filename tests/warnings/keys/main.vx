@@ -1,0 +1,51 @@
+// Hashable structs, enums and records as map keys and set elements, from
+// this module and an imported one, which the C compiler must accept with
+// -Wall -Wextra -Werror.
+import "geo"
+
+struct Inner: Hashable {
+    let a: int
+    let s: string
+}
+
+struct Outer: Hashable {
+    let i: Inner
+    let tag: string?
+    let n: float
+}
+
+struct Wide: Hashable {
+    let a: string
+    let b: string
+    let c: string
+    let d: string
+    let e: int
+}
+
+struct Plain: Hashable {
+    a: int
+    s: string
+}
+
+enum Color: Hashable {
+    red
+    rgb(r: int, g: int, b: int)
+}
+
+fn main() {
+    var outer: [Outer: int] = [:]
+    outer[Outer(i: Inner(a: 1, s: "x"), tag: nil, n: 1.5)] = 1
+    var inner: Set<Inner> = []
+    inner.insert(Inner(a: 2, s: "y"))
+    var wide: [Wide: int] = [:]
+    wide[Wide(a: "a", b: "b", c: "c", d: "d", e: 1)] = 2
+    var plain: [Plain: int] = [:]
+    plain[Plain(a: 1, s: "x")] = 3
+    var colors: [Color: string] = [:]
+    colors[.rgb(r: 1, g: 2, b: 3)] = "c"
+    var points: [geo.Pt: int] = [:]
+    points[geo.Pt(x: 1, y: 2)] = 5
+    var pairs: [(int, string): int] = [:]
+    pairs[(1, "a")] = 6
+    println(outer.len, inner.len, wide.len, plain.len, colors.len, points[geo.Pt(x: 1, y: 2)] ?? -1, pairs[(1, "a")] ?? -1)
+}

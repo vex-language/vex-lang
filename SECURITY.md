@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Please report security problems privately, not in a public issue: open the repository's **Security** tab and choose **Report a vulnerability**. The report reaches the maintainers only.
+Please report security problems privately, not in a public issue: open the repository's **Security** tab and choose **Report a vulnerability**. The report reaches the maintainers only. If you can't use GitHub, email security@vexlang.org instead.
 
 Include what you found, the version or commit, the platform, and steps to reproduce it. You'll get a reply within a week, and a fix or a plan within 90 days; we'll credit you in the release notes unless you'd rather not be named.
 

@@ -1,0 +1,67 @@
+// Throwing and catching errors the wrong way.
+
+struct Box {
+    n: int
+}
+
+enum IoError {
+    missing
+}
+
+enum NetError {
+    down
+}
+
+fn bad() throws(Box) {}
+
+fn io() throws(IoError) {}
+
+fn val() throws(IoError) -> int => 1
+
+fn net() throws(NetError) {}
+
+fn quiet() -> int => 1
+
+fn noValue() {}
+
+fn plain() {
+    throw Error("x")
+}
+
+fn anyError() throws {
+    throw IoError.missing
+}
+
+fn mixed() throws(IoError) {
+    try net()
+}
+
+let first = try val()
+
+fn defaults(x: int = try val()) {}
+
+fn closure() {
+    let f = fn() { try io() }
+}
+
+fn main() {
+    let a = try quiet()
+    let b = try? noValue()
+    let c = try val() catch {
+        println("x")
+    }
+    let d = try? io()
+}
+
+// error: 15:17: throws(...) takes an enum, found struct Box
+// error: 28:5: throw can only be used in a function that throws
+// error: 32:11: anyError throws Error, not IoError
+// error: 36:5: this call throws NetError, but mixed can only throw IoError
+// error: 39:13: a starting value can't pass errors up
+// error: 41:22: default values can't pass errors up
+// error: 44:20: the error can't pass up: the closure doesn't throw
+// error: 48:13: nothing after try can throw
+// error: 49:13: nothing after try can throw
+// error: 49:13: this expression has no value to store
+// error: 52:5: the catch block must give a value of type int
+// error: 53:13: try? needs a call that returns a value

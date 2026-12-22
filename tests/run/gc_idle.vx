@@ -3,6 +3,7 @@
 // out of them. Stress collections come every 5000 allocations, more than
 // a frame makes, and an idle collection restarts their countdown.
 // stress: 5000
+// unstressed
 import "vex:runtime"
 import "vex:time"
 
