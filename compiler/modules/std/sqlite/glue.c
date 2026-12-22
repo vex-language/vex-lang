@@ -290,12 +290,14 @@ static char *vxsql_canonical(const char *path) {
                 wcsncpy(name, slash + 1, sizeof name / sizeof *name - 1);
                 name[sizeof name / sizeof *name - 1] = 0;
                 CharLowerW(name);
-                *slash = 0;
+                // A drive's root keeps its backslash, as C: alone names
+                // the drive's current folder.
+                slash[slash > w && slash[-1] == L':' ? 1 : 0] = 0;
                 char *dir = vxsql_final(w);
                 int m = WideCharToMultiByte(CP_UTF8, 0, name, -1, NULL, 0, NULL, NULL);
                 if (dir && m > 0 && (out = malloc(strlen(dir) + 1 + (size_t)m))) {
                     strcpy(out, dir);
-                    strcat(out, "\\");
+                    if (!dir[0] || dir[strlen(dir) - 1] != '\\') strcat(out, "\\");
                     WideCharToMultiByte(CP_UTF8, 0, name, -1, out + strlen(out), m, NULL, NULL);
                 }
                 free(dir);
@@ -317,9 +319,11 @@ static char *vxsql_canonical(const char *path) {
             dir[len ? len : 1] = 0;
             char *real = realpath(dir, NULL);
             free(dir);
-            if (real && (out = malloc(strlen(real) + strlen(slash) + 1))) {
+            // A folder ending in a slash is the root, which needs no other.
+            const char *name = real && real[strlen(real) - 1] == '/' ? slash + 1 : slash;
+            if (real && (out = malloc(strlen(real) + strlen(name) + 1))) {
                 strcpy(out, real);
-                strcat(out, slash);
+                strcat(out, name);
             }
             free(real);
             if (out) return out;

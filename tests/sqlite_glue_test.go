@@ -51,7 +51,7 @@ func TestSqliteGlue(t *testing.T) {
 	if out, err := exec.Command(command[0], cargs...).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, name := range []string{"fallback"} {
+	for _, name := range []string{"fallback", "root"} {
 		t.Run(name, func(t *testing.T) {
 			var stderr bytes.Buffer
 			cmd := exec.Command(exe, name, t.TempDir())
@@ -138,12 +138,24 @@ static void check_fallback(void) {
     sqlite3_close_v2(db);
 }
 
+// A file not yet made in the root folder shares the key it has once made.
+static void check_root(void) {
+    char name[64];
+    snprintf(name, sizeof name, "/vex-turns-%d.db", (int)getpid());
+    CHECK(access(name, F_OK) != 0);
+    char *key = vxsql_canonical(name);
+    if (strcmp(key, name) != 0) printf("key of %s: %s\n", name, key);
+    CHECK(strcmp(key, name) == 0);
+    free(key);
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
     char file[4096];
     snprintf(file, sizeof file, "%s/check.db", argv[2]);
     path = file;
     if (strcmp(argv[1], "fallback") == 0) check_fallback();
+    else if (strcmp(argv[1], "root") == 0) check_root();
     else return 2;
     if (failures == 0) printf("ok\n");
     return failures != 0;
