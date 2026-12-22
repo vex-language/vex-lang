@@ -27,11 +27,12 @@ after commit: ok
 after a comment: held past the timeout true, open write transaction true
 after its commit: ok
 immediate after a comment: held past the timeout true, open write transaction true
+late probe: held past the timeout true, open write transaction true
 abandoned: held past the timeout true, open write transaction true
 after close: ok
 vetoed: true false
 after veto: ok
-14
+15
 -- commit refused
 refused: true true
 turn kept: true

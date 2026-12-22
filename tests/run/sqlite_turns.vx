@@ -364,6 +364,14 @@ async fn exits(dir: string) throws {
     println("immediate after a comment:", await probe(asks, answers, "probe after an immediate"))
     try db.execute("COMMIT")
 
+    // A probe that asks late waits only what is left of the holder's
+    // timeout, which runs from when the holder took the turn.
+    try db.execute("BEGIN")
+    try db.execute("INSERT INTO t VALUES ('late probe', 1)")
+    await time.sleep(200)
+    println("late probe:", await probe(asks, answers, "probe late"))
+    try db.execute("COMMIT")
+
     // A task cancelled with a transaction it opened by hand keeps the turn,
     // as SQLite keeps its lock, until the connection closes.
     let lone = try sqlite.Database.open(path, busyTimeoutMs: 300)
