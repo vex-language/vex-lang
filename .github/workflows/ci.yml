@@ -37,6 +37,10 @@ on:
       - "!bench/**"
   workflow_dispatch:
 
+# Jobs that need more than read access grant it in their own block.
+permissions:
+  contents: read
+
 jobs:
   test:
     name: test (${{ matrix.os }}, ${{ matrix.cc }})
