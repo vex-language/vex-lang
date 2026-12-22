@@ -92,7 +92,7 @@ Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers building fr
 
 Report bugs and ideas in [issues](https://github.com/vex-language/vex-lang/issues/new/choose), and security problems privately as [SECURITY.md](SECURITY.md) describes. Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
-Follow the project on [X](https://x.com/vexlang) and [Bluesky](https://bsky.app/profile/vexlang.org).
+Follow the project on [X](https://x.com/vexlang), [Bluesky](https://bsky.app/profile/vexlang.org) and [LinkedIn](https://www.linkedin.com/company/vexlang/).
 
 ## License
 
