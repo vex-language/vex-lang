@@ -51,7 +51,7 @@ func TestSqliteGlue(t *testing.T) {
 	if out, err := exec.Command(command[0], cargs...).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, name := range []string{"fallback", "root"} {
+	for _, name := range []string{"fallback", "root", "finalize"} {
 		t.Run(name, func(t *testing.T) {
 			var stderr bytes.Buffer
 			cmd := exec.Command(exe, name, t.TempDir())
@@ -149,6 +149,42 @@ static void check_root(void) {
     free(key);
 }
 
+static int profiled, held_at_finalize;
+
+// Notes whether the connection still holds the turn as SQLite finishes a
+// statement, before it lets go of the statement's lock.
+static int profile(unsigned kind, void *ctx, void *p, void *x) {
+    (void)kind;
+    (void)p;
+    (void)x;
+    vxsql_conn *c = sqlite3_get_clientdata(ctx, VXSQL_CONN);
+    profiled++;
+    held_at_finalize = c && c->depth > 0 && c->queue->held && c->queue->owner == c;
+    return 0;
+}
+
+// A write finalized partway through, which holds SQLite's lock until it
+// is finalized, keeps the turn until then and gives it back after.
+static void check_finalize(void) {
+    sqlite3 *db = open_db(path);
+    EQ(run(db, "CREATE TABLE t(x)"), SQLITE_DONE);
+    sqlite3_stmt *s = NULL;
+    int64_t tail = 0;
+    EQ(vxsql_prepare(db, "INSERT INTO t VALUES (1), (2) RETURNING x", 0, &s, &tail), SQLITE_OK);
+    sqlite3_trace_v2(db, SQLITE_TRACE_PROFILE, profile, db);
+    EQ(vxsql_step(s), SQLITE_ROW);
+    EQ(profiled, 0);
+    vxsql_conn *c = sqlite3_get_clientdata(db, VXSQL_CONN);
+    EQ(c->depth, 1);
+    vxsql_finalize(s);
+    sqlite3_trace_v2(db, 0, NULL, NULL);
+    EQ(profiled, 1);
+    EQ(held_at_finalize, 1);
+    EQ(c->depth, 0);
+    EQ(c->queue->held, 0);
+    sqlite3_close_v2(db);
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
     char file[4096];
@@ -156,6 +192,7 @@ int main(int argc, char **argv) {
     path = file;
     if (strcmp(argv[1], "fallback") == 0) check_fallback();
     else if (strcmp(argv[1], "root") == 0) check_root();
+    else if (strcmp(argv[1], "finalize") == 0) check_finalize();
     else return 2;
     if (failures == 0) printf("ok\n");
     return failures != 0;

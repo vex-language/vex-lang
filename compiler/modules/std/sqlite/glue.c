@@ -596,9 +596,15 @@ static void vxsql_turn_stmt_done(sqlite3_stmt *s) {
 
 // Release functions take the pointer as the runtime holds it.
 void vxsql_close(void *db) { sqlite3_close_v2(db); }
+// A write finalized before it finished holds SQLite's lock until then,
+// so its turn goes back after. A closed connection has no state left, and
+// one that has state outlives the statement.
 void vxsql_finalize(void *stmt) {
-    vxsql_turn_stmt_done(stmt);
+    sqlite3 *db = sqlite3_db_handle(stmt);
+    vxsql_conn *c = sqlite3_get_clientdata(db, VXSQL_CONN);
+    bool held = c && c->stmt == stmt;
     sqlite3_finalize(stmt);
+    if (held && sqlite3_get_autocommit(db)) vxsql_turn_give(db);
 }
 
 const char *vxsql_version(void) { return sqlite3_libversion(); }
