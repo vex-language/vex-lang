@@ -49,6 +49,7 @@ jobs:
         run: ./build.sh
       - name: Overflow programs
         run: |
+          set +e
           for p in plain task hook; do
             for s in none address address,undefined; do
               echo "=== $p sanitize=$s"
