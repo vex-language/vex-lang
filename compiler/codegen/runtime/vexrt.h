@@ -3174,7 +3174,8 @@ VX_DATA VX_TLS int vx_quit_slot;
 // Set while one thread prints the dump; another that gets the signal
 // then prints only its own part.
 VX_DATA int vx_quit_dumping;
-// Set by a thread once it has printed its part.
+// The slot, plus one, of the thread that last printed its part, so an
+// answer that comes late isn't taken for the next thread's.
 VX_DATA int vx_quit_done;
 // Whether the program dumps on SIGQUIT, which only programs do: a host
 // app may use the signal itself, as Android does.
@@ -3226,7 +3227,9 @@ VX_FN void vx_quit_frames(vx_frame *f) {
 }
 
 // Prints the tasks of the running thread: the one running, with the calls
-// it is in, then every other with where it stopped and why.
+// it is in, then every other with where it stopped and why. Only the
+// dying program calls it: it reads the task list without a lock, and a
+// thread that is ending may free what it reads.
 VX_FN void vx_quit_dump_self(void) {
     char buf[512];
     int len = snprintf(buf, sizeof buf, "thread %d%s:\n", vx_quit_slot, vx_quit_slot == 1 ? " (main isolate)" : "");
@@ -3258,7 +3261,7 @@ VX_FN void vx_on_quit(int sig) {
     (void)sig;
     if (__atomic_exchange_n(&vx_quit_dumping, 1, __ATOMIC_ACQ_REL)) {
         vx_quit_dump_self();
-        __atomic_store_n(&vx_quit_done, 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&vx_quit_done, vx_quit_slot, __ATOMIC_RELEASE);
         return;
     }
     static const char head[] = "\nSIGQUIT: the stacks of every task\n\n";
@@ -3271,11 +3274,11 @@ VX_FN void vx_on_quit(int sig) {
         if (pthread_kill(vx_quit_threads[i], SIGQUIT) != 0) continue;
         // A thread blocked for long, such as in a C call that masks
         // signals, is left out after a second.
-        for (int waited = 0; waited < 1000 && !__atomic_load_n(&vx_quit_done, __ATOMIC_ACQUIRE); waited++) {
+        for (int waited = 0; waited < 1000 && __atomic_load_n(&vx_quit_done, __ATOMIC_ACQUIRE) != i + 1; waited++) {
             struct timespec ms = {0, 1000000};
             nanosleep(&ms, NULL);
         }
-        if (!__atomic_load_n(&vx_quit_done, __ATOMIC_ACQUIRE)) {
+        if (__atomic_load_n(&vx_quit_done, __ATOMIC_ACQUIRE) != i + 1) {
             char buf[64];
             int len = snprintf(buf, sizeof buf, "thread %d: didn't answer\n", i + 1);
             vx_quit_write(buf, len);
