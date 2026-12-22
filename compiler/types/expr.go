@@ -900,7 +900,7 @@ func (c *checker) index(e *ast.IndexExpr) Type {
 // Checks the index of [e], whose indexed value has type [x].
 func (c *checker) indexOf(e *ast.IndexExpr, x Type) Type {
 	if _, ok := x.(*Optional); ok {
-		c.expr(e.Index, nil)
+		c.skipIndex(e.Index)
 		c.errorAt(e.X, "use ?[ ] to read it, or unwrap it first with if let", "can't index a %s: it may be nil", x)
 		return Invalid
 	}
@@ -912,7 +912,7 @@ func (c *checker) indexOf(e *ast.IndexExpr, x Type) Type {
 		f := s.Operator("[]")
 		if f == nil {
 			name, _ := ownerName(s)
-			c.expr(e.Index, nil)
+			c.skipIndex(e.Index)
 			c.errorAt(e.X, fmt.Sprintf("define it in %s: operator [](index: int) -> ...", name), "can't index a value of type %s", s)
 			return Invalid
 		}
@@ -923,6 +923,14 @@ func (c *checker) indexOf(e *ast.IndexExpr, x Type) Type {
 	}
 	_, list := x.(*List)
 	list = list || x == Bytes
+	_, pointer := x.(*Pointer)
+	if !list && !pointer && x != String {
+		c.skipIndex(e.Index)
+		if x != Invalid {
+			c.errorAt(e.X, "", "can't index a value of type %s", x)
+		}
+		return Invalid
+	}
 	if r, ok := e.Index.(*ast.RangeExpr); ok && (list || x == String) {
 		c.rangeBounds(r, true)
 		c.info.Types[r] = Range
@@ -948,11 +956,18 @@ func (c *checker) indexOf(e *ast.IndexExpr, x Type) Type {
 	if x == Bytes {
 		return Int
 	}
-	if x == Invalid {
-		return Invalid
-	}
-	c.errorAt(e.X, "", "can't index a value of type %s", x)
 	return Invalid
+}
+
+// Checks the index [x] of a value that can't be indexed, so only
+// mistakes inside the index itself are reported.
+func (c *checker) skipIndex(x ast.Expr) {
+	if r, ok := x.(*ast.RangeExpr); ok {
+		c.rangeBounds(r, true)
+		c.info.Types[r] = Range
+		return
+	}
+	c.expr(x, nil)
 }
 
 // Returns the struct named by [e] when it is used as a type, as in

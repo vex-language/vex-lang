@@ -58,6 +58,9 @@ type parser struct {
 
 	// The current nesting, counted by [parser.enter].
 	depth int
+	// The index of the first token of the code a [parser.guard] runs,
+	// set before its sync function is called.
+	guarded int
 	// The lowest precedence of the operators the expression being parsed
 	// may still take, which bounds how far a `try` reaches.
 	tryMin int
@@ -284,20 +287,31 @@ func (p *parser) fail(t lexer.Token, hint, format string, args ...any) {
 
 // Runs [f], recovering from a [bailout] by calling [sync].
 func (p *parser) guard(f func(), sync func()) {
+	start := p.p
 	defer func() {
 		if r := recover(); r != nil {
 			if _, ok := r.(bailout); !ok {
 				panic(r)
 			}
+			p.guarded = start
 			sync()
 		}
 	}()
 	f()
 }
 
-// Skips to the end of the current statement, stepping over nested blocks.
+// Skips to the end of the current statement, stepping over nested blocks,
+// including those the statement opened before the error.
 func (p *parser) syncStmt() {
 	depth := 0
+	for _, t := range p.toks[min(p.guarded, p.p):p.p] {
+		switch t.Kind {
+		case lexer.LBrace:
+			depth++
+		case lexer.RBrace:
+			depth = max(depth-1, 0)
+		}
+	}
 	for {
 		switch p.tok().Kind {
 		case lexer.EOF:
@@ -1235,7 +1249,12 @@ func (p *parser) matchExpr() ast.Expr {
 		if p.tok().IsAutoSemi() {
 			hint = "put { on the same line as match"
 		}
-		p.fail(p.tok(), hint, "expected '{' after the match subject, found %s", describe(p.tok()))
+		if !p.newlinesThen(lexer.LBrace) {
+			p.fail(p.tok(), hint, "expected '{' after the match subject, found %s", describe(p.tok()))
+		}
+		// Read on as if the { were on the same line.
+		p.errorAt(p.tok(), hint, "expected '{' after the match subject, found %s", describe(p.tok()))
+		p.skipNewlines()
 	}
 	open := p.next()
 	for {
@@ -2327,7 +2346,9 @@ func (p *parser) repeatStmt() ast.Stmt {
 	t := p.next()
 	body := p.block()
 	if p.tok().IsAutoSemi() && p.peek(1).Kind == lexer.While && !p.braceOnLine(2) {
-		p.fail(p.peek(1), "write } while cond on one line", "while must follow the repeat block on the same line")
+		p.errorAt(p.peek(1), "write } while cond on one line", "while must follow the repeat block on the same line")
+		// Read on as if the while were on the same line.
+		p.next()
 	}
 	if !p.at(lexer.While) {
 		fn := &ast.Ident{Span: ast.Span{Start: t.Pos, End: t.End}, Name: t.Text}
@@ -2700,7 +2721,12 @@ func (p *parser) bodyStart(keyword string) {
 	if t.IsAutoSemi() {
 		hint = "put { on the same line as " + keyword
 	}
-	p.fail(t, hint, "expected '{' after the %s condition, found %s", keyword, describe(t))
+	if !p.newlinesThen(lexer.LBrace) {
+		p.fail(t, hint, "expected '{' after the %s condition, found %s", keyword, describe(t))
+	}
+	// Read on as if the { were on the same line.
+	p.errorAt(t, hint, "expected '{' after the %s condition, found %s", keyword, describe(t))
+	p.skipNewlines()
 }
 
 func (p *parser) simpleStmt() ast.Stmt {

@@ -37,5 +37,4 @@ fn loops(xs: [int], x: int) {
 // error: 21:5: Vex has no do-while loop
 // error: 22:5: Vex uses match, not switch
 // error: 24:5: while must follow the repeat block on the same line
-// error: 24:16: expected '{' after the while condition, found end of line
 // error: 25:11: expected 'in', found 'xs'

@@ -46,9 +46,7 @@ fn calls(u: User, s: Set<int>, other: Set<string>, scope: TaskScope) {
 fn main() {}
 
 // error: 17:20: names starting with $ are the positional fields of records
-// error: 24:7: a type's name can't be changed
 // error: 24:7: type.name can't be changed
-// error: 25:7: a type's declaredAt can't be changed
 // error: 25:7: type.declaredAt can't be changed
 // error: 26:13: AnyHashable takes one value
 // error: 27:28: AnyHashable doesn't take a trailing block
@@ -63,6 +61,5 @@ fn main() {}
 // error: 39:13: Channel takes 1 type argument, found 2
 // error: 40:19: ?. is only for optional values, not types
 // error: 41:13: can't index a value of type User
-// error: 41:15: a range needs both ends
 // error: 42:26: launch needs a function that takes no parameters, found int
 // error: 43:26: launch can't start a stream function

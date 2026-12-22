@@ -1332,6 +1332,10 @@ func (c *checker) funcBody(f *Func) {
 		c.info.Selves[f.Decl] = c.self
 	}
 	for i, p := range f.Decl.Params {
+		if _, twice := c.scope.vars[p.Name.Name]; twice {
+			// [checker.signature] has reported it.
+			continue
+		}
 		c.declare(p.Name, f.Params[i].Type, false, ParamVar)
 	}
 	if f.Generates() {
