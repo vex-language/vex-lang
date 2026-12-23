@@ -120,6 +120,26 @@ func TestParseReportsATimeoutInsideATest(t *testing.T) {
 	}
 }
 
+func TestParseReportsATimeoutAfterAFailure(t *testing.T) {
+	// A test failed, then another hung until the package timed out: both
+	// are failures, and the hang is a timeout.
+	pkg := "example.com/tests"
+	in := strings.Join([]string{
+		ev("run", pkg, "TestBad", ""),
+		ev("output", pkg, "TestBad", "    p_test.go:8: planted crash\n"),
+		ev("fail", pkg, "TestBad", ""),
+		ev("run", pkg, "TestHang", ""),
+		ev("output", pkg, "TestHang", "panic: test timed out after 3s\n"),
+		ev("output", pkg, "TestHang", "\trunning tests:\n"),
+		ev("output", pkg, "TestHang", "\t\tTestHang (3s)\n"),
+		ev("fail", pkg, "", ""),
+	}, "\n")
+	got, _ := ParseTestJSON(strings.NewReader(in))
+	if len(got) != 2 || got[0].Test != "TestBad" || got[1].Test != "TestHang" || !got[1].Timeout {
+		t.Fatalf("got %+v", got)
+	}
+}
+
 func TestParseReportsAPanic(t *testing.T) {
 	pkg := "example.com/tests"
 	in := strings.Join([]string{
