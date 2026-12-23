@@ -628,9 +628,26 @@ vxh_proc *vxh_proc_start(const char **argv, const char **env, bool clear, const 
     pthread_attr_setstacksize(&attr, 64 * 1024);
     atomic_fetch_add(&p->refs, 1);
     pthread_t t;
-    // Without a thread the child is waited for here, which blocks.
-    if (pthread_create(&t, &attr, vxh_waiter, p) != 0) vxh_waiter(p);
+#ifdef VXH_FAULT_NO_WAITER
+    // Tests build with this to take the path below.
+    int made = EAGAIN;
+    (void)t;
+    (void)vxh_waiter;
+#else
+    int made = pthread_create(&t, &attr, vxh_waiter, p);
+#endif
     pthread_attr_destroy(&attr);
+    if (made != 0) {
+        // Waiting here instead would block this isolate on a child that
+        // may itself wait for this side to read its output.
+        atomic_fetch_sub(&p->refs, 1);
+        kill(pid, SIGKILL);
+        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+        vxh_close(&p->exit_w);
+        vxh_fail(VXH_P_OTHER, "can't start a thread to wait for the program");
+        vxh_proc_free(p);
+        return NULL;
+    }
     return p;
 }
 
@@ -1094,8 +1111,19 @@ static void vxh_nonblock(SOCKET s) {
     ioctlsocket(s, FIONBIO, &on);
 }
 
-// Starts [fn] on a thread with a small stack; false when it can't.
+static DWORD WINAPI vxh_waiter(void *arg);
+static DWORD WINAPI vxh_out_relay(void *arg);
+
+// Starts [fn] on a thread with a small stack; false when it can't. Tests
+// build with VXH_FAULT_NO_WAITER or VXH_FAULT_NO_RELAY to make the waiter
+// or the output relays fail to start.
 static bool vxh_thread(LPTHREAD_START_ROUTINE fn, void *arg) {
+#ifdef VXH_FAULT_NO_WAITER
+    if (fn == vxh_waiter) return false;
+#endif
+#ifdef VXH_FAULT_NO_RELAY
+    if (fn == vxh_out_relay) return false;
+#endif
     HANDLE t = CreateThread(NULL, 64 * 1024, fn, arg, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (!t) return false;
     CloseHandle(t);
@@ -1247,6 +1275,19 @@ static HANDLE vxh_stream(int i, int64_t mode, HANDLE *mine) {
     return h;
 }
 
+// Ends the child of [p], started but not to be returned: terminates it,
+// closes this side's sockets so the relay threads already running stop,
+// and drops the reference start holds, so [p] is freed once the last relay
+// lets go of it.
+static void vxh_undo(vxh_proc *p) {
+    TerminateProcess(p->proc, 1);
+    WaitForSingleObject(p->proc, INFINITE);
+    for (int i = 0; i < 3; i++) vxh_abort(&p->fds[i]);
+    vxh_abort(&p->exit_fd);
+    vxh_abort(&p->exit_w);
+    vxh_unref(p);
+}
+
 // Starts the program [argv] with the extra environment entries [env],
 // replacing this program's environment when [clear] is set, in the folder
 // [dir] or this program's, and its stdin, stdout and stderr set up as
@@ -1396,11 +1437,21 @@ vxh_proc *vxh_proc_start(const char **argv, const char **env, bool clear, const 
     DeleteProcThreadAttributeList(attrs);
     free(attrs);
     atomic_fetch_add(&p->refs, 1);
-    // Without a thread the child is waited for here, which blocks.
-    if (!vxh_thread(vxh_waiter, p)) vxh_waiter(p);
+    if (!vxh_thread(vxh_waiter, p)) {
+        // Waiting here instead would block this isolate on a child that
+        // may itself wait for this side to read its output.
+        atomic_fetch_sub(&p->refs, 1);
+        vxh_fail(VXH_P_OTHER, "can't start a thread to wait for the program");
+        vxh_undo(p);
+        return NULL;
+    }
     return p;
 threads:
     vxh_fail(VXH_P_OTHER, "can't start a thread for the program's streams");
+    // A relay already running holds [p]; the child goes with it.
+    vxh_undo(p);
+    p = NULL;
+    started = false;
     goto fail;
 sockets:
     vxh_message((DWORD)WSAGetLastError(), msg, sizeof msg);
