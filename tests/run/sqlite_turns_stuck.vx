@@ -32,15 +32,15 @@ fn waiter(path: string, maxWaitMs: int?, go: Channel<string>, done: Channel<stri
     let _ = go.receiveSync()
     let start = time.nanos()
     try db.execute("INSERT INTO t VALUES ('waiter', 0)") catch e {
-        let ms = (time.nanos() - start) / 1_000_000
+        let ns = time.nanos() - start
         let text = "{e}"
-        done.send("busy, no progress {text.contains("made no progress")}, cap {text.contains("past the cap")}, at least the timeout {ms >= timeoutMs}, long before 30 s {ms < 10_000}")
+        done.send("busy, no progress {text.contains("made no progress")}, cap {text.contains("past the cap")}, at least the timeout {ns >= timeoutMs * 1_000_000}, long before 30 s {ns < 10_000_000_000}")
         db.close()
         return
     }
-    let ms = (time.nanos() - start) / 1_000_000
+    let ns = time.nanos() - start
     db.close()
-    done.send("ok, waited past the timeout {ms > timeoutMs}")
+    done.send("ok, waited past the timeout {ns > timeoutMs * 1_000_000}")
 }
 
 // Opens a transaction and then waits, holding the turn.
@@ -60,6 +60,32 @@ fn stepFor(db: sqlite.Database, ms: int, held: Channel<string>) throws {
     while time.nanos() < until {
         let _ = try db.queryOne("SELECT count(*) AS c FROM t")
     }
+    try db.execute("COMMIT")
+}
+
+// Yields now and then while it computes for [ms] milliseconds.
+fn compute(ms: int) -> Iterable<int> {
+    let until = time.nanos() + ms * 1_000_000
+    var i = 0
+    while time.nanos() < until {
+        i += 1
+        if i % 100_000 == 0 {
+            yield i
+        }
+    }
+}
+
+// Holds the turn while it reads a generator for [ms] milliseconds, then
+// commits; [held] hears once it holds the turn.
+fn computeFor(db: sqlite.Database, ms: int, held: Channel<string>) throws {
+    try db.execute("BEGIN")
+    try db.execute("INSERT INTO t VALUES ('computing', 1)")
+    held.send("held")
+    var sum = 0
+    for i in compute(ms) {
+        sum = sum &+ i
+    }
+    try db.execute("INSERT INTO t VALUES ('computed', {sum % 2})")
     try db.execute("COMMIT")
 }
 
@@ -140,6 +166,23 @@ async fn main() throws {
         db.close()
     })
     await watch("stepping past the timeout", slow, nil, started)
+
+    // A holder computing in a generator runs too: the generator's body
+    // runs for the task that holds the turn.
+    let computing = dir + sep() + "computing.db"
+    try create(computing)
+    let computes = Channel<string>()
+    isolate.spawn(fn() {
+        let db = try sqlite.Database.open(computing, busyTimeoutMs: timeoutMs) catch e {
+            computes.send("{e}")
+            return
+        }
+        try computeFor(db, 3 * timeoutMs, computes) catch e {
+            computes.send("{e}")
+        }
+        db.close()
+    })
+    await watch("computing in a generator", computing, nil, computes)
 
     // The cap still ends a wait behind a holder that keeps going.
     let long = dir + sep() + "long.db"

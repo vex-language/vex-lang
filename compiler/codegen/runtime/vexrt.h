@@ -628,10 +628,18 @@ VX_DATA uint64_t vx_turn_ids;
 #define vx_turn_id_next() __atomic_add_fetch(&vx_turn_ids, 1, __ATOMIC_RELAXED)
 VX_DATA VX_TLS int vx_sched_depth;  // how deeply the scheduler runs on this thread
 
+// Whether any thread of the process has made a slot. Set once and never
+// cleared, so a program without write turns pays for one plain load per
+// task switch, not for a thread-local one.
+VX_DATA int vx_slots_made;
+
 // Publishes [t] as the running task, or no task when it is the main task
-// running the scheduler, or when [t] is NULL.
+// running the scheduler, or when [t] is NULL. A generator's body runs for
+// the task that asks it for values, so that task stays shown.
 VX_FN inline void vx_task_publish(vx_task *t) {
-    if (__builtin_expect(vx_my_slot != NULL, 0)) {
+    if (__builtin_expect(!vx_slots_made, 1)) return;
+    if (t != NULL && t->gen) return;
+    if (vx_my_slot != NULL) {
         uint64_t v = t == NULL || (t == &vx_main_task && vx_sched_depth > 0) ? 0 : t->turn_id;
         __atomic_store_n(&vx_my_slot->task, v, __ATOMIC_RELEASE);
     }
@@ -683,7 +691,10 @@ vx_task_slot *vx_task_slot_take(void) {
         s->alive = 1;
         vx_my_slot = s;
         pthread_setspecific(vx_slot_key, s);
-        vx_task_publish(vx_cur);
+        __atomic_store_n(&vx_slots_made, 1, __ATOMIC_RELAXED);
+        vx_task *t = vx_cur;
+        while (t != NULL && t->gen && t->caller != NULL) t = t->caller;
+        vx_task_publish(t);
     }
     __atomic_add_fetch(&vx_my_slot->refs, 1, __ATOMIC_ACQ_REL);
     return vx_my_slot;
@@ -8424,9 +8435,10 @@ VX_FN void vx_tstack_fatal(void) {
     _Exit(1);
 }
 
-// Switches from the running task to [to], which runs until it switches
-// back. [ending] is set when the running task has finished.
-VX_FN void vx_switch(vx_task *to, bool ending) {
+// Switches from the running task to [to] without publishing it, as a
+// generator's resume and yield do: its body runs for the task that asks
+// for values, which stays shown.
+static inline __attribute__((always_inline)) void vx_switch_quiet(vx_task *to, bool ending) {
     if (__builtin_expect(vx_tstack_cur != NULL, 0)) vx_tstack_fatal();
     vx_task *from = vx_cur;
 #ifdef VX_FREESTANDING
@@ -8437,7 +8449,6 @@ VX_FN void vx_switch(vx_task *to, bool ending) {
     vx_mcu_sp_limit = to->stack ? (uintptr_t)to->stack + VX_MCU_SP_ROOM : vx_mcu_main_limit;
 #endif
     vx_cur = to;
-    vx_task_publish(to);
 #ifdef VX_TRACES
     from->frames = vx_top;
     vx_top = to->frames;
@@ -8452,6 +8463,13 @@ VX_FN void vx_switch(vx_task *to, bool ending) {
 #ifdef VX_ASAN
     __sanitizer_finish_switch_fiber(from->asan_fake, NULL, NULL);
 #endif
+}
+
+// Switches from the running task to [to], which runs until it switches
+// back. [ending] is set when the running task has finished.
+VX_FN void vx_switch(vx_task *to, bool ending) {
+    vx_task_publish(to);
+    vx_switch_quiet(to, ending);
 }
 
 // --- Thread-stack calls ---
@@ -8713,6 +8731,16 @@ VX_FN void vx_resume(vx_task *t) {
 // resumed again.
 VX_FN void vx_suspend(void) {
     vx_switch(vx_cur->caller, false);
+}
+
+// Runs the body of generator task [t] until it yields or finishes.
+VX_FN void vx_gen_resume(vx_task *t) {
+    vx_task *self = vx_cur;
+    t->caller = self;
+    vx_switch_quiet(t, false);
+    vx_cur = self;
+    vx_stack_base = self->top;
+    if (t->done) vx_task_free(t);
 }
 
 __attribute__((noreturn)) VX_FN void vx_task_end(vx_task *t);
@@ -9276,13 +9304,13 @@ VX_FN bool vx_gen_next(vx_gen *g, void *out) {
     }
     g->out = out;
     g->running = true;
-    vx_resume(g->task);
+    vx_gen_resume(g->task);
     g->running = false;
     return !g->done;
 }
 
 // Gives the generator's caller the value that its body stored in out.
-VX_FN void vx_gen_yield(void) { vx_suspend(); }
+VX_FN void vx_gen_yield(void) { vx_switch_quiet(vx_cur->caller, false); }
 
 // Ends the iterator [it], which a for loop leaves, if it is a generator
 // paused at a yield: its body unwinds from there, running its deferred
@@ -9294,7 +9322,7 @@ VX_FN void vx_gen_close(void *it) {
         if (g->running || g->done) return;
         g->closing = true;
         g->running = true;
-        vx_resume(g->task);
+        vx_gen_resume(g->task);
         g->running = false;
         return;
     }
