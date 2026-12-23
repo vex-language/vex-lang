@@ -482,6 +482,7 @@ func GenerateUnits(info *types.Info, srcName string, opts Options) *Split {
 			g.enumDescriptor(e)
 		}
 	}
+	g.releaseThunks(info)
 	g.b.WriteString(g.codecDecls.String())
 	g.b.WriteString(g.codecDefs.String())
 	g.b.WriteString(g.externDefs.String())

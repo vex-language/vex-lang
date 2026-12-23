@@ -1,0 +1,76 @@
+package tests
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/vex-language/vex-lang/compiler/cc"
+)
+
+// The runtime releases a value of an extern type through a function of
+// type void (*)(void *), while the release function C declares takes a
+// pointer to its own type. Calling it through the wrong type is undefined
+// behavior that -fsanitize=function stops, so the program goes through a
+// thunk of the right type. vex:process's handle has such a release.
+func TestReleaseThroughThunk(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the program starts true")
+	}
+	compiler, err := cc.Command()
+	if err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	flags := []string{"-fsanitize=function", "-fno-sanitize-recover=all"}
+
+	// Only a compiler that checks the type of each call through a pointer
+	// can tell; Apple's clang accepts the flag for C and checks nothing.
+	probe := filepath.Join(dir, "probe.c")
+	os.WriteFile(probe, []byte("typedef struct T T;\nvoid rel(T *p) { (void)p; }\nint main(void) { void (*f)(void *) = (void (*)(void *))rel; f(0); return 0; }\n"), 0o644)
+	probeExe := filepath.Join(dir, "probe")
+	args := append(append([]string{}, compiler[1:]...), append(flags, probe, "-o", probeExe)...)
+	if out, err := exec.Command(compiler[0], args...).CombinedOutput(); err != nil {
+		t.Skipf("the compiler can't build with %v: %v\n%s", flags, err, out)
+	}
+	if exec.Command(probeExe).Run() == nil {
+		t.Skip("the compiler doesn't check the type of calls through pointers")
+	}
+
+	path := filepath.Join(dir, "release.vx")
+	src := `import "vex:process"
+import "vex:runtime"
+
+async fn main() throws {
+    for _ in 0..3 {
+        let p = try process.start(["true"])
+        await p.wait()
+    }
+    runtime.collect()
+    runtime.collect()
+    println("released")
+}
+`
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, opts, err := compileProgram(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.Flags = append(opts.Flags, flags...)
+	exe := filepath.Join(dir, "release")
+	if err := cc.CompileWith(c, exe, opts); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd := exec.Command(exe)
+	cmd.Stderr = &stderr
+	out, err := output(cmd)
+	if err != nil || string(out) != "released\n" {
+		t.Errorf("%v\n%s--- standard error\n%s", err, out, stderr.String())
+	}
+}
