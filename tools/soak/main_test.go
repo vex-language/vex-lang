@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -186,60 +187,126 @@ func flat(n int, v float64) []float64 {
 	return out
 }
 
-func TestPlateauPassesAFlatProgram(t *testing.T) {
-	// 5 hours of samples every 5 minutes.
-	v := flat(61, 100_000)
-	v[20] = 104_000
-	res, err := CheckPlateau(samplesOf(v, 300), mustWindow(t, "1h:2h"), mustWindow(t, "4h:5h"), 5, 0)
-	if err != nil || len(res) != 1 || res[0].Breach {
+// check runs rule 5 on [s] for a 5-hour job: hour 2 against hour 5.
+func check(t *testing.T, s []Sample) PlateauResult {
+	t.Helper()
+	res, err := CheckPlateau(s, mustWindow(t, "1h:2h"), mustWindow(t, "-1h:"), 5, 1<<20)
+	if err != nil || len(res) != 1 {
 		t.Fatalf("res %+v err %v", res, err)
+	}
+	return res[0]
+}
+
+// spiky is an 18.7 MB floor with a 20% spike on every fifth sample, as
+// net_load's resident memory looks under its rounds.
+func spiky(n int, growPerSample float64) []float64 {
+	v := make([]float64, n)
+	for i := range v {
+		v[i] = 18_700 + growPerSample*float64(i)
+		if i%5 == 2 {
+			v[i] *= 1.2
+		}
+	}
+	return v
+}
+
+func TestPlateauIgnoresSpikes(t *testing.T) {
+	// Spikes land on different samples in each window; the floor is flat.
+	v := spiky(61, 0)
+	v[59] = 22_500
+	if r := check(t, samplesOf(v, 300)); r.PlateauBreach || r.FootprintBreach {
+		t.Fatalf("spikes alone breached: %+v", r)
 	}
 }
 
-func TestPlateauCatchesALeak(t *testing.T) {
-	var v []float64
+func TestPlateauCatchesASlowLeak(t *testing.T) {
+	// 620 KB an hour on an 18.7 MB floor, twice what a 5-hour job can
+	// tell: about 1.9 MB from hour 2 to hour 5.
+	v := spiky(61, 620.0/12)
+	if r := check(t, samplesOf(v, 300)); !r.PlateauBreach {
+		t.Fatalf("a slow leak passed: %+v", r)
+	}
+}
+
+func TestPlateauLeavesLeaksBelowTheThreshold(t *testing.T) {
+	// 150 KB an hour is under a 5-hour job's threshold of about 310 KB an
+	// hour on this floor; the week lane is there for such leaks.
+	v := spiky(61, 150.0/12)
+	if r := check(t, samplesOf(v, 300)); r.PlateauBreach {
+		t.Fatalf("a leak under the threshold breached: %+v", r)
+	}
+}
+
+func TestPlateauPrefersQuietSamples(t *testing.T) {
+	// Busy samples grow (garbage of a heavier round), quiet ones don't.
+	var s []Sample
 	for i := 0; i <= 60; i++ {
-		v = append(v, 100_000*(1+0.02*float64(i)/12)) // 2% an hour
+		s = append(s, Sample{At: int64(i) * 300, Program: "p", Metric: "heap_bytes", Value: 10e6 * (1 + 0.004*float64(i))})
+		s = append(s, Sample{At: int64(i)*300 + 1, Program: "p", Metric: "heap_bytes.quiet", Value: 5e6})
 	}
-	res, err := CheckPlateau(samplesOf(v, 300), mustWindow(t, "1h:2h"), mustWindow(t, "4h:5h"), 5, 0)
-	if err != nil || len(res) != 1 || !res[0].Breach {
-		t.Fatalf("res %+v err %v", res, err)
-	}
-}
-
-func TestPlateauFromTheEnd(t *testing.T) {
-	v := flat(12*48+1, 100_000) // 48 hours
-	v[len(v)-1] = 106_000
-	res, err := CheckPlateau(samplesOf(v, 300), mustWindow(t, "12h:24h"), mustWindow(t, "-24h:"), 5, 0)
-	if err != nil || !res[0].Breach {
-		t.Fatalf("res %+v err %v", res, err)
+	r := check(t, s)
+	if r.Stat != "p25 quiet" || r.PlateauBreach {
+		t.Fatalf("got %+v", r)
 	}
 }
 
-func TestPlateauIgnoresSmallGrowth(t *testing.T) {
-	// 10 KB growing 30%: noise in a small live set, under the floor.
-	v := flat(61, 10_000)
-	v[55] = 13_000
-	s := samplesOf(v, 300)
-	for i := range s {
-		s[i].Metric = "live_bytes"
+func TestPlateauCatchesFootprintGrowth(t *testing.T) {
+	// The floor stays; the highs under load grow by half.
+	v := flat(61, 18_700)
+	for i := 48; i <= 60; i += 4 {
+		v[i] = 28_000
 	}
-	res, err := CheckPlateau(s, mustWindow(t, "1h:2h"), mustWindow(t, "4h:5h"), 5, 1<<20)
-	if err != nil || res[0].Breach {
-		t.Fatalf("res %+v err %v", res, err)
+	for i := 12; i <= 24; i += 4 {
+		v[i] = 20_000
 	}
-	// The same percentage on 100 MB is over the floor.
-	for i := range s {
-		s[i].Value *= 10_000
+	r := check(t, samplesOf(v, 300))
+	if r.PlateauBreach || !r.FootprintBreach {
+		t.Fatalf("got %+v", r)
 	}
-	res, _ = CheckPlateau(s, mustWindow(t, "1h:2h"), mustWindow(t, "4h:5h"), 5, 1<<20)
-	if !res[0].Breach {
-		t.Fatal("a 30% growth of 100 MB passed")
+}
+
+func TestPlateauRealNetLoadSeries(t *testing.T) {
+	// net_load's resident memory on linux-x64 in run 51305312004, which
+	// the peak rule flagged though nothing leaked; a 25-minute job, so
+	// 5-minute windows. That run had no quiet samples, and the median of
+	// its busy GC heap counters wanders with a round's garbage, so only
+	// the resident memory is held to the rule here.
+	f, err := os.Open("testdata/net_load_linux_51305312004.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	s, err := ReadSamples(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := CheckPlateau(s, mustWindow(t, "5m:10m"), mustWindow(t, "-5m:"), 5, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range res {
+		if r.Metric != "mem_kb" {
+			continue
+		}
+		found = true
+		if r.PlateauBreach || r.FootprintBreach {
+			t.Errorf("%s %s breached: %+v", r.Program, r.Metric, r)
+		}
+	}
+	if !found {
+		t.Fatal("no mem_kb series")
+	}
+}
+
+func TestPlateauRefusesUnequalWindows(t *testing.T) {
+	if _, err := CheckPlateau(samplesOf(flat(600, 1), 300), mustWindow(t, "12h:24h"), mustWindow(t, "-24h:"), 5, 0); err == nil {
+		t.Fatal("windows of 12 and 24 hours were compared")
 	}
 }
 
 func TestPlateauRefusesTooFewSamples(t *testing.T) {
-	_, err := CheckPlateau(samplesOf(flat(20, 1), 300), mustWindow(t, "1h:2h"), mustWindow(t, "4h:5h"), 5, 0)
+	_, err := CheckPlateau(samplesOf(flat(10, 1), 300), mustWindow(t, "1h:2h"), mustWindow(t, "-1h:"), 5, 0)
 	if err == nil {
 		t.Fatal("a run too short to check passed")
 	}
