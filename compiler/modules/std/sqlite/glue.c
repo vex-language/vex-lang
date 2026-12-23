@@ -570,6 +570,18 @@ static void vxsql_queue_give(vxsql_queue *q) {
     vxsql_unlock(&q->mu);
 }
 
+// Marks whether the holder [c] is in this file's own code, waiting for its
+// queue's lock, which waiters read as progress (rule 3).
+#define vxsql_in_glue(c, on) __atomic_store_n(&(c)->in_glue, (on), __ATOMIC_RELEASE)
+
+// Gives the turn [c] holds back. Every give goes through here, so a holder
+// waiting for the queue's lock never looks stuck to its waiters.
+static void vxsql_holder_give(vxsql_conn *c) {
+    vxsql_in_glue(c, 1);
+    vxsql_queue_give(c->queue);
+    vxsql_in_glue(c, 0);
+}
+
 // How a wait for a turn ran out.
 typedef struct vxsql_late {
     int capped;             // the total wait passed the cap, not one holder
@@ -622,7 +634,7 @@ static bool vxsql_progress(vxsql_queue *q, vxsql_seen was) {
     // Rule 3: granted, and not yet back from its wait, or waiting in this
     // file for the queue's lock.
     if (!q->woke) return true;
-    if (q->owner && vxsql_get(&q->owner->in_glue)) return true;
+    if (q->owner && __atomic_load_n(&q->owner->in_glue, __ATOMIC_ACQUIRE)) return true;
     if (q->owner) {
         // Rule 1: it stepped. Rule 2: SQLite is working for it.
         if (vxsql_get(&q->owner->steps) != was.steps) return true;
@@ -743,7 +755,7 @@ static int vxsql_queue_take(vxsql_queue *q, int ms, struct vxsql_conn *c, const 
 
 static void vxsql_conn_free(void *p) {
     vxsql_conn *c = p;
-    if (c->depth > 0 && c->queue) vxsql_queue_give(c->queue);
+    if (c->depth > 0 && c->queue) vxsql_holder_give(c);
     if (c->queue) vxsql_queue_put(c->queue);
     free(c);
 }
@@ -799,9 +811,7 @@ static void vxsql_turn_give(sqlite3 *db) {
     if (!c || !c->queue || c->depth == 0) return;
     c->depth = 0;
     c->stmt = NULL;
-    vxsql_set(&c->in_glue, 1);
-    vxsql_queue_give(c->queue);
-    vxsql_set(&c->in_glue, 0);
+    vxsql_holder_give(c);
 }
 
 // Gives back the turn the write [s] took, once it is reset or finalized,
@@ -882,7 +892,7 @@ static void vxsql_who_refresh(vxsql_conn *c) {
 #endif
         return;
     }
-    vxsql_set(&c->in_glue, 1);
+    vxsql_in_glue(c, 1);
     vxsql_lock(&q->mu);
     if (q->held && q->owner == c) {
         vxsql_who_free(&q->who);
@@ -890,7 +900,7 @@ static void vxsql_who_refresh(vxsql_conn *c) {
         q->holder = vxsql_self();
     }
     vxsql_unlock(&q->mu);
-    vxsql_set(&c->in_glue, 0);
+    vxsql_in_glue(c, 0);
 }
 
 // Reports whether [s] starts a transaction: BEGIN, or SAVEPOINT outside

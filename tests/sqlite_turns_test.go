@@ -229,3 +229,38 @@ func TestTurnsSpinningHolder(t *testing.T) {
 		t.Errorf("got %q, want held then %q", lines, want)
 	}
 }
+
+// Returns the lines of the C source [src] that call vxsql_queue_give
+// outside vxsql_holder_give, which marks the holder as in this file's own
+// code while it waits for the queue's lock (rule 3 of
+// docs/design/sqlite-turns.md).
+func givesOutsideHelper(src string) []int {
+	body := regexp.MustCompile(`(?s)static void vxsql_holder_give\(vxsql_conn \*c\) \{.*?\n\}`).FindStringIndex(src)
+	var bad []int
+	for _, m := range regexp.MustCompile(`vxsql_queue_give\(`).FindAllStringIndex(src, -1) {
+		line := strings.Count(src[:m[0]], "\n") + 1
+		if strings.HasPrefix(src[strings.LastIndex(src[:m[0]], "\n")+1:], "static void vxsql_queue_give(") {
+			continue
+		}
+		if body == nil || m[0] < body[0] || m[0] > body[1] {
+			bad = append(bad, line)
+		}
+	}
+	return bad
+}
+
+// Every give of a turn goes through vxsql_holder_give. The planted case
+// checks the check.
+func TestSqliteGivesThroughHelper(t *testing.T) {
+	b, err := os.ReadFile("../compiler/modules/std/sqlite/glue.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	if bad := givesOutsideHelper(src); len(bad) > 0 {
+		t.Errorf("glue.c gives a turn outside vxsql_holder_give on lines %v", bad)
+	}
+	if bad := givesOutsideHelper(src + "\nstatic void g(vxsql_queue *q) { vxsql_queue_give(q); }\n"); len(bad) != 1 {
+		t.Errorf("a planted give wasn't found: %v", bad)
+	}
+}
