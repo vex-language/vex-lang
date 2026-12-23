@@ -55,9 +55,6 @@ func (c *checker) ifaceTemplate(g *genericIface) *Interface {
 
 // Returns the instance of [g] for [args], creating it on first use.
 func (c *checker) instIface(g *genericIface, args []Type, at ast.Node) *Interface {
-	if !c.coreArgsOK(g, args, at) {
-		return nil
-	}
 	params := c.ifaceParams(g)
 	key := typeKey(args)
 	if i := g.insts[key]; i != nil {
@@ -827,9 +824,6 @@ func (c *checker) meetsConstraints(p *TypeParam, t Type, at ast.Node, callee str
 	}
 	for _, i := range p.Ifaces {
 		if i.abstract {
-			if !c.coreArgsBound(i, bound, at, callee) {
-				return false
-			}
 			if j, ok := c.substType(i, bound).(*Interface); ok {
 				i = j
 			}

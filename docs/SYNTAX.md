@@ -618,7 +618,6 @@ for x in evens(limit: 10) {}        // 0 2 4 6 8
 - A generator that a `for` loop leaves before its end, by `break`, `return` or an error, ends at the `yield` it is paused at, running its deferred blocks, as C# and Python do. An iterator kept and dropped part way is freed without running them.
 - Closures and local functions can't be generators yet.
 - `yield` can't name a function, since `yield(x)` would read as a yield.
-- `Iterable` and `Iterator` can't hold optionals, `Iterable<int?>`, since `nil` from `next()` marks the end.
 
 **Helpers.** Every Iterable has lazy `map`, `filter`, `take`, `skip` and `enumerated`, which give new Iterables and do no work until read, so they work on endless generators. `toList()` collects the values:
 

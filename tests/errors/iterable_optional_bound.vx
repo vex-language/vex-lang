@@ -1,6 +1,6 @@
-// A type parameter of an Iterable constraint bound to an optional, which
-// an Iterable can't hold, is reported at the call: through another
-// argument, a written type argument, or a user type's Iterable.
+// A type parameter of an Iterable constraint bound to an optional needs an
+// Iterable of that optional: not one of its value type, whether chosen by
+// another argument or a written type argument.
 struct Words: Iterable<string> {
     fn iterator() -> Iterator<string> => Each(i: 0)
 }
@@ -24,8 +24,8 @@ fn main() {
     only<[int], int?>([1])
 }
 
-// error: 19:5: show can't take U = int?: Iterable<int?> can't hold optionals, since nil from next marks the end
-// error: 20:5: only can't take U = string?: Iterable<string?> can't hold optionals, since nil from next marks the end
-// error: 22:5: show can't take U = string?: Iterable<string?> can't hold optionals, since nil from next marks the end
-// error: 23:5: show can't take U = int?: Iterable<int?> can't hold optionals, since nil from next marks the end
-// error: 24:5: only can't take U = int?: Iterable<int?> can't hold optionals, since nil from next marks the end
+// error: 19:5: show needs T to implement Iterable<int?>, but Words doesn't
+// error: 20:5: only needs T to implement Iterable<string?>, but Words doesn't
+// error: 22:5: show needs T to implement Iterable<string?>, but Words doesn't
+// error: 23:5: show needs T to implement Iterable<int?>, but [int] doesn't
+// error: 24:5: only needs T to implement Iterable<int?>, but [int] doesn't
