@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         vscode: ['1.91.0', stable]
-        attempt: [1, 2, 3, 4, 5, 6]
+        attempt: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -26,8 +26,14 @@ jobs:
           node-version: lts/*
       - name: Install clang, lldb and a display
         run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y clang lldb libssl-dev xvfb imagemagick
-      - name: Build vex
-        run: go build -o "$RUNNER_TEMP/bin/vex" ./cmd/vex && "$RUNNER_TEMP/bin/vex" version
+      # vex with debuginfod off for lldb (#509, #510), to compare the
+      # catch rate with the earlier runs of this suite.
+      - name: Build vex from the debuginfod fix
+        run: |
+          git fetch -q origin b0baee99c9765d444e31f64bb3d97ad460704d07
+          git worktree add -q "$RUNNER_TEMP/fix" b0baee99c9765d444e31f64bb3d97ad460704d07
+          (cd "$RUNNER_TEMP/fix" && git log --oneline -1 && go build -o "$RUNNER_TEMP/bin/vex" ./cmd/vex)
+          "$RUNNER_TEMP/bin/vex" version
       - name: Package the extension
         working-directory: editors/vscode
         run: npm ci && npm run package && ls -la ./*.vsix
