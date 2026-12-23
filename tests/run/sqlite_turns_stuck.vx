@@ -1,0 +1,159 @@
+// A writer waits for the write turn while its holder makes progress, and
+// gives up after the busy timeout once the holder makes none, even while
+// other work keeps the holder's thread busy. The cap still bounds the
+// wait for a holder that keeps going (docs/design/sqlite-turns.md).
+import "vex:isolate"
+import "vex:os"
+import "vex:sqlite"
+import "vex:time"
+
+fn tempDir() throws -> string {
+    if os.target == .windows {
+        let dir = (os.env("TEMP") ?? ".") + "\\vex-stuck-{time.nanos()}"
+        try os.output("mkdir \"{dir}\"")
+        return dir
+    }
+    return (try os.output("mktemp -d")).split("\n")[0]
+}
+
+fn sep() -> string => if os.target == .windows { "\\" } else { "/" }
+
+/// The busy timeout of every connection here.
+let timeoutMs = 500
+
+// Once [go] says so, writes [path] on its own connection and reports how
+// it ended: "ok", or "busy" with whether the message says why, and
+// whether it ended long before the default cap of 30 s.
+fn waiter(path: string, maxWaitMs: int?, go: Channel<string>, done: Channel<string>) {
+    let db = try sqlite.Database.open(path, busyTimeoutMs: timeoutMs, maxWaitMs: maxWaitMs) catch e {
+        done.send("open: {e}")
+        return
+    }
+    let _ = go.receiveSync()
+    let start = time.nanos()
+    try db.execute("INSERT INTO t VALUES ('waiter', 0)") catch e {
+        let ms = (time.nanos() - start) / 1_000_000
+        let text = "{e}"
+        done.send("busy, no progress {text.contains("made no progress")}, cap {text.contains("past the cap")}, at least the timeout {ms >= timeoutMs}, long before 30 s {ms < 10_000}")
+        db.close()
+        return
+    }
+    let ms = (time.nanos() - start) / 1_000_000
+    db.close()
+    done.send("ok, waited past the timeout {ms > timeoutMs}")
+}
+
+// Opens a transaction and then waits, holding the turn.
+async fn abandon(db: sqlite.Database) throws {
+    try db.execute("BEGIN")
+    try db.execute("INSERT INTO t VALUES ('abandoned', 1)")
+    await time.sleep(60_000)
+}
+
+// Runs a statement in a transaction over and over for [ms] milliseconds,
+// then commits; [held] hears once it holds the turn.
+fn stepFor(db: sqlite.Database, ms: int, held: Channel<string>) throws {
+    try db.execute("BEGIN")
+    try db.execute("INSERT INTO t VALUES ('stepping', 1)")
+    held.send("held")
+    let until = time.nanos() + ms * 1_000_000
+    while time.nanos() < until {
+        let _ = try db.queryOne("SELECT count(*) AS c FROM t")
+    }
+    try db.execute("COMMIT")
+}
+
+// Starts a waiter on [path], tells it to go once [ready] has a value, and
+// prints how it ended.
+async fn watch(name: string, path: string, maxWaitMs: int?, ready: Channel<string>) {
+    let go = Channel<string>()
+    let done = Channel<string>()
+    isolate.spawn(fn() { waiter(path, maxWaitMs, go, done) })
+    let _ = await ready.receive()
+    go.send("go")
+    println(name + ":", await done.receive() ?? "closed")
+}
+
+fn create(path: string) throws {
+    let db = try sqlite.Database.open(path)
+    try db.execute("PRAGMA journal_mode = WAL; CREATE TABLE t (name TEXT, i INTEGER)")
+    db.close()
+}
+
+async fn main() throws {
+    let dir = try tempDir()
+
+    // A task that opened a transaction and awaits makes no progress, even
+    // while another task on its isolate keeps the thread busy.
+    let busy = dir + sep() + "busy.db"
+    try create(busy)
+    let ready = Channel<string>()
+    isolate.spawn(async fn() {
+        let db = try sqlite.Database.open(busy, busyTimeoutMs: timeoutMs) catch e {
+            ready.send("{e}")
+            return
+        }
+        let task = abandon(db)
+        await time.sleep(50)
+        ready.send("held")
+        let until = time.nanos() + 3_000_000_000
+        while time.nanos() < until {}
+        task.cancel()
+        db.close()
+    })
+    await watch("abandoned with a busy sibling", busy, nil, ready)
+
+    // A thread blocked on a channel while it holds the turn makes none.
+    let blocked = dir + sep() + "blocked.db"
+    try create(blocked)
+    let held = Channel<string>()
+    let release = Channel<string>()
+    isolate.spawn(fn() {
+        let db = try sqlite.Database.open(blocked, busyTimeoutMs: timeoutMs) catch e {
+            held.send("{e}")
+            return
+        }
+        try db.execute("BEGIN") catch e {
+            held.send("{e}")
+            return
+        }
+        try db.execute("INSERT INTO t VALUES ('blocked', 1)") catch {}
+        held.send("held")
+        let _ = release.receiveSync()
+        db.close()
+    })
+    await watch("blocked on a channel", blocked, nil, held)
+    release.send("go")
+
+    // A holder that keeps stepping past the busy timeout is waited for.
+    let slow = dir + sep() + "slow.db"
+    try create(slow)
+    let started = Channel<string>()
+    isolate.spawn(fn() {
+        let db = try sqlite.Database.open(slow, busyTimeoutMs: timeoutMs) catch e {
+            started.send("{e}")
+            return
+        }
+        try stepFor(db, 3 * timeoutMs, started) catch e {
+            started.send("{e}")
+        }
+        db.close()
+    })
+    await watch("stepping past the timeout", slow, nil, started)
+
+    // The cap still ends a wait behind a holder that keeps going.
+    let long = dir + sep() + "long.db"
+    try create(long)
+    let going = Channel<string>()
+    isolate.spawn(fn() {
+        let db = try sqlite.Database.open(long, busyTimeoutMs: timeoutMs) catch e {
+            going.send("{e}")
+            return
+        }
+        try stepFor(db, 3000, going) catch e {
+            going.send("{e}")
+        }
+        db.close()
+    })
+    await watch("stepping past the cap", long, 1200, going)
+}

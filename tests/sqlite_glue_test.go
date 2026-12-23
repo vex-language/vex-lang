@@ -51,7 +51,7 @@ func TestSqliteGlue(t *testing.T) {
 	if out, err := exec.Command(command[0], cargs...).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, name := range []string{"fallback", "root", "finalize"} {
+	for _, name := range []string{"fallback", "root", "finalize", "exited", "progress", "schedule"} {
 		t.Run(name, func(t *testing.T) {
 			var stderr bytes.Buffer
 			cmd := exec.Command(exe, name, t.TempDir())
@@ -70,6 +70,41 @@ const sqliteGlueCheck = `#include "sqlite/glue.c"
 #include <pthread.h>
 #include <unistd.h>
 ` + cCheckHeader + `
+// The runtime's thread slots, as vexrt.h keeps them, for the C threads
+// of these checks: each runs one task, 1, and its slot dies with it.
+struct vx_task_slot {
+    uint64_t task;
+    int refs;
+    int alive;
+};
+static pthread_key_t slot_key;
+static pthread_once_t slot_once = PTHREAD_ONCE_INIT;
+static __thread vx_task_slot *my_slot;
+
+void vx_task_slot_drop(vx_task_slot *s) {
+    if (s && __atomic_sub_fetch(&s->refs, 1, __ATOMIC_ACQ_REL) == 0) free(s);
+}
+static void slot_end(void *p) {
+    vx_task_slot *s = p;
+    __atomic_store_n(&s->alive, 0, __ATOMIC_RELEASE);
+    vx_task_slot_drop(s);
+}
+static void slot_init(void) { pthread_key_create(&slot_key, slot_end); }
+vx_task_slot *vx_task_slot_take(void) {
+    if (!my_slot) {
+        pthread_once(&slot_once, slot_init);
+        my_slot = calloc(1, sizeof *my_slot);
+        my_slot->refs = 1;
+        my_slot->alive = 1;
+        my_slot->task = 1;
+        pthread_setspecific(slot_key, my_slot);
+    }
+    __atomic_add_fetch(&my_slot->refs, 1, __ATOMIC_ACQ_REL);
+    return my_slot;
+}
+uint64_t vx_task_slot_task(vx_task_slot *s) { return __atomic_load_n(&s->task, __ATOMIC_ACQUIRE); }
+int vx_task_slot_alive(vx_task_slot *s) { return __atomic_load_n(&s->alive, __ATOMIC_ACQUIRE); }
+
 static sqlite3 *open_db(const char *path) {
     sqlite3 *db = NULL;
     EQ(vxsql_open(path, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, &db), SQLITE_OK);
@@ -185,6 +220,102 @@ static void check_finalize(void) {
     sqlite3_close_v2(db);
 }
 
+// Takes the turn of [path] with a BEGIN on its own connection and ends
+// the thread without giving it back, as a thread that dies holding it.
+static void *quitter(void *arg) {
+    (void)arg;
+    sqlite3 *db = open_db(path);
+    EQ(run(db, "BEGIN"), SQLITE_DONE);
+    EQ(run(db, "INSERT INTO t VALUES (1)"), SQLITE_DONE);
+    return NULL;
+}
+
+// A holder whose thread ended makes no progress, so a waiter gives up
+// within two busy timeouts, long before the cap.
+static void check_exited(void) {
+    sqlite3 *setup = open_db(path);
+    EQ(run(setup, "CREATE TABLE t (i INTEGER)"), SQLITE_DONE);
+    pthread_t t;
+    pthread_create(&t, NULL, quitter, NULL);
+    pthread_join(t, NULL);
+    sqlite3 *db = open_db(path);
+    sqlite3_busy_timeout(db, 300);
+    int64_t start = vxsql_now();
+    int64_t code = run(db, "INSERT INTO t VALUES (2)");
+    int64_t took = vxsql_now() - start;
+    EQ(code & 0xFF, SQLITE_BUSY);
+    CHECK(strstr(vxsql_errmsg(db), "made no progress") != NULL);
+    CHECK(took >= 300 && took < 900);
+    if (took >= 900) printf("took %lld ms\n", (long long)took);
+}
+
+// The rules of docs/design/sqlite-turns.md on a turn set up by hand.
+static void check_progress(void) {
+    vxsql_queue q = {0};
+    vxsql_conn c = {0};
+    q.held = 1;
+    q.owner = &c;
+    q.who = vxsql_who_self();
+    vxsql_seen was = vxsql_seen_now(&q);
+    // Rule 3: granted and not awake counts, while the thread lives.
+    q.woke = 0;
+    CHECK(vxsql_progress(&q, was));
+    // Rule 1: a step.
+    q.woke = 1;
+    vxsql_set(&c.steps, 1);
+    CHECK(vxsql_progress(&q, was));
+    was = vxsql_seen_now(&q);
+    // Rule 2: inside a step.
+    vxsql_set(&c.step_since, 5);
+    CHECK(vxsql_progress(&q, was));
+    vxsql_set(&c.step_since, 0);
+    // Rule 4: this thread runs its task, 1. Another task holding it
+    // doesn't run.
+    CHECK(vxsql_progress(&q, was));
+    q.who.task = 2;
+    CHECK(!vxsql_progress(&q, was));
+    q.who.task = 1;
+    // A thread that ended wins over rules 3 and 4.
+    __atomic_store_n(&q.who.slot->alive, 0, __ATOMIC_RELEASE);
+    CHECK(!vxsql_progress(&q, was));
+    q.woke = 0;
+    CHECK(!vxsql_progress(&q, was));
+    __atomic_store_n(&q.who.slot->alive, 1, __ATOMIC_RELEASE);
+    // A new grant is the line moving.
+    q.grants++;
+    q.who.task = 2;
+    CHECK(vxsql_progress(&q, was));
+    vxsql_who_free(&q.who);
+}
+
+// The waiter's check schedule, with checks every 150 ms under a busy
+// timeout of 300 ms: a late check is skipped without undoing the valid
+// ones before it, and two valid checks in a row without progress give up.
+static void check_schedule(void) {
+    vxsql_checks k = {0, 0};
+    EQ(vxsql_check_kind(&k, 100, 150, 300), 0);
+    EQ(vxsql_check_kind(&k, 150, 150, 300), 1);
+    EQ(vxsql_check_kind(&k, 300, 150, 300), 1);
+    EQ(vxsql_check_kind(&k, 301, 150, 300), 2);
+    // One valid check without progress.
+    CHECK(!vxsql_check_record(&k, 150, 1, false));
+    EQ(k.stalls, 1);
+    // A pause: the next check is 5 s late and is skipped; the stall stays.
+    EQ(vxsql_check_kind(&k, 5150, 150, 300), 2);
+    CHECK(!vxsql_check_record(&k, 5150, 2, false));
+    EQ(k.stalls, 1);
+    // The window starts again at the late check; the next valid check
+    // without progress gives up.
+    EQ(vxsql_check_kind(&k, 5300, 150, 300), 1);
+    CHECK(vxsql_check_record(&k, 5300, 1, false));
+    // Progress clears the run.
+    k = (vxsql_checks){0, 0};
+    CHECK(!vxsql_check_record(&k, 150, 1, false));
+    CHECK(!vxsql_check_record(&k, 300, 1, true));
+    EQ(k.stalls, 0);
+    CHECK(!vxsql_check_record(&k, 450, 1, false));
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
     char file[4096];
@@ -193,6 +324,9 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "fallback") == 0) check_fallback();
     else if (strcmp(argv[1], "root") == 0) check_root();
     else if (strcmp(argv[1], "finalize") == 0) check_finalize();
+    else if (strcmp(argv[1], "exited") == 0) check_exited();
+    else if (strcmp(argv[1], "progress") == 0) check_progress();
+    else if (strcmp(argv[1], "schedule") == 0) check_schedule();
     else return 2;
     if (failures == 0) printf("ok\n");
     return failures != 0;

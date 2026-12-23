@@ -1,0 +1,152 @@
+// Writers whose holder of the write turn is slow, or paused with the
+// whole process, for tests/sqlite_turns_test.go. The first argument
+// chooses the case:
+//
+//   starved [rounds] [writers]
+//                     writers (14) in line, each holding the turn for 300 ms,
+//                     with a cap too high to matter; prints the writers that
+//                     failed in each round
+//   paused            a holder that keeps stepping for 2 s; prints "held",
+//                     then how its waiter ended
+//   abandoned         a holder task that awaits; prints "held", then how
+//                     its waiter ended
+import "vex:isolate"
+import "vex:os"
+import "vex:sqlite"
+import "vex:time"
+
+fn tempDir() throws -> string {
+    return (try os.output("mktemp -d")).split("\n")[0]
+}
+
+// Once [go] says so, writes one transaction on its own connection that
+// holds the turn for [holdMs] milliseconds, under the busy timeout of
+// [timeoutMs].
+fn liner(path: string, name: string, holdMs: int, timeoutMs: int, maxWaitMs: int?, ready: Channel<string>, go: Channel<string>, done: Channel<string>) {
+    let db = try sqlite.Database.open(path, busyTimeoutMs: timeoutMs, maxWaitMs: maxWaitMs) catch e {
+        ready.send(name)
+        done.send("{name}: {e}")
+        return
+    }
+    ready.send(name)
+    let _ = go.receiveSync()
+    try db.transaction {
+        try db.execute("INSERT INTO t VALUES (?, 0)", [.text(name)])
+        let until = time.nanos() + holdMs * 1_000_000
+        while time.nanos() < until {}
+    } catch e {
+        done.send("{name}: {e}")
+        db.close()
+        return
+    }
+    db.close()
+    done.send("{name}: ok")
+}
+
+// The busy timeout bounds how long one writer holds the turn, not the
+// whole wait: the last of 14 writers that ask at once waits for 13 holds,
+// longer than the timeout, but the line keeps moving.
+
+async fn starved(dir: string, rounds: int, writers: int) throws {
+    for r in 0..rounds {
+        let path = dir + "/line{r}.db"
+        let db = try sqlite.Database.open(path)
+        try db.execute("PRAGMA journal_mode = WAL; CREATE TABLE t (name TEXT, i INTEGER)")
+        let ready = Channel<string>()
+        let go = Channel<string>()
+        let done = Channel<string>()
+        for w in 0..writers {
+            let name = "l{w}"
+            isolate.spawn(fn() { liner(path, name, 300, 3000, 600_000, ready, go, done) })
+        }
+        for _ in 0..writers {
+            let _ = await ready.receive()
+        }
+        for _ in 0..writers {
+            go.send("go")
+        }
+        var failed: [string] = []
+        for _ in 0..writers {
+            let reply = await done.receive() ?? "closed"
+            if !reply.endsWith(": ok") {
+                failed.push(reply)
+            }
+        }
+        failed.sort()
+        println("round {r} failed:", failed)
+        db.close()
+    }
+}
+
+// Opens a transaction and then waits, holding the turn.
+async fn abandon(db: sqlite.Database) throws {
+    try db.execute("BEGIN")
+    try db.execute("INSERT INTO t VALUES ('abandoned', 1)")
+    await time.sleep(60_000)
+}
+
+// Writes [path] once [go] says so, and reports how it ended.
+fn waiter(path: string, go: Channel<string>, done: Channel<string>) {
+    let db = try sqlite.Database.open(path, busyTimeoutMs: 500, maxWaitMs: 600_000) catch e {
+        done.send("open: {e}")
+        return
+    }
+    let _ = go.receiveSync()
+    try db.execute("INSERT INTO t VALUES ('waiter', 0)") catch e {
+        let text = "{e}"
+        done.send("busy, no progress {text.contains("made no progress")}")
+        db.close()
+        return
+    }
+    db.close()
+    done.send("ok")
+}
+
+async fn held(dir: string, abandoned: bool) throws {
+    let path = dir + "/paused.db"
+    let setup = try sqlite.Database.open(path)
+    try setup.execute("PRAGMA journal_mode = WAL; CREATE TABLE t (name TEXT, i INTEGER)")
+    setup.close()
+    let holding = Channel<string>()
+    isolate.spawn(async fn() {
+        let db = try sqlite.Database.open(path, busyTimeoutMs: 500) catch e {
+            holding.send("{e}")
+            return
+        }
+        if abandoned {
+            let task = abandon(db)
+            await time.sleep(50)
+            holding.send("held")
+            await time.sleep(30_000)
+            task.cancel()
+        } else {
+            try db.execute("BEGIN") catch e {
+                holding.send("{e}")
+                return
+            }
+            holding.send("held")
+            let until = time.nanos() + 2_000_000_000
+            while time.nanos() < until {
+                let _ = try db.queryOne("SELECT count(*) AS c FROM t") catch { nil }
+            }
+            try db.execute("COMMIT") catch {}
+        }
+        db.close()
+    })
+    let go = Channel<string>()
+    let done = Channel<string>()
+    isolate.spawn(fn() { waiter(path, go, done) })
+    println(await holding.receive() ?? "closed")
+    go.send("go")
+    println(await done.receive() ?? "closed")
+}
+
+async fn main() throws {
+    let args = os.args()
+    let dir = try tempDir()
+    if args[0] == "starved" {
+        try await starved(dir, if args.len > 1 { int(args[1]) } else { 3 }, if args.len > 2 { int(args[2]) } else { 14 })
+    } else {
+        try await held(dir, args[0] == "abandoned")
+    }
+}
