@@ -369,7 +369,10 @@ exports.run = async function run() {
       failed++;
       console.log(`✗ ${t.name}\n  ${err && err.stack ? err.stack : err}`);
       if (dapLog.length > 0) {
-        console.log(`  --- debug adapter messages (${dapLog.length}, last 200)\n  ${dapLog.slice(-200).join("\n  ")}`);
+        // The test polls with threads and stackTrace; those are left out.
+        const polls = /"command":"(threads|stackTrace)"/;
+        const kept = dapLog.filter((l) => !polls.test(l));
+        console.log(`  --- debug adapter messages (${kept.length} of ${dapLog.length}, polls left out)\n  ${kept.join("\n  ")}`);
       }
     }
   }
