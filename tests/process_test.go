@@ -2,10 +2,12 @@ package tests
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"testing"
 	"time"
 
@@ -106,7 +108,8 @@ async fn main() throws {
 
 // A program that crashes reads as stopped by its fault's signal, with
 // code 128 plus its number, on Windows as on Linux and macOS: there the
-// exit code of an access violation, 0xC0000005, reads as SIGSEGV. An
+// exit code of an access violation, 0xC0000005, reads as SIGSEGV, and
+// that of an in-page error, 0xC0000006, as SIGBUS, as on Linux. An
 // ordinary exit code stays as it is.
 func TestCrashReadsAsSignal(t *testing.T) {
 	if _, err := cc.Command(); err != nil {
@@ -120,8 +123,9 @@ import "vex:process"
 async fn main() throws {
     let windows = os.target == .windows
     let crash = if windows { ["cmd.exe", "/c", "exit -1073741819"] } else { ["sh", "-c", "kill -SEGV $$"] }
+    let bus = if windows { ["cmd.exe", "/c", "exit -1073741818"] } else { ["sh", "-c", "kill -BUS $$"] }
     let plain = if windows { ["cmd.exe", "/c", "exit 3"] } else { ["sh", "-c", "exit 3"] }
-    for args in [crash, plain] {
+    for args in [crash, bus, plain] {
         let s = await (try process.start(args)).wait()
         println("{s}, code {s.code}, signal {s.signal ?? -1}")
     }
@@ -145,7 +149,9 @@ async fn main() throws {
 	if err != nil {
 		t.Fatalf("%v\n%s%s", err, out, stderr.String())
 	}
-	want := "killed by signal 11, code 139, signal 11\nexit code 3, code 3, signal -1\n"
+	// SIGBUS is 7 on Linux, and so on Windows; macOS numbers it 10.
+	bus := int(syscall.SIGBUS)
+	want := fmt.Sprintf("killed by signal 11, code 139, signal 11\nkilled by signal %d, code %d, signal %d\nexit code 3, code 3, signal -1\n", bus, 128+bus, bus)
 	if string(out) != want {
 		t.Errorf("got\n%s--- want\n%s--- stderr\n%s", out, want, stderr.String())
 	}

@@ -1133,9 +1133,10 @@ static bool vxh_thread(LPTHREAD_START_ROUTINE fn, void *arg) {
 static int vxh_crash_signal(DWORD code) {
     switch (code) {
     case 0xC0000005: // access violation
-    case 0xC0000006: // in-page error
     case 0xC00000FD: // stack overflow
         return 11;   // SIGSEGV
+    case 0xC0000006: // in-page error: a mapped file couldn't be read
+        return 7;    // SIGBUS
     case 0xC000001D: // illegal instruction
     case 0xC0000096: // privileged instruction
         return 4;    // SIGILL
