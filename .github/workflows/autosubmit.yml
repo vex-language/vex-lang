@@ -20,22 +20,30 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      issues: write
       pull-requests: write
     steps:
       - name: Turn auto-merge on or off
         env:
           # A merge made with the workflow's own token starts no workflows
-          # on main, such as CI's push run; a token of the repository's
-          # owner, when set, does.
-          GH_TOKEN: ${{ secrets.AUTOSUBMIT_TOKEN || github.token }}
+          # on main, so CI's push run, which a release needs green, would
+          # not follow it. Auto-merge is turned on only with
+          # AUTOSUBMIT_TOKEN, a token scoped to this repository.
+          AUTOSUBMIT_TOKEN: ${{ secrets.AUTOSUBMIT_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
           pr=$(jq -r '.pull_request.number' "$GITHUB_EVENT_PATH")
           labels=$(jq -r '.pull_request.labels[].name' "$GITHUB_EVENT_PATH")
           has() { printf '%s\n' "$labels" | grep -qxF "$1"; }
           if has autosubmit && has "audit ok" && ! has "do not merge"; then
+            if [ -z "$AUTOSUBMIT_TOKEN" ]; then
+              gh pr comment "$pr" --repo "$REPO" --body "autosubmit needs the AUTOSUBMIT_TOKEN secret; merge by hand."
+              echo "::error::AUTOSUBMIT_TOKEN isn't set, so auto-merge stays off; merge #$pr by hand"
+              exit 1
+            fi
             echo "#$pr: autosubmit and audit ok, no do not merge: auto-merge on"
-            gh pr merge "$pr" --repo "$REPO" --auto --merge
+            GH_TOKEN=$AUTOSUBMIT_TOKEN gh pr merge "$pr" --repo "$REPO" --auto --merge
           elif [ "$(jq -r '.pull_request.auto_merge != null' "$GITHUB_EVENT_PATH")" = true ]; then
             echo "#$pr: no longer ready (labels: $(printf '%s' "$labels" | tr '\n' ',')): auto-merge off"
             gh pr merge "$pr" --repo "$REPO" --disable-auto
