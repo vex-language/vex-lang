@@ -33,6 +33,8 @@ jobs:
           out="$RUNNER_TEMP/timing"; mkdir -p "$out"
           {
             echo "DEBUGINFOD_URLS=${DEBUGINFOD_URLS-<unset>}"
+            echo "login shell DEBUGINFOD_URLS=$(bash -lc 'echo "${DEBUGINFOD_URLS-<unset>}"')"
+            ls -la /etc/debuginfod/ 2>&1
             for f in /etc/profile.d/*debuginfod*; do [ -e "$f" ] && echo "profile script: $f"; done
             cat /etc/profile.d/*debuginfod* 2>/dev/null
             lldb --batch -o "settings show plugin.symbol-locator.debuginfod" 2>&1
@@ -48,9 +50,11 @@ jobs:
             end=$(date +%s.%N)
             printf '%s: exit %s, %.1f s, stopped at line 15: %s\n' "$label" "$code" "$(echo "$end - $start" | bc)" "$(grep -c 'main.vx:15' "$out/$label.log")" | tee -a "$out/summary.txt"
           }
+          # What a login shell, and so VS Code on Linux, gives its programs.
+          urls=$(bash -lc 'echo "${DEBUGINFOD_URLS-}"')
           for i in 1 2 3; do
-            run "default-$i" env
-            run "off-$i" env -u DEBUGINFOD_URLS DEBUGINFOD_URLS=
+            run "login-env-$i" env DEBUGINFOD_URLS="$urls"
+            run "off-$i" env -u DEBUGINFOD_URLS
           done
       - uses: actions/upload-artifact@v4
         if: always()
