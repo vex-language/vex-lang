@@ -32,7 +32,7 @@ func (c *checker) expr(e ast.Expr, want Type) Type {
 		c.optWants[call] = o
 		defer delete(c.optWants, call)
 	}
-	t := c.exprType(e, hint)
+	t := c.exprType(e, listHint(e, hint))
 	t = c.throwingRef(e, t, hint)
 	c.info.Types[e] = t
 	return c.fit(e, t, want, hint)
@@ -52,6 +52,9 @@ func (c *checker) fit(e ast.Expr, t, want, hint Type) Type {
 			c.info.Converts[e] = want
 			return want
 		}
+	case c.listAsIterable(hint, t):
+		c.info.Converts[e] = hint
+		t = hint
 	case convertible(hint, t):
 		c.info.Converts[e] = hint
 		t = hint
@@ -140,9 +143,13 @@ func (c *checker) exprType(e ast.Expr, want Type) Type {
 		c.errorAt(e, "use it inside a list or map literal, e.g. [...xs, 4]", "'...' can only be used in a list or map literal")
 		return Invalid
 	case *ast.UnaryExpr:
-		return c.unary(e, want)
+		t := c.unary(e, want)
+		c.foldInts(e, t)
+		return t
 	case *ast.BinaryExpr:
-		return c.binary(e, want)
+		t := c.binary(e, want)
+		c.foldInts(e, t)
+		return t
 	case *ast.RangeExpr:
 		c.rangeBounds(e, false)
 		return Range
