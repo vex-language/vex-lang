@@ -216,20 +216,36 @@ static int vxsql_who_running(const vxsql_who *w) {
 #endif
 }
 
-// Returns a clock in milliseconds that stops while the system sleeps, as
+// Returns a clock in nanoseconds that stops while the system sleeps, as
 // a suspended app's time does, for measuring a holder's lack of progress.
 static int64_t vxsql_uptime(void) {
 #ifdef _WIN32
     ULONGLONG t;
     QueryUnbiasedInterruptTime(&t);
-    return (int64_t)(t / 10000);
+    return (int64_t)t * 100;
 #elif defined(__APPLE__)
-    return (int64_t)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000);
+    return (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 #else
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
-    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+    return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 #endif
+}
+
+// Returns the time of a waiter's check for the [vxsql_uptime] reading
+// [ns]: the reading itself, so no rounding brings a check forward.
+static int64_t vxsql_check_clock(int64_t ns) {
+#ifdef VXSQL_PLANT_MS_CHECKS
+    return ns / 1000000 * 1000000;
+#else
+    return ns;
+#endif
+}
+
+// Returns how many whole milliseconds to wait for the check due at
+// [due] from [up], rounded up so the wait never ends before it.
+static int64_t vxsql_check_wait_ms(int64_t due, int64_t up) {
+    return (due - up + 999999) / 1000000;
 }
 
 struct vxsql_conn;
@@ -615,15 +631,16 @@ static vxsql_seen vxsql_seen_now(vxsql_queue *q) {
     return (vxsql_seen){q->grants, q->owner ? vxsql_get(&q->owner->steps) : 0};
 }
 
-// A waiter's checks of a holder for progress: when it last checked, on
-// [vxsql_uptime]'s clock, and how many valid checks in a row found none.
+// A waiter's checks of a holder for progress: when it last checked, in
+// nanoseconds of [vxsql_check_clock], and how many valid checks in a row
+// found none.
 typedef struct vxsql_checks {
     int64_t checked;
     int stalls;
 } vxsql_checks;
 
 // Returns what the waiter's check at [up] is, for checks every [every]
-// milliseconds under the busy timeout [timeout]: 0 not due yet, 1 valid,
+// nanoseconds under the busy timeout [timeout]: 0 not due yet, 1 valid,
 // 2 late (more than half a timeout late: the waiter itself didn't run).
 static int vxsql_check_kind(const vxsql_checks *k, int64_t up, int64_t every, int64_t timeout) {
     int64_t due = k->checked + every;
@@ -710,8 +727,8 @@ static int vxsql_queue_take(vxsql_queue *q, int ms, struct vxsql_conn *c, const 
     // the waiter itself didn't run, is skipped without undoing the checks
     // before it.
     int64_t timeout = ms > 0 ? ms : 0, cap = asked + vxsql_cap_ms(timeout, c ? c->max_wait : 0);
-    int64_t every = timeout / 2 > 0 ? timeout / 2 : 1;
-    vxsql_checks checks = {vxsql_uptime(), 0};
+    int64_t timeout_ns = timeout * 1000000, every = timeout_ns / 2 > 0 ? timeout_ns / 2 : 1;
+    vxsql_checks checks = {vxsql_check_clock(vxsql_uptime()), 0};
     vxsql_seen seen = vxsql_seen_now(q);
     int capped = 0, stalled = 0;
     while (!w.granted) {
@@ -724,10 +741,10 @@ static int vxsql_queue_take(vxsql_queue *q, int ms, struct vxsql_conn *c, const 
             stalled = 1;
             break;
         }
-        int64_t up = vxsql_uptime();
-        int kind = vxsql_check_kind(&checks, up, every, timeout);
+        int64_t up = vxsql_check_clock(vxsql_uptime());
+        int kind = vxsql_check_kind(&checks, up, every, timeout_ns);
         if (kind == 0) {
-            int64_t d = checks.checked + every - up;
+            int64_t d = vxsql_check_wait_ms(checks.checked + every, up);
             vxsql_wait(&w.cond, &q->mu, d < to_cap ? d : to_cap);
             continue;
         }

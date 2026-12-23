@@ -51,7 +51,7 @@ func TestSqliteGlue(t *testing.T) {
 	if out, err := exec.Command(command[0], cargs...).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, name := range []string{"fallback", "root", "finalize", "exited", "progress", "schedule"} {
+	for _, name := range []string{"fallback", "root", "finalize", "exited", "progress", "schedule", "clock"} {
 		t.Run(name, func(t *testing.T) {
 			var stderr bytes.Buffer
 			cmd := exec.Command(exe, name, t.TempDir())
@@ -288,32 +288,71 @@ static void check_progress(void) {
     vxsql_who_free(&q.who);
 }
 
+#define MS 1000000LL
+
 // The waiter's check schedule, with checks every 150 ms under a busy
 // timeout of 300 ms: a late check is skipped without undoing the valid
 // ones before it, and two valid checks in a row without progress give up.
 static void check_schedule(void) {
     vxsql_checks k = {0, 0};
-    EQ(vxsql_check_kind(&k, 100, 150, 300), 0);
-    EQ(vxsql_check_kind(&k, 150, 150, 300), 1);
-    EQ(vxsql_check_kind(&k, 300, 150, 300), 1);
-    EQ(vxsql_check_kind(&k, 301, 150, 300), 2);
+    EQ(vxsql_check_kind(&k, 100 * MS, 150 * MS, 300 * MS), 0);
+    EQ(vxsql_check_kind(&k, 150 * MS, 150 * MS, 300 * MS), 1);
+    EQ(vxsql_check_kind(&k, 300 * MS, 150 * MS, 300 * MS), 1);
+    EQ(vxsql_check_kind(&k, 301 * MS, 150 * MS, 300 * MS), 2);
     // One valid check without progress.
-    CHECK(!vxsql_check_record(&k, 150, 1, false));
+    CHECK(!vxsql_check_record(&k, 150 * MS, 1, false));
     EQ(k.stalls, 1);
     // A pause: the next check is 5 s late and is skipped; the stall stays.
-    EQ(vxsql_check_kind(&k, 5150, 150, 300), 2);
-    CHECK(!vxsql_check_record(&k, 5150, 2, false));
+    EQ(vxsql_check_kind(&k, 5150 * MS, 150 * MS, 300 * MS), 2);
+    CHECK(!vxsql_check_record(&k, 5150 * MS, 2, false));
     EQ(k.stalls, 1);
     // The window starts again at the late check; the next valid check
     // without progress gives up.
-    EQ(vxsql_check_kind(&k, 5300, 150, 300), 1);
-    CHECK(vxsql_check_record(&k, 5300, 1, false));
+    EQ(vxsql_check_kind(&k, 5300 * MS, 150 * MS, 300 * MS), 1);
+    CHECK(vxsql_check_record(&k, 5300 * MS, 1, false));
     // Progress clears the run.
     k = (vxsql_checks){0, 0};
-    CHECK(!vxsql_check_record(&k, 150, 1, false));
-    CHECK(!vxsql_check_record(&k, 300, 1, true));
+    CHECK(!vxsql_check_record(&k, 150 * MS, 1, false));
+    CHECK(!vxsql_check_record(&k, 300 * MS, 1, true));
     EQ(k.stalls, 0);
-    CHECK(!vxsql_check_record(&k, 450, 1, false));
+    CHECK(!vxsql_check_record(&k, 450 * MS, 1, false));
+}
+
+// Runs the waiter's loop of vxsql_queue_take on a fake clock against a
+// holder that makes no progress: it starts at [t0] nanoseconds, each
+// step costs [cost], and each wait ends exactly when asked, as Linux's
+// do. Returns how long the waiter waited before it gave up.
+static int64_t waited_on(int64_t t0, int64_t cost, int64_t timeout) {
+    int64_t every = timeout / 2, t = t0;
+    vxsql_checks k = {vxsql_check_clock(t), 0};
+    for (;;) {
+        t += cost;
+        int64_t up = vxsql_check_clock(t);
+        int kind = vxsql_check_kind(&k, up, every, timeout);
+        if (kind == 0) {
+            t += vxsql_check_wait_ms(k.checked + every, up) * MS;
+            continue;
+        }
+        if (vxsql_check_record(&k, up, kind, false)) return t - t0;
+    }
+}
+
+// A waiter never gives up before a whole busy timeout, wherever in a
+// millisecond its wait starts and however its steps cross millisecond
+// boundaries.
+static void check_clock(void) {
+    for (int64_t f = 0; f < MS; f += MS / 10) {
+        for (int64_t cost = 0; cost <= MS / 2; cost += MS / 20) {
+            int64_t t0 = 1 * MS + f, waited = waited_on(t0, cost, 500 * MS);
+            if (waited < 500 * MS) {
+                fprintf(stderr, "starting at %lld ns with steps of %lld ns, gave up after %lld ns\n", (long long)t0, (long long)cost, (long long)waited);
+                failures++;
+                return;
+            }
+        }
+    }
+    // Starting at 1.9 ms, it gives up within a few steps of the timeout.
+    CHECK(waited_on(1 * MS + 9 * MS / 10, MS * 15 / 100, 500 * MS) < 503 * MS);
 }
 
 int main(int argc, char **argv) {
@@ -327,6 +366,7 @@ int main(int argc, char **argv) {
     else if (strcmp(argv[1], "exited") == 0) check_exited();
     else if (strcmp(argv[1], "progress") == 0) check_progress();
     else if (strcmp(argv[1], "schedule") == 0) check_schedule();
+    else if (strcmp(argv[1], "clock") == 0) check_clock();
     else return 2;
     if (failures == 0) printf("ok\n");
     return failures != 0;
