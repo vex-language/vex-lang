@@ -15,7 +15,7 @@ import (
 // The runtime releases a value of an extern type through a function of
 // type void (*)(void *), while the release function C declares takes a
 // pointer to its own type. Calling it through the wrong type is undefined
-// behavior that -fsanitize=function stops, so the program goes through a
+// behavior that UndefinedBehaviorSanitizer's function check stops, so the program goes through a
 // thunk of the right type. vex:process's and vex:net's handles have such
 // releases.
 func TestReleaseThroughThunk(t *testing.T) {
@@ -27,7 +27,9 @@ func TestReleaseThroughThunk(t *testing.T) {
 		t.Skip(err)
 	}
 	dir := t.TempDir()
-	flags := []string{"-fsanitize=function", "-fno-sanitize-recover=all"}
+	// The flags of the sanitizers job in ci.yml, which caught it first.
+	flags := []string{"-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"}
+	t.Setenv("ASAN_OPTIONS", "detect_stack_use_after_return=0:detect_leaks=0")
 
 	// Only a compiler that checks the type of each call through a pointer
 	// can tell; Apple's clang accepts the flag for C and checks nothing.
@@ -97,7 +99,7 @@ async fn main() throws {
 	cmd.Env = append(os.Environ(), "VEX_GC_STRESS=1")
 	cmd.Stderr = &stderr
 	out, err := output(cmd)
-	if err != nil || string(out) != "released: true\n" {
+	if err != nil || string(out) != "released: true\n" || strings.Contains(stderr.String(), "runtime error") {
 		t.Errorf("%v\n%s--- standard error\n%s", err, out, stderr.String())
 	}
 }
