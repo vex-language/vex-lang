@@ -897,8 +897,7 @@ func (l *loader) stdModule(name string, imp *Import) *Module {
 		f := diag.NewFile(key+"/"+s.name, s.text)
 		tree, err := parser.Parse(f)
 		if err != nil {
-			l.errs = append(l.errs, diag.Diagnostic{File: f, Message: "standard library: " + err.Error()})
-			continue
+			panic("standard library: " + err.Error())
 		}
 		m.Files = append(m.Files, f)
 		m.Trees = append(m.Trees, tree)
@@ -1031,10 +1030,6 @@ func (l *loader) resolve(m *Module, imp *Import) (*Module, string) {
 		name := strings.TrimPrefix(d.Path, "vex:")
 		return l.stdModule(name, imp), path.Base(name)
 	case strings.HasPrefix(d.Path, "package:"):
-		if m.std {
-			l.errorAt(imp, "", "the standard library can only import vex: modules")
-			return nil, ""
-		}
 		return l.packageModule(m, imp)
 	case strings.Contains(d.Path, ":"):
 		l.errorAt(imp, `use "vex:name" for the standard library, or a folder of this project`, "unknown import scheme in '%s'", d.Path)
@@ -1042,10 +1037,6 @@ func (l *loader) resolve(m *Module, imp *Import) (*Module, string) {
 		l.errorAt(imp, "write the folder relative to this file, with /", "import paths must be relative")
 	default:
 		dir := path.Join(path.Dir(path.Join(m.dir, "x")), d.Path)
-		if m.std {
-			l.errorAt(imp, "", "the standard library can only import vex: modules")
-			return nil, ""
-		}
 		tests := path.Join(m.scope.base, "test")
 		integration := path.Join(m.scope.base, IntegrationTestFolder)
 		test := strings.HasSuffix(imp.File.Name, "_test.vx") || inside(m.dir, tests) || m.IntegrationTest() || m.Bench()

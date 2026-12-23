@@ -109,8 +109,8 @@ func (c *checker) pattern(p ast.Pattern, t Type, b *binder, arm, guarded bool) {
 			return
 		}
 		lt := c.expr(p.Value, t)
-		if t != Invalid && !Identical(lt, t) {
-			c.mismatch(p, t, lt, "pattern")
+		if t != Invalid && lt != Invalid && !Identical(lt, t) {
+			c.errorAt(p, "", "this pattern matches %s, but the value is %s", lt, article(t))
 		}
 	case *ast.RangePattern:
 		if t != Int && t != Float {
@@ -204,7 +204,7 @@ func (c *checker) namePattern(p *ast.NamePattern, t Type, b *binder, arm, guarde
 			case !comparable(k.Type):
 				c.errorAt(p, "use a guard: x when x == ...", "constant '%s' can't be a pattern: %s values can't be compared with ==", k, k.Type)
 			case !Identical(k.Type, t):
-				c.mismatch(p, t, k.Type, "pattern")
+				c.errorAt(p, "", "this pattern matches %s, but the value is %s", k.Type, article(t))
 			}
 			return
 		}
@@ -263,7 +263,7 @@ func (c *checker) casePattern(p *ast.CasePattern, t Type, b *binder) {
 	case *Struct:
 		_, aliased := c.aliasedNominal(c.mod, p.Name.Name)
 		if p.Name.Name != t.Name && p.Name.Name != t.Base && aliased != Type(t) {
-			c.errorAt(p.Name, "", "a %s pattern can't match a value of type %s", p.Name.Name, t)
+			c.errorAt(p.Name, "", "a pattern for %s can't match a value of type %s", p.Name.Name, t)
 			fail()
 			return
 		}

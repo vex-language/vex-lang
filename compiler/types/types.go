@@ -771,6 +771,12 @@ type Var struct {
 	// variable it narrows. The two share storage.
 	Narrows *Var
 
+	// The type arguments inferred as optionals for the value the variable
+	// was declared with, when its type wasn't written.
+	inferred string
+	// The same for each field, when the value was a record literal.
+	fields map[string]string
+
 	// The closure the variable is declared in, or nil for a function body.
 	lit *ast.FuncLit
 }
@@ -1186,6 +1192,10 @@ type Info struct {
 	// The `Iterable<T>` each `for in` loop over an iterable value reads
 	// through.
 	Iterables map[*ast.ForStmt]*Interface
+
+	// The struct that wraps a list used as each `Iterable<T>`, such as a
+	// [1, 2] passed where an Iterable<int> is expected.
+	ListIterables map[*Interface]*Struct
 
 	// How each try handles errors.
 	Tries map[*ast.TryExpr]*Try

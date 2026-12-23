@@ -27,6 +27,7 @@ var helperScript string
 type lldb struct {
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
+	trace *tracer
 
 	// Serializes the commands: lldb runs one at a time.
 	mu sync.Mutex
@@ -62,12 +63,12 @@ func findLLDB(path string) (string, error) {
 	if p, err := exec.LookPath("lldb"); err == nil {
 		return p, nil
 	}
-	return "", errors.New("lldb wasn't found; install it (Xcode's command line tools on macOS, the lldb package on Linux) or set VEX_LLDB")
+	return "", errors.New("lldb wasn't found; install it (Xcode's command line tools on macOS, the lldb package on Linux, LLVM-MinGW on Windows) or set VEX_LLDB")
 }
 
 // Starts lldb at [path] and loads the adapter's commands, writing the
-// script into the folder [dir].
-func startLLDB(path, dir string) (*lldb, error) {
+// script into the folder [dir] and logging the traffic to [trace].
+func startLLDB(path, dir string, trace *tracer) (*lldb, error) {
 	script := filepath.Join(dir, "vexdap.py")
 	if err := os.WriteFile(script, []byte(helperScript), 0o644); err != nil {
 		return nil, err
@@ -86,9 +87,10 @@ func startLLDB(path, dir string) (*lldb, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("can't start lldb: %v", err)
 	}
-	l := &lldb{cmd: cmd, stdin: stdin, pending: map[int]chan reply{}, done: make(chan struct{})}
+	trace.log("vex", fmt.Sprintf("started %s, process %d", path, cmd.Process.Pid))
+	l := &lldb{cmd: cmd, stdin: stdin, trace: trace, pending: map[int]chan reply{}, done: make(chan struct{})}
 	go l.readReplies(stdout)
-	fmt.Fprintf(stdin, "command script import %s\n", strconv.Quote(script))
+	fmt.Fprintf(stdin, "command script import %s\n", strconv.Quote(filepath.ToSlash(script)))
 	if _, err := l.callTimeout(30*time.Second, map[string]any{"cmd": "ping"}); err != nil {
 		l.close()
 		return nil, fmt.Errorf("lldb can't run the adapter's Python commands; it needs to be built with Python: %v", err)
@@ -104,6 +106,10 @@ func (l *lldb) readReplies(r io.Reader) {
 		line := sc.Text()
 		i := strings.Index(line, "\x1evexdap ")
 		if i < 0 {
+			// lldb echoes the commands, which are logged decoded.
+			if !strings.Contains(line, "script vexdap.run(") {
+				l.trace.log("lldb output", line)
+			}
 			l.tailMu.Lock()
 			l.tail = append(l.tail, line)
 			if len(l.tail) > 20 {
@@ -117,6 +123,7 @@ func (l *lldb) readReplies(r io.Reader) {
 		if err != nil {
 			continue
 		}
+		l.trace.log("lldb->vex", idText+" "+body)
 		var rep reply
 		if err := json.Unmarshal([]byte(body), &rep); err != nil {
 			rep = reply{Error: "bad reply from lldb: " + err.Error()}
@@ -129,6 +136,10 @@ func (l *lldb) readReplies(r io.Reader) {
 			ch <- rep
 		}
 	}
+	if err := sc.Err(); err != nil {
+		l.trace.log("vex", "can't read from lldb: "+err.Error())
+	}
+	l.trace.log("vex", "lldb's output ended")
 	close(l.done)
 }
 
@@ -163,6 +174,7 @@ func (l *lldb) callTimeout(timeout time.Duration, req map[string]any) (json.RawM
 	id := l.nextID
 	l.pending[id] = ch
 	l.pendingMu.Unlock()
+	l.trace.log("vex->lldb", strconv.Itoa(id)+" "+string(data))
 	if _, err := fmt.Fprintf(l.stdin, "script vexdap.run(%d, \"%s\")\n", id, base64.StdEncoding.EncodeToString(data)); err != nil {
 		return nil, fmt.Errorf("lldb stopped: %v", err)
 	}
@@ -181,6 +193,7 @@ func (l *lldb) callTimeout(timeout time.Duration, req map[string]any) (json.RawM
 	case <-l.done:
 		return nil, l.exitError()
 	case <-expire:
+		l.trace.log("vex", "lldb didn't answer command "+strconv.Itoa(id)+" within "+timeout.String())
 		return nil, l.exitError()
 	}
 }

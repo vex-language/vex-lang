@@ -335,12 +335,12 @@ func TestExamples(t *testing.T) {
 				t.Fatalf("missing expected output; run go test ./tests -update")
 			}
 			if !bytes.Equal(got, want) {
-				t.Errorf("output differs from %s\n--- got\n%s--- want\n%s", filepath.Base(out), got, want)
+				reportDiff(t, fmt.Sprintf("output differs from %s", filepath.Base(out)), got, want, nil)
 			}
 			// NAME.err, when present, holds what the program writes to
 			// standard error.
 			if wantErr, err := os.ReadFile(base + ".err"); err == nil && !bytes.Equal(stderr, wantErr) {
-				t.Errorf("standard error differs from %s.err\n--- got\n%s--- want\n%s", name, stderr, wantErr)
+				reportDiff(t, fmt.Sprintf("standard error differs from %s.err", name), stderr, wantErr, nil)
 			}
 
 			// NAME.stress.out, when present, holds the output under
@@ -353,7 +353,7 @@ func TestExamples(t *testing.T) {
 			}
 			got, stressErr, err := runProgram(exe, in, stressEnv)
 			if err != nil || !bytes.Equal(got, stressWant) {
-				t.Errorf("under VEX_GC_STRESS, output differs from %s: %v\n--- got\n%s--- want\n%s--- standard error\n%s", filepath.Base(stressOut), err, got, stressWant, stressErr)
+				reportDiff(t, fmt.Sprintf("under VEX_GC_STRESS, output differs from %s: %v", filepath.Base(stressOut), err), got, stressWant, stressErr)
 			}
 		})
 	}

@@ -1,0 +1,43 @@
+# Weekly dependency updates. Minor and patch updates of each ecosystem
+# come as one pull request; at most 5 are open at a time per ecosystem.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels: [dependencies, "area: ci"]
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /editors/vscode
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels: [dependencies, "area: editors"]
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: gradle
+    directory: /editors/jetbrains
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels: [dependencies, "area: editors"]
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]

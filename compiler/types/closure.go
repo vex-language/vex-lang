@@ -182,7 +182,7 @@ func (c *checker) closureReturn(s *ast.ReturnStmt, ctx *litCtx) {
 	case ctx.result == nil:
 		t := c.expr(s.Value, nil)
 		if t == Void {
-			c.errorAt(s.Value, "", "this expression has no value to return")
+			c.errorAt(s.Value, "", "%s has no value to return", c.valueless(s.Value))
 			t = Invalid
 		}
 		ctx.result = t

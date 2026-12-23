@@ -42,7 +42,7 @@ func (c *checker) reloadCall(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 			return Invalid
 		}
 		if t == Void {
-			c.errorAt(x, "", "this expression has no value")
+			c.errorAt(x, "", "%s has no value", c.valueless(x))
 			return Invalid
 		}
 		if arg != nil && !assignableType(arg, t) {

@@ -54,7 +54,7 @@ func (s *server) completion(p positionParams) any {
 	text := d.text
 	off := positionToOffset(text, p.Position)
 	lineStart := strings.LastIndexByte(text[:off], '\n') + 1
-	c := &completions{}
+	c := &completions{items: []CompletionItem{}}
 	if m := importPrefix.FindStringSubmatch(text[lineStart:off]); m != nil {
 		s.importCompletions(c, d, text, off, len(m[1]))
 		return completionList{Items: c.items}

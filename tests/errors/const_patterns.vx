@@ -1,0 +1,14 @@
+// Constant patterns of the wrong type, and ranges missing an end.
+
+const NAME = "a"
+
+fn main() {
+    match 1 {
+        NAME => println(1)
+        _ => println(2)
+    }
+    println([1..])
+}
+
+// error: 7:9: this pattern matches string, but the value is an int
+// error: 10:14: a range needs both ends

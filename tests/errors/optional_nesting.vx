@@ -1,0 +1,26 @@
+// Where a T?? can't stand for a T?, and what a T?? has no operator for.
+
+struct User {
+    name: string
+}
+
+fn pick<T>(xs: [T]) -> T? => xs.first
+
+fn main() {
+    let xs: [int?] = [nil]
+    let x: int? = pick(xs)
+    let d: int = xs.first ?? 5
+    let us: [User?] = []
+    println(us.first?.name)
+    let ms: [string: int??] = [:]
+    let v: int = 1
+    let ns: [int?] = [?v]
+    println(x, d, ms, ns)
+}
+
+// error: 11:19: expected int?, found int??
+// error: 12:18: expected int, found int?
+// error: 14:23: User? has no member 'name'
+// error: 15:22: map values can't be optional, since a missing key already reads as nil
+// error: 17:23: '?' needs an optional value, found int
+// error: 17:23: list element: expected int?, found int

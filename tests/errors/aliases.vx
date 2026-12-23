@@ -40,9 +40,9 @@ fn more() {
     let j = Boxed<int>(v: 1)
 }
 
-// error: 2:8: 'Box' is already declared as a typedef on line 9
 // error: 6:17: typedef Loop refers to itself
 // error: 8:13: typedef A refers to itself
+// error: 9:9: 'Box' is already declared as a struct on line 2
 // error: 10:9: 'int' is a built-in type and can't be used as a type name
 // error: 13:15: unknown type 'Missing'
 // error: 14:18: type parameter 'T' is declared twice

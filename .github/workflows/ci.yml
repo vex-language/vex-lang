@@ -41,6 +41,11 @@ on:
 permissions:
   contents: read
 
+# Golden tests write the output of each failure here, escaped in the log
+# and as it is in files, and a failing job uploads the folder (P9.41).
+env:
+  VEX_TEST_ARTIFACTS: ${{ github.workspace }}/test-artifacts
+
 jobs:
   test:
     name: test (${{ matrix.os }}, ${{ matrix.cc }})
@@ -124,10 +129,20 @@ jobs:
         env:
           VEX_DAP_REQUIRED: ${{ matrix.cc == 'clang' && '1' || '' }}
           VEX_C_LIBS_REQUIRED: '1'
+          # The sanitized isolate runs (TestIsolateDeepValues) fail rather
+          # than skip where ASan must work.
+          VEX_ASAN_REQUIRED: ${{ matrix.cc == 'clang' && '1' || '' }}
       # Every diagnostic the compiler reports has a case in tests/errors.
       - name: Diagnostics coverage
         if: matrix.cc == 'clang'
         run: tools/diagnostics-coverage.sh
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   armv7:
     name: run programs (linux-armv7, qemu)
@@ -155,6 +170,13 @@ jobs:
         env:
           VEX_CFLAGS: -mthumb
         run: go test -count=1 ./tests -run 'TestExamples|TestQuitPrintsStacks' -target linux-armv7 -runner qemu-arm -parallel 2
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   windows:
     name: test (windows-latest, clang)
@@ -201,9 +223,15 @@ jobs:
       - name: Vet
         run: go vet ./...
       # ./cmd/vex and ./tests each take close to 10 minutes, go test's
-      # default limit.
+      # default limit. The debug adapter's tests use LLVM-MinGW's lldb.
       - name: Test
         run: go test -count=1 -timeout 20m ./...
+        env:
+          VEX_DAP_REQUIRED: '1'
+      - name: Debug adapter sessions
+        run: go test -count=1 -v -run '^TestDAP' ./cmd/vex
+        env:
+          VEX_DAP_REQUIRED: '1'
       - name: Run 200 random programs with known output
         run: go test -count=1 ./tests -run TestGeneratedPrograms -programs 200
       # Named, so the log shows each vex:process test ran rather than skipped.
@@ -211,6 +239,13 @@ jobs:
         run: go test -count=1 -v ./tests -run 'TestProcessEverywhere|TestStartWhileReadingInput|TestExamples/process'
       - name: Run 100 random map programs against a model
         run: go test -count=1 ./tests -run TestMapOperations -maps 100
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   sanitizers:
     name: sanitizers (ubuntu, clang)
@@ -234,6 +269,13 @@ jobs:
         env:
           VEX_CFLAGS: -fsanitize=thread -g
         run: go test -count=1 -run 'TestExamples/(async|isolates|net_|mqtt_|http_|sqlite|storage)|TestNet' ./tests
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   macos:
     name: test (macos-latest, clang)
@@ -256,8 +298,24 @@ jobs:
           xcrun --find xcodebuild
           xcrun --find swiftc
           xcrun --sdk iphonesimulator --show-sdk-path
+      # SQLITE_ALONE moves the SQLite examples out of the full run into a
+      # step of their own (flake ledger row 62), which runs even when the
+      # full run failed. Remove when row 62's root cause is fixed (lang).
       - name: Test
-        run: go test -count=1 -timeout "$TEST_TIMEOUT" ./...
+        run: |
+          skip=
+          [ "${SQLITE_ALONE:-}" = 1 ] && skip='-skip=^TestExamples$/^sqlite'
+          go test -count=1 -timeout "$TEST_TIMEOUT" $skip ./...
+      - name: Test the SQLite examples on their own
+        if: ${{ !cancelled() && env.SQLITE_ALONE == '1' }}
+        run: go test -count=1 -v -run '^TestExamples$/^sqlite' ./tests
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   # Decides whether the macOS job runs again on the Intel macOS pool: only
   # when the macos-latest job never got a runner (cancelled with no steps
@@ -308,6 +366,10 @@ jobs:
     env:
       CC: clang
       TEST_TIMEOUT: 90m
+      # Under the full suite's load, write-turn holders in sqlite_turns and
+      # sqlite_concurrent kept the turn 38-51 s on Intel (run 51077048629);
+      # ten runs on their own passed (run 51098387464).
+      SQLITE_ALONE: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -322,8 +384,24 @@ jobs:
           xcrun --find xcodebuild
           xcrun --find swiftc
           xcrun --sdk iphonesimulator --show-sdk-path
+      # SQLITE_ALONE moves the SQLite examples out of the full run into a
+      # step of their own (flake ledger row 62), which runs even when the
+      # full run failed. Remove when row 62's root cause is fixed (lang).
       - name: Test
-        run: go test -count=1 -timeout "$TEST_TIMEOUT" ./...
+        run: |
+          skip=
+          [ "${SQLITE_ALONE:-}" = 1 ] && skip='-skip=^TestExamples$/^sqlite'
+          go test -count=1 -timeout "$TEST_TIMEOUT" $skip ./...
+      - name: Test the SQLite examples on their own
+        if: ${{ !cancelled() && env.SQLITE_ALONE == '1' }}
+        run: go test -count=1 -v -run '^TestExamples$/^sqlite' ./tests
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   microcontroller:
     name: microcontroller (qemu, renode)
@@ -400,6 +478,13 @@ jobs:
           grep -qx '> temp' "$RUNNER_TEMP/console.txt"
           grep -qx '2[0-9]\.[0-9] C' "$RUNNER_TEMP/console.txt"
           grep -qx '[1-6]' "$RUNNER_TEMP/console.txt"
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   devices:
     name: devices (ubuntu, simulated)
@@ -415,6 +500,13 @@ jobs:
         run: sudo tools/devsim.sh >> "$GITHUB_ENV"
       - name: Test the device modules against them
         run: go test -count=1 -v -run 'TestDevices|Encoding' ./tests
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   fuzz:
     name: fuzz
@@ -464,6 +556,13 @@ jobs:
         run: go test ./tests -run TestGeneratedPrograms -programs 200
       - name: Run 100 random map programs against a model
         run: go test ./tests -run TestMapOperations -maps 100
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   vscode:
     name: VS Code extension

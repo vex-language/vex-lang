@@ -19,7 +19,7 @@ type genericIface struct {
 }
 
 func (c *checker) declareInterface(d *ast.InterfaceDecl) {
-	if c.reserved(d.Name, "an interface") || c.taken(d.Name) {
+	if c.reserved(d.Name, "an interface") || c.taken(d.Name, "an interface") {
 		return
 	}
 	if len(d.TypeParams) > 0 {
@@ -629,7 +629,13 @@ func convertible(want, got Type) bool {
 		return ok && Identical(w.Key, g.Key) && elemConverts(w.Value, g.Value)
 	case *Optional:
 		g, ok := got.(*Optional)
-		return ok && elemConverts(w.Elem, g.Elem)
+		switch {
+		case !ok || optDepth(want) < optDepth(got):
+			return false
+		case optDepth(want) > optDepth(got):
+			return elemConverts(w.Elem, got)
+		}
+		return elemConverts(w.Elem, g.Elem)
 	}
 	return false
 }
@@ -641,10 +647,10 @@ func elemConverts(want, got Type) bool {
 		return true
 	}
 	if o, ok := want.(*Optional); ok {
-		if g, ok := got.(*Optional); ok {
+		if g, ok := got.(*Optional); ok && optDepth(want) == optDepth(got) {
 			return elemConverts(o.Elem, g.Elem)
 		}
-		return elemConverts(o.Elem, got)
+		return optDepth(want) > optDepth(got) && elemConverts(o.Elem, got)
 	}
 	return convertible(want, got)
 }
@@ -821,6 +827,9 @@ func (c *checker) meetsConstraints(p *TypeParam, t Type, at ast.Node, callee str
 	}
 	for _, i := range p.Ifaces {
 		if i.abstract {
+			if !c.coreArgsBound(i, bound, at, callee) {
+				return false
+			}
 			if j, ok := c.substType(i, bound).(*Interface); ok {
 				i = j
 			}
@@ -832,6 +841,12 @@ func (c *checker) meetsConstraints(p *TypeParam, t Type, at ast.Node, callee str
 				hint = fmt.Sprintf("declare it: struct %s: %s", s.Name, i.Name)
 			case *Enum:
 				hint = fmt.Sprintf("declare it: enum %s: %s", s.Name, i.Name)
+			case *List:
+				if _, opt := s.Elem.(*Optional); opt && coreIface(i, "Iterable") {
+					hint = "a list of optionals isn't an Iterable, since nil from next() ends the loop"
+				} else if coreIface(i, "Iterable") {
+					hint = fmt.Sprintf("leave the type arguments out, or write %s for %s; a list is used as one", i.Name, p.Name)
+				}
 			}
 			c.errorAt(at, hint, "%s needs %s to implement %s, but %s doesn't", callee, p.Name, i.Name, t)
 			return false
@@ -874,7 +889,7 @@ func (c *checker) substType(t Type, bound map[*TypeParam]Type) Type {
 	case *Set:
 		return &Set{Elem: c.substType(t.Elem, bound)}
 	case *Optional:
-		return optionalOf(c.substType(t.Elem, bound))
+		return &Optional{Elem: c.substType(t.Elem, bound)}
 	case *Future:
 		return &Future{Elem: c.substType(t.Elem, bound), Throws: t.Throws}
 	case *Channel:

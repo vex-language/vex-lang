@@ -241,7 +241,7 @@ func (l *lexer) closesTypeArgs() bool {
 				// which the parser reports.
 				return prev.End == t.Pos.Offset || i > 1 && (l.toks[i-2].Kind == Colon || l.toks[i-2].Kind == Arrow)
 			}
-		case Ident, LBracket, RBracket, Colon, Comma, Question, Fn, Async, LParen, RParen, Arrow, Dot, Throws, LBrace, RBrace:
+		case Ident, LBracket, RBracket, Colon, Comma, Question, QuestionQuestion, Fn, Async, LParen, RParen, Arrow, Dot, Throws, LBrace, RBrace:
 		default:
 			return false
 		}
@@ -658,7 +658,7 @@ func (l *lexer) singleQuoted() {
 	end := strings.IndexAny(l.src[start+1:], "'\n")
 	if end < 0 || l.src[start+1+end] != '\'' {
 		l.pos++
-		l.errorAt(start, 1, `strings use double quotes: "text"`, "unexpected character '")
+		l.errorAt(start, 1, `strings use double quotes: "text"`, "unexpected single quote")
 		return
 	}
 	l.pos = start + end + 2

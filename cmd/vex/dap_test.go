@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -74,11 +73,18 @@ type dapClient struct {
 }
 
 func newDAPClient(t *testing.T) *dapClient {
+	return dapClientFor(t, func(in io.Reader, out io.Writer) {
+		dap.Serve(in, out, dap.Options{Build: buildForDebugger})
+	})
+}
+
+// Returns a client of the adapter that [serve] runs.
+func dapClientFor(t *testing.T, serve func(in io.Reader, out io.Writer)) *dapClient {
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	c := &dapClient{t: t, in: inW, notify: make(chan struct{}, 1)}
 	go func() {
-		dap.Serve(inR, outW, dap.Options{Build: buildForDebugger})
+		serve(inR, outW)
 		outW.Close()
 	}()
 	go func() {
@@ -207,9 +213,6 @@ func (c *dapClient) stopped() (float64, string) {
 }
 
 func TestDAP(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the debug adapter's test needs lldb on macOS or Linux")
-	}
 	if _, err := exec.LookPath("lldb"); err != nil {
 		dapSkip(t, "no lldb to debug with")
 	}
@@ -346,9 +349,6 @@ func TestDAP(t *testing.T) {
 // Debugging with "test" runs the tests in the debugged process, so a
 // breakpoint inside one is hit.
 func TestDAPTest(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the debug adapter's test needs lldb on macOS or Linux")
-	}
 	if _, err := exec.LookPath("lldb"); err != nil {
 		dapSkip(t, "no lldb to debug with")
 	}
@@ -395,9 +395,6 @@ func TestDAPTest(t *testing.T) {
 }
 
 func TestDAPPause(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("pausing needs lldb on macOS or Linux")
-	}
 	if _, err := exec.LookPath("lldb"); err != nil {
 		dapSkip(t, "no lldb to debug with")
 	}

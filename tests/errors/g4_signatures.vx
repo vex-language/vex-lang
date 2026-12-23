@@ -40,7 +40,6 @@ fn main(args: [string]) -> int {
 // error: 4:5: 'Error' is the built-in error type and can't be used as a field name
 // error: 5:5: 'self' can't be used as a field name
 // error: 8:18: parameter 'a' is declared twice
-// error: 8:18: 'a' is already declared on line 8
 // error: 10:18: parameters of export functions can't be internal
 // error: 14:20: setter 'degrees' takes string, but its getter returns int
 // error: 17:13: Channel needs a type argument

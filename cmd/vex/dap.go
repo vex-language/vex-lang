@@ -2,15 +2,18 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/vex-language/vex-lang/compiler/cc"
 	"github.com/vex-language/vex-lang/compiler/codegen"
 	"github.com/vex-language/vex-lang/compiler/dap"
+	"github.com/vex-language/vex-lang/compiler/modules"
 )
 
 const dapHelp = `Runs the Vex debug adapter, which an editor starts and talks to over
@@ -34,8 +37,16 @@ Launch arguments:
                     another in the debugged process, without a time limit
 
 It needs lldb with Python, such as that of Xcode's command line tools on
-macOS or the lldb package on Linux; VEX_LLDB names another one. Pausing a
-running program isn't supported on Windows.
+macOS, the lldb package on Linux or LLVM-MinGW on Windows; VEX_LLDB names
+another one.
+
+To see why a session misbehaves, the adapter can log every message between
+the editor, itself and lldb: the breakpoints and whether they were verified,
+where and why the program stopped, and lines lldb printed. Set
+VEX_DAP_TRACE to a file to append to, or to "stderr", or pass --trace with
+the same. The log holds the launch arguments, the environment given in them
+and the program's output, so look it over before sharing it. In VS Code, set
+"vex.env": { "VEX_DAP_TRACE": "/tmp/vex-dap.log" }.
 
 In VS Code, the Vex extension (editors/vscode) registers the "vex" debug
 type; a launch.json configuration:
@@ -53,11 +64,38 @@ In Neovim with nvim-dap:
 `
 
 func runDAP(args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 {
-		fmt.Fprintln(stderr, "Usage: vex dap")
+	return serveDAP(args, os.Stdin, stdout, stderr)
+}
+
+// Runs the debug adapter for the command line [args], reading requests from
+// [in].
+func serveDAP(args []string, in io.Reader, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("dap", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	to := fs.String("trace", os.Getenv("VEX_DAP_TRACE"), "")
+	if fs.Parse(args) != nil || fs.NArg() > 0 {
+		fmt.Fprintln(stderr, "Usage: vex dap [--trace <file | stderr>]")
 		return exitUsage
 	}
-	if err := dap.Serve(os.Stdin, stdout, dap.Options{Build: buildForDebugger}); err != nil {
+	opts := dap.Options{Build: buildForDebugger}
+	switch *to {
+	case "":
+	case "stderr":
+		opts.Trace = stderr
+	default:
+		// The log can hold secrets from the launch environment.
+		f, err := os.OpenFile(*to, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+		if err != nil {
+			fmt.Fprintf(stderr, "vex dap: can't open the trace file: %v\n", err)
+			return exitError
+		}
+		defer f.Close()
+		opts.Trace = f
+	}
+	if opts.Trace != nil {
+		fmt.Fprintf(opts.Trace, "vex dap %s, process %d, %s\n", modules.Version(), os.Getpid(), time.Now().Format(time.RFC3339))
+	}
+	if err := dap.Serve(in, stdout, opts); err != nil {
 		fmt.Fprintf(stderr, "vex dap: %v\n", err)
 		return exitError
 	}

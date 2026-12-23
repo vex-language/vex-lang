@@ -13,7 +13,6 @@ type build struct {
 	// The element type of a list, or the key and value types of a map;
 	// nil until known.
 	elem, key, value Type
-	count            int
 }
 
 // Checks a literal whose elements are the statements of [body], or a
@@ -33,17 +32,11 @@ func (c *checker) collection(lit ast.Expr, body *ast.Block, want Type, isMap boo
 	c.buildBlock(body, b)
 	if b.isMap {
 		if b.key == nil || b.value == nil {
-			if b.count == 0 {
-				c.errorAt(lit, "give the type, e.g. let m: [string: int] = [:]", "can't tell the type of this map")
-			}
 			return Invalid
 		}
 		return &Map{Key: b.key, Value: b.value}
 	}
 	if b.elem == nil {
-		if b.count == 0 {
-			c.errorAt(lit, "give the type, e.g. let xs: [int] = []", "can't tell the type of this list")
-		}
 		return Invalid
 	}
 	return &List{Elem: b.elem}
@@ -106,19 +99,12 @@ func (c *checker) buildStmt(s ast.Stmt, b *build) {
 
 // Checks the element [x] and adds its type to [b].
 func (c *checker) element(x ast.Expr, b *build) {
-	b.count++
 	switch x := x.(type) {
 	case *ast.SpreadExpr:
 		c.spread(x, b)
 		return
 	case *ast.MapEntry:
 		c.info.Types[x] = Void
-		if !b.isMap {
-			c.expr(x.Key, nil)
-			c.expr(x.Value, nil)
-			c.errorAt(x, "a list holds values, a map holds key: value pairs", "unexpected 'key: value' in a list")
-			return
-		}
 		kt := c.elemValue(x.Key, b.key)
 		c.entryType(&b.key, kt, x.Key, "map key")
 		if b.key != nil && b.key != Invalid && !mapKeyType(b.key) {
@@ -144,18 +130,27 @@ func (c *checker) elemValue(x ast.Expr, want Type) Type {
 	if !ok {
 		return c.expr(x, want)
 	}
-	_, optWant := want.(*Optional)
+	// `?v` adds v only when it has a value, so in a list of optionals it
+	// keeps one level: a nil int? is skipped by [int?] rather than added.
+	// A v with a level more than the elements loses that one.
+	elem, depth := want, optDepth(want)
 	if want != nil && want != Invalid {
-		want = optionalOf(want)
+		for o, ok := want.(*Optional); ok; o, ok = want.(*Optional) {
+			want = o.Elem
+		}
+		want = &Optional{Elem: want}
 	}
 	c.expr(e.X, want)
 	t := c.info.Types[e.X]
 	c.info.Types[e] = t
 	if o, ok := t.(*Optional); ok {
-		if optWant {
+		switch {
+		case depth == 0 || optDepth(t) > depth:
+			return o.Elem
+		case optDepth(t) == depth:
 			return t
 		}
-		return o.Elem
+		return elem
 	}
 	if t != Invalid && t != Void {
 		name := "it"
@@ -172,7 +167,7 @@ func (c *checker) elemValue(x ast.Expr, want Type) Type {
 func (c *checker) entryType(slot *Type, t Type, n ast.Expr, what string) {
 	switch {
 	case t == Void:
-		c.errorAt(n, "each line of a builder block adds its value; move calls without one out of the block", "this expression has no value to add")
+		c.errorAt(n, "each line of a builder block adds its value; move calls without one out of the block", "%s has no value to add", c.valueless(n))
 	case *slot == nil:
 		*slot = t
 	case !assignableType(*slot, t) && *slot != Invalid && t != Invalid:

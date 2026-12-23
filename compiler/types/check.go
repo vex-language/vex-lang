@@ -208,6 +208,10 @@ type checker struct {
 	// The type each catch receives, for instances of generic code whose
 	// calls don't throw.
 	catchTargets map[recvSite]Type
+	// The optional steps generic code takes on a type parameter.
+	typeParamSteps map[recvSite]bool
+	// The type arguments calls inferred as optionals.
+	inferred map[ast.Expr]string
 
 	// The closures that tear-offs stand for.
 	tearLits map[*ast.FuncLit]bool
@@ -288,6 +292,7 @@ func newChecker() *checker {
 			Throwing:        map[ast.Expr]Type{},
 			Spawns:          map[*ast.CallExpr]bool{},
 			Iterables:       map[*ast.ForStmt]*Interface{},
+			ListIterables:   map[*Interface]*Struct{},
 			Tries:           map[*ast.TryExpr]*Try{},
 			CallerLocations: map[*ast.CallerLocation]*ast.CallExpr{},
 		},
@@ -358,6 +363,9 @@ func (c *checker) mismatch(n ast.Node, want, got Type, what string) {
 	}
 	hint := c.wrapHint(n, want, got)
 	if hint == "" {
+		hint = c.nestingHint(n, want, got)
+	}
+	if hint == "" {
 		hint = conversionHint(want, got)
 	}
 	c.errorAt(n, hint, "%s", msg)
@@ -425,10 +433,27 @@ func elementHint(want, got Type, kind string) string {
 	return ""
 }
 
+// Returns how errors name the valueless expression [n]: the call, such
+// as `nothing()`, or "this expression".
+func (c *checker) valueless(n ast.Node) string {
+	if t, ok := n.(*ast.TryExpr); ok {
+		n = t.X
+	}
+	call, ok := n.(*ast.CallExpr)
+	if !ok {
+		return "this expression"
+	}
+	fn := c.file.Src[call.Fn.Pos().Offset:call.Fn.EndOffset()]
+	if len(call.Args) > 0 || call.Trailing != nil {
+		return fn + "(...)"
+	}
+	return fn + "()"
+}
+
 // Checks that a [got] value can be used where [want] is expected.
 func (c *checker) assignable(want, got Type, n ast.Node, what string) {
 	if got == Void {
-		c.errorAt(n, "", "this expression has no value")
+		c.errorAt(n, "", "%s has no value", c.valueless(n))
 		return
 	}
 	if !assignableType(want, got) {
@@ -614,11 +639,7 @@ func (c *checker) collect() {
 
 func (c *checker) declareStruct(sd *ast.StructDecl) {
 	s := &Struct{Name: sd.Name.Name, Module: c.mod, Decl: sd, identity: c.listsIdentity(sd.Interfaces)}
-	if c.reserved(sd.Name, "a struct") || c.ifaceTaken(sd.Name) {
-		return
-	}
-	if g := c.genStructs[s.Name]; g != nil {
-		c.errorAt(sd.Name, "", "%s '%s' is already declared on line %d", kindName(sd), s.Name, g.decl.Pos().Line)
+	if c.reserved(sd.Name, "a struct") || c.ifaceTaken(sd.Name, "a struct") {
 		return
 	}
 	if prev := c.structs[s.Name]; prev != nil {
@@ -636,7 +657,7 @@ func (c *checker) declareStruct(sd *ast.StructDecl) {
 func (c *checker) declareFunc(fd *ast.FuncDecl) {
 	f := &Func{Name: fd.Name.Name, Module: c.mod, Decl: fd}
 	c.info.FuncOf[fd] = f
-	if c.reserved(fd.Name, "a function") || c.ifaceTaken(fd.Name) {
+	if c.reserved(fd.Name, "a function") || c.ifaceTaken(fd.Name, "a function") {
 		return
 	}
 	switch {
@@ -788,25 +809,26 @@ func (c *checker) memberTaken(s *Struct, md *ast.FuncDecl) bool {
 	return false
 }
 
-// Reports, and returns true, if [id] names an interface.
-func (c *checker) ifaceTaken(id *ast.Ident) bool {
-	if i := c.interfaces[id.Name]; i != nil {
-		c.errorAt(id, "", "'%s' is already declared as an interface on line %d", id.Name, i.Decl.Pos().Line)
-		return true
+// Reports, and returns true, if [id], which declares [kind], names an
+// interface, an extern type or a typedef.
+func (c *checker) ifaceTaken(id *ast.Ident, kind string) bool {
+	var d ast.Node
+	var prev *ast.Ident
+	what := ""
+	switch name := id.Name; {
+	case c.interfaces[name] != nil:
+		d, prev, what = c.interfaces[name].Decl, c.interfaces[name].Decl.Name, "an interface"
+	case c.genIfaces[name] != nil:
+		d, prev, what = c.genIfaces[name].decl, c.genIfaces[name].decl.Name, "an interface"
+	case c.handles[name] != nil:
+		d, prev, what = c.handles[name].Decl, c.handles[name].Decl.Name, "an extern type"
+	case c.aliases[name] != nil:
+		d, prev, what = c.aliases[name].decl, c.aliases[name].decl.Name, "a typedef"
+	default:
+		return false
 	}
-	if g := c.genIfaces[id.Name]; g != nil {
-		c.errorAt(id, "", "'%s' is already declared as an interface on line %d", id.Name, g.decl.Pos().Line)
-		return true
-	}
-	if h := c.handles[id.Name]; h != nil {
-		c.errorAt(id, "", "'%s' is already declared as an extern type on line %d", id.Name, h.Decl.Pos().Line)
-		return true
-	}
-	if a := c.aliases[id.Name]; a != nil {
-		c.errorAt(id, "", "'%s' is already declared as a typedef on line %d", id.Name, a.decl.Pos().Line)
-		return true
-	}
-	return false
+	c.nameClash(id, kind, d, prev, what)
+	return true
 }
 
 // Resolves the parameter and result types of [f].
@@ -818,19 +840,6 @@ func (c *checker) signature(f *Func) {
 	if self := selfOf(f); self != nil {
 		saved := c.env
 		c.env = withSelf(c.env, self)
-		defer func() { c.env = saved }()
-	}
-	if len(f.Decl.TypeParams) > 0 && f.Decl.Accessor != ast.Method {
-		c.errorAt(f.Decl.TypeParams[0], "make it a method of a struct or enum", "accessors can't have their own type parameters")
-		env := map[string]Type{}
-		for n, t := range c.env {
-			env[n] = t
-		}
-		for _, tp := range f.Decl.TypeParams {
-			env[tp.Name.Name] = Invalid
-		}
-		saved := c.env
-		c.env = env
 		defer func() { c.env = saved }()
 	}
 	seen := map[string]bool{}
@@ -945,7 +954,12 @@ func (c *checker) typeOf(te ast.TypeExpr) Type {
 	case *ast.MapType:
 		return c.mapType(te)
 	case *ast.OptionalType:
-		return optionalOf(c.resolveType(te.Elem))
+		if inner, ok := te.Elem.(*ast.OptionalType); ok {
+			if _, ok := inner.Elem.(*ast.OptionalType); ok {
+				c.warnAt(te, "use an enum to name the cases", "an optional of an optional of an optional")
+			}
+		}
+		return &Optional{Elem: c.resolveType(te.Elem)}
 	case *ast.FuncType:
 		ft := &FuncType{Result: Void, Async: te.Async}
 		for _, p := range te.Params {
@@ -1336,6 +1350,10 @@ func (c *checker) funcBody(f *Func) {
 		c.info.Selves[f.Decl] = c.self
 	}
 	for i, p := range f.Decl.Params {
+		if _, twice := c.scope.vars[p.Name.Name]; twice {
+			// [checker.signature] has reported it.
+			continue
+		}
 		c.declare(p.Name, f.Params[i].Type, false, ParamVar)
 	}
 	if f.Generates() {
@@ -1455,7 +1473,11 @@ func (c *checker) stmt(s ast.Stmt) {
 	case *ast.LetStmt:
 		if s.Pattern != nil {
 			t := c.expr(s.Value, nil)
+			n := len(c.locals)
 			c.declPattern(s.Pattern, t, LocalVar, s.Mutable)
+			for _, l := range c.locals[n:] {
+				l.v.inferred = c.inferredFrom(s.Value)
+			}
 			break
 		}
 		var want Type
@@ -1464,15 +1486,18 @@ func (c *checker) stmt(s ast.Stmt) {
 		}
 		t := c.expr(s.Value, want)
 		if t == Void {
-			c.errorAt(s.Value, "", "this expression has no value to store")
+			c.errorAt(s.Value, "", "%s has no value to store", c.valueless(s.Value))
 			t = Invalid
 		}
+		from, fields := "", map[string]string(nil)
 		if want != nil {
 			c.assignable(want, t, s.Value, "")
 		} else {
 			want = t
+			from, fields = c.inferredFrom(s.Value), c.inferredFields(s.Value)
 		}
-		c.declare(s.Name, want, s.Mutable, LocalVar)
+		v := c.declare(s.Name, want, s.Mutable, LocalVar)
+		v.inferred, v.fields = from, fields
 	case *ast.AssignStmt:
 		c.assign(s)
 	case *ast.ExprStmt:
@@ -1495,7 +1520,7 @@ func (c *checker) stmt(s ast.Stmt) {
 			if f, ok := t.(*Future); ok && f.Throws != nil {
 				c.warnAt(s.X, "write try await to handle its error, or keep the future with let", "this future can fail, but nothing waits for it")
 			}
-		case *ast.AwaitExpr:
+		case *ast.AwaitExpr, *ast.SpreadExpr:
 		default:
 			c.errorAt(s.X, "store it with let, or remove it", "this value isn't used")
 		}
@@ -1826,9 +1851,17 @@ func (c *checker) forLoop(s *ast.ForStmt, body func()) {
 	if s.Index != nil {
 		c.declare(s.Index, Int, false, LoopVar)
 	}
-	c.declare(s.Elem, elem, false, LoopVar)
+	n := len(c.locals)
+	v := c.declare(s.Elem, elem, false, LoopVar)
 	if s.Pattern != nil {
 		c.declPattern(s.Pattern, elem, LoopVar, false)
+	}
+	if _, ok := s.Iter.(*ast.RangeExpr); !ok {
+		from := c.inferredFrom(s.Iter)
+		v.inferred = from
+		for _, l := range c.locals[n:] {
+			l.v.inferred = from
+		}
 	}
 	c.loops++
 	body()

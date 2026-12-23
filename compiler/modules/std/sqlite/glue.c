@@ -49,6 +49,14 @@
 // turn past it, so a line that keeps moving never runs out. A waiter also
 // gives up once its total wait passes the cap, the larger of 4 busy
 // timeouts and 30 seconds. Other processes still wait through SQLite's busy handler.
+//
+// BEGIN takes the turn even for a transaction that only reads. Taking it
+// at the first write instead would have a deferred transaction wait for
+// the turn while holding a read lock: in rollback-journal mode that keeps
+// the holder from committing until one of them times out, and in WAL mode
+// the write then fails with SQLITE_BUSY_SNAPSHOT whenever another writer
+// committed meanwhile. Reads meant to run beside writers run outside a
+// transaction.
 
 #ifdef _WIN32
 typedef SRWLOCK vxsql_mutex;
@@ -282,12 +290,14 @@ static char *vxsql_canonical(const char *path) {
                 wcsncpy(name, slash + 1, sizeof name / sizeof *name - 1);
                 name[sizeof name / sizeof *name - 1] = 0;
                 CharLowerW(name);
-                *slash = 0;
+                // A drive's root keeps its backslash, as C: alone names
+                // the drive's current folder.
+                slash[slash > w && slash[-1] == L':' ? 1 : 0] = 0;
                 char *dir = vxsql_final(w);
                 int m = WideCharToMultiByte(CP_UTF8, 0, name, -1, NULL, 0, NULL, NULL);
                 if (dir && m > 0 && (out = malloc(strlen(dir) + 1 + (size_t)m))) {
                     strcpy(out, dir);
-                    strcat(out, "\\");
+                    if (!dir[0] || dir[strlen(dir) - 1] != '\\') strcat(out, "\\");
                     WideCharToMultiByte(CP_UTF8, 0, name, -1, out + strlen(out), m, NULL, NULL);
                 }
                 free(dir);
@@ -309,9 +319,11 @@ static char *vxsql_canonical(const char *path) {
             dir[len ? len : 1] = 0;
             char *real = realpath(dir, NULL);
             free(dir);
-            if (real && (out = malloc(strlen(real) + strlen(slash) + 1))) {
+            // A folder ending in a slash is the root, which needs no other.
+            const char *name = real && real[strlen(real) - 1] == '/' ? slash + 1 : slash;
+            if (real && (out = malloc(strlen(real) + strlen(name) + 1))) {
                 strcpy(out, real);
-                strcat(out, slash);
+                strcat(out, name);
             }
             free(real);
             if (out) return out;
@@ -584,9 +596,15 @@ static void vxsql_turn_stmt_done(sqlite3_stmt *s) {
 
 // Release functions take the pointer as the runtime holds it.
 void vxsql_close(void *db) { sqlite3_close_v2(db); }
+// A write finalized before it finished holds SQLite's lock until then,
+// so its turn goes back after. A closed connection has no state left, and
+// one that has state outlives the statement.
 void vxsql_finalize(void *stmt) {
-    vxsql_turn_stmt_done(stmt);
+    sqlite3 *db = sqlite3_db_handle(stmt);
+    vxsql_conn *c = sqlite3_get_clientdata(db, VXSQL_CONN);
+    bool held = c && c->stmt == stmt;
     sqlite3_finalize(stmt);
+    if (held && sqlite3_get_autocommit(db)) vxsql_turn_give(db);
 }
 
 const char *vxsql_version(void) { return sqlite3_libversion(); }
@@ -703,7 +721,7 @@ int64_t vxsql_step(sqlite3_stmt *s) {
     }
     if (!c) c = sqlite3_get_clientdata(db, VXSQL_CONN);
     if (c && c->queue && c->depth > 0) {
-        if ((code & 0xFF) == SQLITE_BUSY) {
+        if ((code & 0xFF) == SQLITE_BUSY && strcmp(sqlite3_errmsg(db), sqlite3_errstr(SQLITE_BUSY)) == 0) {
             // This program's other writers wait in line, so the lock is
             // another process's, or a reader's in rollback-journal mode.
             snprintf(c->err, sizeof c->err, "another process, or a reader on another connection, holds the database lock on %s for longer than the busy timeout (%d ms)", sqlite3_db_filename(db, "main"), db->busyTimeout);
@@ -711,8 +729,10 @@ int64_t vxsql_step(sqlite3_stmt *s) {
         bool open = !sqlite3_get_autocommit(db);
         if (c->stmt == s ? code != SQLITE_ROW && !open : c->stmt == NULL && !open) {
             vxsql_turn_give(db);
-        } else if (c->stmt == s && open) {
-            // The write left a transaction open, which now holds the turn.
+        } else if (open && (c->stmt == s || was_auto)) {
+            // The write left a transaction open, or this statement opened
+            // one while an earlier write was stepped part way: the
+            // transaction holds the turn now, and COMMIT gives it back.
             c->stmt = NULL;
         }
     }
