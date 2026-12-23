@@ -503,7 +503,8 @@ typedef struct {
     size_t young_cap;          // the most young bytes a minor collection may find, 0 until measured
     double young_rates[8];     // nanoseconds per surviving young byte of the last VX_YOUNG_WINDOW minor collections
     double young_fixeds[8];    // nanoseconds of their other work: roots, remembered set, sweep
-    uint32_t young_rates_len, young_fixeds_len, young_at;
+    uint32_t young_rates_len, young_fixeds_len;
+    uint32_t young_rates_at, young_fixeds_at;  // the next sample each overwrites once full
     size_t demand;             // the most pages needed at a collection since the last major one
     char **chunks;             // the memory pages are cut from
     size_t chunks_len, chunks_cap;
@@ -2384,12 +2385,12 @@ VX_FN double vx_median(const double *xs, uint32_t n) {
 VX_FN void vx_young_note(const int64_t *phase, size_t survived) {
 #ifndef VX_FREESTANDING
     if (vx_gc_stress) return;
-    uint32_t at = vx_h.young_at++ % VX_YOUNG_WINDOW;
-    // Below this many survivors the trace time is mostly fixed costs.
+    // Below this many survivors the trace time is mostly fixed costs. Each
+    // array keeps its own ring, since rates skip such collections.
     if (survived >= ((size_t)256 << 10)) {
-        vx_h.young_rates[vx_h.young_rates_len < VX_YOUNG_WINDOW ? vx_h.young_rates_len++ : at] = (double)(phase[2] - phase[1]) / (double)survived;
+        vx_h.young_rates[vx_h.young_rates_len < VX_YOUNG_WINDOW ? vx_h.young_rates_len++ : vx_h.young_rates_at++ % VX_YOUNG_WINDOW] = (double)(phase[2] - phase[1]) / (double)survived;
     }
-    vx_h.young_fixeds[vx_h.young_fixeds_len < VX_YOUNG_WINDOW ? vx_h.young_fixeds_len++ : at] = (double)(phase[1] - phase[0]) + (double)(phase[3] - phase[2]);
+    vx_h.young_fixeds[vx_h.young_fixeds_len < VX_YOUNG_WINDOW ? vx_h.young_fixeds_len++ : vx_h.young_fixeds_at++ % VX_YOUNG_WINDOW] = (double)(phase[1] - phase[0]) + (double)(phase[3] - phase[2]);
     if (vx_h.young_rates_len == 0) return;
     double rate = vx_median(vx_h.young_rates, vx_h.young_rates_len), fixed = vx_median(vx_h.young_fixeds, vx_h.young_fixeds_len);
     if (rate <= 0) return;
@@ -2538,7 +2539,9 @@ VX_FN void vx_collect_now(void) {
         vx_h.major_next = vx_major_next_of(vx_heap_bytes);
     }
     phase[3] = vx_time_ns();
-    if (!major) vx_young_note(phase, vx_heap_bytes > old ? vx_heap_bytes - old : 0);
+    // The bytes traced, the survivors and the old objects scanned for them,
+    // are what the trace time measures.
+    if (!major) vx_young_note(phase, vx_h.gc_scanned - scanned);
     // The young objects may grow as large as the old ones before a minor
     // collection, but no larger than [young_cap].
     size_t budget = vx_heap_bytes > VX_GC_MIN ? vx_heap_bytes : VX_GC_MIN;
