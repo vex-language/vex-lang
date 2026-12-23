@@ -93,6 +93,25 @@ const minSamples = 6
 // the early one's before footprint growth is reported.
 const footprintRatio = 1.25
 
+// Growth of a counter, in bytes, at or under which no percentage is a
+// breach: resident memory moves by whole runs of pages between windows
+// with nothing leaking (net_load's floor drifted 460 KB in run
+// 51305312004), while the GC heap counters of these programs are small
+// (a live heap of about 130 KB) and steady between rounds, so a floor the
+// size of resident memory's would hide a heap that tripled.
+const (
+	memFloor  = 1 << 20
+	heapFloor = 64 << 10
+)
+
+// floorOf returns the floor of [metric].
+func floorOf(metric string) float64 {
+	if strings.HasSuffix(strings.TrimSuffix(metric, quietSuffix), "_kb") {
+		return memFloor
+	}
+	return heapFloor
+}
+
 // bytesOf returns a metric's value in bytes.
 func bytesOf(metric string, v float64) float64 {
 	if strings.HasSuffix(strings.TrimSuffix(metric, quietSuffix), "_kb") {
@@ -117,8 +136,8 @@ func percentile(v []float64, q float64) float64 {
 // rule 5):
 //
 //   - plateau: the 25th percentile of the quiet samples may grow by at
-//     most [bound] percent, and a growth of [floor] bytes or less is never
-//     a breach. Resident memory without quiet samples falls back to the
+//     most [bound] percent, and a growth within the counter's floor
+//     ([floorOf]) is never a breach. Resident memory without quiet samples falls back to the
 //     median; a GC heap counter without them is refused, since its samples
 //     under load move with a round's garbage;
 //   - footprint: the 95th percentile of the samples under load may grow by
@@ -126,7 +145,7 @@ func percentile(v []float64, q float64) float64 {
 //
 // Percentiles rather than peaks, since a peak depends on which of a
 // round's passing highs a sample happened to land on.
-func CheckPlateau(samples []Sample, early, late Window, bound, floor float64) ([]PlateauResult, error) {
+func CheckPlateau(samples []Sample, early, late Window, bound float64) ([]PlateauResult, error) {
 	if len(samples) == 0 {
 		return nil, errors.New("no samples")
 	}
@@ -167,7 +186,7 @@ func CheckPlateau(samples []Sample, early, late Window, bound, floor float64) ([
 		if quiet := all[key{k.p, k.m + quietSuffix}]; quiet != nil {
 			plateau, q, r.Stat = quiet, 25, "p25 quiet"
 		} else if !strings.HasSuffix(k.m, "_kb") {
-			noQuiet = append(noQuiet, k.p+" "+k.m)
+			noQuiet = append(noQuiet, k.m+" of "+k.p)
 			continue
 		}
 		r.EarlyCount, r.LateCount = min(len(busy.early), len(plateau.early)), min(len(busy.late), len(plateau.late))
@@ -179,6 +198,7 @@ func CheckPlateau(samples []Sample, early, late Window, bound, floor float64) ([
 		if r.EarlyPlateau > 0 {
 			r.Growth = (r.LatePlateau - r.EarlyPlateau) / r.EarlyPlateau * 100
 		}
+		floor := floorOf(k.m)
 		r.PlateauBreach = r.Growth > bound && bytesOf(k.m, r.LatePlateau-r.EarlyPlateau) > floor
 		r.EarlyP95, r.LateP95 = percentile(busy.early, 95), percentile(busy.late, 95)
 		r.FootprintBreach = r.LateP95 > r.EarlyP95*footprintRatio && bytesOf(k.m, r.LateP95-r.EarlyP95) > floor
@@ -193,7 +213,7 @@ func CheckPlateau(samples []Sample, early, late Window, bound, floor float64) ([
 	var problems []string
 	if len(noQuiet) > 0 {
 		sort.Strings(noQuiet)
-		problems = append(problems, "no quiet samples for a GC heap counter, which the soak's programs print after each round's collection: "+strings.Join(noQuiet, "; "))
+		problems = append(problems, "can't be checked: no quiet samples for "+strings.Join(noQuiet, ", ")+" (only resident memory may fall back to the median)")
 	}
 	if len(short) > 0 {
 		sort.Strings(short)
@@ -234,7 +254,6 @@ func plateauCmd(args []string) error {
 	earlyS := fs.String("early", "1h:2h", "early window")
 	lateS := fs.String("late", "4h:5h", "late window")
 	bound := fs.Float64("bound", 5, "largest growth allowed, in percent")
-	floor := fs.Float64("floor", 1<<20, "growth in bytes at or under which no percentage is a breach")
 	out := fs.String("out", "", "file to append breach records to")
 	fs.Parse(args)
 	if *path == "" {
@@ -257,7 +276,7 @@ func plateauCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	results, checkErr := CheckPlateau(samples, early, late, *bound, *floor)
+	results, checkErr := CheckPlateau(samples, early, late, *bound)
 	if c.workload == "" {
 		c.workload = "long-running"
 	}
@@ -268,7 +287,7 @@ func plateauCmd(args []string) error {
 			mark = "BREACH"
 			line := fmt.Sprintf("memory grew past the bound: %s %s", r.Program, r.Metric)
 			ex := fmt.Sprintf("plateau (%s): early %s %.0f, late %s %.0f, growth %.2f%%, bound %.2f%%, floor %.0f bytes (%d and %d samples)\n",
-				r.Stat, *earlyS, r.EarlyPlateau, *lateS, r.LatePlateau, r.Growth, *bound, *floor, r.EarlyCount, r.LateCount)
+				r.Stat, *earlyS, r.EarlyPlateau, *lateS, r.LatePlateau, r.Growth, *bound, floorOf(r.Metric), r.EarlyCount, r.LateCount)
 			recs = append(recs, c.record("plateau/"+r.Program, line, ex, false))
 		}
 		if r.FootprintBreach {

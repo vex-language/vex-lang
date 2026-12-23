@@ -190,7 +190,7 @@ func flat(n int, v float64) []float64 {
 // check runs rule 5 on [s] for a 5-hour job: hour 2 against hour 5.
 func check(t *testing.T, s []Sample) PlateauResult {
 	t.Helper()
-	res, err := CheckPlateau(s, mustWindow(t, "1h:2h"), mustWindow(t, "-1h:"), 5, 1<<20)
+	res, err := CheckPlateau(s, mustWindow(t, "1h:2h"), mustWindow(t, "-1h:"), 5)
 	if err != nil || len(res) != 1 {
 		t.Fatalf("res %+v err %v", res, err)
 	}
@@ -280,7 +280,7 @@ func TestPlateauRealNetLoadSeries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := CheckPlateau(s, mustWindow(t, "5m:10m"), mustWindow(t, "-5m:"), 5, 1<<20)
+	res, err := CheckPlateau(s, mustWindow(t, "5m:10m"), mustWindow(t, "-5m:"), 5)
 	// Its GC heap counters have no quiet samples and are refused.
 	if err == nil || !strings.Contains(err.Error(), "no quiet samples") {
 		t.Fatalf("GC heap counters without quiet samples weren't refused: %v", err)
@@ -300,25 +300,39 @@ func TestPlateauRealNetLoadSeries(t *testing.T) {
 	}
 }
 
-func TestPlateauRefusesGCCountersWithoutQuietSamples(t *testing.T) {
+func TestPlateauRefusesGCCountersWithoutQuiet(t *testing.T) {
 	s := samplesOf(flat(61, 5e6), 300)
 	for i := range s {
 		s[i].Metric = "heap_bytes"
 	}
-	_, err := CheckPlateau(s, mustWindow(t, "1h:2h"), mustWindow(t, "-1h:"), 5, 1<<20)
-	if err == nil || !strings.Contains(err.Error(), "no quiet samples") || !strings.Contains(err.Error(), "net_load heap_bytes") {
+	_, err := CheckPlateau(s, mustWindow(t, "1h:2h"), mustWindow(t, "-1h:"), 5)
+	if err == nil || !strings.Contains(err.Error(), "can't be checked: no quiet samples for heap_bytes of net_load") {
 		t.Fatalf("got %v", err)
 	}
 }
 
+func TestPlateauCatchesASmallLiveHeapTripling(t *testing.T) {
+	// A live heap of 130 KB growing to 400 KB is far under resident
+	// memory's floor, but not under the GC counters' 64 KiB.
+	var s []Sample
+	for i := 0; i <= 60; i++ {
+		v := 130e3 + 270e3*float64(i)/60
+		s = append(s, Sample{At: int64(i) * 300, Program: "p", Metric: "live_bytes", Value: v * 1.5})
+		s = append(s, Sample{At: int64(i)*300 + 1, Program: "p", Metric: "live_bytes.quiet", Value: v})
+	}
+	if r := check(t, s); !r.PlateauBreach {
+		t.Fatalf("130 KB to 400 KB of live heap passed: %+v", r)
+	}
+}
+
 func TestPlateauRefusesUnequalWindows(t *testing.T) {
-	if _, err := CheckPlateau(samplesOf(flat(600, 1), 300), mustWindow(t, "12h:24h"), mustWindow(t, "-24h:"), 5, 0); err == nil {
+	if _, err := CheckPlateau(samplesOf(flat(600, 1), 300), mustWindow(t, "12h:24h"), mustWindow(t, "-24h:"), 5); err == nil {
 		t.Fatal("windows of 12 and 24 hours were compared")
 	}
 }
 
 func TestPlateauRefusesTooFewSamples(t *testing.T) {
-	_, err := CheckPlateau(samplesOf(flat(10, 1), 300), mustWindow(t, "1h:2h"), mustWindow(t, "-1h:"), 5, 0)
+	_, err := CheckPlateau(samplesOf(flat(10, 1), 300), mustWindow(t, "1h:2h"), mustWindow(t, "-1h:"), 5)
 	if err == nil {
 		t.Fatal("a run too short to check passed")
 	}
