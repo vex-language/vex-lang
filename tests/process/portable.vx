@@ -1,0 +1,196 @@
+// vex:process on every system it starts programs on, Windows included:
+// the program starts itself as the child, so no other program is needed.
+// Run with its own path as the only argument.
+import "vex:fs"
+import "vex:os"
+import "vex:process"
+import "vex:time"
+
+/// Runs as the child [mode] names, with [rest] as its arguments.
+async fn child(mode: string, rest: [string]) throws {
+    match mode {
+        "args" => {
+            for a in rest {
+                println("[{a}]")
+            }
+        }
+        "echo" => println(rest.join(" "))
+        "fail" => {
+            os.stderr.writeln("oops")
+            os.exit(3)
+        }
+        "exit" => os.exit(int.parse(rest[0]) ?? 1)
+        "cat" => {
+            var line = input()
+            while line != "" {
+                println("got {line}")
+                line = input()
+            }
+        }
+        "count" => {
+            var n = 0
+            var line = input()
+            while line != "" {
+                n += line.len + 1
+                line = input()
+            }
+            println(n)
+        }
+        "big" => {
+            os.stdout.write("a".repeat(300000))
+            os.stderr.write("b".repeat(400000))
+            println("done")
+        }
+        "sleep" => await time.sleep(10000)
+        "env" => {
+            println(os.env("GREETING") ?? "-")
+            let parts = (try os.cwd()).replace("\\", "/").split("/")
+            println(parts[parts.len - 1])
+        }
+        "clean" => println(os.env("ONLY") ?? "-", os.env("GREETING") ?? "-", os.env("VEX_PROCESS_MARK") ?? "-")
+        "printf" => os.stdout.write("a\nb\r\nlast")
+        _ => {}
+    }
+}
+
+async fn ticker(n: int) -> int {
+    for _ in 0..n {
+        await time.sleep(1)
+    }
+    return n
+}
+
+/// Returns the folder that holds the file [path].
+fn folderOf(path: string) -> string {
+    var cut = -1
+    for i, b in path.toBytes() {
+        if b == 0x2f || b == 0x5c {
+            cut = i
+        }
+    }
+    return if cut < 0 { "." } else { path.toBytes()[0..cut].decodeUtf8() ?? "." }
+}
+
+async fn main() throws {
+    let a = os.args()
+    if a.len >= 2 && a[0] == "child" {
+        try await child(a[1], a[2..])
+        return
+    }
+    let me = a[0]
+    let work = folderOf(me) + "/work"
+    try fs.makeDir(work)
+    os.setEnv("VEX_PROCESS_MARK", "set")
+
+    // Arguments reach the program as they are: spaces, quotes, backslashes
+    // and characters a shell would expand.
+    let args = try await process.output([me, "child", "args", "two words", "", "a\"b", "back\\slash\\", "end\\\\", "\\\"q\\\"", "tab\there", "$HOME", "%PATH%", "é 漢"])
+    print(args.stdout)
+    println(args.status, args.success)
+
+    // Exit codes and the error stream.
+    let failed = try await process.output([me, "child", "fail"])
+    println(failed.stderr.trim(), failed.status.code, failed.success)
+    println((try await process.output([me, "child", "exit", "42"])).status)
+
+    // stdin piped to the child, read back line by line while other tasks
+    // run.
+    let cat = try process.start([me, "child", "cat"], stdin: .pipe, stdout: .pipe)
+    println(cat.pid > 0)
+    let ticks = ticker(3)
+    try await cat.stdin.writeString("first\nsecond\n")
+    cat.stdin.close()
+    for await line in cat.stdout.lines() {
+        println("cat: {line}")
+    }
+    println(await cat.wait(), await ticks)
+
+    // More output on both streams than a pipe holds.
+    let big = try await process.output([me, "child", "big"])
+    println(big.stdoutBytes.len, big.stderrBytes.len, big.success)
+
+    // Input larger than a pipe holds, written while the program reads it.
+    let data = ("x".repeat(99) + "\n").repeat(5000).toBytes()
+    let counted = try await process.output([me, "child", "count"], stdin: data)
+    println(counted.stdout.trim())
+
+    // kill asks the program to stop.
+    let sleeper = try process.start([me, "child", "sleep"])
+    println(sleeper.hasExited)
+    sleeper.kill()
+    println(await sleeper.wait(), sleeper.hasExited)
+    sleeper.kill()
+
+    // A timeout leaves the program running until it is killed.
+    let slow = try process.start([me, "child", "sleep"])
+    println(await time.timeout(slow.wait(), 20) == nil)
+    slow.kill(.kill)
+    println(await slow.wait())
+    try await process.output([me, "child", "sleep"], timeoutMs: 20) catch e {
+        println(e)
+    }
+
+    // The environment is added to, or replaced, and the folder chosen.
+    let env = try await process.output([me, "child", "env"], dir: work, env: ["GREETING": "hi"])
+    print(env.stdout)
+    print((try await process.output([me, "child", "clean"], env: ["GREETING": "hi"])).stdout)
+    print((try await process.output([me, "child", "clean"], env: ["ONLY": "this"], clearEnv: true)).stdout)
+
+    // Reading line by line, and in pieces to the end.
+    let p = try process.start([me, "child", "printf"], stdout: .pipe, stderr: .discard)
+    println(try await p.stdout.readLine() ?? "-", try await p.stdout.readLine() ?? "-", try await p.stdout.readLine() ?? "-", try await p.stdout.readLine() ?? "end")
+    await p.wait()
+    let q = try process.start([me, "child", "echo", "chunk"], stdout: .pipe)
+    var chunks = 0
+    for await c in q.stdout.incoming() {
+        chunks += c.len
+    }
+    println(chunks, try await q.stdout.readAll())
+
+    // Writing to a program that has exited, and streams that aren't piped.
+    let gone = try process.start([me, "child", "exit", "0"], stdin: .pipe)
+    await gone.wait()
+    try await gone.stdin.write(Bytes(count: 100000)) catch e {
+        println(e)
+    }
+    let quiet = try process.start([me, "child", "exit", "0"])
+    try await quiet.stdout.read() catch e {
+        println(e)
+    }
+    try await quiet.stdin.writeString("x") catch e {
+        println(e)
+    }
+    await quiet.wait()
+    let closed = try process.start([me, "child", "sleep"], stdout: .pipe)
+    closed.stdout.close()
+    try await closed.stdout.read() catch e {
+        println(e)
+    }
+    closed.kill()
+    await closed.wait()
+
+    // Programs that can't start.
+    try process.start(["no-such-program-anywhere"]) catch e {
+        println(e)
+    }
+    try fs.write(work + "/notprog", "not a program\n")
+    try process.start(["./notprog"], dir: work) catch e {
+        println(e)
+    }
+    try process.start([me], dir: "/no/such/folder") catch e {
+        println(e)
+    }
+
+    // Many at once.
+    var runs: [Future<process.Output, process.ProcessError>] = []
+    for n in 1..=20 {
+        runs.push(process.output([me, "child", "echo", "{n}"]))
+    }
+    var total = 0
+    for r in runs {
+        total += int.parse((try await r).stdout.trim()) ?? 0
+    }
+    println(total)
+    try fs.remove(work + "/notprog")
+    try fs.remove(work)
+}

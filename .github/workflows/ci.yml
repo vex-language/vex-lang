@@ -206,6 +206,9 @@ jobs:
         run: go test -count=1 -timeout 20m ./...
       - name: Run 200 random programs with known output
         run: go test -count=1 ./tests -run TestGeneratedPrograms -programs 200
+      # Named, so the log shows each vex:process test ran rather than skipped.
+      - name: Start programs with vex:process
+        run: go test -count=1 -v ./tests -run 'TestProcessEverywhere|TestStartWhileReadingInput|TestExamples/process'
       - name: Run 100 random map programs against a model
         run: go test -count=1 ./tests -run TestMapOperations -maps 100
 

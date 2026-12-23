@@ -327,6 +327,10 @@ func (p *Program) CCOptions() cc.Options {
 			p.addNet(n)
 		case m.Name == "process":
 			addC(n, "std/process")
+			if p.Target.OS == "windows" {
+				// The loop waits for a child's streams through sockets.
+				n.LinkArgs = append(n.LinkArgs, "-lws2_32")
+			}
 		case m.Name == "sqlite":
 			n.Libraries = append(n.Libraries, sqliteLibrary())
 		case m.Name == "storage":
