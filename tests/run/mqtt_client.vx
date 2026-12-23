@@ -21,6 +21,8 @@ struct Session {
 struct Broker {
     let listener: net.Listener
     sessions: [Session] = []
+    /// Sessions whose connection closed, kept for their logs.
+    closed: [Session] = []
     retained: [string: mqtt.Message] = [:]
     received2: Set<int> = Set<int>()
     nextId = 1
@@ -41,6 +43,46 @@ struct Broker {
             }
         }
         return found
+    }
+
+    /// Returns what the broker received from the client [id] over all its
+    /// sessions, closed ones included, in the order they connected.
+    fn logs(id: string) -> [string] {
+        var all: [Session] = []
+        for s in closed {
+            if s.id == id {
+                all.push(s)
+            }
+        }
+        for s in sessions {
+            if s.id == id {
+                all.push(s)
+            }
+        }
+        all.sort(by: fn(a, b) => a.number < b.number)
+        var out: [string] = []
+        for s in all {
+            for line in s.log {
+                out.push(line)
+            }
+        }
+        return out
+    }
+
+    /// Returns how many times the client [id] connected.
+    fn connectionsOf(id: string) -> int {
+        var n = 0
+        for s in closed {
+            if s.id == id {
+                n += 1
+            }
+        }
+        for s in sessions {
+            if s.id == id {
+                n += 1
+            }
+        }
+        return n
     }
 
     /// Returns the oldest session of the client [id].
@@ -100,6 +142,7 @@ struct Broker {
         var buf = Bytes()
         defer {
             socket.close()
+            closed.push(s)
             sessions.removeWhere { it.number == s.number }
         }
         while true {
@@ -274,7 +317,9 @@ async fn main() throws {
     try await publisher.publish("sensors/temp", "21".toBytes(), qos: 1, retain: true)
 
     // A subscriber gets the retained message, then QoS 0, 1 and 2.
-    let sub = mqtt.Client(host: "127.0.0.1", port: port, clientId: "sub")
+    // No pings, so a starved run can't reconnect it (and these steps take
+    // no longer than its default keep-alive otherwise).
+    let sub = mqtt.Client(host: "127.0.0.1", port: port, clientId: "sub", keepAlive: 0)
     try await sub.connect()
     var got: [string] = []
     let reading = collect(sub, got)
@@ -343,10 +388,12 @@ async fn main() throws {
     let pinger = mqtt.Client(host: "127.0.0.1", port: port, clientId: "pinger", keepAlive: 3)
     var pingStatus: [string] = []
     let pingWatch = statuses(pinger, pingStatus)
+    // Timed from before connect(): a starved task resumes from connect()
+    // late, which would make the wait look shorter than it was.
+    let connecting = time.nanos()
     try await pinger.connect()
-    let connected = time.nanos()
     await until("the first ping") { (broker.session("pinger")?.pings ?? 0) >= 1 }
-    let pingDelay = (time.nanos() - connected) / 1000000
+    let pingDelay = (time.nanos() - connecting) / 1000000
     println("first ping after the keep-alive: {pingDelay >= 2500}")
     broker.silent.insert("pinger")
     await until("the reconnect") { pingStatus.len >= 3 }
@@ -386,7 +433,7 @@ async fn main() throws {
     await resend.disconnect()
 
     let acks = ["puback", "pubrec", "pubrel", "pubcomp"]
-    println("subscriber acks: {broker.session("sub")?.log?.filter { acks.contains(it) }}")
+    println("subscriber acks: {broker.logs("sub").filter { acks.contains(it) }}, connections: {broker.connectionsOf("sub")}")
     println("publisher log:")
     for line in broker.session("pub")?.log ?? [] {
         println("  {line}")
