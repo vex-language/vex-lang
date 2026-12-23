@@ -3,11 +3,14 @@
 //	go run ./tools/soak record -workload W -lane L -log out.json -out records.jsonl
 //	go run ./tools/soak plateau -samples mem.csv -early 1h-2h -late 4h-5h -bound 5 -out records.jsonl
 //	go run ./tools/soak ledger -records dir -known tools/soak/known.txt [-dry]
+//	go run ./tools/soak note -workload W -test T -line L [-excerpt file] -out records.jsonl
 //
 // record reads the output of `go test -json` and writes one record per
 // failing test, with a signature that ignores addresses, numbers, paths
 // and durations, so the same failure on another day or platform matches.
 // plateau checks a program's memory samples against the soak's rule 5.
+// note records a failure the harness found outside go test, such as a
+// long-running program that stopped.
 // ledger opens a `soak` issue for each new signature and comments on the
 // issue of one seen before; it never closes or classifies an issue.
 package main
@@ -46,7 +49,7 @@ type Record struct {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: soak record|plateau|ledger [flags]")
+		fmt.Fprintln(os.Stderr, "usage: soak record|plateau|ledger|note [flags]")
 		os.Exit(2)
 	}
 	var err error
@@ -57,6 +60,8 @@ func main() {
 		err = plateauCmd(os.Args[2:])
 	case "ledger":
 		err = ledgerCmd(os.Args[2:])
+	case "note":
+		err = noteCmd(os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
@@ -147,6 +152,28 @@ func recordCmd(args []string) error {
 		return breachError{fmt.Sprintf("%d failure(s)", len(recs))}
 	}
 	return nil
+}
+
+func noteCmd(args []string) error {
+	fs := flag.NewFlagSet("note", flag.ExitOnError)
+	c := contextFlags(fs)
+	test := fs.String("test", "", "what failed")
+	line := fs.String("line", "", "the failure, in one line")
+	excerptPath := fs.String("excerpt", "", "file holding the details, if any")
+	out := fs.String("out", "", "file to append the record to")
+	fs.Parse(args)
+	if c.workload == "" || *test == "" || *line == "" || *out == "" {
+		return errors.New("note needs -workload, -test, -line and -out")
+	}
+	excerpt := ""
+	if *excerptPath != "" {
+		b, err := os.ReadFile(*excerptPath)
+		if err != nil {
+			return err
+		}
+		excerpt = string(b)
+	}
+	return appendRecords(*out, []Record{c.record(*test, *line, excerpt, false)})
 }
 
 func appendRecords(path string, recs []Record) error {
