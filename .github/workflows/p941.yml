@@ -1,0 +1,28 @@
+name: p941
+on:
+  push:
+    branches: ['ci-throwaway/p941']
+permissions:
+  contents: read
+env:
+  VEX_TEST_ARTIFACTS: ${{ github.workspace }}/test-artifacts
+jobs:
+  planted:
+    name: planted golden failure
+    runs-on: ubuntu-24.04
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test hello against a planted .out
+        run: go test -count=1 -run '^TestExamples$/^hello$' ./tests
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
