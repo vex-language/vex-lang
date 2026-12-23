@@ -51,6 +51,14 @@ and the pull request shows the table before and after. See [bench/README.md](ben
 
 A change to the runtime, code generation or the collector also passes its tests under the sanitizers and under `VEX_GC_STRESS=1 VEX_GC_VERIFY=1`, as the sanitizers job in [.github/workflows/ci.yml](.github/workflows/ci.yml) does. A bug found by fuzzing or review gets its regression test in the same pull request: a minimized seed in `tests/testdata/fuzz/` or a case in `tests/run` or `tests/errors`.
 
+## Bots
+
+- **Labeler**: labels each pull request by the paths it changes (`.github/labeler.yml`), and adds `needs audit` when it is opened. `area: gc` is added by hand.
+- **Dependabot**: weekly updates of GitHub Actions, Go modules, the VS Code extension's npm packages and the JetBrains plugin's Gradle build, labelled `dependencies`, with minor and patch updates grouped.
+- **CodeQL**: analyzes the Go code and the C runtime and standard library every week and on each pull request; results are in the Security tab.
+- **Welcome**: a short note on a contributor's first issue and first pull request.
+- Security: secret scanning blocks pushes that contain secrets, and vulnerabilities can be reported privately from the Security tab.
+
 ## Code style
 
 - Go code is formatted with `gofmt`, Vex code with `vex fmt`.
