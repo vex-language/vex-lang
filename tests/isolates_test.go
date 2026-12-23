@@ -55,6 +55,11 @@ func TestIsolateDeepValues(t *testing.T) {
 	opts.Sanitize = []string{"address", "undefined"}
 	sanitized := filepath.Join(t.TempDir(), "deep-sanitized")
 	if err := cc.CompileWith(src, sanitized, opts); err != nil {
+		// CI sets VEX_ASAN_REQUIRED where ASan must work, so that the
+		// sanitized runs below can't be skipped there unnoticed.
+		if os.Getenv("VEX_ASAN_REQUIRED") != "" {
+			t.Fatalf("VEX_ASAN_REQUIRED is set, but the sanitized build failed: %v", err)
+		}
 		t.Skipf("no sanitizers: %v", err)
 	}
 	moved := run(sanitized, "VEX_DEEP_COUNT=30000")
@@ -70,4 +75,5 @@ func TestIsolateDeepValues(t *testing.T) {
 	if got := run(sanitized, "VEX_GC_STRESS=400000", "VEX_GC_VERIFY=1"); got != string(want) {
 		t.Errorf("sanitized build under VEX_GC_STRESS and VEX_GC_VERIFY\n--- got\n%s--- want\n%s", got, want)
 	}
+	t.Logf("the sanitized build ran under VEX_GC_STRESS and VEX_GC_VERIFY")
 }
