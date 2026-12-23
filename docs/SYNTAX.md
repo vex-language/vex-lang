@@ -3530,8 +3530,45 @@ for line in lines {
 - `xs?[i]` is nil when `xs` is nil, and otherwise `xs[i]`: an index out of range still stops the program. On a map, `m?[k]` is nil when the map is nil or the key is missing.
 - `a?.b = c`, `a?.b.c = c`, `a?[i] = c` and compound forms such as `a?.n += 1` assign only when `a` isn't nil. `a` is read once, and when it is nil nothing happens and the right side isn't worked out, as in Swift. It means `if let t = a { t.b = c }`, so the usual rules apply to the assignment itself: the value must fit the field, a `let` field can't be changed, and `a` must be optional (`?.` on a plain value is an error: write `.`). With several links, as in `a?.b?.c = 1`, a nil at any of them stops the statement. `self` is never optional, so there is no `self?.x = ...`; a closure that holds an optional value writes `box?.x = ...` the same way.
 - There's no force unwrap: every optional is checked.
-- `?` comes last in a type: `[int?]` is a list of optional ints, and `[int]?` is an optional list. Write `(fn() -> int)?` for an optional function that returns a value; `fn()?` needs no parentheses.
+- `?` comes last in a type: `[int?]` is a list of optional ints, `[int]?` is an optional list, and `int??` is an optional of an `int?` (see Nested optionals below). Write `(fn() -> int)?` for an optional function that returns a value; `fn()?` needs no parentheses.
 - Optionals print as their value or `nil`.
+
+**Nested optionals.** An optional of an optional keeps both levels, as in Swift: `int??` is "no value", a value that is `nil`, or a value that is an int. It comes up when a type parameter is itself optional: `xs.first` on an `[int?]`, `random.pick(xs)`, `prefs.getValue<int?>(key)`, a generic struct's `T?` field, or `Iterable<int?>`, whose `next()` gives an `int??` so that only the outer `nil` ends a loop.
+
+```swift
+fn wrap<T>(x: T) -> T? => x
+
+let xs: [int?] = [nil]
+let first = xs.first                      // int??: present, holding nil
+let none: int?? = nil                     // no value: the literal nil is the outer one
+
+if let v = first {                        // v is an int?, here nil
+    println(v ?? 0)
+}
+let n: int = first ?? nil ?? 0            // 0 for both levels
+let flat: int? = first ?? nil             // one nil for both
+```
+
+- Each operator opens one level. `if let` and `guard let` give the `int?` inside, `== nil` is true only when there is no value, and `??` gives an `int?`: write `x ?? nil ?? d` to reach an `int`.
+- `x?.name` needs `name` on the value one level down, so on a `T??` use `if let` or `(x ?? nil)?.name`.
+- A value with fewer levels than wanted is present: an `int?` used as an `int??` holds it, even when it is `nil`.
+- A bare `T` parameter takes the whole optional (`wrap(m)` with an `int?` is an `int??`), and a `T?` parameter takes one level off (`T` is `int`).
+- `try?` and `?.` don't add a level to a value that is already optional. In generic code, a step on a `T` keeps its level whatever `T` is.
+- `?v` in a list or map adds `v` only when it has a value: `[?v]` in an `[int?]` skips a `nil` rather than adding it.
+- Map values still can't be optional, since `m[k]` uses `nil` for a missing key.
+- A third level, `int???`, gives a warning; an enum names the cases better.
+
+Where an inferred type argument makes the nesting, code can type-check and still mean something else than it seems to, so it gets a warning: a `nil` test or `if let` on such a value, and `??` with a default that isn't optional.
+
+```swift
+let m: int? = nil
+if wrap(m) == nil {                       // warning: present, holding nil
+    println("never")
+}
+println(wrap(m) ?? 5)                     // warning: prints nil, not 5
+```
+
+Test both levels with `wrap(m) ?? nil == nil`, or write the type (`let r: int?? = wrap(m)`) to show the nesting is meant.
 
 ## Enums and match
 
