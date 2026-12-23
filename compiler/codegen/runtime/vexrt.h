@@ -499,6 +499,7 @@ typedef struct {
     size_t major_next;         // a major collection is due once gc_base passes this
     size_t minors;             // minor collections since the last major one
     size_t major_alloc;        // bytes allocated since the last major collection
+    size_t major_live;         // the heap the last major collection left
     size_t young_cap;          // the most young bytes a minor collection may find, 0 until measured
     double young_rates[8];     // nanoseconds per surviving young byte of the last VX_YOUNG_WINDOW minor collections
     double young_fixeds[8];    // nanoseconds of their other work: roots, remembered set, sweep
@@ -2298,10 +2299,39 @@ __attribute__((visibility("default"))) int64_t vex_test_young_note(int64_t trace
 }
 #endif
 
+// The least growth of the old objects that starts a major collection,
+// besides their doubling: a small heap that keeps growing then doesn't
+// take a major at each doubling, which a small young budget would make
+// it reach one by one. Phones, with less memory, take a smaller step.
+// Stage (b)'s incremental majors replace this rule (docs/design/gc.md).
+#ifndef VX_MAJOR_STEP_BYTES
+#if defined(VX_IOS) || defined(__ANDROID__)
+#define VX_MAJOR_STEP_BYTES ((size_t)4 << 20)
+#elif defined(VX_FREESTANDING)
+#define VX_MAJOR_STEP_BYTES ((size_t)0)
+#else
+#define VX_MAJOR_STEP_BYTES ((size_t)16 << 20)
+#endif
+#endif
+
+// Returns the size the old objects must reach for the next major
+// collection, after one left [heap] bytes: twice that, or [heap] plus
+// VX_MAJOR_STEP_BYTES when more, and never less than VX_GC_MIN.
+VX_FN size_t vx_major_next_of(size_t heap) {
+    size_t next = heap * 2 > heap + VX_MAJOR_STEP_BYTES ? heap * 2 : heap + VX_MAJOR_STEP_BYTES;
+    return next > VX_GC_MIN ? next : VX_GC_MIN;
+}
+
+#ifdef VX_TEST_HOOKS
+// For tests only: the size of the old objects that starts the next major
+// collection after one that left [heap] bytes.
+__attribute__((visibility("default"))) int64_t vex_test_major_next(int64_t heap) { return (int64_t)vx_major_next_of((size_t)heap); }
+#endif
+
 // Returns whether collection number [count] is major.
 VX_FN bool vx_major_due(size_t count) {
-    size_t live = vx_h.major_next / 2 > VX_GC_MIN ? vx_h.major_next / 2 : VX_GC_MIN;
-    bool stalled = vx_h.major_alloc >= 16 * live && vx_h.gc_base < vx_h.major_next / 2 + vx_h.major_next / 8;
+    size_t live = vx_h.major_live > VX_GC_MIN ? vx_h.major_live : VX_GC_MIN;
+    bool stalled = vx_h.major_alloc >= 16 * live && vx_h.gc_base < live + live / 4;
     return vx_gc_stress ? count % 4 == 0 || vx_h.major_next == 0 : vx_h.gc_base >= vx_h.major_next || stalled;
 }
 
@@ -2309,7 +2339,8 @@ VX_FN bool vx_major_due(size_t count) {
 // a minor collection marks only from the roots and the old objects written
 // since, so it doesn't trace the old objects again. A major collection
 // clears every mark first and traces everything, once the old objects
-// have doubled since the last one, or once 16 times the live heap after
+// have doubled since the last one and grown by at least
+// VX_MAJOR_STEP_BYTES ([vx_major_next_of]), or once 16 times the live heap after
 // it has been allocated while they grew by less than a quarter, so that
 // old objects that died are found even when the old objects stop growing.
 // The rule counts bytes, not minor collections, so a smaller young budget
@@ -2388,7 +2419,10 @@ VX_FN void vx_collect_now(void) {
     }
     vx_larges_len = vx_h.larges_sorted = kept;
     vx_h.gc_base = vx_heap_bytes;
-    if (major) vx_h.major_next = vx_heap_bytes * 2 > VX_GC_MIN ? vx_heap_bytes * 2 : VX_GC_MIN;
+    if (major) {
+        vx_h.major_live = vx_heap_bytes;
+        vx_h.major_next = vx_major_next_of(vx_heap_bytes);
+    }
     phase[3] = vx_time_ns();
     if (!major) vx_young_note(phase, vx_heap_bytes > old ? vx_heap_bytes - old : 0);
     // The young objects may grow as large as the old ones before a minor

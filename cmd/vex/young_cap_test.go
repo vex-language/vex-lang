@@ -52,3 +52,47 @@ int main(void) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// A heap that keeps growing takes a major collection once its old objects
+// have doubled and grown by at least the step, 16 MB on desktop, so one
+// smaller than the step doesn't take one at each doubling, which a small
+// young budget would otherwise make it reach one by one. Built with the
+// step set to 0, the old rule, a major comes at each doubling and the
+// test fails.
+func TestMajorStepWhileGrowing(t *testing.T) {
+	needCC(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("the C host uses POSIX calls")
+	}
+	flags := strings.TrimSpace(os.Getenv("VEX_CFLAGS") + " -DVX_TEST_HOOKS " + os.Getenv("VEX_TEST_MAJOR_STEP_FLAGS"))
+	t.Setenv("VEX_CFLAGS", flags)
+	dir := t.TempDir()
+	lib := buildLibrary(t, dir, libraryApp, "--archive")
+	exe := buildHost(t, dir, "host", `#include <stdint.h>
+#include <stdio.h>
+#include "app.h"
+
+int64_t vex_test_major_next(int64_t heap);
+
+int main(void) {
+    vex_start();
+    const int64_t mb = 1 << 20;
+    // After a major that left 4 MB, a heap that doubles to 8 and 16 MB
+    // takes none; at 20 MB it does. After one that left 64 MB, the
+    // doubling rules.
+    int64_t small = vex_test_major_next(4 * mb), large = vex_test_major_next(64 * mb);
+    printf("majors at 8 MB %d, 16 MB %d, 20 MB %d; after 64 MB at %lld MB\n",
+           8 * mb >= small, 16 * mb >= small, 20 * mb >= small, (long long)(large / mb));
+    vex_stop();
+    return 0;
+}
+`, lib, "-lm")
+	out, err := exec.Command(exe).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if got, want := lines[len(lines)-1], "majors at 8 MB 0, 16 MB 0, 20 MB 1; after 64 MB at 128 MB"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
