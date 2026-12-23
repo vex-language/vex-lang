@@ -589,3 +589,70 @@ func TestDAPTraceKeepsTheEnvironmentOut(t *testing.T) {
 		}
 	}
 }
+
+// lldb dies while starting the program, right after echoing the launch
+// command, which holds the program's environment encoded; prints a line
+// first, which the error must show.
+const dyingLLDB = `#!/usr/bin/env python3
+import base64, json, re, subprocess, sys, threading
+lldb = subprocess.Popen([sys.argv[1]] + sys.argv[2:], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+def pump():
+    for line in lldb.stdout:
+        sys.stdout.buffer.write(line)
+        sys.stdout.flush()
+threading.Thread(target=pump, daemon=True).start()
+for line in sys.stdin:
+    m = re.search(r'script vexdap\.run\(\d+, "([^"]*)"\)', line)
+    if m and json.loads(base64.b64decode(m.group(1))).get("cmd") == "launch":
+        sys.stdout.write("error: lldb gave up starting the program\n")
+        sys.stdout.write("(lldb) " + line)
+        sys.stdout.flush()
+        lldb.kill()
+        sys.exit(1)
+    lldb.stdin.write(line.encode())
+    lldb.stdin.flush()
+`
+
+// Checks that when lldb stops answering, the error the editor gets, made
+// of lldb's last lines, holds none of the program's environment.
+func TestDAPErrorKeepsTheEnvironmentOut(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the lldb wrapper is a Python script run by its #! line")
+	}
+	real, err := exec.LookPath("lldb")
+	if err != nil {
+		dapSkip(t, "no lldb to debug with")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		dapSkip(t, "no python3 for the lldb wrapper")
+	}
+	const secret = "vex-secret-77d2e0"
+	t.Setenv("VEX_SECRET", secret)
+	dir := t.TempDir()
+	wrapper := filepath.Join(dir, "lldb")
+	script := strings.Replace(dyingLLDB, "[sys.argv[1]] + sys.argv[2:]", "["+strconv.Quote(real)+"] + sys.argv[1:]", 1)
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("VEX_LLDB", wrapper)
+	path := writeFile(t, "fn main() {\n    println(\"hi\")\n}\n")
+	c := newDAPClient(t)
+	c.ok("initialize", map[string]any{"adapterID": "vex"})
+	if r := c.request("launch", map[string]any{"program": path}); r["success"] != true {
+		dapSkip(t, "lldb can't debug here: %v", r["message"])
+	}
+	c.event("initialized")
+	r := c.request("configurationDone", nil)
+	msg := fmt.Sprint(r["message"])
+	if r["success"] == true || !strings.Contains(msg, "lldb gave up starting the program") {
+		t.Fatalf("configurationDone = %v, want lldb's last lines as the error", r)
+	}
+	if strings.Contains(msg, secret) || strings.Contains(msg, "VEX_SECRET") {
+		t.Errorf("the error holds VEX_SECRET: %s", msg)
+	}
+	for _, run := range regexp.MustCompile(`[A-Za-z0-9+/]{24,}={0,2}`).FindAllString(msg, -1) {
+		if b, err := base64.StdEncoding.DecodeString(run); err == nil && strings.Contains(string(b), secret) {
+			t.Errorf("the error holds VEX_SECRET in base64: %s", msg)
+		}
+	}
+}
