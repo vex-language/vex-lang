@@ -42,7 +42,7 @@ jobs:
       - name: Install clang and the headers CI's test job uses
         if: matrix.language == 'c-cpp'
         run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y clang libssl-dev libsqlite3-dev libcurl4-openssl-dev
-      - uses: github/codeql-action/init@v3
+      - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -57,6 +57,6 @@ jobs:
             echo "built $p"
           done
           ls -la "$RUNNER_TEMP/out"
-      - uses: github/codeql-action/analyze@v3
+      - uses: github/codeql-action/analyze@v4
         with:
           category: /language:${{ matrix.language }}
