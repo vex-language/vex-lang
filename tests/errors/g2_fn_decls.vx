@@ -13,4 +13,4 @@ fn x
 // error: 5:21: only extern functions can take '...'
 // error: 6:22: throws comes before ->
 // error: 7:7: expected '->' before the return type, found ':'
-// error: 8:5: expected '(', found end of line
+// error: 8:5: expected '(' to start the parameters of x, found end of line

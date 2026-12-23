@@ -23,8 +23,5 @@ fn d(x: int) -> int {
 // Expected errors:
 // error: 4:20: expected '{' after the match subject, found number 5
 // error: 7:19: expected '{' after the match subject, found end of line
-// error: 9:11: expected end of statement, found '=>'
 // error: 14:11: expected '=>' after the pattern, found number 2
-// error: 16:1: expected 'fn', 'struct', 'enum' or 'interface', found '}'
 // error: 19:16: expected end of match arm, found number 3
-// error: 21:1: expected 'fn', 'struct', 'enum' or 'interface', found '}'

@@ -50,7 +50,7 @@ struct Counter {
 
 fn main() {}
 
-// error: 3:8: 'Pair' is already declared as a struct on line 6
+// error: 6:8: 'Pair' is already declared as a struct on line 3
 // error: 9:4: function 'run' is already declared on line 8
 // error: 12:4: function 'lift' is already declared on line 11
 // error: 17:4: 'Slot' is already declared as a struct on line 14

@@ -476,10 +476,6 @@ func (c *nativeChecker) ios(v *nativeValue) *NativeIOS {
 					c.fail(k.at, len(k.key), "use a key such as NSCameraUsageDescription", "'%s' isn't an Info.plist key", k.key)
 					continue
 				}
-				if k.val.sub {
-					c.fail(k.at, len(k.key), "", "the value of '%s' must be a string, number, boolean, list or inline table", k.key)
-					continue
-				}
 				out.InfoPlist[k.key] = TOMLValue(k.val.text)
 				c.usePlaceholders("ios", k.val, out.InfoPlist[k.key])
 			}

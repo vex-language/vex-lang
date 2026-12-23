@@ -54,7 +54,7 @@ func (k *Const) String() string {
 
 // Declares the top-level constant [d].
 func (c *checker) declareConst(d *ast.ConstDecl) {
-	if c.reserved(d.Name, "a constant") || c.ifaceTaken(d.Name) {
+	if c.reserved(d.Name, "a constant") || c.ifaceTaken(d.Name, "a constant") {
 		return
 	}
 	name := d.Name.Name
@@ -169,7 +169,7 @@ func (c *checker) checkConst(k *Const) {
 		return
 	}
 	if t == Void {
-		c.errorAt(k.Decl.Value, "", "this expression has no value to store in a %s", map[bool]string{true: "variable", false: "constant"}[k.Lazy])
+		c.errorAt(k.Decl.Value, "", "%s has no value to store in a %s", c.valueless(k.Decl.Value), map[bool]string{true: "variable", false: "constant"}[k.Lazy])
 		k.Type = Invalid
 		return
 	}

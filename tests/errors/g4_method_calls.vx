@@ -64,7 +64,7 @@ fn main() {
 
 // error: 17:9: 'step' is a field, not a method
 // error: 18:16: 'ratio' is a property, not a method
-// error: 35:16: static method parse can't call method 'label'
+// error: 35:16: method 'label' needs a Mood value, and static method parse has none
 // error: 45:7: 'value' isn't a static requirement of Maker
 // error: 46:7: 'create' is a static requirement
 // error: 50:13: Shape is an interface, so it can't be created

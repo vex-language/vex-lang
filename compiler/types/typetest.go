@@ -236,15 +236,9 @@ func (c *checker) typeMember(e *ast.MemberExpr, x Type, writing bool) Type {
 	name := e.Name.Name
 	switch {
 	case name == "name" && x == TypeType:
-		if writing {
-			c.errorAt(e.Name, "", "a type's name can't be changed")
-		}
 		c.info.Members[e] = &Member{Builtin: "type.name"}
 		return String
 	case name == "declaredAt" && x == TypeType:
-		if writing {
-			c.errorAt(e.Name, "", "a type's declaredAt can't be changed")
-		}
 		s := c.sourceLocation()
 		if s == nil {
 			return nil

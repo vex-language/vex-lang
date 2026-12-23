@@ -53,7 +53,7 @@ fn main() {}
 // error: 18:13: run waits for the whole loop, so async functions can't use it
 // error: 18:17: run needs a future, found int
 // error: 19:14: run waits for the whole loop, so async functions can't use it
-// error: 23:27: this expression has no value to return
+// error: 23:27: helper() has no value to return
 // error: 24:27: missing return value: the closure must return int
 // error: 29:16: this closure doesn't return a value
 // error: 32:16: await is only allowed in async functions
