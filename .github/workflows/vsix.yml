@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        vscode: ['1.91.0']
+        vscode: ['1.91.0', stable]
         attempt: [1, 2, 3, 4, 5, 6]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -54,6 +54,11 @@ jobs:
           mkdir -p "$SHOTS"
           xvfb-run -a -s "-screen 0 1600x1000x24" node test/shots/run.mjs
           ls -la "$SHOTS"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integration-${{ matrix.vscode }}-${{ matrix.attempt }}
+          path: editors/vscode/integration.log
       - uses: actions/upload-artifact@v4
         if: always() && matrix.vscode == 'stable' && matrix.attempt == 1
         with:
