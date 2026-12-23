@@ -380,7 +380,7 @@ When reporting a problem, include the output of **Vex: Show Version**, `vex doct
 `activate` returns an API that other extensions, such as Vex UI, use to share this extension's `vex` and language server instead of starting their own:
 
 ```ts
-const vex = vscode.extensions.getExtension("vexlang.vex-lang");
+const vex = vscode.extensions.getExtension("vexlang.vexlang");
 const api = await vex?.activate();
 api.activeProject(); // the project folder of the active editor, or of the first workspace folder, or undefined
 api.vexPath();       // the vex executable the extension runs, after vex.path and the install folders
