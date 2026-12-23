@@ -1,0 +1,41 @@
+---
+name: row62-fallback
+'on':
+  push:
+    branches:
+    - ci-throwaway/row62-alone
+permissions:
+  contents: read
+jobs:
+  macos-fallback:
+    name: test (macos-15-intel fallback, clang)
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      CC: clang
+      TEST_TIMEOUT: 90m
+      SQLITE_ALONE: '1'
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: go.mod
+    - name: Select Xcode for the iOS, Xcode and reload tests
+      run: |
+        if [ -d /Applications/Xcode.app ]; then
+          sudo xcode-select -s /Applications/Xcode.app
+        fi
+        xcode-select -p
+        xcrun --find xcodebuild
+        xcrun --find swiftc
+        xcrun --sdk iphonesimulator --show-sdk-path
+    - name: Test
+      run: |
+        skip=
+        [ "${SQLITE_ALONE:-}" = 1 ] && skip='-skip=^TestExamples$/^sqlite'
+        go test -count=1 -timeout "$TEST_TIMEOUT" $skip ./...
+    - name: Test the SQLite examples on their own
+      if: "${{ !cancelled() && env.SQLITE_ALONE == '1' }}"
+      run: go test -count=1 -v -run '^TestExamples$/^sqlite' ./tests
