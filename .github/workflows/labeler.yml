@@ -19,7 +19,8 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      - uses: actions/labeler@v5
+      # Pinned by commit: it runs with a write token on any pull request.
+      - uses: actions/labeler@8558fd74291d67161a8a78ce36a881fa63b766a9 # v5
         with:
           sync-labels: false
       - name: Ask for an audit

@@ -39,9 +39,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Install clang and OpenSSL headers
+      - name: Install clang and the headers CI's test job uses
         if: matrix.language == 'c-cpp'
-        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y clang libssl-dev
+        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y clang libssl-dev libsqlite3-dev libcurl4-openssl-dev
       - uses: github/codeql-action/init@v3
         with:
           languages: ${{ matrix.language }}
@@ -50,10 +50,13 @@ jobs:
         if: matrix.build-mode == 'manual'
         run: |
           go build -o "$RUNNER_TEMP/vex" ./cmd/vex
+          mkdir -p "$RUNNER_TEMP/out"
           for p in tests/run/net_tcp.vx tests/run/sqlite.vx tests/run/storage.vx tests/run/http_client.vx \
                    tests/run/mqtt_client.vx tests/process/portable.vx tests/run/compress.vx tests/run/crypto.vx; do
             "$RUNNER_TEMP/vex" build "$p" -o "$RUNNER_TEMP/out/$(basename "$p" .vx)"
+            echo "built $p"
           done
+          ls -la "$RUNNER_TEMP/out"
       - uses: github/codeql-action/analyze@v3
         with:
           category: /language:${{ matrix.language }}
