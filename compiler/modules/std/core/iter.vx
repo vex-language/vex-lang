@@ -135,3 +135,22 @@ struct EnumeratedIterator<T>: Iterator<(int, T)> {
         return (index - 1, x)
     }
 }
+
+// A list used as an [Iterable]: the compiler wraps a `[T]` passed where
+// an `Iterable<T>` is expected. It reads the list itself, not a copy.
+struct ListIterable<T>: Iterable<T> {
+    items: [T]
+
+    fn iterator() -> Iterator<T> => ListIterator<T>(items: items, index: 0)
+}
+
+struct ListIterator<T>: Iterator<T> {
+    items: [T]
+    index: int
+
+    fn next() -> T? {
+        if index >= items.len { return nil }
+        index += 1
+        return items[index - 1]
+    }
+}

@@ -48,6 +48,102 @@ func (c *checker) iterableOf(t Type) *Interface {
 	return nil
 }
 
+// Returns the `Iterable<T>` that a list of type [l] can be used as, and
+// records the struct that wraps it, or returns nil when its elements are
+// optionals, which an Iterable can't hold.
+func (c *checker) listIterable(l *List) *Interface {
+	core := c.rootUnit.imports[coreKey]
+	if core == nil || l.Elem == Invalid || hasTypeParam(l.Elem) {
+		return nil
+	}
+	if _, ok := l.Elem.(*Optional); ok {
+		return nil
+	}
+	gi, gs := core.genIfaces["Iterable"], core.genStructs["ListIterable"]
+	if gi == nil || gs == nil {
+		return nil
+	}
+	i := c.instIface(gi, []Type{l.Elem}, nil)
+	if i == nil {
+		return nil
+	}
+	if c.info.ListIterables[i] == nil {
+		s := c.instStruct(gs, []Type{l.Elem}, nil)
+		if s == nil {
+			return nil
+		}
+		c.info.ListIterables[i] = s
+	}
+	return i
+}
+
+// Returns the hint for [e]: a list of the elements of [hint] when it is
+// an `Iterable` and [e] a list literal, so `[]` takes its element type
+// from an Iterable<int> too.
+func listHint(e ast.Expr, hint Type) Type {
+	if _, ok := e.(*ast.ListLit); ok {
+		if i, ok := hint.(*Interface); ok && coreIface(i, "Iterable") && !i.abstract && len(i.Args) == 1 {
+			return &List{Elem: i.Args[0]}
+		}
+	}
+	return hint
+}
+
+// Reports whether [got], a list, converts to [want], the `Iterable` of
+// its elements.
+func (c *checker) listAsIterable(want, got Type) bool {
+	i, ok := want.(*Interface)
+	if !ok || !coreIface(i, "Iterable") || i.abstract || len(i.Args) != 1 {
+		return false
+	}
+	l, ok := got.(*List)
+	return ok && Identical(l.Elem, i.Args[0]) && c.listIterable(l) == i
+}
+
+// Learns the type parameters that appear only in the interfaces other
+// type parameters require, such as U in `fn first<T: Iterable<U>, U>(xs: T)`,
+// from the interfaces their bound types implement. A list bound to a type
+// parameter that requires an Iterable is used as one, so the instance
+// sees the same members whatever iterable it is called with.
+func (c *checker) inferFromConstraints(b *binding) {
+	for range b.params {
+		changed := false
+		for _, p := range b.params {
+			t := b.types[p]
+			if t == nil || t == Invalid {
+				continue
+			}
+			for _, i := range p.Ifaces {
+				// A list of optionals isn't an Iterable, so it tells nothing.
+				if l, ok := t.(*List); ok && coreIface(i, "Iterable") && len(i.Args) == 1 {
+					if it := c.listIterable(l); it != nil {
+						b.unify(i.Args[0], l.Elem)
+						if Identical(b.subst(i.Args[0]), l.Elem) {
+							b.types[p], t, changed = it, it, true
+						}
+					}
+				}
+				if !i.abstract || i.generic == nil {
+					continue
+				}
+				for _, j := range c.recvForms(t) {
+					if j, ok := j.(*Interface); ok && j.generic == i.generic && !j.abstract && len(j.Args) == len(i.Args) {
+						before := len(b.types)
+						for k := range i.Args {
+							b.unify(i.Args[k], j.Args[k])
+						}
+						changed = changed || len(b.types) != before
+						break
+					}
+				}
+			}
+		}
+		if !changed {
+			return
+		}
+	}
+}
+
 // Returns the `Iterator<T>` that the iterator method of [it], an
 // `Iterable<T>`, returns.
 func IteratorOf(it *Interface) *Interface {
