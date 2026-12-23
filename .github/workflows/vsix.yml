@@ -41,7 +41,7 @@ jobs:
         run: |
           set -o pipefail
           xvfb-run -a npm run test:integration 2>&1 | tee integration.log
-          if grep -q '^- ' integration.log; then echo "a test was skipped"; exit 1; fi
+          if grep -q '(skipped:' integration.log; then echo "a test was skipped"; exit 1; fi
       - name: Screenshots
         if: matrix.vscode == 'stable'
         working-directory: editors/vscode
