@@ -1,0 +1,63 @@
+// What a Weak can't hold, and what can't be done with one.
+import "vex:isolate"
+
+interface Shape {
+    fn area() -> int
+}
+
+struct Node: Equatable, Hashable {
+    let name: string
+}
+
+struct Box<T> {
+    held: Weak<T>? = nil
+}
+
+@valueStruct
+struct Size {
+    let w: int
+}
+
+fn main() {
+    let a: Weak<int>? = nil
+    let b: Weak<string>? = nil
+    let c: Weak<Node?>? = nil
+    let d: Weak<Shape>? = nil
+    let e: Weak<fn()>? = nil
+    let f: Weak? = nil
+    let g: Weak<Node, Node>? = nil
+    let node = Node(name: "a")
+    let maybe: Node? = node
+    let h = Weak(maybe)
+    let i = Weak(fn() {})
+    let j = Weak()
+    let k = Weak<Node>([1])
+    let w = Weak(node)
+    println(w == w)
+    println(w === w)
+    let s: Set<Weak<Node>> = Set()
+    w.clear()
+    isolate.spawn(fn() { println(w.get()) })
+    let channel = Channel<Weak<Node>>()
+    let z = Weak(Size(w: 1))
+}
+
+// error: 13:16: Weak can't hold the type parameter T yet
+// error: 17:8: Size can't be a value struct: a Weak holds its values
+// error: 22:17: Weak can't hold int
+// error: 23:17: Weak can't hold string
+// error: 24:17: Weak can't hold an optional
+// error: 25:17: Weak can't hold an interface value yet, such as Shape
+// error: 26:17: Weak can't hold a function yet
+// error: 27:12: Weak needs a type argument
+// error: 28:12: Weak takes 1 type argument, found 2
+// error: 31:18: Weak can't hold an optional
+// error: 32:18: Weak can't hold a function yet
+// error: 33:13: Weak takes one value without a label
+// error: 34:24: argument: expected Node, found [int]
+// error: 36:13: values of type Weak<Node> can't be compared with ==
+// error: 37:13: '===' compares references, but a Weak<Node> is a value
+// error: 38:16: Weak<Node> can't be in a set
+// error: 39:7: Weak<Node> has no method 'clear'
+// error: 40:19: the closure uses 'w', a Weak<Node>: it can't be copied to another isolate
+// error: 41:27: a channel can't carry Weak<Node>: it can't be copied to another isolate

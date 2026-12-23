@@ -420,6 +420,8 @@ func hasTypeParam(t Type) bool {
 		return hasTypeParam(t.Elem) || hasTypeParam(t.Throws)
 	case *Channel:
 		return hasTypeParam(t.Elem)
+	case *Weak:
+		return hasTypeParam(t.Elem)
 	case *Stream:
 		return hasTypeParam(t.Elem)
 	case *Record:
@@ -470,6 +472,8 @@ func keyOf(t Type) string {
 		return keyOf(t.Elem) + "?"
 	case *Channel:
 		return "Channel<" + keyOf(t.Elem) + ">"
+	case *Weak:
+		return "Weak<" + keyOf(t.Elem) + ">"
 	case *Stream:
 		if t.Controller {
 			return "StreamController<" + keyOf(t.Elem) + ">"
@@ -1265,6 +1269,10 @@ func (b *binding) unify(p, a Type) {
 		if a, ok := a.(*Channel); ok {
 			b.unify(p.Elem, a.Elem)
 		}
+	case *Weak:
+		if a, ok := a.(*Weak); ok {
+			b.unify(p.Elem, a.Elem)
+		}
 	case *Stream:
 		if a, ok := a.(*Stream); ok && a.Controller == p.Controller {
 			b.unify(p.Elem, a.Elem)
@@ -1383,6 +1391,11 @@ func (b *binding) subst(t Type) Type {
 	case *Channel:
 		if e := b.subst(t.Elem); e != nil {
 			return &Channel{Elem: e}
+		}
+		return nil
+	case *Weak:
+		if e := b.subst(t.Elem); e != nil {
+			return &Weak{Elem: e}
 		}
 		return nil
 	case *Stream:
@@ -1582,6 +1595,8 @@ func nesting(t Type) (depth, size int) {
 	case *Future:
 		parts = []Type{t.Elem}
 	case *Channel:
+		parts = []Type{t.Elem}
+	case *Weak:
 		parts = []Type{t.Elem}
 	case *Stream:
 		parts = []Type{t.Elem}

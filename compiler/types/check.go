@@ -56,6 +56,8 @@ type checker struct {
 
 	// The structs that `===` or `!==` compares, which keep their identity.
 	identical map[*Struct]bool
+	// The structs a Weak holds, which stay references.
+	weakHeld map[*Struct]bool
 
 	// The generated `fields()` methods, whose types also get their field
 	// names generated.
@@ -987,6 +989,10 @@ func (c *checker) typeOf(te ast.TypeExpr) Type {
 			c.errorAt(te, "write its value type, e.g. Channel<int>", "Channel needs a type argument")
 			return Invalid
 		}
+		if te.Name == "Weak" && c.builtinWeak() {
+			c.errorAt(te, "write what it holds, e.g. Weak<Node>", "Weak needs a type argument")
+			return Invalid
+		}
 		if te.Name == "Set" && c.builtinSet() {
 			c.errorAt(te, "write its element type, e.g. Set<int>", "Set needs a type argument")
 			return Invalid
@@ -1237,6 +1243,9 @@ func (c *checker) genericType(te *ast.NamedType) Type {
 	}
 	if te.Name == "Set" && c.builtinSet() {
 		return c.setType(te, te.Args)
+	}
+	if te.Name == "Weak" && c.builtinWeak() {
+		return c.weakType(te, te.Args)
 	}
 	if te.Name == "Pointer" && c.builtinPointer() {
 		return c.pointerType(te, te.Args)

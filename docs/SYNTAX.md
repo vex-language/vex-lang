@@ -4386,7 +4386,33 @@ var cache: Cache<string> = [:]
 
 ## Memory
 
-Memory is managed automatically by a garbage collector: objects nobody can reach any more are freed, including ones that refer to each other in a cycle. There is nothing to free by hand and no `weak` keyword. See [design/memory.md](design/memory.md).
+Memory is managed automatically by a garbage collector: objects nobody can reach any more are freed, including ones that refer to each other in a cycle. There is nothing to free by hand, and cycles need no `weak` markers. See [design/memory.md](design/memory.md).
+
+### Weak references
+
+A `Weak<T>` refers to a value without keeping it alive, for a cache or a registry that shouldn't be the reason its entries stay. `Weak(value)` makes one and `get()` returns the value, or `nil` once it has been freed:
+
+```swift
+struct Images {
+    loaded: [string: Weak<Image>] = [:]
+
+    fn load(path: string) -> Image {
+        if let image = loaded[path]?.get() {
+            return image
+        }
+        let image = decode(path)
+        loaded[path] = Weak(image)
+        return image
+    }
+}
+```
+
+- `T` is a struct, list, map, set or `Bytes`: one object that others refer to. A struct held by a `Weak` is a reference, so it can't be `@valueStruct`. Numbers, strings, enums, optionals, extension types and C structs can't be held, nor, for now, functions, interface values or a type parameter.
+- What a `Weak` holds is set when it is made and never changes.
+- A value is freed at some collection after the last other reference to it is gone, not at once, and no particular collection is promised to do it: `get()` may still return it for a while. Use it for what can be made again, not to learn when something ends.
+- `get()` returns the same object while it lives, and that reference keeps it alive as any other does.
+- A `Weak` stays in its isolate: it can't be sent through a channel or used by `isolate.run`. It can't be compared, hashed or encoded.
+- The collector doesn't remove a map entry whose value is gone; the entry stays, with a `get()` of `nil`, until the program removes it.
 
 ### Performance
 

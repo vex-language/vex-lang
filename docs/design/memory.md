@@ -6,7 +6,7 @@ Status: stage 1 done (V-107); stage 2, precise object layouts, done (V-111); sta
 
 Vex uses a **tracing garbage collector**, like Go, Dart and Kotlin/Native, rather than reference counting like Swift.
 
-- **UI code is full of reference cycles.** A button stores an `onTap` closure, the closure uses the screen, and the screen holds the button. Reference counting leaks this unless one side is marked `weak`. A tracing collector frees the whole cycle, so Vex needs no `weak` keyword.
+- **UI code is full of reference cycles.** A button stores an `onTap` closure, the closure uses the screen, and the screen holds the button. Reference counting leaks this unless one side is marked `weak`. A tracing collector frees the whole cycle, so Vex needs no `weak` keyword to break one; [`Weak<T>`](#weak-references) is only for caches and registries.
 - **Declarative UIs make many short-lived objects.** A view tree rebuilt on every state change suits an allocator where allocating is a free-list pop and dead objects cost nothing to free. Reference counting would add work to every copy and every scope exit.
 - **Speed matches Go.** Allocation-heavy and compute-heavy benchmarks run as fast as the same programs in Go (see below).
 - **Native widgets work with either model.** The bridge will keep a handle table. A Vex object holding a native widget releases it from a finalizer, and a Vex closure held by a native widget stays alive until the widget lets go.
@@ -74,6 +74,17 @@ Returning memory lowers the peak memory of the sorting benchmark from 143 MB to 
 A list of 200,000 linked objects, built while other objects are made and dropped, then a million more allocations: each push to the old list used to add an entry to the remembered set, and each entry rescanned the whole list, so collections scanned 98 GB and the program took 18 s; scanning each remembered object once brings that to 35 MB and 0.2 s, and the work now grows with the live heap rather than its square.
 
 Precise object layouts leave the benchmarks of `bench/` within 1% in cycles, except for those whose objects mix numbers with pointers: hash maps run about 6% faster, sorting 4% and JSON 1%, since the collector no longer reads those numbers. A layout of its own holds a partly used page per size class: the JSON benchmark uses 5 pages, 320 KB, more than before. Setting a bit per word on each allocation instead, in a bitmap at the end of each page, cost binary trees 7%.
+
+## Weak references
+
+`Weak<T>` holds a struct, list, map, set or `Bytes` without keeping it alive. It is immutable: the target is set when the reference is made, and there is no way to change it.
+
+- **Not traced.** A `Weak` is an object of an atomic page (layout 0), or of a kind of its own, never of a kind the collector scans, so marking, the written cards of large objects and the verifier's copies never follow its target.
+- **No write barrier.** The one pointer is written into a new object and never again, so no old object gains a young target. A target is at least as old as every `Weak` of it.
+- **Young and old.** Each heap lists its weak references in two lists, the young ones made since the last collection and the old ones. A minor collection can only free young targets, and every `Weak` of a young target is young, so it walks the young list alone, and its cost follows the young weak references, not all of them. Survivors move to the old list. A major collection walks both.
+- **Sweeping.** `vx_weak_sweep` runs after marking and before the pages are swept: it forgets the dead references and clears those whose target wasn't marked. A weak reference is always cleared before its target's memory can be used again.
+- **Moved results.** An `isolate.run` result moved to its caller hands over pages of the heap, so `vx_moved_take` and `vx_moved_fill` carry or rebuild the entries of the weak references that move with them, which join the receiver's old list, and drop the rest. Only the functions a test lists touch the weak lists, and the move is run under AddressSanitizer with weak references in the moved heap.
+- **Incremental marking.** When majors become incremental ([gc.md](gc.md)), `get()` shades its target through `vx_weak_read` while marking, so a target handed to the program during a cycle survives it; targets are cleared in the cycle's end pause, or in slices before their pages are swept; objects allocated during a cycle are black.
 
 ## C resources
 
