@@ -7,8 +7,9 @@
 #
 # Memory is sampled every 5 minutes. The check compares each program's
 # final 12 hours with its hours 12 to 24, windows of the same length (the
-# soak's rule 5), and a breach is recorded in <out-folder>/records.jsonl
-# for the ledger. Stop it at once with tools/soak/mac-lane.sh stop
+# soak's rule 5); a run of 24 to 47 hours, the rehearsal, compares its
+# final 10 hours with hours 2 to 12 instead. A breach is recorded in
+# <out-folder>/records.jsonl for the ledger. Stop it at once with tools/soak/mac-lane.sh stop
 # <out-folder>.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -26,7 +27,14 @@ fi
 vex=$1
 hours=$2
 out=$3
-[ "$hours" -ge 48 ] || { echo "mac-lane: the 24-hour check needs at least 48 hours" >&2; exit 2; }
+if [ "$hours" -ge 48 ]; then
+	early=12h:24h late=-12h:
+elif [ "$hours" -ge 24 ]; then
+	early=2h:12h late=-10h:
+else
+	echo "mac-lane: the check needs at least 24 hours" >&2
+	exit 2
+fi
 mkdir -p "$out"
 echo $$ >"$out/lane.pid"
 export SOAK_SAMPLE_SECONDS=300
@@ -43,7 +51,7 @@ if [ "$status" -ne 0 ]; then
 		-excerpt "$out/status.txt" -out "$out/records.jsonl"
 fi
 "$tool" plateau -workload long-running -lane long-running-mac -platform macos-arm64 \
-	-samples "$out/samples.csv" -early 12h:24h -late -12h: -bound 5 -out "$out/records.jsonl"
+	-samples "$out/samples.csv" -early "$early" -late "$late" -bound 5 -out "$out/records.jsonl"
 plateau=$?
 rm -f "$out/lane.pid"
 [ "$status" -eq 0 ] && [ "$plateau" -eq 0 ]
