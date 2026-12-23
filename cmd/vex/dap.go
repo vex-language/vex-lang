@@ -40,6 +40,13 @@ It needs lldb with Python, such as that of Xcode's command line tools on
 macOS, the lldb package on Linux or LLVM-MinGW on Windows; VEX_LLDB names
 another one.
 
+lldb runs without DEBUGINFOD_URLS, which Ubuntu and other distributions set
+in every login shell: with it, lldb asks those servers for debug
+information about each library the program loads, which adds seconds to
+every launch, and longer when a server is slow. The program still
+gets the variable where it inherits lldb's environment. Set
+VEX_DAP_DEBUGINFOD=1 to let lldb use the servers.
+
 To see why a session misbehaves, the adapter can log every message between
 the editor, itself and lldb: the breakpoints and whether they were verified,
 where and why the program stopped, and lines lldb printed. Set
