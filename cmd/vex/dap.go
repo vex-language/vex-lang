@@ -53,7 +53,9 @@ the editor, itself and lldb: the breakpoints and whether they were verified,
 where and why the program stopped, and lines lldb printed. Set
 VEX_DAP_TRACE to a file to append to, or to "stderr", or pass --trace with
 the same. The log holds the launch arguments, the environment given in them
-and the program's output, so look it over before sharing it. In VS Code, set
+and the program's output, so look it over before sharing it. The rest of
+the program's environment, which comes from the editor and the adapter, is
+never logged: the log says only how many variables it has. In VS Code, set
 "vex.env": { "VEX_DAP_TRACE": "/tmp/vex-dap.log" }.
 
 In VS Code, the Vex extension (editors/vscode) registers the "vex" debug

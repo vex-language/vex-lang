@@ -50,12 +50,38 @@ type lldb struct {
 // debug information from.
 const debuginfodVar = "DEBUGINFOD_URLS"
 
+// Returns the text the trace shows for the lldb command [req], encoded as
+// [data]: the program's environment, the adapter's own variables among
+// them, is left out, since the trace is meant to be shared. The launch's
+// own variables are in the trace as the editor sent them.
+func traceText(req map[string]any, data []byte) string {
+	env, ok := req["env"].([]string)
+	if !ok {
+		return string(data)
+	}
+	shown := make(map[string]any, len(req))
+	for k, v := range req {
+		shown[k] = v
+	}
+	shown["env"] = fmt.Sprintf("(%d variables, not logged)", len(env))
+	text, err := json.Marshal(shown)
+	if err != nil {
+		return "(not logged)"
+	}
+	return string(text)
+}
+
 // Returns the environment of a debugged program: [environ] with the
 // variables of [launch] on top, replacing those of the same name.
 func programEnv(environ []string, launch map[string]string) []string {
 	env := make([]string, 0, len(environ)+len(launch))
 	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
+		// Windows lists each drive's folder as "=C:=C:\dir", a name lldb
+		// can't set.
+		if name == "" {
+			continue
+		}
 		if _, ok := lookupName(launch, name); !ok {
 			env = append(env, kv)
 		}
@@ -157,7 +183,7 @@ func startLLDB(path, dir string, trace *tracer) (*lldb, error) {
 	trace.log("vex", fmt.Sprintf("started %s, process %d", path, cmd.Process.Pid))
 	switch {
 	case keep:
-		trace.log("vex", "debuginfod: on (VEX_DAP_DEBUGINFOD=1), "+debuginfodVar+"="+os.Getenv(debuginfodVar))
+		trace.log("vex", "debuginfod: on (VEX_DAP_DEBUGINFOD=1)")
 	case removed != "":
 		trace.log("vex", "debuginfod: off for lldb, "+debuginfodVar+" left out (VEX_DAP_DEBUGINFOD=1 keeps it); the program still gets it")
 	default:
@@ -181,10 +207,13 @@ func (l *lldb) readReplies(r io.Reader) {
 		line := sc.Text()
 		i := strings.Index(line, "\x1evexdap ")
 		if i < 0 {
-			// lldb echoes the commands, which are logged decoded.
-			if !strings.Contains(line, "script vexdap.run(") {
-				l.trace.log("lldb output", line)
+			// lldb echoes the commands, which are logged decoded and
+			// redacted, and hold the program's environment encoded, so
+			// they go neither into the trace nor into error messages.
+			if strings.Contains(line, "script vexdap.run(") {
+				continue
 			}
+			l.trace.log("lldb output", line)
 			l.tailMu.Lock()
 			l.tail = append(l.tail, line)
 			if len(l.tail) > 20 {
@@ -249,7 +278,7 @@ func (l *lldb) callTimeout(timeout time.Duration, req map[string]any) (json.RawM
 	id := l.nextID
 	l.pending[id] = ch
 	l.pendingMu.Unlock()
-	l.trace.log("vex->lldb", strconv.Itoa(id)+" "+string(data))
+	l.trace.log("vex->lldb", strconv.Itoa(id)+" "+traceText(req, data))
 	if _, err := fmt.Fprintf(l.stdin, "script vexdap.run(%d, \"%s\")\n", id, base64.StdEncoding.EncodeToString(data)); err != nil {
 		return nil, fmt.Errorf("lldb stopped: %v", err)
 	}

@@ -2,12 +2,14 @@ package main
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -532,5 +534,58 @@ func TestDAPEnvMatchesRun(t *testing.T) {
 	want := strings.Replace(run, "VEX_LAUNCH=-", "VEX_LAUNCH=from the launch", 1)
 	if got != want {
 		t.Errorf("under vex dap the program printed\n%s\nwant, as under vex run plus the launch's variable,\n%s", got, want)
+	}
+}
+
+// Checks that the trace, meant to be shared, holds none of the editor's
+// environment, while the program still gets it.
+func TestDAPTraceKeepsTheEnvironmentOut(t *testing.T) {
+	if _, err := exec.LookPath("lldb"); err != nil {
+		dapSkip(t, "no lldb to debug with")
+	}
+	const secret = "vex-secret-4f1c9a"
+	t.Setenv("VEX_SECRET", secret)
+	path := writeFile(t, "import \"vex:os\"\n\nfn main() {\n    println(\"secret seen: {os.env(\"VEX_SECRET\") == \""+secret+"\"}\")\n}\n")
+	traceFile := filepath.Join(t.TempDir(), "trace.log")
+	f, err := os.Create(traceFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	c := dapClientFor(t, func(in io.Reader, out io.Writer) {
+		dap.Serve(in, out, dap.Options{Build: buildForDebugger, Trace: f})
+	})
+	c.ok("initialize", map[string]any{"adapterID": "vex"})
+	if r := c.request("launch", map[string]any{"program": path}); r["success"] != true {
+		dapSkip(t, "lldb can't debug here: %v", r["message"])
+	}
+	c.event("initialized")
+	if r := c.request("configurationDone", nil); r["success"] != true {
+		dapSkip(t, "lldb can't run the program here: %v", r["message"])
+	}
+	c.event("terminated")
+	c.ok("disconnect", nil)
+	c.mu.Lock()
+	out := c.output.String()
+	c.mu.Unlock()
+	if !strings.Contains(out, "secret seen: true") {
+		t.Fatalf("the program didn't get VEX_SECRET: %q", out)
+	}
+	data, err := os.ReadFile(traceFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace := string(data)
+	if !strings.Contains(trace, "variables, not logged") {
+		t.Errorf("the trace doesn't show the launch command:\n%s", trace)
+	}
+	if strings.Contains(trace, secret) || strings.Contains(trace, "VEX_SECRET") {
+		t.Errorf("the trace holds VEX_SECRET")
+	}
+	// Nor encoded, as in the commands lldb echoes.
+	for _, run := range regexp.MustCompile(`[A-Za-z0-9+/]{24,}={0,2}`).FindAllString(trace, -1) {
+		if b, err := base64.StdEncoding.DecodeString(run); err == nil && strings.Contains(string(b), secret) {
+			t.Errorf("the trace holds VEX_SECRET in base64")
+		}
 	}
 }

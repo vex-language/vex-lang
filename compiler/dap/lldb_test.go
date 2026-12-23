@@ -1,8 +1,10 @@
 package dap
 
 import (
+	"encoding/json"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -42,6 +44,24 @@ func TestProgramEnvPutsTheLaunchOnTop(t *testing.T) {
 	}
 	if got := programEnv(environ, nil); !slices.Equal(got, environ) {
 		t.Errorf("without a launch env: %q", got)
+	}
+	// Windows lists each drive's folder under an empty name.
+	if got := programEnv([]string{"=C:=C:\\work", "A=1"}, nil); !slices.Equal(got, []string{"A=1"}) {
+		t.Errorf("with an empty name: %q", got)
+	}
+}
+
+func TestTraceTextLeavesOutTheEnvironment(t *testing.T) {
+	req := map[string]any{"cmd": "launch", "env": []string{"HOME=/home/a", "TOKEN=s3cr3t"}}
+	data, _ := json.Marshal(req)
+	text := traceText(req, data)
+	if strings.Contains(text, "s3cr3t") || strings.Contains(text, "HOME") || !strings.Contains(text, "2 variables, not logged") {
+		t.Errorf("traced %s", text)
+	}
+	other := map[string]any{"cmd": "threads"}
+	data, _ = json.Marshal(other)
+	if got := traceText(other, data); got != string(data) {
+		t.Errorf("traced %s for %s", got, data)
 	}
 }
 
