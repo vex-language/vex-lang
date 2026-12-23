@@ -1,6 +1,6 @@
 # Write turns and slow holders
 
-Status: proposal for review, 2026-12-23. Flake ledger row 62. It changes what `busyTimeoutMs` means for this program's own writers, so it is reviewed before any code.
+Status: proposal for review, 2026-12-23, revised after audit (the first version measured the holder thread's CPU time). Flake ledger row 62. It changes what `busyTimeoutMs` means for this program's own writers, so it is reviewed before any code.
 
 ## 1. The problem
 
@@ -18,43 +18,53 @@ So the busy timeout, meant to catch a holder that is stuck, fires for a holder t
 
 ## 2. Proposed rule
 
-**The busy timeout bounds how long the holder makes no progress, not how long it holds the turn.**
+**The busy timeout bounds how long the holder makes no progress, not how long it holds the turn.** (Head, 2026-12-23: direction approved; progress is the holder connection's own activity, audit's option (a).)
 
-- A waiter keeps waiting as long as the holder is making progress. Each time it wakes (at most once per busy timeout, as today), it checks whether the holder made progress since the last check. If so, the holder's stall clock restarts.
-- **Progress** means the holder's thread used CPU time (any increase since the last check), or it is inside `sqlite3_step`. SQLite bounds its own waits inside a step by the busy timeout, against other processes.
-- A waiter fails with `busy` when the holder has made **no progress for a whole busy timeout**: its thread used no CPU and was outside SQLite for that long.
-- **The cap stays wall-clock.** `maxWaitMs`, and its default (the larger of 4 busy timeouts and 30 s), still bound the whole wait, so a waiter never waits forever behind a holder that keeps running and never commits. With the default cap, the CI failure (a 9.6 s hold) and most starved holds pass. A hold starved past 30 s, like the 53 s one in the repro, still fails, with the cap message, which names `maxWaitMs`. See open question 1.
+### What counts as progress
 
-Reading a thread's CPU time, from the thread the holder recorded when it took the turn:
+The holder makes progress in a window when any of these holds:
 
-| Platform | Call |
-|---|---|
-| macOS, iOS | `pthread_mach_thread_np` then `thread_info(THREAD_BASIC_INFO)`, user + system time |
-| Linux, Android | `pthread_getcpuclockid` then `clock_gettime` |
-| Windows | `OpenThread(THREAD_QUERY_LIMITED_INFORMATION)` once when the turn is taken, then `GetThreadTimes` |
+1. **Its connection stepped.** `c->steps`, which `vxsql_step` already increments, advanced since the waiter's last check.
+2. **SQLite is working for it.** An atomic flag on the connection is set just before `sqlite3_step` and cleared just after. vex:sqlite registers no user callbacks (no `sqlite3_create_function`, hooks or progress handler), so no Vex code runs while the flag is set. If callbacks are ever added, the flag must be cleared around them. A holder stuck inside a step is bounded by the cap.
+3. **It was granted the turn but hasn't woken yet.** `vxsql_queue_give` hands the turn over and sets `taken_at` before the new holder's thread runs. Until that thread returns from its wait and marks the grant taken (a new `woke` flag on the queue), it is in vex:sqlite's own code, not stuck. **Measured:** in a starved run, the holders that waiters gave up on had used 2 ms of CPU in their thread's whole life, and 3 of 5 were in Mach state `WAITING` outside SQLite, that is, granted and not yet awake (plan/evidence-row62/turns-cpums.log). So the wake-up of a starved thread is a large part of the "hold".
+4. **Its task is running, or ready to run, on a thread the system hasn't scheduled.** The holder's thread is runnable (macOS and iOS: `thread_info` `run_state == TH_STATE_RUNNING`; Linux and Android: state `R` in `/proc/self/task/<tid>/stat`), **and** the task running on that isolate is the task that took the turn. The runtime publishes each isolate's current task id in an atomic that the task switch writes, and the turn records the id when it's taken. Without the task check, a holder task that opened a transaction and then awaits would look alive whenever a sibling task on the same isolate keeps the thread busy (audit's objection).
+   - **Windows:** there's no documented call for another thread's scheduler state. Windows falls back to rules 1 to 3. A holder starved while in its own code between statements is then treated as stuck after one busy timeout, as today. A test shows this fallback.
 
-If the call fails (the thread has exited), that counts as no progress. The holder's thread records nothing new: the waiter reads it, under the queue's mutex, only when it wakes.
+Thread CPU time is **not** used: one isolate thread runs all its tasks, so CPU used by any of them would hide an abandoned holder. It also doesn't separate starved from stuck: the starved holders above had used 2 ms.
+
+### When a waiter gives up
+
+- The waiter wakes at most once per busy timeout, as today. At each wake it checks rules 1 to 4 for the window since its last check. If the holder made progress, the stall clock restarts.
+- It fails with `busy` only after **two consecutive checks** that both found no progress, each taken while the waiter itself had been running. Between them lies at least one full busy timeout of no progress. **Detection takes one to two busy timeouts** after the holder stops.
+- **Suspension.** iOS and Android freeze the whole process, and a debugger or SIGSTOP stops it too. On resume, the waiter may wake before the holder runs. The stall window is measured on a clock that stops during system sleep (`mach_absolute_time` / `CLOCK_UPTIME_RAW` on Apple, `CLOCK_MONOTONIC` on Linux and Android, `QueryUnbiasedInterruptTime` on Windows). A check whose gap since the waiter's previous check is longer than its intended wait by more than a margin (the waiter itself didn't run) doesn't count. It resets the window and starts a fresh one, which also covers a SIGSTOP that these clocks keep counting through.
+- **The cap stays wall-clock** (head: kept). `maxWaitMs`, and its default (the larger of 4 busy timeouts and 30 s), bound the whole wait. **A holder that keeps making progress can make waiters wait up to the cap**, so a long transaction shows up as latency in other writers, not as errors, until the cap. A hold starved past 30 s still fails, with the cap message naming `maxWaitMs`.
+
+### Thread identity
+
+- A `Database` belongs to the isolate that opened it and can't be sent to another (sqlite.vx). The checker's sendability rules enforce this, and a test checks that sending one is a compile error. Tasks are scheduled only on their own isolate's thread, and `vx_moved_take` moves results between isolates, not live connections.
+- As a safeguard, `vxsql_step` re-records the holder's thread (and task id) on each step while it holds the turn. A connection that somehow stepped on another thread is then checked on the thread it really runs on.
+- **An exited thread:** on macOS, `thread_info` on the port of an exited thread fails, and on Linux the `/proc` entry is gone. Either counts as no progress. A test ends a holder's thread without closing its connection, through a C-level helper in the test, and checks that the waiter fails within two busy timeouts.
 
 ## 3. What a stuck holder gives
 
-A holder is stuck when its thread uses no CPU outside SQLite for a whole busy timeout:
+A holder is stuck when rules 1 to 4 all fail for two consecutive checks:
 
-- a task that opened a transaction and then awaits (the existing "abandoned" case, a sleeping task);
+- a task that opened a transaction and then awaits (the existing "abandoned" case), **even while a sibling task on the same isolate spins**;
 - a thread blocked on a channel, a lock or a network read while it holds the turn;
 - two isolates that wait on each other;
 - a holder whose thread has ended.
 
-Each waiter fails after one busy timeout of no progress, as it fails after one busy timeout today, with a message that says so:
+Each waiter fails after one to two busy timeouts, with a message that says so:
 
 ```
 another connection of this program has an open write transaction on /path/app.db; its holder made no progress for 3000 ms (the busy timeout), with 2 waiters ahead
 ```
 
-A holder that keeps running but never commits (an endless loop in a transaction) is bounded by the cap, with the existing cap message.
+A holder that keeps making progress but never commits (an endless loop of statements in a transaction) is bounded by the cap, with the existing cap message.
 
 ## 4. Documentation
 
-SYNTAX.md, line 2724, `busyTimeoutMs`. Today: "bounds each holder's write turn among this program's own writers". Proposed: "bounds how long a holder of the write turn among this program's own writers may make no progress (use no CPU outside SQLite) before its waiters fail; a holder that is slow, as when the system lowers the app's priority, is waited for up to `maxWaitMs`".
+SYNTAX.md, line 2724, `busyTimeoutMs`. Today: "bounds each holder's write turn among this program's own writers". Proposed: "bounds how long a holder of the write turn among this program's own writers may make no progress (no statement run, SQLite not working for it, and its task not running or waiting for the CPU) before its waiters fail, which they notice within one to two timeouts. A holder that is slow, as when the system lowers the app's priority, is waited for up to `maxWaitMs`, so a long transaction shows up as latency for other writers rather than as errors".
 
 SYNTAX.md, line 2743, `busy(message:)`: "one writer of this program held the write turn without progress past the busy timeout, the whole wait passed the cap, or another process held the lock past the timeout".
 
@@ -62,19 +72,25 @@ SYNTAX.md, line 2743, `busy(message:)`: "one writer of this program held the wri
 
 ## 5. Test plan
 
-- **The failing test (the repro).** `TestTurnsStarvedHolder` (tests/, macOS) builds `line.vx` and runs it 3 times under `taskpolicy -c background`, with 2 CPU burners per core in the test process. All 14 writers must succeed in every round. On Linux the same test runs the program under `SCHED_IDLE` (`chrt --idle 0`) where that is allowed, and skips otherwise. Windows skips, since it has no comparable clamp. **Negative control:** on main this test fails (it failed in 2 of 3 and 3 of 3 rounds locally). The PR also includes a run with the CPU-progress check removed, which fails.
-- **Stuck holders still fail.** The existing `sqlite_turns` cases (abandoned, by hand, late probe) keep their outputs. A new run case: a holder that opens a transaction and blocks on `receiveSync()` of a channel no one sends on fails its waiter after one busy timeout, with the new message. Negative control: with the stall check replaced by "always progressing", the waiter stays until the cap and the case fails.
-- **The cap still holds.** A holder in a busy loop inside a transaction for longer than `maxWaitMs`: the waiter fails at the cap with the cap message.
-- **CPU-time reading.** A unit test in tests/ checks that the progress check reports a spinning thread as progressing and a blocked one as not, on macOS, Linux and Windows CI.
-- **CI.** The full suite on all platforms, plus `sqlite_turns` and `sqlite_concurrent` 20 times on macos-15-intel and macos-latest. If they pass, #467's `SQLITE_ALONE` stopgap is removed in the same PR, and its arm64 failure (#466) gets a rerun.
+Each check is a run test unless it says otherwise, and each has a negative control: a build of the fix with one rule disabled, where the test must fail.
 
-## 6. Open questions for the head
+- **Starved holder (the repro, the failing test).** `TestTurnsStarvedHolder` builds `line.vx` and runs it 3 times with 2 CPU burners per core in the test process: under `taskpolicy -c background` on macOS, and under `SCHED_IDLE` (`chrt --idle 0`) on Linux. All 14 writers must succeed in every round. On Linux CI the test is **required**: `VEX_TURNS_STARVE_REQUIRED=1` makes a missing `chrt` or a refused `SCHED_IDLE` a failure, never a silent skip, as `VEX_DAP_REQUIRED` does. Negative controls: main fails it, and so does the fix with rule 3 or rule 4 off.
+- **Abandoned holder with a busy sibling (required by the head; the old design's negative control).** On one isolate, task A opens a transaction and awaits a long sleep, while task B spins. A waiter on another isolate must fail within two busy timeouts with the new message. Negative control: rule 4 without the task check, which keeps it waiting until the cap.
+- **Other stuck holders.** The existing `sqlite_turns` cases (abandoned, by hand, late probe, immediate) keep their outputs. A holder blocked on `receiveSync()` of a channel no one sends on fails its waiter within two busy timeouts.
+- **Suspension.** A test program has a holder spin inside a transaction while a waiter waits. The test sends the whole process SIGSTOP for 3 busy timeouts, then SIGCONT, on macOS and Linux. The waiter must succeed. Negative control: the fix built with the gap rule off and a wall clock fails.
+- **Exited thread.** The C-level helper described in section 2, on macOS and Linux.
+- **The cap.** A holder that runs a statement in a loop inside a transaction for longer than `maxWaitMs`: the waiter fails at the cap with the cap message.
+- **Windows fallback.** A starved holder between statements fails its waiter after one to two busy timeouts (rules 1 to 3 only), and one that is stepping succeeds.
+- **Sending a `Database` to another isolate** is a compile error (error test).
+- **CI.** The full suite on every platform on the fix commit. Also `sqlite_turns` and `sqlite_concurrent` 20 times on macos-15-intel and on macos-latest, in a **new run on the fix commit**: no rerun of 51276132110 or of any earlier run. If they pass, #467's `SQLITE_ALONE` stopgap is removed in the same PR.
 
-1. **The default cap.** With the cap at the larger of 4 busy timeouts and 30 s, a hold starved past 30 s still fails. The alternative is no default cap while the holder is progressing (only `maxWaitMs` caps, when set), so an app pushed to the background never gets `busy` from its own writers. It would then wait as long as the holder keeps running. I recommend keeping the 30 s floor: it is a bound users can raise, and a 30 s stall on a foreground app is a bug worth a visible error.
-2. **Other processes.** This covers this program's own writers only. Another process holding SQLite's lock is still SQLite's busy timeout, unchanged.
+## 6. Open questions
+
+Settled by the head on 2026-12-23: the default cap stays; progress is the connection's own activity; suspension is handled as in section 2. Still open: whether reading `/proc/self/task/<tid>/stat` at most once per busy timeout per waiter is acceptable on Android. It is one small read, and I expect it is.
 
 ## 7. Rejected
 
 - **A longer default busy timeout.** It only moves the threshold. A starved holder can exceed any wall-clock bound, and a stuck one would be detected later.
 - **Raising the holder's priority while it holds the turn** (priority inheritance). The OS's background clamp is meant to win, and iOS and Android don't let an app lift it.
-- **Counting the holder's `sqlite3_step` calls as the only progress.** A holder in its own code between statements, as in the test, would look stuck.
+- **Counting the holder's `sqlite3_step` calls as the only progress.** A holder in its own code between statements, as in the test, would look stuck. Rule 4 covers it, where the platform allows.
+- **The holder thread's CPU time** (this note's first version). Sibling tasks on the same isolate would hide an abandoned holder (audit), and starved holders used almost no CPU (2 ms) anyway.
