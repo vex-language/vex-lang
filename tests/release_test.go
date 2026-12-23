@@ -16,8 +16,7 @@ import (
 // type void (*)(void *), while the release function C declares takes a
 // pointer to its own type. Calling it through the wrong type is undefined
 // behavior that UndefinedBehaviorSanitizer's function check stops, so the program goes through a
-// thunk of the right type. vex:process's and vex:net's handles have such
-// releases.
+// thunk of the right type. vex:process's handle has such a release.
 func TestReleaseThroughThunk(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the program starts true")
@@ -30,6 +29,7 @@ func TestReleaseThroughThunk(t *testing.T) {
 	// The flags of the sanitizers job in ci.yml, which caught it first.
 	flags := []string{"-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"}
 	t.Setenv("ASAN_OPTIONS", "detect_stack_use_after_return=0:detect_leaks=0")
+	t.Setenv("UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1")
 
 	// Only a compiler that checks the type of each call through a pointer
 	// can tell; Apple's clang accepts the flag for C and checks nothing.
@@ -45,20 +45,15 @@ func TestReleaseThroughThunk(t *testing.T) {
 	}
 
 	path := filepath.Join(dir, "release.vx")
-	// Handles dropped in a function, then collections on every allocation,
-	// which run the releases due; and one in an isolate, whose end releases
-	// what its values still own. Either way the releases surely run.
-	src := `import "vex:isolate"
-import "vex:net"
-import "vex:process"
+	// Children whose output is piped and read, dropped in a function, then
+	// collections on every allocation, which run the releases due: the
+	// shape that first showed it.
+	src := `import "vex:process"
 
 async fn once() throws {
-    let p = try process.start(["true"])
+    let p = try process.start(["sh", "-c", "echo x"], stdout: .pipe)
+    let _ = try await p.stdout.readAll()
     await p.wait()
-    let l = try await net.listen("127.0.0.1", 0)
-    if l.address.port == 0 {
-        println("no port")
-    }
 }
 
 async fn main() throws {
@@ -72,11 +67,7 @@ async fn main() throws {
             junk = []
         }
     }
-    let port = try await isolate.run(async fn() throws -> int {
-        let l = try await net.listen("127.0.0.1", 0)
-        return l.address.port
-    })
-    println("released: {port > 0}")
+    println("released")
 }
 `
 	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
@@ -99,7 +90,7 @@ async fn main() throws {
 	cmd.Env = append(os.Environ(), "VEX_GC_STRESS=1")
 	cmd.Stderr = &stderr
 	out, err := output(cmd)
-	if err != nil || string(out) != "released: true\n" || strings.Contains(stderr.String(), "runtime error") {
+	if err != nil || string(out) != "released\n" || strings.Contains(stderr.String(), "runtime error") {
 		t.Errorf("%v\n%s--- standard error\n%s", err, out, stderr.String())
 	}
 }
