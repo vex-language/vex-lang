@@ -104,39 +104,14 @@ func foldBig(e ast.Expr, bad map[diag.Pos]bool) (*big.Int, bool) {
 
 // Returns the positions where the checker must report an overflowing
 // constant in [tree], found with exact arithmetic. The checker folds
-// only conditions of `if` and `while`, constant declarations, raw enum
-// values and patterns; the same expression anywhere else compiles and
-// traps at run time, which the generator's own model covers.
+// every int expression whose operands are all constants, wherever it
+// appears; one with a variable operand compiles and traps at run time,
+// which the generator's own model covers.
 func constOverflows(tree *ast.File) []diag.Pos {
 	bad := map[diag.Pos]bool{}
-	fold := func(root ast.Expr) {
-		if root == nil {
-			return
-		}
-		ast.Inspect(root, func(n ast.Node) bool {
-			if e, ok := n.(ast.Expr); ok {
-				foldBig(e, bad)
-			}
-			return true
-		})
-	}
 	ast.Inspect(tree, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.IfStmt:
-			fold(n.Cond)
-		case *ast.WhileStmt:
-			fold(n.Cond)
-		case *ast.ConstDecl:
-			fold(n.Value)
-		case *ast.EnumCase:
-			fold(n.Value)
-		case *ast.LiteralPattern:
-			fold(n.Value)
-		case *ast.RangePattern:
-			fold(n.Lo)
-			fold(n.Hi)
-		case *ast.RelationalPattern:
-			fold(n.Value)
+		if e, ok := n.(ast.Expr); ok {
+			foldBig(e, bad)
 		}
 		return true
 	})
@@ -177,8 +152,11 @@ func TestConstOverflowModel(t *testing.T) {
 		{"if 3037000499 * 3037000499 == 0 { }", 0},
 		{"if 3037000500 * 3037000500 == 0 { }", 1},
 		{"if 9223372036854775807 &+ 1 == 0 { }", 0},
-		{"let a = 9223372036854775807 + 1", 0},
-		{"println(((-468) << 57) * 553)", 0},
+		{"let a = 9223372036854775807 + 1", 1},
+		{"println(((-468) << 57) * 553)", 1},
+		{"println(-((-743) << 63))", 1},
+		{"println(-((-743) << 62))", 0},
+		{"let n = 63; println(-((-743) << n))", 0},
 	} {
 		file := diag.NewFile("main.vx", "fn main() {\n"+c.src+"\n}\n")
 		tree, err := parser.Parse(file)
