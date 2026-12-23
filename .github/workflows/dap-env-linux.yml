@@ -14,7 +14,7 @@ jobs:
         name: ['#509', 'P9.52']
         include:
           - name: '#509'
-            ref: 74888ef461b5c9779b6ebaf54aba1fa3a4cd3eb8
+            ref: 74888ef408a6fa07187af94bdac97402b500843d
           - name: 'P9.52'
             ref: 1a593e3a6e948e0d593d88e20e9b6b030f47a23f
     runs-on: ${{ matrix.os }}
