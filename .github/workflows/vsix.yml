@@ -33,9 +33,22 @@ jobs:
         run: npm ci && npm run package && ls -la ./*.vsix
       - name: Unpack the .vsix
         run: mkdir -p "$RUNNER_TEMP/vsix" && unzip -q editors/vscode/vex-*.vsix -d "$RUNNER_TEMP/vsix" && ls "$RUNNER_TEMP/vsix/extension"
+      - name: Wrap lldb to record what it is given
+        run: |
+          mkdir -p "$RUNNER_TEMP/dap"
+          real=$(command -v lldb)
+          cat > "$RUNNER_TEMP/dap/lldb" <<WRAP
+          #!/bin/sh
+          echo "\$(date +%H:%M:%S.%N) lldb \$* DEBUGINFOD_URLS=\${DEBUGINFOD_URLS-<unset>}" >> "$RUNNER_TEMP/dap/lldb-env.log"
+          exec "$real" "\$@"
+          WRAP
+          chmod +x "$RUNNER_TEMP/dap/lldb"
+          cat "$RUNNER_TEMP/dap/lldb"
       - name: Integration tests against the packaged extension
         working-directory: editors/vscode
         env:
+          VEX_LLDB: ${{ runner.temp }}/dap/lldb
+          VEX_DAP_TRACE: ${{ runner.temp }}/dap/trace.log
           VEX_EXTENSION: ${{ runner.temp }}/vsix/extension
           VEX: ${{ runner.temp }}/bin/vex
           VSCODE_VERSION: ${{ matrix.vscode }}
@@ -58,7 +71,9 @@ jobs:
         if: always()
         with:
           name: integration-${{ matrix.vscode }}-${{ matrix.attempt }}
-          path: editors/vscode/integration.log
+          path: |
+            editors/vscode/integration.log
+            ${{ runner.temp }}/dap
       - uses: actions/upload-artifact@v4
         if: always() && matrix.vscode == 'stable' && matrix.attempt == 1
         with:
