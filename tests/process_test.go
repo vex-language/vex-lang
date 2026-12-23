@@ -151,6 +151,48 @@ async fn main() throws {
 	}
 }
 
+// On Windows, environment names match without case, so of two entries in
+// env that differ only in case the child gets one, not both.
+func TestEnvNamesWithoutCase(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("environment names keep their case outside Windows")
+	}
+	if _, err := cc.Command(); err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "envcase.vx")
+	src := `import "vex:process"
+
+async fn main() throws {
+    let r = try await process.output(["cmd.exe", "/c", "set soakx"], env: ["soakx": "a", "SOAKX": "b"])
+    let lines = r.stdout.trim().split("\n")
+    println(lines.len)
+}
+`
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, opts, err := compileProgram(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := cc.Host().Executable(filepath.Join(dir, "envcase"))
+	if err := cc.CompileWith(c, exe, opts); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd := exec.Command(exe)
+	cmd.Stderr = &stderr
+	out, err := output(cmd)
+	if err != nil {
+		t.Fatalf("%v\n%s%s", err, out, stderr.String())
+	}
+	if string(out) != "1\n" {
+		t.Errorf("child saw %s lines, want 1; stderr\n%s", out, stderr.String())
+	}
+}
+
 // vex:process starts programs the same way on every system it can:
 // tests/process/portable.vx starts itself as each child it needs, so it
 // runs as it is on Windows too, and prints portable.out.
