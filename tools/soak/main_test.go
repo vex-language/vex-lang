@@ -281,8 +281,9 @@ func TestPlateauRealNetLoadSeries(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := CheckPlateau(s, mustWindow(t, "5m:10m"), mustWindow(t, "-5m:"), 5, 1<<20)
-	if err != nil {
-		t.Fatal(err)
+	// Its GC heap counters have no quiet samples and are refused.
+	if err == nil || !strings.Contains(err.Error(), "no quiet samples") {
+		t.Fatalf("GC heap counters without quiet samples weren't refused: %v", err)
 	}
 	found := false
 	for _, r := range res {
@@ -296,6 +297,17 @@ func TestPlateauRealNetLoadSeries(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("no mem_kb series")
+	}
+}
+
+func TestPlateauRefusesGCCountersWithoutQuietSamples(t *testing.T) {
+	s := samplesOf(flat(61, 5e6), 300)
+	for i := range s {
+		s[i].Metric = "heap_bytes"
+	}
+	_, err := CheckPlateau(s, mustWindow(t, "1h:2h"), mustWindow(t, "-1h:"), 5, 1<<20)
+	if err == nil || !strings.Contains(err.Error(), "no quiet samples") || !strings.Contains(err.Error(), "net_load heap_bytes") {
+		t.Fatalf("got %v", err)
 	}
 }
 
