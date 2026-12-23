@@ -2382,7 +2382,7 @@ async fn echo(client: net.Socket) {
 | `await s.read(max: 65536)` | The bytes that have arrived, waiting for at least one; empty bytes once the other end has closed |
 | `await s.readExactly(count)`, `await s.readLine()` | Exactly `count` bytes, throwing `endOfStream` when the connection ends first; the next line without its `\n` or `\r\n`, `nil` at the end |
 | `s.incoming()` | A `Stream<Bytes>` of what arrives, ending when either end closes |
-| `s.hasUnread()` | Whether bytes, or the end of the connection, wait to be read, those a TLS session holds included, so a deadline on an answer can tell a silent peer from a task that hasn't read yet |
+| `s.hasUnread()` | Whether a read has something to take now: bytes on the connection, bytes the socket or its TLS session already holds (such as those left after a `read(max:)` shorter than what came), or the end of the connection or its failure. `false` once the socket is closed. It reads nothing and doesn't wait, so a deadline on an answer can tell a silent peer from a task that hasn't read yet; part of a TLS record may count before a read can give any of it |
 | `await s.write(data)`, `await s.writeString(text)` | Sends everything, waiting while the connection can't take more, so a slow reader slows the writer instead of filling memory |
 | `s.localAddress`, `s.remoteAddress`, `s.isOpen`, `s.close()` | The two ends as `net.Address`; closing, which sends a TLS close notice first |
 | `await net.listen(host, port, backlog: 128)` | A `Listener` on `host`: `"127.0.0.1"` or `"localhost"` for this machine, `""` for every interface, IPv6 and IPv4 |
