@@ -1,0 +1,48 @@
+name: p943
+on:
+  push:
+    branches: ['ci-throwaway/p943']
+permissions:
+  contents: read
+jobs:
+  baseline:
+    name: baseline (TestShellLeavesPipesAlone on #461, main codegen, sanitizer job flags)
+    runs-on: ubuntu-24.04
+    env:
+      CC: clang
+      VEX_CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+      ASAN_OPTIONS: detect_stack_use_after_return=0:detect_leaks=0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/windows-os-run-handles
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install clang and OpenSSL
+        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y clang libssl-dev && clang --version
+      - name: TestShellLeavesPipesAlone
+        run: go test -count=1 -v -run '^TestShellLeavesPipesAlone$' ./tests
+  thunk:
+    name: release thunk (${{ matrix.codegen }})
+    strategy:
+      fail-fast: false
+      matrix:
+        codegen: [fix, main]
+    runs-on: ubuntu-24.04
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install clang
+        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y clang && clang --version
+      - name: Use main's codegen (the control)
+        if: matrix.codegen == 'main'
+        run: git checkout origin/main -- compiler/codegen/extern.go compiler/codegen/codegen.go && git diff --stat HEAD
+      - name: TestReleaseThroughThunk, 3 times
+        run: go test -count=3 -v -run '^TestReleaseThroughThunk$' ./tests
