@@ -102,3 +102,4 @@ Everything runs in CI except the phone lane and the long-running lane. Nothing h
 - Microcontrollers: `ci.yml`'s qemu and Renode job covers RP2040 per pull request, not in the soak.
 - LeakSanitizer is off by the head's decision (`detect_leaks=0`, as in `stress-nightly.yml`, 2026-12-23); leaks are measured by the memory plateau (rule 5).
 - Sanitizers on macOS and Windows, and TSan on arm64.
+
