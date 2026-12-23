@@ -54,7 +54,7 @@ A change to the runtime, code generation or the collector also passes its tests 
 ## How a pull request merges
 
 1. CI runs on every pull request. One check sums it up, `ci-gate`, and it is the check `main` requires. A pull request of docs only skips the heavy jobs and still gets a `ci-gate`.
-2. A pull request that needs review gets `needs audit`. The reviewer answers with `audit ok` or `changes requested`.
+2. A pull request that needs review gets `needs audit`. The reviewer answers with `audit ok` or `changes requested`. `audit ok` applies to one head commit: new commits take it away again, put back `needs audit` and turn auto-merge off.
 3. Add `autosubmit` when it should merge. Once it has `audit ok` and not `do not merge`, auto-merge turns on, and GitHub merges it, with a merge commit, as soon as `ci-gate` passes. Removing `autosubmit`, or adding `do not merge`, turns auto-merge off again.
 4. A red from a test that is known to be flaky is never rerun until it turns green. The issue tracking that test is labelled `flaky`. A pull request held back only by it can be merged by a maintainer, by hand, with `ledger exempt` and a comment linking that issue.
 

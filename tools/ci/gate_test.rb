@@ -33,11 +33,22 @@ CASES = [
 ].freeze
 
 failed = 0
+
+# ci-gate must need every other job of ci.yml, or a failing job could
+# merge unseen.
+require "yaml"
+jobs = YAML.load_file(File.expand_path("../../.github/workflows/ci.yml", __dir__))["jobs"]
+missing = jobs.keys - ["ci-gate"] - Array(jobs.dig("ci-gate", "needs"))
+unless missing.empty?
+  failed += 1
+  puts "FAIL: ci-gate doesn't need #{missing.join(", ")}"
+end
+
 CASES.each do |name, needs, want|
   got = gate_failures(needs).empty?
   next if got == want
   failed += 1
   puts "FAIL: #{name}: passed=#{got}, want #{want}: #{gate_failures(needs).inspect}"
 end
-puts "gate.rb: #{CASES.size - failed} of #{CASES.size} cases pass"
+puts(failed.zero? ? "gate.rb: all #{CASES.size} cases pass, and ci-gate needs every job" : "gate.rb: #{failed} failure(s)")
 exit(failed.zero? ? 0 : 1)

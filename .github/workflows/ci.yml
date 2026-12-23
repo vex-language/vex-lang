@@ -123,8 +123,8 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: Check the macOS fallback job matches the macos job
         run: ruby tools/ci/fallback-in-sync.rb
-      - name: Check the diff classifier and ci-gate's logic
-        run: tools/ci/changes-test.sh && ruby tools/ci/gate_test.rb
+      - name: Check the diff classifier, ci-gate and autosubmit
+        run: tools/ci/changes-test.sh && ruby tools/ci/gate_test.rb && tools/ci/autosubmit-test.sh
       # Every script stays executable in git: a .sh file or one that starts
       # with #! and is kept as 100644 fails where CI or a user runs it.
       - name: Scripts are executable
