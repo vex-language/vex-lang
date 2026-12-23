@@ -1102,15 +1102,56 @@ static bool vxh_thread(LPTHREAD_START_ROUTINE fn, void *arg) {
     return true;
 }
 
-// Waits for the child of [arg] to exit and records how it ended.
+// Returns the Linux number of the signal that stops a program on Linux
+// for the fault Windows ended one with, as its exit code [code], or 0 when
+// the code is an ordinary exit.
+static int vxh_crash_signal(DWORD code) {
+    switch (code) {
+    case 0xC0000005: // access violation
+    case 0xC0000006: // in-page error
+    case 0xC00000FD: // stack overflow
+        return 11;   // SIGSEGV
+    case 0xC000001D: // illegal instruction
+    case 0xC0000096: // privileged instruction
+        return 4;    // SIGILL
+    case 0xC000008C: // array bounds exceeded
+    case 0xC000008D: // float denormal operand
+    case 0xC000008E: // float divide by zero
+    case 0xC000008F: // float inexact result
+    case 0xC0000090: // float invalid operation
+    case 0xC0000091: // float overflow
+    case 0xC0000092: // float stack check
+    case 0xC0000093: // float underflow
+    case 0xC0000094: // integer divide by zero
+    case 0xC0000095: // integer overflow
+        return 8;    // SIGFPE
+    case 0xC0000409: // fail fast, as abort() ends a program
+        return 6;    // SIGABRT
+    case 0x80000003: // breakpoint
+        return 5;    // SIGTRAP
+    case 0xC000013A: // ended by Ctrl-C
+        return 2;    // SIGINT
+    }
+    return 0;
+}
+
+// Waits for the child of [arg] to exit and records how it ended. A child
+// killed through [vxh_proc_kill] reads as stopped by the signal sent, and
+// one that crashed as stopped by the signal of its fault, with code 128
+// plus that signal's number, as on Linux.
 static DWORD WINAPI vxh_waiter(void *arg) {
     vxh_proc *p = arg;
     WaitForSingleObject(p->proc, INFINITE);
     DWORD code = 0;
-    if (!GetExitCodeProcess(p->proc, &code)) code = (DWORD)-1;
+    bool known = GetExitCodeProcess(p->proc, &code);
     AcquireSRWLockExclusive(&p->mu);
-    p->code = code;
-    if (p->sent && p->code == 128 + p->sent) p->signal = p->sent;
+    p->code = known ? (int64_t)code : -1;
+    if (p->sent && p->code == 128 + p->sent) {
+        p->signal = p->sent;
+    } else if (known && vxh_crash_signal(code)) {
+        p->signal = vxh_crash_signal(code);
+        p->code = 128 + p->signal;
+    }
     p->done = true;
     ReleaseSRWLockExclusive(&p->mu);
     vxh_abort(&p->exit_w);
