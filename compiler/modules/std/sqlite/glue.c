@@ -721,7 +721,7 @@ int64_t vxsql_step(sqlite3_stmt *s) {
     }
     if (!c) c = sqlite3_get_clientdata(db, VXSQL_CONN);
     if (c && c->queue && c->depth > 0) {
-        if ((code & 0xFF) == SQLITE_BUSY && strcmp(sqlite3_errmsg(db), "database is locked") == 0) {
+        if ((code & 0xFF) == SQLITE_BUSY && strcmp(sqlite3_errmsg(db), sqlite3_errstr(SQLITE_BUSY)) == 0) {
             // This program's other writers wait in line, so the lock is
             // another process's, or a reader's in rollback-journal mode.
             snprintf(c->err, sizeof c->err, "another process, or a reader on another connection, holds the database lock on %s for longer than the busy timeout (%d ms)", sqlite3_db_filename(db, "main"), db->busyTimeout);
