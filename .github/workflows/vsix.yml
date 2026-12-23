@@ -6,11 +6,12 @@ permissions:
   contents: read
 jobs:
   integration:
-    name: vsix on VS Code ${{ matrix.vscode }}
+    name: vsix on VS Code ${{ matrix.vscode }} (${{ matrix.attempt }})
     strategy:
       fail-fast: false
       matrix:
         vscode: [stable, '1.91.0']
+        attempt: [1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -43,7 +44,7 @@ jobs:
           xvfb-run -a npm run test:integration 2>&1 | tee integration.log
           if grep -q '(skipped:' integration.log; then echo "a test was skipped"; exit 1; fi
       - name: Screenshots
-        if: always() && matrix.vscode == 'stable'
+        if: always() && matrix.vscode == 'stable' && matrix.attempt == 1
         working-directory: editors/vscode
         env:
           VEX_EXTENSION: ${{ runner.temp }}/vsix/extension
@@ -54,7 +55,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x1000x24" node test/shots/run.mjs
           ls -la "$SHOTS"
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.vscode == 'stable'
+        if: always() && matrix.vscode == 'stable' && matrix.attempt == 1
         with:
           name: shots
           path: ${{ runner.temp }}/shots
