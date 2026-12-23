@@ -58,6 +58,13 @@ fn main() {
     }
     println("late: {late}, idle collections {runtime.stats().since(before).idleCollections}")
 
+    // Nor does one whose predicted pause doesn't fit before its deadline,
+    // even with a frame's worth allocated since the last collection: 20 µs
+    // is less than the slack every prediction adds.
+    runtime.collect()
+    frame(0)
+    println("too soon: {runtime.collectIdle(time.nanos() + 20_000)}")
+
     // Nor does one right after a collection, with nothing allocated since.
     runtime.collect()
     println("just collected: {runtime.collectIdle(time.nanos() + 1_000_000_000)}")
