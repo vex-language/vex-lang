@@ -10,12 +10,20 @@
 //                     then how its waiter ended
 //   abandoned         a holder task that awaits; prints "held", then how
 //                     its waiter ended
+//   spinning          a holder busy in its own code, running no statement,
+//                     for three busy timeouts; prints "held", then how its
+//                     waiter ended
 import "vex:isolate"
 import "vex:os"
 import "vex:sqlite"
 import "vex:time"
 
 fn tempDir() throws -> string {
+    if os.target == .windows {
+        let dir = (os.env("TEMP") ?? ".") + "\\vex-turns-{time.nanos()}"
+        try os.output("mkdir \"{dir}\"")
+        return dir
+    }
     return (try os.output("mktemp -d")).split("\n")[0]
 }
 
@@ -102,7 +110,8 @@ fn waiter(path: string, go: Channel<string>, done: Channel<string>) {
     done.send("ok")
 }
 
-async fn held(dir: string, abandoned: bool) throws {
+async fn held(dir: string, mode: string) throws {
+    let abandoned = mode == "abandoned"
     let path = dir + "/paused.db"
     let setup = try sqlite.Database.open(path)
     try setup.execute("PRAGMA journal_mode = WAL; CREATE TABLE t (name TEXT, i INTEGER)")
@@ -127,7 +136,9 @@ async fn held(dir: string, abandoned: bool) throws {
             holding.send("held")
             let until = time.nanos() + 2_000_000_000
             while time.nanos() < until {
-                let _ = try db.queryOne("SELECT count(*) AS c FROM t") catch { nil }
+                if mode == "paused" {
+                    let _ = try db.queryOne("SELECT count(*) AS c FROM t") catch { nil }
+                }
             }
             try db.execute("COMMIT") catch {}
         }
@@ -147,6 +158,6 @@ async fn main() throws {
     if args[0] == "starved" {
         try await starved(dir, if args.len > 1 { int(args[1]) } else { 3 }, if args.len > 2 { int(args[2]) } else { 14 })
     } else {
-        try await held(dir, args[0] == "abandoned")
+        try await held(dir, args[0])
     }
 }

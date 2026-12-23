@@ -147,6 +147,7 @@ func TestTurnsPaused(t *testing.T) {
 			if got := lines.Text(); got != c.want {
 				t.Errorf("got %q, want %q", got, c.want)
 			}
+			t.Logf("%s: %q %v after SIGCONT", c.mode, lines.Text(), took)
 			if c.within > 0 && took > c.within {
 				t.Errorf("the waiter gave up %v after SIGCONT, later than %v", took, c.within)
 			}
@@ -204,5 +205,27 @@ func TestSqliteCallbacksGuard(t *testing.T) {
 	}
 	if bad := callbacksOutsideHelper(src + "\nstatic void f(sqlite3 *db) { sqlite3_progress_handler(db, 1, NULL, NULL); }\n"); len(bad) != 1 {
 		t.Errorf("a planted sqlite3_progress_handler wasn't found: %v", bad)
+	}
+}
+
+// A holder busy in its own code, running no statement, makes progress
+// where the system can tell that its task is running (rule 4 of
+// docs/design/sqlite-turns.md): on macOS and Linux its waiter gets the
+// turn. Windows has no call for another thread's scheduler state, so it
+// falls back to rules 1 to 3 and the waiter gives up after one to two
+// busy timeouts, as before this rule.
+func TestTurnsSpinningHolder(t *testing.T) {
+	exe := buildTurns(t)
+	want := "ok"
+	if runtime.GOOS == "windows" {
+		want = "busy, no progress true"
+	}
+	out, err := exec.Command(exe, "spinning").Output()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) != 2 || lines[0] != "held" || lines[1] != want {
+		t.Errorf("got %q, want held then %q", lines, want)
 	}
 }
