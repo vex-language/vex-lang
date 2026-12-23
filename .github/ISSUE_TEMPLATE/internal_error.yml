@@ -1,0 +1,58 @@
+name: Internal error
+description: 'A vex command printed "vex: internal error" and asked you to report it.'
+labels: ["bug", "internal error", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        An internal error is always a bug in vex, never in your code. Thanks for reporting it.
+  - type: input
+    id: version
+    attributes:
+      label: Vex version
+      description: The output of `vex version`.
+      placeholder: vex 1.0.0-rc.1
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: The command you ran
+      placeholder: vex build --target android-arm64
+    validations:
+      required: true
+  - type: textarea
+    id: message
+    attributes:
+      label: The error message
+      description: Everything vex printed, including the name of the crash file.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: crash
+    attributes:
+      label: The crash file
+      description: Paste the contents of the crash file the message names. Check it first for anything private, such as paths you don't want to share.
+      render: text
+  - type: textarea
+    id: code
+    attributes:
+      label: A program that shows it
+      description: If you can, the smallest program that still gives the error.
+      render: vex
+  - type: dropdown
+    id: ai-use
+    attributes:
+      label: AI tool use
+      description: Did you use AI tools to write this issue or the code in it? See [AI_POLICY.md](https://github.com/vex-language/vex-lang/blob/main/AI_POLICY.md).
+      options:
+        - "No"
+        - "Yes, described below"
+    validations:
+      required: true
+  - type: textarea
+    id: ai-use-details
+    attributes:
+      label: How AI tools were used
+      description: If you used them, say which part they helped with and how you checked it.

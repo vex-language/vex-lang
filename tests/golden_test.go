@@ -44,8 +44,10 @@ const programTimeout = 3 * time.Minute
 // Runs [cmd] and returns its standard output, like [exec.Cmd.Output],
 // killing it if it runs longer than [programTimeout] so a hung program
 // fails its test by name instead of stalling the whole run. Before the
-// kill it takes the stack of every thread, and the error carries them
-// with the end of the program's SQLite turn log.
+// kill it takes the stack of every thread, then sends SIGQUIT, on which a
+// Vex program prints the stack of every task to its standard error. The
+// error carries the thread stacks with the end of the program's SQLite
+// turn log.
 func output(cmd *exec.Cmd) ([]byte, error) {
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
@@ -68,16 +70,19 @@ func output(cmd *exec.Cmd) ([]byte, error) {
 	timer := time.AfterFunc(programTimeout, func() {
 		defer close(sampled)
 		stacks = threadStacks(cmd.Process.Pid)
-		cmd.Process.Kill()
+		stopWithDump(cmd.Process)
 	})
 	err = cmd.Wait()
 	if !timer.Stop() {
 		<-sampled
 		log, _ := os.ReadFile(turnLog.Name())
-		return stdout.Bytes(), fmt.Errorf("%s still running after %v, killed\n--- thread stacks\n%s--- SQLite turn log (end)\n%s", cmd.Path, programTimeout, stacks, lastLines(string(log), 40))
+		return stdout.Bytes(), fmt.Errorf("%s still running after %v, killed after asking for its task stacks (in its standard error)\n--- thread stacks\n%s--- SQLite turn log (end)\n%s", cmd.Path, programTimeout, stacks, lastLines(string(log), 40))
 	}
 	return stdout.Bytes(), err
 }
+
+// How long a program that ran too long gets to print its stacks.
+const dumpWait = 5 * time.Second
 
 // Returns the stack of every thread of the running process [pid], or
 // why they couldn't be taken.
