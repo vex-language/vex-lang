@@ -116,9 +116,11 @@ func percentile(v []float64, q float64) float64 {
 // samples with an early one of the same length, in two ways (the soak's
 // rule 5):
 //
-//   - plateau: the 25th percentile of the quiet samples, or the median
-//     when a program has none, may grow by at most [bound] percent, and a
-//     growth of [floor] bytes or less is never a breach;
+//   - plateau: the 25th percentile of the quiet samples may grow by at
+//     most [bound] percent, and a growth of [floor] bytes or less is never
+//     a breach. Resident memory without quiet samples falls back to the
+//     median; a GC heap counter without them is refused, since its samples
+//     under load move with a round's garbage;
 //   - footprint: the 95th percentile of the samples under load may grow by
 //     at most 25%, beyond the same floor.
 //
@@ -155,7 +157,7 @@ func CheckPlateau(samples []Sample, early, late Window, bound, floor float64) ([
 		}
 	}
 	var out []PlateauResult
-	var short []string
+	var short, noQuiet []string
 	for k, busy := range all {
 		if strings.HasSuffix(k.m, quietSuffix) {
 			continue
@@ -164,6 +166,9 @@ func CheckPlateau(samples []Sample, early, late Window, bound, floor float64) ([
 		plateau, q := busy, 50.0
 		if quiet := all[key{k.p, k.m + quietSuffix}]; quiet != nil {
 			plateau, q, r.Stat = quiet, 25, "p25 quiet"
+		} else if !strings.HasSuffix(k.m, "_kb") {
+			noQuiet = append(noQuiet, k.p+" "+k.m)
+			continue
 		}
 		r.EarlyCount, r.LateCount = min(len(busy.early), len(plateau.early)), min(len(busy.late), len(plateau.late))
 		if r.EarlyCount < minSamples || r.LateCount < minSamples {
@@ -185,9 +190,17 @@ func CheckPlateau(samples []Sample, early, late Window, bound, floor float64) ([
 		}
 		return out[i].Metric < out[j].Metric
 	})
+	var problems []string
+	if len(noQuiet) > 0 {
+		sort.Strings(noQuiet)
+		problems = append(problems, "no quiet samples for a GC heap counter, which the soak's programs print after each round's collection: "+strings.Join(noQuiet, "; "))
+	}
 	if len(short) > 0 {
 		sort.Strings(short)
-		return out, fmt.Errorf("too few samples (want %d per window): %s", minSamples, strings.Join(short, "; "))
+		problems = append(problems, fmt.Sprintf("too few samples (want %d per window): %s", minSamples, strings.Join(short, "; ")))
+	}
+	if len(problems) > 0 {
+		return out, errors.New(strings.Join(problems, "; "))
 	}
 	return out, nil
 }
@@ -268,7 +281,7 @@ func plateauCmd(args []string) error {
 			mark, r.Program, r.Metric, r.Stat, r.EarlyPlateau, r.LatePlateau, r.Growth, r.EarlyP95, r.LateP95)
 	}
 	if checkErr != nil {
-		recs = append(recs, c.record("plateau", "memory samples can't be checked: too few samples", checkErr.Error(), false))
+		recs = append(recs, c.record("plateau", "memory samples can't be checked", checkErr.Error(), false))
 	}
 	if *out != "" {
 		if err := appendRecords(*out, recs); err != nil {
