@@ -1,6 +1,6 @@
 {
   "name": "vexlang",
-  "displayName": "Vex Language Support",
+  "displayName": "Vexlang",
   "description": "Vex language support: highlighting, code completion, errors as you type, formatting, running, debugging, tests, tasks and project tools.",
   "version": "0.2.0",
   "publisher": "vexlang",
