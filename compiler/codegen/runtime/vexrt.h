@@ -1468,6 +1468,15 @@ VX_FN inline void vx_remember(const void *p) {
     (lvalue) = (__VA_ARGS__); \
     vx_remember(holder); \
 } while (0)
+#elif defined(VX_GC_PLANT_MISSING_REMEMBER)
+// The negative control of the write check: list element stores lose
+// their write barrier, which VEX_GC_VERIFY must catch at the next minor
+// collection.
+#define VX_STORE_ELEM(holder, lvalue, ...) do { \
+    __typeof__(lvalue) vx_sv_ = (__VA_ARGS__); \
+    vx_pre_write(holder); \
+    (lvalue) = vx_sv_; \
+} while (0)
 #else
 // Like [VX_STORE], for an element of a list.
 #define VX_STORE_ELEM VX_STORE
@@ -1874,35 +1883,83 @@ VX_FN void vx_verify_writes(void) {
     free(rem);
 }
 
+// The buffers the copies go into, kept from one collection to the next.
+// A copy reuses them rather than taking fresh memory: on macOS a large
+// malloc maps new pages, which fault in zeroed while the copy is made,
+// and that made the copy most of a stressed run's time on Intel (#451).
+VX_DATA VX_TLS char **vx_verify_bufs;      // a page-sized buffer for each page index, or NULL
+VX_DATA VX_TLS size_t vx_verify_bufs_len;
+VX_DATA VX_TLS char **vx_verify_lbufs;     // buffers for the copies of large objects
+VX_DATA VX_TLS size_t *vx_verify_lcaps;    // the size of each
+VX_DATA VX_TLS size_t vx_verify_lbufs_len;
+VX_DATA VX_TLS size_t vx_verify_larges_cap;
+
+// Grows the array [*a] of [*cap] entries of [size] bytes to hold at least
+// [n], with the new entries zeroed.
+VX_FN void vx_verify_grow(void **a, size_t size, size_t *cap, size_t n) {
+    if (n <= *cap) return;
+    size_t next = *cap * 2 > n ? *cap * 2 : n;
+    char *b = realloc(*a, next * size);
+    if (!b) vx_out_of_memory();
+    memset(b + *cap * size, 0, (next - *cap) * size); // gc: atomic: malloc table
+    *a = b;
+    *cap = next;
+}
+
 // Runs at the end of every collection.
 VX_FN void vx_verify_copy(void) {
-    for (size_t p = 0; p < vx_verify_pages_len; p++) free(vx_verify_pages[p]);
-    for (size_t i = 0; i < vx_verify_larges_len; i++) free(vx_verify_large_copies[i]);
-    free(vx_verify_pages);
-    free(vx_verify_larges);
-    free(vx_verify_large_copies);
-    vx_verify_pages = calloc(vx_pages_len + 1, sizeof(char *));
-    vx_verify_larges = calloc(vx_larges_len + 1, sizeof(vx_large *));
-    vx_verify_large_copies = calloc(vx_larges_len + 1, sizeof(char *));
-    if (!vx_verify_pages || !vx_verify_larges || !vx_verify_large_copies) vx_out_of_memory();
+    size_t pages_cap = vx_verify_bufs_len;
+    vx_verify_grow((void **)&vx_verify_bufs, sizeof(char *), &vx_verify_bufs_len, vx_pages_len + 1);
+    if (pages_cap != vx_verify_bufs_len || !vx_verify_pages) {
+        free(vx_verify_pages);
+        vx_verify_pages = calloc(vx_verify_bufs_len, sizeof(char *));
+        if (!vx_verify_pages) vx_out_of_memory();
+    }
     vx_verify_pages_len = vx_pages_len;
-    vx_verify_larges_len = 0;
     for (size_t p = 0; p < vx_pages_len; p++) {
         vx_page *pg = vx_pages[p];
+        vx_verify_pages[p] = NULL;
         if (!pg->size || pg->atomic || !pg->live) continue;
-        vx_verify_pages[p] = malloc(VX_PAGE_SIZE);
-        if (!vx_verify_pages[p]) vx_out_of_memory();
+        if (!vx_verify_bufs[p] && !(vx_verify_bufs[p] = malloc(VX_PAGE_SIZE))) vx_out_of_memory();
+        vx_verify_pages[p] = vx_verify_bufs[p];
         memcpy(vx_verify_pages[p], pg->start, (size_t)pg->count * pg->size); // gc: atomic: malloc copy
     }
+    size_t copies_cap = vx_verify_larges_cap;
+    vx_verify_grow((void **)&vx_verify_larges, sizeof(vx_large *), &vx_verify_larges_cap, vx_larges_len + 1);
+    vx_verify_grow((void **)&vx_verify_large_copies, sizeof(char *), &copies_cap, vx_larges_len + 1);
+    size_t caps = vx_verify_lbufs_len;
+    vx_verify_grow((void **)&vx_verify_lbufs, sizeof(char *), &vx_verify_lbufs_len, vx_larges_len + 1);
+    vx_verify_grow((void **)&vx_verify_lcaps, sizeof(size_t), &caps, vx_larges_len + 1);
+    vx_verify_larges_len = 0;
     for (size_t i = 0; i < vx_larges_len; i++) {
         vx_large *l = vx_larges[i];
         if (!l->mark || l->atomic) continue;
-        char *copy = malloc(l->size + 1);
-        if (!copy) vx_out_of_memory();
-        memcpy(copy, l + 1, l->size); // gc: atomic: malloc copy
-        vx_verify_larges[vx_verify_larges_len] = l;
-        vx_verify_large_copies[vx_verify_larges_len++] = copy;
+        size_t n = vx_verify_larges_len++;
+        if (vx_verify_lcaps[n] < l->size + 1) {
+            free(vx_verify_lbufs[n]);
+            if (!(vx_verify_lbufs[n] = malloc(l->size + 1))) vx_out_of_memory();
+            vx_verify_lcaps[n] = l->size + 1;
+        }
+        memcpy(vx_verify_lbufs[n], l + 1, l->size); // gc: atomic: malloc copy
+        vx_verify_larges[n] = l;
+        vx_verify_large_copies[n] = vx_verify_lbufs[n];
     }
+}
+
+// Frees the verifier's copies and buffers, with the heap.
+VX_FN void vx_verify_free(void) {
+    for (size_t p = 0; p < vx_verify_bufs_len; p++) free(vx_verify_bufs[p]);
+    for (size_t i = 0; i < vx_verify_lbufs_len; i++) free(vx_verify_lbufs[i]);
+    free(vx_verify_bufs);
+    free(vx_verify_lbufs);
+    free(vx_verify_lcaps);
+    free(vx_verify_pages);
+    free(vx_verify_larges);
+    free(vx_verify_large_copies);
+    vx_verify_bufs = vx_verify_lbufs = vx_verify_pages = vx_verify_large_copies = NULL;
+    vx_verify_lcaps = NULL;
+    vx_verify_larges = NULL;
+    vx_verify_bufs_len = vx_verify_lbufs_len = vx_verify_pages_len = vx_verify_larges_len = vx_verify_larges_cap = 0;
 }
 
 
@@ -10862,15 +10919,7 @@ VX_FN void vx_heap_free(void) {
     free(vx_fatal_hooks);
     vx_fatal_hooks = NULL;
     vx_fatal_hooks_len = vx_fatal_hooks_cap = 0;
-    for (size_t p = 0; p < vx_verify_pages_len; p++) free(vx_verify_pages[p]);
-    for (size_t i = 0; i < vx_verify_larges_len; i++) free(vx_verify_large_copies[i]);
-    free(vx_verify_pages);
-    free(vx_verify_larges);
-    free(vx_verify_large_copies);
-    vx_verify_pages = NULL;
-    vx_verify_larges = NULL;
-    vx_verify_large_copies = NULL;
-    vx_verify_pages_len = vx_verify_larges_len = 0;
+    vx_verify_free();
     free(vx_h.rem);
     for (size_t i = 0; i < vx_pages_len; i++) free(vx_pages[i]);
     for (size_t i = 0; i < vx_h.chunks_len; i++) vx_os_free(vx_h.chunks[i], VX_CHUNK);
@@ -11496,14 +11545,7 @@ VX_FN void vx_moved_take(vx_moved *mv) {
     vx_h.rem_len = vx_h.rem_done = 0;
     vx_lo = UINTPTR_MAX;
     vx_hi = 0;
-    for (size_t p = 0; p < vx_verify_pages_len; p++) free(vx_verify_pages[p]);
-    for (size_t i = 0; i < vx_verify_larges_len; i++) free(vx_verify_large_copies[i]);
-    free(vx_verify_pages);
-    free(vx_verify_larges);
-    free(vx_verify_large_copies);
-    vx_verify_pages = NULL;
-    vx_verify_larges = NULL;
-    vx_verify_large_copies = NULL;
+    // The copies are of the heap just given away; the buffers stay.
     vx_verify_pages_len = vx_verify_larges_len = 0;
 }
 
