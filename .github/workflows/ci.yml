@@ -255,7 +255,7 @@ jobs:
           xcrun --sdk iphonesimulator --show-sdk-path
       # SQLITE_ALONE moves the SQLite examples out of the full run into a
       # step of their own (flake ledger row 62), which runs even when the
-      # full run failed.
+      # full run failed. Remove when row 62's root cause is fixed (lang).
       - name: Test
         run: |
           skip=
@@ -334,7 +334,7 @@ jobs:
           xcrun --sdk iphonesimulator --show-sdk-path
       # SQLITE_ALONE moves the SQLite examples out of the full run into a
       # step of their own (flake ledger row 62), which runs even when the
-      # full run failed.
+      # full run failed. Remove when row 62's root cause is fixed (lang).
       - name: Test
         run: |
           skip=
