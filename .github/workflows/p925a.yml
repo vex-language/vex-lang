@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runtime: [fix, main, nolist]
+        runtime: [nosystem]
     runs-on: windows-latest
     timeout-minutes: 40
     env:
@@ -55,6 +55,12 @@ jobs:
           sed -i '/si.lpAttributeList = attrs;/d' compiler/codegen/runtime/vexrt.h compiler/modules/std/process/process.c
           if grep -n 'lpAttributeList' compiler/codegen/runtime/vexrt.h compiler/modules/std/process/process.c; then exit 1; fi
           git diff --stat
+      - name: Put os.run back on system() and popen(), keeping the list in process.c
+        if: matrix.runtime == 'nosystem'
+        run: |
+          git checkout origin/main -- compiler/codegen/runtime/vexrt.h
+          grep -c 'lpAttributeList' compiler/modules/std/process/process.c
+          git diff --stat HEAD
       - name: Build
         run: ./build.sh
       - name: Overlap test, 3 times
