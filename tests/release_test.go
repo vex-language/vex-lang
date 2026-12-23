@@ -16,7 +16,8 @@ import (
 // type void (*)(void *), while the release function C declares takes a
 // pointer to its own type. Calling it through the wrong type is undefined
 // behavior that -fsanitize=function stops, so the program goes through a
-// thunk of the right type. vex:process's handle has such a release.
+// thunk of the right type. vex:process's and vex:net's handles have such
+// releases.
 func TestReleaseThroughThunk(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the program starts true")
@@ -42,17 +43,20 @@ func TestReleaseThroughThunk(t *testing.T) {
 	}
 
 	path := filepath.Join(dir, "release.vx")
-	src := `import "vex:process"
-import "vex:runtime"
+	// The handles live in an isolate, and an isolate that ends releases
+	// every C pointer its values still own, so the releases surely run.
+	src := `import "vex:isolate"
+import "vex:net"
+import "vex:process"
 
 async fn main() throws {
-    for _ in 0..3 {
+    let port = try await isolate.run(async fn() throws -> int {
         let p = try process.start(["true"])
         await p.wait()
-    }
-    runtime.collect()
-    runtime.collect()
-    println("released")
+        let l = try await net.listen("127.0.0.1", 0)
+        return l.address.port
+    })
+    println("released: {port > 0}")
 }
 `
 	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
@@ -74,7 +78,7 @@ async fn main() throws {
 	cmd := exec.Command(exe)
 	cmd.Stderr = &stderr
 	out, err := output(cmd)
-	if err != nil || string(out) != "released\n" {
+	if err != nil || string(out) != "released: true\n" {
 		t.Errorf("%v\n%s--- standard error\n%s", err, out, stderr.String())
 	}
 }
