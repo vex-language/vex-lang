@@ -141,8 +141,9 @@ test("goes to the definition", async () => {
 
 test("finds the references of a name", async () => {
   const found = await vscode.commands.executeCommand("vscode.executeReferenceProvider", main.uri, new vscode.Position(14, 13));
-  const lines = found.map((l) => l.range.start.line).sort((a, b) => a - b);
-  assert.deepEqual(lines, [1, 14, 15]);
+  const where = found.map((l) => `${l.uri.path.split("/").pop()}:${l.range.start.line}`).sort();
+  // The test file calls greet too.
+  assert.deepEqual(where, ["main.vx:1", "main.vx:14", "main.vx:15", "main_test.vx:1"]);
 }, true);
 
 test("renames a function everywhere", async () => {
