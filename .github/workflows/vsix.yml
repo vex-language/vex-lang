@@ -1,0 +1,44 @@
+name: vsix
+on:
+  push:
+    branches: ['ci-throwaway/vscode-vsix']
+permissions:
+  contents: read
+jobs:
+  integration:
+    name: vsix on VS Code ${{ matrix.vscode }}
+    strategy:
+      fail-fast: false
+      matrix:
+        vscode: [stable, '1.91.0']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - name: Install clang, lldb and a display
+        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y clang lldb libssl-dev xvfb
+      - name: Build vex
+        run: go build -o "$RUNNER_TEMP/bin/vex" ./cmd/vex && "$RUNNER_TEMP/bin/vex" version
+      - name: Package the extension
+        working-directory: editors/vscode
+        run: npm ci && npm run package && ls -la ./*.vsix
+      - name: Unpack the .vsix
+        run: mkdir -p "$RUNNER_TEMP/vsix" && unzip -q editors/vscode/vex-*.vsix -d "$RUNNER_TEMP/vsix" && ls "$RUNNER_TEMP/vsix/extension"
+      - name: Integration tests against the packaged extension
+        working-directory: editors/vscode
+        env:
+          VEX_EXTENSION: ${{ runner.temp }}/vsix/extension
+          VEX: ${{ runner.temp }}/bin/vex
+          VSCODE_VERSION: ${{ matrix.vscode }}
+        run: |
+          set -o pipefail
+          xvfb-run -a npm run test:integration 2>&1 | tee integration.log
+          if grep -q '^- ' integration.log; then echo "a test was skipped"; exit 1; fi
