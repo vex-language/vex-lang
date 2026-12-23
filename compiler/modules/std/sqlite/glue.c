@@ -729,8 +729,10 @@ int64_t vxsql_step(sqlite3_stmt *s) {
         bool open = !sqlite3_get_autocommit(db);
         if (c->stmt == s ? code != SQLITE_ROW && !open : c->stmt == NULL && !open) {
             vxsql_turn_give(db);
-        } else if (c->stmt == s && open) {
-            // The write left a transaction open, which now holds the turn.
+        } else if (open && (c->stmt == s || was_auto)) {
+            // The write left a transaction open, or this statement opened
+            // one while an earlier write was stepped part way: the
+            // transaction holds the turn now, and COMMIT gives it back.
             c->stmt = NULL;
         }
     }

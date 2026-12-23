@@ -1,0 +1,6 @@
+closed first row: 1
+closed in transaction after commit: false
+closed rows: 4
+reset first row: 1
+reset in transaction after commit: false
+reset rows: 4
