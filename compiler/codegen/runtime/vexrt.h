@@ -7281,7 +7281,7 @@ VX_FN HANDLE vx_os_win_start(const char *cmd, HANDLE out) {
         goto done;
     }
     STARTUPINFOEXW si;
-    memset(&si, 0, sizeof si);
+    memset(&si, 0, sizeof si); // gc: atomic: stack
     si.StartupInfo.cb = sizeof si;
     si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     si.StartupInfo.hStdInput = child[0];
