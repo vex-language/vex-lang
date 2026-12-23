@@ -779,7 +779,7 @@
     "vscode-languageclient": "11.0.0"
   },
   "devDependencies": {
-    "@eslint/js": "9.39.5",
+    "@eslint/js": "10.0.1",
     "@types/node": "20.19.0",
     "@types/vscode": "1.91.0",
     "@vscode/test-electron": "3.1.0",
