@@ -73,11 +73,18 @@ type dapClient struct {
 }
 
 func newDAPClient(t *testing.T) *dapClient {
+	return dapClientFor(t, func(in io.Reader, out io.Writer) {
+		dap.Serve(in, out, dap.Options{Build: buildForDebugger})
+	})
+}
+
+// Returns a client of the adapter that [serve] runs.
+func dapClientFor(t *testing.T, serve func(in io.Reader, out io.Writer)) *dapClient {
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	c := &dapClient{t: t, in: inW, notify: make(chan struct{}, 1)}
 	go func() {
-		dap.Serve(inR, outW, dap.Options{Build: buildForDebugger})
+		serve(inR, outW)
 		outW.Close()
 	}()
 	go func() {
