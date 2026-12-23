@@ -387,9 +387,12 @@ VX_DATA uint8_t vx_class_of[VX_SMALL_MAX / 16 + 1];
 // The objects of one size class and one layout, and the pages they come
 // from. A page holds objects of a single kind, so its layout is stored
 // once, in the page, and allocating sets nothing but the object.
+struct vx_page;
+
 typedef struct {
-    void *free;           // free objects
+    void *free;           // free objects of the page allocated from now
     char *bump, *bump_end; // the unused end of the page allocated from in order
+    struct vx_page *pages; // other pages of the kind with free objects, each holding its own list
 } vx_kind;
 
 // A kind whose objects mix pointers with other words.
@@ -403,7 +406,7 @@ typedef struct {
 // The mixed kinds of a heap that has none yet.
 VX_DATA const vx_mixed vx_no_mixed[VX_MIXED];
 
-typedef struct {
+typedef struct vx_page {
     char *start;
     uint32_t size;    // object size; 0 while the page is unused
     uint32_t count;   // objects that fit
@@ -418,6 +421,13 @@ typedef struct {
     // exact since size * VX_PAGE_SIZE < 2^32.
     uint32_t recip;
     bool released;      // its memory went back to the system
+    // Its free objects while it waits in its kind's [pages], and the next
+    // page there. A page that allocated since the last collection is
+    // [touched]: only those get swept by a minor collection, since the
+    // others can't have changed.
+    void *free;
+    struct vx_page *next_free;
+    bool queued, touched;
     uint8_t marks[VX_PAGE_SIZE / 16];
 } vx_page;
 
@@ -1152,8 +1162,27 @@ VX_FN void vx_page_format(vx_page *pg, vx_kind *k, size_t cls, uint64_t mask, ui
     pg->mask = mask;
     pg->period = period;
     pg->kind = k;
+    pg->free = NULL;
+    pg->queued = false;
+    pg->touched = true;
     k->bump = pg->start;
     k->bump_end = pg->start + (size_t)pg->count * pg->size;
+}
+
+// Makes the next page of kind [k] that has free objects the one it
+// allocates from, and returns false when it has none.
+VX_FN bool vx_kind_refill(vx_kind *k) {
+    while (k->pages) {
+        vx_page *pg = k->pages;
+        k->pages = pg->next_free;
+        pg->next_free = NULL;
+        pg->queued = false;
+        pg->touched = true;
+        k->free = pg->free;
+        pg->free = NULL;
+        if (k->free) return true;
+    }
+    return false;
 }
 
 // --- Memory from the system ---
@@ -2380,32 +2409,54 @@ VX_FN void vx_collect_now(void) {
     vx_res_sweep();
 
     // Sweep: rebuild the free lists from the unmarked objects, keeping the
-    // marks. A page with nothing live is empty again, and a full one has
-    // nothing to add.
+    // marks, each page its own, and queue the pages that have any on their
+    // kind. A minor collection sweeps only the pages that allocated since
+    // the last collection: the others hold old objects and the free ones
+    // their lists already have. A major one sweeps every page. A page with
+    // nothing live is empty again, and a full one has nothing to add.
     for (size_t c = 0; c < VX_CLASSES; c++) {
-        for (int a = 0; a < 2; a++) vx_h.kinds[a][c].free = vx_h.kinds[a][c].bump = vx_h.kinds[a][c].bump_end = NULL;
+        for (int a = 0; a < 2; a++) {
+            vx_kind *k = &vx_h.kinds[a][c];
+            k->free = k->bump = k->bump_end = NULL;
+            if (major) k->pages = NULL;
+        }
     }
     if (vx_h.mixed_len > 0) {
-        for (size_t i = 0; i < VX_MIXED; i++) vx_h.mixed[i].kind = (vx_kind){NULL, NULL, NULL};
+        for (size_t i = 0; i < VX_MIXED; i++) {
+            vx_kind *k = &vx_h.mixed[i].kind;
+            k->free = k->bump = k->bump_end = NULL;
+            if (major) k->pages = NULL;
+        }
     }
     vx_h.page_scan = 0;
     vx_heap_bytes = 0;
     for (size_t p = 0; p < vx_pages_len; p++) {
         vx_page *pg = vx_pages[p];
         if (pg->size == 0) continue;
+        if (!major && !pg->touched) {
+            vx_heap_bytes += (size_t)pg->live * pg->size;
+            continue;
+        }
+        pg->touched = false;
+        pg->free = NULL;
+        pg->queued = false;
+        pg->next_free = NULL;
         if (pg->live == 0) {
             pg->size = 0;
             continue;
         }
         vx_heap_bytes += (size_t)pg->live * pg->size;
         if (pg->live == pg->count) continue;
-        void **list = &pg->kind->free;
+        void **list = (void **)&pg->free;
         for (uint32_t i = pg->count; i-- > 0;) {
             if (pg->marks[i]) continue;
             void **obj = (void **)(pg->start + (size_t)i * pg->size);
             *obj = *list;
             *list = obj;
         }
+        pg->next_free = pg->kind->pages;
+        pg->kind->pages = pg;
+        pg->queued = true;
     }
     size_t kept = 0;
     for (size_t i = 0; i < vx_larges_len; i++) {
@@ -2541,7 +2592,7 @@ VX_FN void *vx_alloc_block(size_t n, uint64_t mask, size_t esz) {
         n = vx_class_size[cls];
         uint32_t period = vx_period(mask, esz);
         vx_kind *k = vx_kind_get(h, cls, &mask, &period);
-        if (k->free) {
+        if (k->free || (k->bump == k->bump_end && vx_kind_refill(k))) {
             p = k->free;
             k->free = *(void **)p;
         } else {
@@ -11859,6 +11910,11 @@ VX_FN void vx_moved_fill(const char *buf, void *out) {
             pg->kind = vx_kind_get(&vx_h, vx_class_of[pg->size / 16], &mask, &period);
             pg->mask = mask;
             pg->period = period;
+            // Swept at the next collection, as if it had just allocated.
+            pg->free = NULL;
+            pg->next_free = NULL;
+            pg->queued = false;
+            pg->touched = true;
         }
         vx_page_add(pg);
     }
