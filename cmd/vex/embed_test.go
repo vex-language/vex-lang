@@ -106,8 +106,8 @@ func TestOneRuntimePerProcess(t *testing.T) {
 // the runtime's entry points; the linker names both.
 func TestTwoArchivesOneProgram(t *testing.T) {
 	needCC(t)
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		t.Skip("the host is linked by a Unix linker")
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		t.Skip("the host is linked by a linker vex doesn't know")
 	}
 	dir := t.TempDir()
 	var libs []string
@@ -143,7 +143,12 @@ int main(void) {
 	if err := os.WriteFile(src, []byte(host), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	args := append(command[1:len(command):len(command)], "-pthread", "-o", filepath.Join(dir, "host"), src, libs[0], libs[1], "-lm", "-ldl")
+	args := append(command[1:len(command):len(command)], "-pthread", "-o", filepath.Join(dir, "host"), src, libs[0], libs[1], "-lm")
+	if runtime.GOOS == "windows" {
+		args = append(args, "-lbcrypt")
+	} else {
+		args = append(args, "-ldl")
+	}
 	out, err := exec.Command(command[0], args...).CombinedOutput()
 	if err == nil {
 		t.Fatal("two Vex static libraries linked into one program")

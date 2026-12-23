@@ -1,0 +1,5 @@
+import "package:lib"
+
+fn main() {
+    lib.f()
+}

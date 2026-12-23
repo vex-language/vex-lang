@@ -11,6 +11,10 @@ on:
     - cron: "43 3 * * *"
   workflow_dispatch:
 
+# Jobs that need more than read access grant it in their own block.
+permissions:
+  contents: read
+
 jobs:
   asan:
     name: ASan and UBSan (ubuntu-24.04, clang)
