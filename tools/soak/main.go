@@ -278,11 +278,12 @@ func ParseTestJSON(r io.Reader) ([]Failure, error) {
 		out = append(out, Failure{Test: ev.Test, Line: first, Excerpt: excerpt(lines), Timeout: timeout})
 	}
 	for _, ev := range failed {
-		if ev.Test != "" || pkgHasTest[ev.Package] {
+		if ev.Test != "" {
 			continue
 		}
 		// A timeout or a panic ends the package without ending its tests,
-		// and their output holds the panic.
+		// and their output holds the panic, also when other tests of the
+		// package failed before it.
 		lines := pkgOut[ev.Package]
 		var unfinished []string
 		for _, st := range started {
@@ -296,6 +297,9 @@ func ParseTestJSON(r io.Reader) ([]Failure, error) {
 			for _, name := range t {
 				out = append(out, Failure{Test: name, Line: "test timed out", Excerpt: excerpt(lines), Timeout: true})
 			}
+			continue
+		}
+		if len(unfinished) == 0 && pkgHasTest[ev.Package] {
 			continue
 		}
 		if len(unfinished) > 0 {
