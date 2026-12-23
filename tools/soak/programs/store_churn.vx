@@ -1,0 +1,88 @@
+// vex:sqlite and vex:storage writing and reading in a loop, for the
+// soak's long-running lane, in the folder SOAK_DIR names. State stays
+// bounded: the table is trimmed to its newest 1,000 rows and the store
+// cycles through 100 keys. Prints a sample line every SOAK_SAMPLE_SECONDS
+// (default 300) and runs for SOAK_SECONDS (default 0: until stopped). A
+// wrong read stops it with a non-zero status.
+import "vex:os"
+import "vex:runtime"
+import "vex:sqlite"
+import "vex:storage"
+import "vex:time"
+
+struct Entry: Codable {
+    id: int
+    name: string
+    score: float
+    tags: [string]
+}
+
+fn envInt(name: string, fallback: int) -> int {
+    if let s = os.env(name), s != "" {
+        return int(s)
+    }
+    return fallback
+}
+
+fn main() throws {
+    let seconds = envInt("SOAK_SECONDS", 0)
+    let every = envInt("SOAK_SAMPLE_SECONDS", 300)
+    let pause = envInt("SOAK_PAUSE_MS", 20)
+    guard let dir = os.env("SOAK_DIR"), dir != "" else {
+        panic("SOAK_DIR is not set")
+    }
+    let separator = if os.target == .windows { "\\" } else { "/" }
+    let db = try sqlite.Database.open(dir + separator + "entries.db")
+    try db.execute("PRAGMA journal_mode = WAL")
+    try db.execute("CREATE TABLE IF NOT EXISTS entries (id INTEGER PRIMARY KEY, name TEXT NOT NULL, score REAL NOT NULL, tags JSON NOT NULL)")
+    try db.execute("DELETE FROM entries")
+    let store = try storage.Storage.open("soak", directory: dir)
+    let start = time.unix()
+    var next = start
+    var id = 0
+    var operations = 0
+    while seconds == 0 || time.unix() - start < seconds {
+        if time.unix() >= next {
+            let s = runtime.stats()
+            println("sample {s.heapBytes} {s.liveBytes} {operations}")
+            os.stdout.flush()
+            next += every
+        }
+        try db.transaction {
+            for _ in 0..50 {
+                try db.execute("INSERT INTO entries (id, name, score, tags) VALUES (?, ?, ?, ?)", [.integer(id), .text("entry {id}"), .real(float(id) / 4), .text("[\"t{id % 7}\", \"u{id % 3}\"]")])
+                id += 1
+            }
+        }
+        try db.execute("DELETE FROM entries WHERE id < ?", [.integer(id - 1000)])
+        let rows: [Entry] = try db.fetchAll("SELECT * FROM entries WHERE id >= ? ORDER BY id", [.integer(id - 50)])
+        if rows.len != 50 {
+            panic("sqlite: want 50 rows, got {rows.len}")
+        }
+        for r in rows {
+            if r.name != "entry {r.id}" || r.score != float(r.id) / 4 || r.tags.len != 2 || r.tags[0] != "t{r.id % 7}" {
+                panic("sqlite: wrong row {r.id}: {r.name} {r.score} {r.tags}")
+            }
+        }
+        let n = (try db.queryOne("SELECT count(*) AS n FROM entries"))?.getInt("n") ?? -1
+        if n < 0 || n > 1000 {
+            panic("sqlite: table not trimmed: {n} rows")
+        }
+        for k in 0..10 {
+            let key = "key{(id + k) % 100}"
+            let value = "value {id} {k}"
+            try store.setString(key, value)
+            if try store.getString(key) != value {
+                panic("storage: wrong value for {key}")
+            }
+        }
+        operations += 64
+        run(time.sleep(pause))
+    }
+    let s = runtime.stats()
+    println("sample {s.heapBytes} {s.liveBytes} {operations}")
+    os.stdout.flush()
+    println("done: {operations} operations")
+    db.close()
+    os.exit(0)
+}

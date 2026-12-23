@@ -1,0 +1,122 @@
+// A TCP echo server and a small HTTP server on loopback, under a steady
+// load of clients, for the soak's long-running lane. State stays bounded:
+// every connection is closed after its exchange. Rounds are
+// SOAK_PAUSE_MS apart (default 200), at most about 80 connections a
+// second, so closed connections waiting out TIME_WAIT never use up the
+// ports, even on Windows. Prints a sample line
+// every SOAK_SAMPLE_SECONDS (default 300) and runs for SOAK_SECONDS
+// (default 0: until stopped). A wrong reply stops it with a non-zero
+// status.
+import "vex:http"
+import "vex:net"
+import "vex:os"
+import "vex:runtime"
+import "vex:time"
+
+fn envInt(name: string, fallback: int) -> int {
+    if let s = os.env(name), s != "" {
+        return int(s)
+    }
+    return fallback
+}
+
+async fn serveEcho(l: net.Listener) {
+    for await c in l.connections() {
+        echo(c)
+    }
+}
+
+async fn echo(c: net.Socket) {
+    for await data in c.incoming() {
+        try await c.write(data) catch {
+            break
+        }
+    }
+    c.close()
+}
+
+async fn serveHttp(l: net.Listener) {
+    for await c in l.connections() {
+        answer(c)
+    }
+}
+
+/// Answers one HTTP/1.1 request with its path as the body, then closes.
+async fn answer(c: net.Socket) {
+    defer { c.close() }
+    let first = try await c.readLine() catch {
+        return
+    }
+    guard let line = first else { return }
+    while true {
+        let h = try await c.readLine() catch {
+            return
+        }
+        guard let header = h else { return }
+        if header == "" || header == "\r" {
+            break
+        }
+    }
+    let parts = line.split(" ")
+    let body = if parts.len > 1 { parts[1] } else { "?" }
+    try await c.writeString("HTTP/1.1 200 OK\r\nContent-Length: {body.len}\r\nConnection: close\r\n\r\n{body}") catch {
+        return
+    }
+}
+
+async fn echoClient(port: int, id: int, round: int) throws {
+    let s = try await net.connect("127.0.0.1", port)
+    defer { s.close() }
+    for i in 0..20 {
+        let want = "client {id} round {round} line {i}"
+        try await s.writeString(want + "\n")
+        let got = try await s.readLine() ?? "nil"
+        if got != want {
+            panic("echo: want {want}, got {got}")
+        }
+    }
+}
+
+async fn httpClient(port: int, id: int, round: int) throws {
+    let path = "/c{id}/r{round}"
+    let r = try await http.get("http://127.0.0.1:{port}{path}")
+    if r.status != 200 || r.text() != path {
+        panic("http: want 200 {path}, got {r.status} {r.text()}")
+    }
+}
+
+async fn main() throws {
+    let seconds = envInt("SOAK_SECONDS", 0)
+    let every = envInt("SOAK_SAMPLE_SECONDS", 300)
+    let pause = envInt("SOAK_PAUSE_MS", 200)
+    let echoes = try await net.listen("127.0.0.1", 0)
+    let pages = try await net.listen("127.0.0.1", 0)
+    let _echoServer = serveEcho(echoes)
+    let _httpServer = serveHttp(pages)
+    let start = time.unix()
+    var next = start
+    var round = 0
+    var exchanges = 0
+    while seconds == 0 || time.unix() - start < seconds {
+        if time.unix() >= next {
+            let s = runtime.stats()
+            println("sample {s.heapBytes} {s.liveBytes} {exchanges}")
+            os.stdout.flush()
+            next += every
+        }
+        var work: [Future<void, Error>] = []
+        for id in 0..8 {
+            work.push(echoClient(echoes.address.port, id, round))
+            work.push(httpClient(pages.address.port, id, round))
+        }
+        try await all(work)
+        exchanges += 16
+        round += 1
+        await time.sleep(pause)
+    }
+    let s = runtime.stats()
+    println("sample {s.heapBytes} {s.liveBytes} {exchanges}")
+    os.stdout.flush()
+    println("done: {exchanges} exchanges")
+    os.exit(0)
+}
