@@ -12,7 +12,10 @@ The soak passes when all of these hold at one commit, the **soak commit**:
 2. **No new red.** No lane produced a new red in that time (section 2). Any new red stops the clock at once; whether it restarts or resumes is decided by its class (section 3).
 3. **Every lane did its share.** Each lane in section 4 ran its workload for at least 5 hours in each of the 7 UTC days, counted from job durations, never estimated. A lane that misses a day because no runner was acquired gets that day added to the end of the week for that lane only; the soak isn't passed until it is made up. 6 of 7 days is a fail, not a pass.
 4. **Every red is classified.** Every red in the week has a `soak` issue with a class agreed by the audit, and none is left unclassified.
-5. **Leaks and hangs.** No test reports memory that doesn't go back (`TestMemoryGoesBack` and the other memory checks in the suite), and no run times out. A timeout is a red, never "slow runner": it is a hang until a stack sample shows otherwise.
+5. **Memory plateaus.** In every long-running workload (section 4), the peak resident memory of the job's last hour is within 10% of its peak in hour 2, and the suite's memory tests (`TestMemoryGoesBack` and the others) pass. Growth past that is a leak, a red of class P1 at least.
+6. **No hangs.** No run times out. A timeout is a red, never "slow runner": it is a hang until a stack sample shows otherwise.
+
+Why 10% and these hours: hour 1 is warm-up (caches, the corpus, the first major collections). Within an hour each workload goes through many major collections, since one runs whenever the old objects double or after 16 minor collections ([gc.md](gc.md)), so each hour's peak is taken at the same high point of the collector's cycle and peak-to-peak noise is mostly allocator fragmentation. Over the three hours from hour 2 to hour 5, a steady leak of 3.5% of the peak per hour already crosses 10%. The rehearsal (section 6) measures the real hour-to-hour variation of every workload; if any varies by more than a third of the bound, the bound is too tight to be trusted, and the head sets a new one before 2027-01-12, recorded here. Exit-time leak reports aren't used: a collected heap is not freed at exit, so they are noise.
 
 The result is written once, at the end, as a comment on #439 with the soak commit, the clock's start and end, the hours per lane per day, every red with its issue and class, and what wasn't run.
 
@@ -53,6 +56,7 @@ A lane is one platform running one workload. Each scheduled run gives every lane
 - **Fuzz:** the six targets of `fuzz-nightly.yml` in two jobs of three, each target for a third of the job, with the corpus cache carried between runs, so the corpus grows all week.
 - **Generated programs:** `TestGeneratedPrograms` and the mutants of `differential-nightly.yml`, with a new seed range each round, so the week covers well over the nightly's 10,000 programs.
 - **armv7:** the job of `ci.yml`, repeated; GC stress there already runs inside `TestExamples`.
+- **Long-running programs:** on every CI platform, the full suite job also runs three Vex programs in `tools/soak/` for the whole job, beside the suite: a TCP and HTTP server under a steady load from a client, isolates passing messages over channels, and `vex:sqlite` and `vex:storage` writing and reading in a loop. The harness samples each one's resident memory once a minute (`ps -o rss`, and the process's working set on Windows) for rule 5, and each must still answer at the end. A job is at most 6 hours on hosted runners, so the plateau is measured within each 5-hour job, and every job of the week is checked.
 - **Android:** the phone suite needs the owner's OK for each slot and runs on the build Mac, not in CI. It runs at least on days 1, 4 and 7; a missing slot fails rule 3 for that lane like any other.
 
 This is 17 CI jobs per scheduled run (fuzz in two). A run every 6 hours from 00:00 UTC gives each CI lane 20 hours a day at most. macOS runners are capacity-limited (ledger rows 45, 51, 54); the macOS lanes use the same "not acquired" detection as `ci.yml`'s fallback gate, so a missed macOS job is marked "not acquired" by the harness and confirmed as infra by the audit.
@@ -88,5 +92,5 @@ Everything runs in CI except the phone lane. Nothing heavy runs on the build Mac
 
 - Android x64, Android armv7 and iOS devices: no device in the soak (iOS builds are covered by the suite's build tests on macOS; there is no iPhone).
 - Microcontrollers: `ci.yml`'s qemu and Renode job covers RP2040 per pull request, not in the soak.
-- LeakSanitizer stays off (`detect_leaks=0`, as in `stress-nightly.yml`), since memory held for the life of the process isn't freed at exit; leaks are measured by the suite's memory tests instead. Turning it on needs a suppression list, which is open for the head to decide.
+- LeakSanitizer stays off (`detect_leaks=0`, as in `stress-nightly.yml`; head of development, 2026-12-23): a collected heap isn't freed at exit, so its reports are noise. Leaks are measured by the memory plateau (rule 5) instead.
 - Sanitizers on macOS and Windows, and TSan on arm64.
