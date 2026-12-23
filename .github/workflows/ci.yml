@@ -124,6 +124,8 @@ jobs:
         env:
           VEX_DAP_REQUIRED: ${{ matrix.cc == 'clang' && '1' || '' }}
           VEX_C_LIBS_REQUIRED: '1'
+          # TestTurnsStarvedHolder must run under SCHED_IDLE, never skip.
+          VEX_TURNS_STARVE_REQUIRED: ${{ runner.os == 'Linux' && '1' || '' }}
       # Every diagnostic the compiler reports has a case in tests/errors.
       - name: Diagnostics coverage
         if: matrix.cc == 'clang'
@@ -262,17 +264,8 @@ jobs:
           xcrun --find xcodebuild
           xcrun --find swiftc
           xcrun --sdk iphonesimulator --show-sdk-path
-      # SQLITE_ALONE moves the SQLite examples out of the full run into a
-      # step of their own (flake ledger row 62), which runs even when the
-      # full run failed. Remove when row 62's root cause is fixed (lang).
       - name: Test
-        run: |
-          skip=
-          [ "${SQLITE_ALONE:-}" = 1 ] && skip='-skip=^TestExamples$/^sqlite'
-          go test -count=1 -timeout "$TEST_TIMEOUT" $skip ./...
-      - name: Test the SQLite examples on their own
-        if: ${{ !cancelled() && env.SQLITE_ALONE == '1' }}
-        run: go test -count=1 -v -run '^TestExamples$/^sqlite' ./tests
+        run: go test -count=1 -timeout "$TEST_TIMEOUT" ./...
 
   # Decides whether the macOS job runs again on the Intel macOS pool: only
   # when the macos-latest job never got a runner (cancelled with no steps
@@ -323,10 +316,6 @@ jobs:
     env:
       CC: clang
       TEST_TIMEOUT: 90m
-      # Under the full suite's load, write-turn holders in sqlite_turns and
-      # sqlite_concurrent kept the turn 38-51 s on Intel (run 51077048629);
-      # ten runs on their own passed (run 51098387464).
-      SQLITE_ALONE: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -341,17 +330,8 @@ jobs:
           xcrun --find xcodebuild
           xcrun --find swiftc
           xcrun --sdk iphonesimulator --show-sdk-path
-      # SQLITE_ALONE moves the SQLite examples out of the full run into a
-      # step of their own (flake ledger row 62), which runs even when the
-      # full run failed. Remove when row 62's root cause is fixed (lang).
       - name: Test
-        run: |
-          skip=
-          [ "${SQLITE_ALONE:-}" = 1 ] && skip='-skip=^TestExamples$/^sqlite'
-          go test -count=1 -timeout "$TEST_TIMEOUT" $skip ./...
-      - name: Test the SQLite examples on their own
-        if: ${{ !cancelled() && env.SQLITE_ALONE == '1' }}
-        run: go test -count=1 -v -run '^TestExamples$/^sqlite' ./tests
+        run: go test -count=1 -timeout "$TEST_TIMEOUT" ./...
 
   microcontroller:
     name: microcontroller (qemu, renode)
