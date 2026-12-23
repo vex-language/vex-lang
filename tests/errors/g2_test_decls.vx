@@ -15,4 +15,4 @@ fn d {}
 // error: 5:16: a test can't return a value
 // error: 8:1: @deprecated can't be used here
 // error: 10:1: @expectFatal can't be used here
-// error: 11:6: expected '(', found '{'
+// error: 11:6: expected '(' to start the parameters of d, found '{'

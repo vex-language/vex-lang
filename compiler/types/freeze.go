@@ -15,7 +15,7 @@ func (c *checker) freezeCall(e *ast.CallExpr) Type {
 	x := e.Args[0].Value
 	t := c.expr(x, nil)
 	if t == Void {
-		c.errorAt(x, "", "this expression has no value")
+		c.errorAt(x, "", "%s has no value", c.valueless(x))
 		return Invalid
 	}
 	c.info.Calls[e] = &Call{Kind: BuiltinCall, Builtin: "freeze", Args: []ast.Expr{x}}

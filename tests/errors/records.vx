@@ -35,5 +35,5 @@ fn main() {
 // error: 17:9: names starting with $ are the positional fields of records
 // error: 18:28: expected (int, string), found (int, int)
 // error: 20:13: values of type (int, fn()) can't be compared with ==
-// error: 21:17: this expression has no value to store in a record
+// error: 21:17: println(...) has no value to store in a record
 // error: 22:13: (int, float) can't be a map key

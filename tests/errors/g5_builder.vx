@@ -1,4 +1,4 @@
-// Mistakes in list and map literals with conditional elements and spreads.
+// Mistakes in list and map literals, builder blocks and spreads.
 
 fn noValue() {}
 fn nilable() -> [int]? => nil
@@ -22,10 +22,17 @@ fn main() {
     println([...["a": 1], ...["a": "b"]])
     println([if true 1, for i in nothing i])
     println([...nothing, if true 1])
+    ...ints
+    takes {
+        1
+        return
+    }
 }
 
+fn takes(xs: [int]) {}
+
 // Expected errors:
-// error: 10:25: this expression has no value to add
+// error: 10:25: noValue() has no value to add
 // error: 11:28: this [int] may be nil
 // error: 12:14: '...?' needs an optional, found [int]
 // error: 13:33: can't add the elements of a list to a map
@@ -40,3 +47,5 @@ fn main() {
 // error: 22:36: value 1: expected int, found string
 // error: 23:34: unknown name 'nothing'
 // error: 24:17: unknown name 'nothing'
+// error: 25:5: '...' can only be used in a list or map literal
+// error: 28:9: a builder block can only hold elements, let, var, if and for

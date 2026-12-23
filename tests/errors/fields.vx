@@ -173,4 +173,4 @@ struct Shared {
 // error: 123:17: init can't call method 'size' before it sets every let field
 // error: 143:20: static value 'a' can't use field 'n'
 // error: 144:20: static value 'b' can't use property 'twice'
-// error: 145:20: static value 'c' can't call method 'bump'
+// error: 145:20: method 'bump' needs a Shared value, and static value 'c' has none

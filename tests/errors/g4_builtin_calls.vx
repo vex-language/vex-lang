@@ -37,14 +37,14 @@ fn main() {
 // error: 15:18: println doesn't take a trailing block
 // error: 18:5: expect only works in tests
 // error: 19:9: str doesn't take named arguments
-// error: 20:13: this expression has no value to print
+// error: 20:13: nothing() has no value to print
 // error: 21:5: str takes 1 argument, found 2
-// error: 22:9: this expression has no value to convert
+// error: 22:9: nothing() has no value to convert
 // error: 23:11: can't convert bool to float
 // error: 25:8: map takes 1 function
 // error: 26:12: map needs a function that takes int, found fn(string) -> string
 // error: 27:8: flatMap takes 1 function
 // error: 28:8: reduce takes a starting value and a function
-// error: 29:15: this expression has no value to start from
+// error: 29:15: nothing() has no value to start from
 // error: 30:18: reduce needs fn(int, int) -> int, found fn(string, int) -> int
 // error: 30:43: closure result: expected int, found string

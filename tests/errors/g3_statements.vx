@@ -28,7 +28,7 @@ fn loops(xs: [int], x: int) {
 // Expected errors:
 // error: 4:16: 'else' must follow the closing } of an if block
 // error: 5:15: expected end of statement, found 'let'
-// error: 10:1: throw needs an error to throw
+// error: 9:5: throw needs an error to throw
 // error: 13:5: structs can't be declared inside functions
 // error: 14:5: enums can't be declared inside functions
 // error: 15:5: typedefs can't be declared inside functions
@@ -37,5 +37,4 @@ fn loops(xs: [int], x: int) {
 // error: 21:5: Vex has no do-while loop
 // error: 22:5: Vex uses match, not switch
 // error: 24:5: while must follow the repeat block on the same line
-// error: 24:16: expected '{' after the while condition, found end of line
 // error: 25:11: expected 'in', found 'xs'

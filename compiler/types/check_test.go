@@ -624,8 +624,8 @@ func TestErrors(t *testing.T) {
 		{"throwing function where none is expected", "fn f() throws -> int { return 1 }\nfn h(cb: fn() -> int) {}", "h(f)", "4:3", "argument 'cb': expected fn() -> int, found fn() throws -> int", ""},
 
 		// Wrapping operators.
-		{"wrapping float", "", "let x = 1.5 &+ 2.0", "2:9", "'&+' works only on int, found float and float", ""},
-		{"wrapping string", "", `let x = "a" &* 2`, "2:9", "'&*' works only on int, found string and int", ""},
+		{"wrapping float", "", "let x = 1.5 &+ 2.0", "2:9", "'&+' works only on int, found float", ""},
+		{"wrapping string", "", `let x = "a" &* 2`, "2:9", "'&*' works only on int, found string", ""},
 		{"wrapping assign float", "", "var f = 1.0\nf &-= 2.0", "3:1", "&-= can't be used with float", ""},
 
 		// Names and scopes.
@@ -662,7 +662,7 @@ func TestErrors(t *testing.T) {
 		{"empty list", "", "let xs = []", "2:10", "can't tell the type of an empty list", "give the type, e.g. let xs: [int] = []"},
 		{"mixed list", "", `let xs = [1, "two"]`, "2:14", "list item 2: expected int, found string", "parse it with int(...)"},
 		{"annotation mismatch", "", "let x: int = 2.5", "2:14", "expected int, found float", "convert it with int(...), which drops the fraction"},
-		{"void value", "fn f() {}", "let x = f()", "3:9", "this expression has no value to store", ""},
+		{"void value", "fn f() {}", "let x = f()", "3:9", "f() has no value to store", ""},
 		{"list elements don't convert", "", "let xs = [1]\nlet ys: [float] = xs", "3:19", "expected [float], found [int]", "convert each element with .map(fn(x) => float(x))"},
 		{"list of interface to struct", "interface I {}\nstruct S: I {}", "let xs: [I] = [S()]\nlet ys: [S] = xs", "5:15", "expected [S], found [I]", "a list of I may hold other types; test each element with as? S"},
 		{"map of struct not implementing", "interface I {}\nstruct S {}", "let m: [string: I] = [\"a\": S()].copy()", "4:22", "expected [string: I], found [string: S]", "declare struct S: I, and the map converts"},
@@ -674,7 +674,7 @@ func TestErrors(t *testing.T) {
 		{"int too big", "", "let n = 9223372036854775808", "2:9", "number 9223372036854775808 is too big for int", "the largest int is 9223372036854775807"},
 		{"modulo float", "", "let x = 5.5 % 2.0", "2:9", "'%' can't be used with float", ""},
 		{"compare types", "", "let b = 1 == \"1\"", "2:9", "can't compare int with string", "parse it with int(...)"},
-		{"list of no values", "fn f() {}", "let a = [f()]\na {}", "3:10", "this expression has no value", ""},
+		{"list of no values", "fn f() {}", "let a = [f()]\na {}", "3:10", "f() has no value", ""},
 		{"compare lists of functions", "", "let f = [fn() {}]\nlet b = f == f", "3:9", "values of type [fn()] can't be compared with ==", ""},
 		{"and on int", "", "let b = 1 && true", "2:9", "'&&' needs bool on both sides, found int", ""},
 		{"not on int", "", "let b = !1", "2:10", "'!' needs a bool, found int", ""},
@@ -741,10 +741,10 @@ func TestErrors(t *testing.T) {
 		{"spread nil", "", "let o: [int]? = nil\nlet a = [...o]", "3:13", "this [int] may be nil", "write ...? to add nothing when it is nil"},
 		{"spread needs optional", "", "let a = [...?[1]]", "2:10", "'...?' needs an optional, found [int]", "write ... for a value that can't be nil"},
 		{"spread in block", "", "let xs = [1]\n...xs", "3:1", "'...' can only be used in a list or map literal", "use it inside a list or map literal, e.g. [...xs, 4]"},
-		{"element no value", "", `let a = [if true println("x")]`, "2:18", "this expression has no value to add", "each line of a builder block adds its value; move calls without one out of the block"},
+		{"element no value", "", `let a = [if true println("x")]`, "2:18", "println(...) has no value to add", "each line of a builder block adds its value; move calls without one out of the block"},
 		{"untyped element list", "", "let a = [if true nil]", "2:18", "can't tell the type of nil", "write the type, e.g. let user: User? = nil"},
 		{"builder statement", "fn f(xs: [int]) {}", "f {\n    1\n    return\n}", "5:5", "a builder block can only hold elements, let, var, if and for", "move it out of the block, or into a closure"},
-		{"builder void call", "fn f(xs: [int]) {}", "f {\n    println(1)\n}", "4:5", "this expression has no value to add", "each line of a builder block adds its value; move calls without one out of the block"},
+		{"builder void call", "fn f(xs: [int]) {}", "f {\n    println(1)\n}", "4:5", "println(...) has no value to add", "each line of a builder block adds its value; move calls without one out of the block"},
 		{"builder element type", "fn f(xs: [int]) {}", "f {\n    \"a\"\n}", "4:5", "list element: expected int, found string", "parse it with int(...)"},
 		{"read-only property", "struct R {\n    w: int = 1\n    get area -> int => w * 2\n    set only(v: int) { w = v }\n    fn f() {}\n}", "let r = R()\nr.area = 3", "9:3", "can't assign to 'area': it has a getter but no setter", "add a setter: set area(value: ...) { ... }"},
 		{"setter-only read", "struct R {\n    w: int = 1\n    get area -> int => w * 2\n    set only(v: int) { w = v }\n    fn f() {}\n}", "let r = R()\nprintln(r.only)", "9:11", "'only' has a setter but no getter, so it can't be read", "add a getter: get only -> ..."},
@@ -804,13 +804,13 @@ func TestErrors(t *testing.T) {
 		{"float needs wildcard", "", "match 1.5 {\n    0.0..1.0 => println(1)\n}", "2:1", "a match on float needs a _ arm for the other values", "add _ => ... as the last arm"},
 		{"list missing length", "", "match [1] {\n    [] => println(0)\n    [a] => println(a)\n}", "2:1", "match doesn't handle '[_, _, ...]'", "add [_, _, ...] => ..., or _ => ..."},
 		{"case on int", "", "match 1 {\n    one => println(1)\n    _ => println(2)\n}", "3:5", "'one' isn't a case: the match is on int", "match literal values such as 1 or \"yes\", or _"},
-		{"literal type", "", "match 1 {\n    \"a\" => println(1)\n    _ => println(2)\n}", "3:5", "pattern: expected int, found string", "parse it with int(...)"},
+		{"literal type", "", "match 1 {\n    \"a\" => println(1)\n    _ => println(2)\n}", "3:5", "this pattern matches string, but the value is an int", ""},
 		{"change binding", shapeDecl, "let s = Shape.empty\nmatch s {\n    circle(r) => { r = 1.0 }\n    _ => println(0)\n}", "24:20", "can't change 'r': names bound by a match pattern can't be changed", "copy it first: var myR = r"},
 		{"compare data enums", shapeDecl, "let b = Shape.empty == Shape.empty", "22:9", "values of type Shape can't be compared with ==", ""},
 		{"duplicate case", "enum E {\n a\n a\n}", "", "3:2", "case 'a' is already declared on line 2", ""},
 
 		// Built-ins.
-		{"println void", "fn f() {}", "println(f())", "3:9", "this expression has no value to print", ""},
+		{"println void", "fn f() {}", "println(f())", "3:9", "f() has no value to print", ""},
 		{"str arity", "", "let s = str()", "2:9", "str takes 1 argument, found 0", "e.g. str(x)"},
 		{"int of bool", "", "let n = int(true)", "2:13", "can't convert bool to int", ""},
 		{"assert type", "", "assert(1)", "2:8", "argument 'condition': expected bool, found int", ""},

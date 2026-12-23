@@ -149,7 +149,7 @@ fn main() {
 		"16:20: field 'x' is given twice",
 		"17:28: expected (int, string), found (int, int)",
 		"19:13: values of type (int, fn()) can't be compared with ==",
-		"20:17: this expression has no value to store in a record",
+		"20:17: println(...) has no value to store in a record",
 		"21:13: (int, float) can't be a map key",
 	)
 }

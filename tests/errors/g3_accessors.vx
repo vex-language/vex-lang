@@ -41,6 +41,4 @@ fn main() {}
 // error: 17:25: operators can't throw
 // error: 18:31: expected '{' or '=>' to start the body of operator +, found end of line
 // error: 19:18: expected 'didSet' in the block of field 'w', found 'willSet'
-// error: 20:1: expected 'fn', 'struct', 'enum' or 'interface', found '}'
 // error: 23:29: expected '}' after didSet, found 'println'
-// error: 24:1: expected 'fn', 'struct', 'enum' or 'interface', found '}'
