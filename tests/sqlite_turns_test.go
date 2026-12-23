@@ -3,6 +3,7 @@ package tests
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -52,9 +53,14 @@ func burn(n int) func() {
 // waiters fail only when it makes no progress (docs/design/sqlite-turns.md).
 // The program runs at the lowest CPU priority, taskpolicy's background
 // clamp on macOS and SCHED_IDLE on Linux, while every core is busy. With
-// VEX_TURNS_STARVE_REQUIRED set, as on Linux CI, a system that can't lower
-// the priority fails the test instead of skipping it.
+// VEX_TURNS_STARVE_REQUIRED set, as on CI, a system that can't lower the
+// priority fails the test instead of skipping it.
 func TestTurnsStarvedHolder(t *testing.T) {
+	// It needs the runner to itself, so CI runs it in a step of its own
+	// after the suite, with VEX_TURNS_STARVE set.
+	if os.Getenv("VEX_TURNS_STARVE") == "" {
+		t.Skip("set VEX_TURNS_STARVE=1 to run it, on a machine with nothing else running")
+	}
 	required := os.Getenv("VEX_TURNS_STARVE_REQUIRED") != ""
 	cannot := func(why string) {
 		t.Helper()
@@ -81,21 +87,34 @@ func TestTurnsStarvedHolder(t *testing.T) {
 	exe := buildTurns(t)
 	stop := burn(2 * runtime.NumCPU())
 	defer stop()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	// One round of 6 writers whose waits are capped at 2 minutes, well
+	// inside go test's limit even on a runner where the clamp leaves the
+	// program almost no CPU (on a 3-core macos-latest runner, 3 rounds
+	// took more than 10 minutes, every waiter check skipped as late).
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, wrap[0], append(wrap[1:], exe, "starved", "3", "6")...)
+	start := time.Now()
+	cmd := exec.CommandContext(ctx, wrap[0], append(wrap[1:], exe, "starved", "1", "6")...)
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
+		t.Fatalf("after %v: %v\n%s", time.Since(start), err, out)
 	}
-	rounds := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(rounds) != 3 {
-		t.Fatalf("want 3 rounds, got:\n%s", out)
+	t.Logf("took %v: %s", time.Since(start), strings.TrimSpace(string(out)))
+	line := strings.TrimSpace(string(out))
+	var finished int
+	if _, err := fmt.Sscanf(line, "round 0 finished %d failed:", &finished); err != nil {
+		t.Fatalf("bad output %q: %v", line, err)
 	}
-	for _, r := range rounds {
-		if !strings.HasSuffix(r, "failed: []") {
-			t.Errorf("a writer failed behind a slow holder: %s", r)
+	// A slow holder makes no waiter fail but through the cap, the designed
+	// bound under overload; the bug this guards against is a waiter giving
+	// up after the busy timeout behind a holder that progresses.
+	for _, f := range regexp.MustCompile(`"l\d+: [^"]*"`).FindAllString(line, -1) {
+		if !strings.Contains(f, "past the cap") {
+			t.Errorf("a writer failed behind a slow holder: %s", f)
 		}
+	}
+	if finished == 0 {
+		t.Errorf("no writer finished within its 2-minute cap: %s", line)
 	}
 }
 

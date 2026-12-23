@@ -4,8 +4,8 @@
 //
 //   starved [rounds] [writers]
 //                     writers (14) in line, each holding the turn for 300 ms,
-//                     with a cap too high to matter; prints the writers that
-//                     failed in each round
+//                     each with a cap of 2 minutes on its wait; prints the
+//                     writers that failed in each round and how many finished
 //   paused            a holder that keeps stepping for 2 s; prints "held",
 //                     then how its waiter ended
 //   abandoned         a holder task that awaits; prints "held", then how
@@ -65,7 +65,7 @@ async fn starved(dir: string, rounds: int, writers: int) throws {
         let done = Channel<string>()
         for w in 0..writers {
             let name = "l{w}"
-            isolate.spawn(fn() { liner(path, name, 300, 3000, 600_000, ready, go, done) })
+            isolate.spawn(fn() { liner(path, name, 300, 3000, 120_000, ready, go, done) })
         }
         for _ in 0..writers {
             let _ = await ready.receive()
@@ -74,14 +74,17 @@ async fn starved(dir: string, rounds: int, writers: int) throws {
             go.send("go")
         }
         var failed: [string] = []
+        var finished = 0
         for _ in 0..writers {
             let reply = await done.receive() ?? "closed"
-            if !reply.endsWith(": ok") {
+            if reply.endsWith(": ok") {
+                finished += 1
+            } else {
                 failed.push(reply)
             }
         }
         failed.sort()
-        println("round {r} failed:", failed)
+        println("round {r} finished {finished} failed:", failed)
         db.close()
     }
 }

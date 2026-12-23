@@ -124,8 +124,15 @@ jobs:
         env:
           VEX_DAP_REQUIRED: ${{ matrix.cc == 'clang' && '1' || '' }}
           VEX_C_LIBS_REQUIRED: '1'
-          # TestTurnsStarvedHolder must run under SCHED_IDLE, never skip.
-          VEX_TURNS_STARVE_REQUIRED: ${{ runner.os == 'Linux' && '1' || '' }}
+      # A starved write turn holder needs the runner to itself, so it runs
+      # after the suite (docs/design/sqlite-turns.md).
+      - name: Test a starved write turn holder
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: go test -count=1 -v -run '^TestTurnsStarvedHolder$' ./tests
+        env:
+          VEX_TURNS_STARVE: '1'
+          VEX_TURNS_STARVE_REQUIRED: '1'
       # Every diagnostic the compiler reports has a case in tests/errors.
       - name: Diagnostics coverage
         if: matrix.cc == 'clang'
@@ -266,6 +273,15 @@ jobs:
           xcrun --sdk iphonesimulator --show-sdk-path
       - name: Test
         run: go test -count=1 -timeout "$TEST_TIMEOUT" ./...
+      # A starved write turn holder needs the runner to itself, so it runs
+      # after the suite (docs/design/sqlite-turns.md).
+      - name: Test a starved write turn holder
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: go test -count=1 -v -run '^TestTurnsStarvedHolder$' ./tests
+        env:
+          VEX_TURNS_STARVE: '1'
+          VEX_TURNS_STARVE_REQUIRED: '1'
 
   # Decides whether the macOS job runs again on the Intel macOS pool: only
   # when the macos-latest job never got a runner (cancelled with no steps
@@ -332,6 +348,15 @@ jobs:
           xcrun --sdk iphonesimulator --show-sdk-path
       - name: Test
         run: go test -count=1 -timeout "$TEST_TIMEOUT" ./...
+      # A starved write turn holder needs the runner to itself, so it runs
+      # after the suite (docs/design/sqlite-turns.md).
+      - name: Test a starved write turn holder
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: go test -count=1 -v -run '^TestTurnsStarvedHolder$' ./tests
+        env:
+          VEX_TURNS_STARVE: '1'
+          VEX_TURNS_STARVE_REQUIRED: '1'
 
   microcontroller:
     name: microcontroller (qemu, renode)
