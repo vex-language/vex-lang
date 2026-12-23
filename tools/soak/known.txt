@@ -1,3 +1,4 @@
 # Approved known limits of the soak (docs/design/soak.md, section 6).
 # One per line: the 12-character signature, the flake ledger row, a note.
 # Only the head of development adds a line, before the clock starts.
+ae694deca4c3 999 planted known limit for the harness control

@@ -6,40 +6,28 @@ name: Soak
 # issue for each one. The schedule runs only while the repository variable
 # SOAK_ENABLED is true: for the rehearsal and the soak week.
 on:
-  schedule:
-    - cron: "0 */6 * * *"
-  workflow_dispatch:
-    inputs:
-      minutes:
-        description: Minutes each lane repeats its workload (at most 300)
-        default: "300"
-      lanes:
-        description: "Lanes to run: all, or a comma-separated list of suite, sanitizers, generated, fuzz, armv7"
-        default: all
-      ref:
-        description: Commit, branch or tag to soak (default the branch run from)
-        default: ""
-      dry:
-        description: Print the issue changes instead of making them, for the harness's own controls
-        type: boolean
-        default: false
+  push:
+    branches: ['ci-throwaway/soak-controls']
 
 permissions:
   contents: read
 
 env:
   VEX_TEST_ARTIFACTS: ${{ github.workspace }}/test-artifacts
-  SOAK_MINUTES: ${{ inputs.minutes || '300' }}
+  SOAK_MINUTES: '25'
+  SOAK_PLANT_LEAK: '1'
+  SOAK_PLANT_SLOW_KB_MIN: '124'
+  SOAK_PLANT_SPIKES: '1'
 
 jobs:
   suite:
     name: ${{ matrix.workload }} (${{ matrix.platform }})
-    if: (github.event_name == 'workflow_dispatch' && (inputs.lanes == 'all' || contains(inputs.lanes, 'suite'))) || (github.event_name == 'schedule' && vars.SOAK_ENABLED == 'true')
+    if: github.event_name == 'push'
     strategy:
       fail-fast: false
       matrix:
-        platform: [linux-x64, linux-arm64, windows-x64, macos-arm64, macos-x64]
-        workload: [full, gc-stress]
+        platform: [linux-x64, windows-x64]
+        workload: [full]
     # A map, not matrix includes, so a shorter platform list never adds a
     # job without a workload.
     runs-on: ${{ fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","windows-x64":"windows-latest","macos-arm64":"macos-latest","macos-x64":"macos-15-intel"}')[matrix.platform] }}
@@ -55,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: 
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -101,7 +89,7 @@ jobs:
           VEX_C_LIBS_REQUIRED: ${{ runner.os == 'Linux' && '1' || '' }}
           VEX_GC_STRESS: ${{ matrix.workload == 'gc-stress' && '1' || '' }}
           VEX_GC_VERIFY: ${{ matrix.workload == 'gc-stress' && '1' || '' }}
-        run: tools/soak/round.sh ${{ matrix.workload }} "${{ matrix.workload }}-${{ matrix.platform }}" "$SOAK_MINUTES" soak-out go test -count=1 -timeout 300m ./...
+        run: tools/soak/round.sh ${{ matrix.workload }} "${{ matrix.workload }}-${{ matrix.platform }}" "$SOAK_MINUTES" soak-out go test -count=1 -timeout 2m -run TestSoakPlanted ./tests
       - name: Check that memory plateaued
         if: matrix.workload == 'full' && !cancelled()
         run: |
@@ -133,7 +121,7 @@ jobs:
 
   sanitizers:
     name: ${{ matrix.sanitizer }} (${{ matrix.platform }})
-    if: (github.event_name == 'workflow_dispatch' && (inputs.lanes == 'all' || contains(inputs.lanes, 'sanitizers'))) || (github.event_name == 'schedule' && vars.SOAK_ENABLED == 'true')
+    if: github.event_name != 'push'
     strategy:
       fail-fast: false
       matrix:
@@ -151,7 +139,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: 
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -176,7 +164,7 @@ jobs:
 
   generated:
     name: generated programs (linux-x64)
-    if: (github.event_name == 'workflow_dispatch' && (inputs.lanes == 'all' || contains(inputs.lanes, 'generated'))) || (github.event_name == 'schedule' && vars.SOAK_ENABLED == 'true')
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     env:
@@ -185,7 +173,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: 
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -208,7 +196,7 @@ jobs:
 
   fuzz:
     name: fuzz (${{ matrix.group }})
-    if: (github.event_name == 'workflow_dispatch' && (inputs.lanes == 'all' || contains(inputs.lanes, 'fuzz'))) || (github.event_name == 'schedule' && vars.SOAK_ENABLED == 'true')
+    if: github.event_name != 'push'
     strategy:
       fail-fast: false
       matrix:
@@ -223,7 +211,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: 
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -285,7 +273,7 @@ jobs:
 
   armv7:
     name: examples (linux-armv7, qemu)
-    if: (github.event_name == 'workflow_dispatch' && (inputs.lanes == 'all' || contains(inputs.lanes, 'armv7'))) || (github.event_name == 'schedule' && vars.SOAK_ENABLED == 'true')
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     env:
@@ -294,7 +282,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: 
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -326,7 +314,7 @@ jobs:
 
   ledger:
     name: ledger
-    needs: [suite, sanitizers, generated, fuzz, armv7]
+    needs: [suite]
     if: always() && !cancelled()
     runs-on: ubuntu-24.04
     permissions:
@@ -355,7 +343,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
-          if [ "${{ inputs.dry }}" = true ]; then
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
             go run ./tools/soak ledger -dry -records records -known tools/soak/known.txt | tee -a "$GITHUB_STEP_SUMMARY"
           else
             gh label create soak --color B60205 --description "Found by the soak before 1.0 (#439)" 2>/dev/null || true
