@@ -43,16 +43,34 @@ func TestReleaseThroughThunk(t *testing.T) {
 	}
 
 	path := filepath.Join(dir, "release.vx")
-	// The handles live in an isolate, and an isolate that ends releases
-	// every C pointer its values still own, so the releases surely run.
+	// Handles dropped in a function, then collections on every allocation,
+	// which run the releases due; and one in an isolate, whose end releases
+	// what its values still own. Either way the releases surely run.
 	src := `import "vex:isolate"
 import "vex:net"
 import "vex:process"
 
+async fn once() throws {
+    let p = try process.start(["true"])
+    await p.wait()
+    let l = try await net.listen("127.0.0.1", 0)
+    if l.address.port == 0 {
+        println("no port")
+    }
+}
+
 async fn main() throws {
+    for _ in 0..20 {
+        try await once()
+    }
+    var junk: [string] = []
+    for i in 0..20000 {
+        junk.push("x{i}")
+        if junk.len > 100 {
+            junk = []
+        }
+    }
     let port = try await isolate.run(async fn() throws -> int {
-        let p = try process.start(["true"])
-        await p.wait()
         let l = try await net.listen("127.0.0.1", 0)
         return l.address.port
     })
@@ -76,6 +94,7 @@ async fn main() throws {
 	}
 	var stderr bytes.Buffer
 	cmd := exec.Command(exe)
+	cmd.Env = append(os.Environ(), "VEX_GC_STRESS=1")
 	cmd.Stderr = &stderr
 	out, err := output(cmd)
 	if err != nil || string(out) != "released: true\n" {
