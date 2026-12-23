@@ -6,16 +6,16 @@ Before 1.0 every supported platform runs the same commit for a week under contin
 
 ## 1. Pass
 
-The soak passes when all of these hold at one commit, the **soak commit**:
+The soak passes when all of these hold at one commit, the **soak commit**: the last commit that changed product code (compiler, runtime, standard library or tools). Commits after it that change only tests are allowed (section 3).
 
-1. **168 hours.** The clock has run for 168 consecutive hours (7 days) since it last started.
+1. **168 hours.** Every lane's clock has run for 168 consecutive hours (7 days) since it last started.
 2. **No new red.** No lane produced a new red in that time (section 2). Any new red stops the clock at once; whether it restarts or resumes is decided by its class (section 3).
 3. **Every lane did its share.** Each lane in section 4 ran its workload for at least 5 hours in each of the 7 UTC days, counted from job durations, never estimated. A lane that misses a day because no runner was acquired gets that day added to the end of the week for that lane only; the soak isn't passed until it is made up. 6 of 7 days is a fail, not a pass.
 4. **Every red is classified.** Every red in the week has a `soak` issue with a class agreed by the audit, and none is left unclassified.
-5. **Memory plateaus.** In every long-running workload (section 4), the peak resident memory of the job's last hour is within 10% of its peak in hour 2, and the suite's memory tests (`TestMemoryGoesBack` and the others) pass. Growth past that is a leak, a red of class P1 at least.
-6. **No hangs.** No run times out. A timeout is a red, never "slow runner": it is a hang until a stack sample shows otherwise.
+5. **Memory plateaus.** Each long-running program (section 4) has its resident memory (RSS) and its GC heap (`runtime.stats()`: the bytes the heap holds from the system and the bytes live after the last collection) sampled every 5 minutes. Per program, the peak of each over the final 24 hours of the week is at most 5% above its peak at hour 24. Within every 5-hour CI job, the same programs' peaks in hour 5 are at most 5% above those of hour 2. The suite's memory tests (`TestMemoryGoesBack` and the others) pass. A breach is a leak: a P1 red.
+6. **No hangs.** A timeout is a hang, a red, never "slow runner", unless its signature matches a known limit in `tools/soak/known.txt` (such as row 61's GC stress timeouts on Intel): that one is recorded on its issue and is not a red.
 
-Why 10% and these hours: hour 1 is warm-up (caches, the corpus, the first major collections). Within an hour each workload goes through many major collections, since one runs whenever the old objects double or after 16 minor collections ([gc.md](gc.md)), so each hour's peak is taken at the same high point of the collector's cycle and peak-to-peak noise is mostly allocator fragmentation. Over the three hours from hour 2 to hour 5, a steady leak of 3.5% of the peak per hour already crosses 10%. The rehearsal (section 6) measures the real hour-to-hour variation of every workload; if any varies by more than a third of the bound, the bound is too tight to be trusted, and the head sets a new one before 2027-01-12, recorded here. Exit-time leak reports aren't used: a collected heap is not freed at exit, so they are noise.
+Why 5%: the long-running programs keep bounded state by construction (a fixed number of connections and messages in flight, a table trimmed to a fixed number of rows), so after warm-up their live heap is constant, and what can still grow is fragmentation in the collector's pages and the C allocator, or a leak. Hour 24 is past warm-up and past many thousands of collections (one major runs whenever the old objects double or after 16 minors, [gc.md](gc.md)), so its peak is a steady-state peak. Over the 144 hours to the end, 5% catches a steady leak of 0.035% of the peak per hour, about 35 KB an hour on a 100 MB process. The bound is checked against a baseline: the rehearsal (section 6) runs the programs for 24 hours, and if any program's peak in hours 12 to 24 differs from its peak in hours 2 to 12 by more than a third of the bound (1.7%), the bound can't tell a leak from noise, and the head sets it from that baseline before 2027-01-12, recorded here. LeakSanitizer is off by the head's decision (2026-12-23): a collected heap is not freed at exit, so its exit-time reports are noise.
 
 The result is written once, at the end, as a comment on #439 with the soak commit, the clock's start and end, the hours per lane per day, every red with its issue and class, and what wasn't run.
 
@@ -31,10 +31,12 @@ A red is never rerun to green. A second run of the same signature is recorded as
 |---|---|---|
 | P0 | Wrong output from a valid program (miscompile or runtime bug), a memory-safety error (any ASan, UBSan or TSan report from runtime or generated code), a GC verify failure, a crash or hang of a valid program, data loss or corruption (files, `vex:storage`, `vex:sqlite`), a security issue, or a compiler crash on a valid program. | Restarts at the commit that fixes it, after the fix merges. |
 | P1 | A compiler crash or hang on invalid input (fuzz), a wrong or missing diagnostic, a leak, a reproducible failure of a documented feature on one platform, or a timing-dependent failure caused by the product (as rows 55 and 58 were before they were understood). | Restarts at the fix commit. |
-| Test bug | The product behaves as documented and the test is wrong, with the proof in the issue (a repro or the documented contract). | Restarts at the commit that fixes the test. |
-| Infra | Nothing of ours ran or could fail: no runner acquired, a download or package install failed before any test started, or GitHub cancelled the job. | Resumes; the lost hours are made up under rule 3. |
+| Test bug | The product behaves as documented and the test is wrong, with the proof in the issue (a repro or the documented contract). | Restarts, at the commit that fixes the test, only the lanes that run the changed test. |
+| Infra | Only a cancellation by GitHub, including a runner never acquired, with no test step started. | Resumes; the lost hours are made up under rule 3. |
 
-Until the audit agrees on a class, a red counts as P1. Only infra resumes the clock; everything else restarts it, so the week ends with a full 168 hours on the commit that ships. Fixes during the soak merge only for reds found by it, each with its regression test, and each merge becomes the new soak commit.
+Until the audit agrees on a class, a red counts as P1. A cancellation by a person, a cancellation after a test step began, and a setup step that failed before the tests are not infra by default: each is judged from its log, since a job cancelled mid-run may already have failed for real (run 51077048629 on 2026-12-22 had failed sqlite tests before its cancel). A product fix restarts every lane, so the week ends with a full 168 hours on the product code that ships. Fixes during the soak merge only for reds found by it, each with its regression test.
+
+**No shortening.** If a clean 168 hours isn't reached by 2027-01-19, the soak continues until it is, the 1.0 date moves by the same amount, and the head of development tells the owner the same day.
 
 ## 4. Lanes
 
@@ -49,14 +51,17 @@ A lane is one platform running one workload. Each scheduled run gives every lane
 | macOS arm64 | macos-latest | yes | yes | no | no | no | no |
 | macOS x64 | macos-15-intel | yes | yes | no | no | no | no |
 | Android arm64 | phone RZCY21QK7MA on the build Mac | phone suite | no | no | no | no | no |
+| Long-running | the build Mac | the three long-running programs, all week | no | no | no | no | no |
 
 - **Full suite:** `go test -count=1 ./...` with the same setup as the platform's job in `ci.yml`, repeated.
 - **GC stress + verify:** the suite with `VEX_GC_STRESS=1` and `VEX_GC_VERIFY=1`, as `stress-nightly.yml` runs it.
 - **Sanitizers:** the flags of `stress-nightly.yml`. TSan runs the concurrency examples, as `ci.yml` does. Both stay on Linux, where they are supported for the runtime today.
-- **Fuzz:** the six targets of `fuzz-nightly.yml` in two jobs of three, each target for a third of the job, with the corpus cache carried between runs, so the corpus grows all week.
+- **Fuzz:** the six targets of `fuzz-nightly.yml` in two jobs of three, each target for a third of the job. Each target's corpus folder (the target's own folder under `$(go env GOCACHE)/fuzz`, not the whole fuzz cache, since three targets share a job) is saved under its own key, `soak-corpus-<Target>-<run id>`, and restored by the prefix `soak-corpus-<Target>-`, as `fuzz-nightly.yml` keys its caches per target. One target's corpus never overwrites another's, and each grows all week.
 - **Generated programs:** `TestGeneratedPrograms` and the mutants of `differential-nightly.yml`, with a new seed range each round, so the week covers well over the nightly's 10,000 programs.
 - **armv7:** the job of `ci.yml`, repeated; GC stress there already runs inside `TestExamples`.
-- **Long-running programs:** on every CI platform, the full suite job also runs three Vex programs in `tools/soak/` for the whole job, beside the suite: a TCP and HTTP server under a steady load from a client, isolates passing messages over channels, and `vex:sqlite` and `vex:storage` writing and reading in a loop. The harness samples each one's resident memory once a minute (`ps -o rss`, and the process's working set on Windows) for rule 5, and each must still answer at the end. A job is at most 6 hours on hosted runners, so the plateau is measured within each 5-hour job, and every job of the week is checked.
+- **Long-running programs:** three Vex programs in `tools/soak/`: a TCP and HTTP server under a steady load from a client, isolates passing messages over channels, and `vex:sqlite` and `vex:storage` writing and reading in a loop. Each prints its `runtime.stats()` heap counters every 5 minutes, and the harness samples its RSS (`ps -o rss`, the working set on Windows) at the same time, for rule 5; each must still answer at the end. They run in two places:
+  - in every CI full-suite job, beside the suite, for the job's 5 hours (the within-job check of rule 5);
+  - for the whole week, without restarts, in the **long-running lane**. A hosted job ends after 6 hours, so the 24-hour check needs a machine that stays up: the lane runs on the build Mac (macOS arm64), where the three programs are light (a few hundred MB of memory, under one core, a bounded database file). The host is for the head to confirm.
 - **Android:** the phone suite needs the owner's OK for each slot and runs on the build Mac, not in CI. It runs at least on days 1, 4 and 7; a missing slot fails rule 3 for that lane like any other.
 
 This is 17 CI jobs per scheduled run (fuzz in two). A run every 6 hours from 00:00 UTC gives each CI lane 20 hours a day at most. macOS runners are capacity-limited (ledger rows 45, 51, 54); the macOS lanes use the same "not acquired" detection as `ci.yml`'s fallback gate, so a missed macOS job is marked "not acquired" by the harness and confirmed as infra by the audit.
@@ -79,18 +84,18 @@ A failing round also uploads its log, any fuzz crasher (also committed to `tests
 
 - **Known limits.** Every open ledger row that could recur in a lane is either fixed before 2027-01-12 or approved by the head of development as a known limit, with its signature pinned in `tools/soak/known.txt`. Today that means at least rows 61 (Intel GC stress `isolates_deep` and `isolates_move` time out) and 62 (SQLite turn holders on Intel under load). Nothing else is ever treated as known.
 - **Freeze.** Main takes only soak fixes during the week.
-- **Negative controls, run on a throwaway branch before Jan 10:** a planted crash in one lane must open exactly one issue with the right signature; the same crash in a second round and on a second platform must comment on that issue, not open another; a planted known-limit failure must be marked as known; a planted hang must be recorded as a timeout red with a stack sample; and a job that gets no runner must be marked "not acquired".
+- **Negative controls, run on a throwaway branch before Jan 10:** a planted crash in one lane must open exactly one issue with the right signature; the same crash in a second round and on a second platform must comment on that issue, not open another; a planted known-limit failure must be marked as known; a planted hang must be recorded as a timeout red with a stack sample, and a planted timeout matching `known.txt` must be recorded but not red; a planted leak in a long-running program must breach rule 5; and a job that gets no runner must be marked "not acquired".
 - **Rehearsal:** one 24-hour run of every CI lane, from 2027-01-05, to find harness faults before the week.
 
 ## 7. Workflow
 
 `.github/workflows/soak.yml`, scheduled every 6 hours and dispatchable by hand with inputs: hours per job (default 5), lanes to run (default all), and the commit (default main). Scripts live in `tools/soak/`: the round loop, the signature, and the ledger job. The schedule is enabled for the week and the rehearsal only, and disabled otherwise, so it doesn't compete with pull request CI.
 
-Everything runs in CI except the phone lane. Nothing heavy runs on the build Mac.
+Everything runs in CI except the phone lane and the long-running lane. Nothing heavy runs on the build Mac.
 
 ## 8. Not covered
 
 - Android x64, Android armv7 and iOS devices: no device in the soak (iOS builds are covered by the suite's build tests on macOS; there is no iPhone).
 - Microcontrollers: `ci.yml`'s qemu and Renode job covers RP2040 per pull request, not in the soak.
-- LeakSanitizer stays off (`detect_leaks=0`, as in `stress-nightly.yml`; head of development, 2026-12-23): a collected heap isn't freed at exit, so its reports are noise. Leaks are measured by the memory plateau (rule 5) instead.
+- LeakSanitizer is off by the head's decision (`detect_leaks=0`, as in `stress-nightly.yml`, 2026-12-23); leaks are measured by the memory plateau (rule 5).
 - Sanitizers on macOS and Windows, and TSan on arm64.
