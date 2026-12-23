@@ -595,6 +595,7 @@ struct vx_task {
     int origin_line;
     bool gen;                 // a generator's body, run by the task that asks for values
     uint64_t id;              // unique in its isolate; the main task's is 0
+    uint64_t turn_id;         // unique in the process for its whole life, never reused; what vx_task_publish shows
     void *asan_fake;
     const void *asan_bottom;
     size_t asan_size;
@@ -620,13 +621,18 @@ __attribute__((visibility("hidden"))) void vx_task_slot_drop(vx_task_slot *s);
 __attribute__((visibility("hidden"))) uint64_t vx_task_slot_task(vx_task_slot *s);
 __attribute__((visibility("hidden"))) int vx_task_slot_alive(vx_task_slot *s);
 VX_DATA VX_TLS vx_task_slot *vx_my_slot;
+// The last turn id given out, counting across every thread and every
+// vex_start, and never reset, so an id never names two tasks (an
+// embedding host that stops and starts Vex keeps its thread).
+VX_DATA uint64_t vx_turn_ids;
+#define vx_turn_id_next() __atomic_add_fetch(&vx_turn_ids, 1, __ATOMIC_RELAXED)
 VX_DATA VX_TLS int vx_sched_depth;  // how deeply the scheduler runs on this thread
 
 // Publishes [t] as the running task, or no task when it is the main task
 // running the scheduler, or when [t] is NULL.
 VX_FN inline void vx_task_publish(vx_task *t) {
     if (__builtin_expect(vx_my_slot != NULL, 0)) {
-        uint64_t v = t == NULL || (t == &vx_main_task && vx_sched_depth > 0) ? 0 : t->id + 1;
+        uint64_t v = t == NULL || (t == &vx_main_task && vx_sched_depth > 0) ? 0 : t->turn_id;
         __atomic_store_n(&vx_my_slot->task, v, __ATOMIC_RELEASE);
     }
 }
@@ -637,6 +643,17 @@ static pthread_once_t vx_slot_once = PTHREAD_ONCE_INIT;
 void vx_task_slot_drop(vx_task_slot *s) {
     if (s && __atomic_sub_fetch(&s->refs, 1, __ATOMIC_ACQ_REL) == 0) free(s);
 }
+
+#ifdef VX_TEST_HOOKS
+// For tests of an embedding host only: the task the running thread shows
+// in its slot, made on first use.
+__attribute__((visibility("default"))) uint64_t vex_test_turn_id(void) {
+    vx_task_slot *s = vx_task_slot_take();
+    uint64_t id = s ? __atomic_load_n(&s->task, __ATOMIC_ACQUIRE) : 0;
+    vx_task_slot_drop(s);
+    return id;
+}
+#endif
 
 // Returns the task [s] shows running, read after the write that set it.
 uint64_t vx_task_slot_task(vx_task_slot *s) { return __atomic_load_n(&s->task, __ATOMIC_ACQUIRE); }
@@ -674,6 +691,7 @@ vx_task_slot *vx_task_slot_take(void) {
 #endif
 #else
 #define vx_task_publish(t) ((void)0)
+#define vx_turn_id_next() ((uint64_t)0)
 #endif
 VX_DATA VX_TLS vx_task **vx_tasks;          // every task that has started and not finished
 VX_DATA VX_TLS size_t vx_tasks_len, vx_tasks_cap;
@@ -2806,7 +2824,9 @@ VX_FN void vx_gc_thread_init(void *base) {
 #endif
     vx_stack_base = base;
     vx_main_task.top = base;
+    vx_main_task.turn_id = vx_turn_id_next();
     vx_cur = &vx_main_task;
+    vx_task_publish(vx_cur);
     vx_gc_countdown = vx_gc_stress;
     vx_h.pre_slow = vx_gc_verify;
 }
@@ -8721,6 +8741,7 @@ VX_FN vx_task *vx_task_make(void (*entry)(void *), void *arg) {
     vx_task *t = calloc(1, sizeof(vx_task));
     if (!t) vx_out_of_memory();
     t->id = ++vx_task_ids;
+    t->turn_id = vx_turn_id_next();
     t->size = VX_TASK_STACK;
     if (vx_spare_len > 0) {
         t->stack = vx_spare_stacks[--vx_spare_len];
@@ -12512,6 +12533,7 @@ VX_PUB void vex_stop(void) {
     vx_is_library = false;
     vx_main_task = (vx_task){0};
     vx_cur = NULL;
+    vx_task_publish(NULL);
     vx_top = NULL;
     vx_ready_head = vx_ready_tail = NULL;
     vx_task_ids = vx_timer_seq = 0;
