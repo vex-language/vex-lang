@@ -946,19 +946,29 @@ pub struct Client {
 
     async fn pingLoop(c: Connection) -> MqttError {
         let period = keepAlive * 1000
+        // The ping found late, and when to give up on it even with bytes
+        // still unread.
+        var latePing = 0
+        var giveUpAt = 0
         while true {
             let now = millis()
             if c.pingSentAt > 0 {
                 let left = c.pingSentAt + period / 2 - awakeMillis()
                 if left > 0 {
                     await time.sleep(left)
-                } else if c.socket.hasUnread() {
-                    // This task may run late, before the one that reads, so
-                    // the answer may be here unread: let it be read first.
-                    await time.sleep(1)
-                } else {
+                    continue
+                }
+                if latePing != c.pingSentAt {
+                    latePing = c.pingSentAt
+                    giveUpAt = awakeMillis() + period / 2
+                }
+                // This task may run late, before the one that reads, so the
+                // answer may be here unread: let it be read first, but not
+                // for ever, as a peer may send without ever answering.
+                if awakeMillis() >= giveUpAt || !c.socket.hasUnread() {
                     return .connectionLost(reason: "no answer to a ping")
                 }
+                await time.sleep(1)
             } else if now >= lastSent + period {
                 c.ping()
             } else {

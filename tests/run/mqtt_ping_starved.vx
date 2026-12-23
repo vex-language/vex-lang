@@ -1,7 +1,8 @@
 // An MQTT client whose thread stalls past a ping's deadline, while the
-// answer waits unread or before the ping is written, keeps its connection.
-// The broker runs in this program, so blocking the thread stalls both, and
-// the stalled tasks run in the order their timers were due.
+// answer waits unread or before the ping is written, keeps its connection,
+// but gives it up when the answer stays unread. The broker runs in this
+// program, so blocking the thread stalls both, and the stalled tasks run in
+// the order their timers were due.
 import "vex:mqtt"
 import "vex:net"
 import "vex:time"
@@ -18,11 +19,25 @@ async fn stallAt(after: int, ms: int) {
     stall(ms)
 }
 
+/// Keeps a task ready until [end] on the clock of [time.nanos], two of them
+/// taking turns, so the loop never looks at a socket.
+async fn hog(end: int) {
+    while time.nanos() < end {
+        stall(3)
+        await time.sleep(1)
+    }
+}
+
 struct Broker {
     let listener: net.Listener
     /// The milliseconds to stall after answering the first ping.
     let stallAfterPong: int
+    /// The milliseconds to hog the loop for after answering the first ping.
+    let hogAfterPong: int = 0
     pings = 0
+    hogs: [Future<void>] = []
+    /// When the hogs stop, on the clock of [time.nanos].
+    hogEnd = 0
 
     async fn serve() {
         let socket = try? await listener.accept()
@@ -42,6 +57,10 @@ struct Broker {
                         try await s.write(mqtt.Packet.pingresp.encode()) catch {}
                         if pings == 1 {
                             stall(stallAfterPong)
+                            if hogAfterPong > 0 {
+                                hogEnd = time.nanos() + hogAfterPong * 1000000
+                                hogs = [hog(hogEnd), hog(hogEnd)]
+                            }
                         }
                     }
                     _ => {}
@@ -86,10 +105,47 @@ async fn check(what: string, stallAfterPong: int, stalls: [(int, int)], ms: int)
     await server
 }
 
+/// When a client first lost its connection, on the clock of [time.nanos],
+/// and why.
+struct Lost {
+    at = 0
+    why = ""
+
+    async fn watch(c: mqtt.Client) {
+        for await s in c.status {
+            if at == 0, s case reconnecting(_, e) {
+                at = time.nanos()
+                why = "{e}"
+            }
+        }
+    }
+}
+
+/// Keeps the loop from reading a waiting answer for 6 seconds and reports
+/// whether the client gave the connection up meanwhile.
+async fn checkUnreadForGood() throws {
+    let broker = Broker(listener: try await net.listen("127.0.0.1", 0), stallAfterPong: 0, hogAfterPong: 6000)
+    let server = broker.serve()
+    let client = mqtt.Client(host: "127.0.0.1", port: broker.listener.address.port, keepAlive: 2, clientId: "c")
+    let lost = Lost()
+    let watch = lost.watch(client)
+    try await client.connect()
+    await time.sleep(7000)
+    for h in broker.hogs {
+        await h
+    }
+    println("answer unread for good: gave up before it was read: {lost.at > 0 && lost.at < broker.hogEnd}, {lost.why}")
+    await client.disconnect()
+    await watch
+    broker.listener.close()
+    await server
+}
+
 async fn main() throws {
     // The answer is waiting on the socket when the deadline is checked.
     try await check("unread answer", 1400, [], 4000)
     // The thread stalls after the ping is queued and before it is written:
     // one stall covers both the ping and the second stall's start.
     try await check("late write", 0, [(1800, 400), (2020, 1400)], 4500)
+    try await checkUnreadForGood()
 }
