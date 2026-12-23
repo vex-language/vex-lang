@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -85,10 +86,10 @@ func TestMicrocontroller(t *testing.T) {
 			}
 			want, _ := os.ReadFile(base + ".out")
 			if !bytes.Equal(stdout.Bytes(), want) {
-				t.Errorf("output differs from %s.out\n--- got\n%s--- want\n%s", name, stdout.Bytes(), want)
+				reportDiff(t, fmt.Sprintf("output differs from %s.out", name), stdout.Bytes(), want, nil)
 			}
 			if hasErr == nil && !bytes.Equal(stderr.Bytes(), wantErr) {
-				t.Errorf("standard error differs from %s.err\n--- got\n%s--- want\n%s", name, stderr.Bytes(), wantErr)
+				reportDiff(t, fmt.Sprintf("standard error differs from %s.err", name), stderr.Bytes(), wantErr, nil)
 			}
 		})
 	}
