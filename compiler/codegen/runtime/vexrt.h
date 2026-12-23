@@ -2466,6 +2466,8 @@ VX_FN size_t vx_stall_factor(void) { return vx_h.stall_factor ? vx_h.stall_facto
 // one that freed less than an eighth doubles the stalled rule's multiple,
 // and one that freed more sets it back.
 VX_FN void vx_stall_note(size_t before, size_t after, bool stalled) {
+    // [after] counts the young survivors too, so this understates what was
+    // freed and errs toward backing off.
     size_t freed = before > after ? before - after : 0;
     if (freed >= before / 8) {
 #ifndef VX_GC_PLANT_NO_RESET
@@ -2559,8 +2561,9 @@ VX_FN void vx_collect_now(void) {
     if (vx_larges_len > 1) qsort(vx_larges, vx_larges_len, sizeof(vx_large *), vx_large_cmp);
     bool major = vx_h.last_major = vx_major_due(vx_gc_count);
     vx_h.minors = major ? 0 : vx_h.minors + 1;
+#ifdef VX_GC_LOG
     size_t since_major = vx_h.major_alloc;
-    (void)since_major;
+#endif
     vx_h.major_alloc = major ? 0 : vx_h.major_alloc + young < vx_h.major_alloc ? SIZE_MAX : vx_h.major_alloc + young;
     vx_h.gc_majors += major;
     if (vx_gc_verify && !major) vx_verify_writes();
@@ -2625,8 +2628,9 @@ VX_FN void vx_collect_now(void) {
     vx_larges_len = vx_h.larges_sorted = kept;
     vx_h.gc_base = vx_heap_bytes;
     if (major) {
+#ifdef VX_GC_LOG
         size_t factor = vx_stall_factor();
-        (void)factor;
+#endif
         vx_stall_note(old, vx_heap_bytes, vx_h.major_why == 2);
 #ifdef VX_GC_LOG
         fprintf(stderr, "gc-log: major %zu why %s old_kb %zu after_kb %zu freed_kb %zu live_kb %zu alloc_kb %zu threshold_kb %zu factor %zu next_factor %zu\n", vx_gc_count, vx_h.major_why == 2 ? "stalled" : "doubling", old >> 10, vx_heap_bytes >> 10, old > vx_heap_bytes ? (old - vx_heap_bytes) >> 10 : 0, vx_h.major_live >> 10, (since_major + young) >> 10, ((vx_h.major_live > VX_GC_MIN ? vx_h.major_live : VX_GC_MIN) >> 10) * factor, factor, vx_stall_factor());
