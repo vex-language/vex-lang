@@ -129,6 +129,9 @@ jobs:
         env:
           VEX_DAP_REQUIRED: ${{ matrix.cc == 'clang' && '1' || '' }}
           VEX_C_LIBS_REQUIRED: '1'
+          # The sanitized isolate runs (TestIsolateDeepValues) fail rather
+          # than skip where ASan must work.
+          VEX_ASAN_REQUIRED: ${{ matrix.cc == 'clang' && '1' || '' }}
       # Every diagnostic the compiler reports has a case in tests/errors.
       - name: Diagnostics coverage
         if: matrix.cc == 'clang'
