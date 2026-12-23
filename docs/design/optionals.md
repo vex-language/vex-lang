@@ -71,7 +71,9 @@ With nesting, `Iterator<T>.next() -> T?` is `T??` for an optional `T`, and the o
 | Code | Today | 1.0 |
 |---|---|---|
 | `fn wrap<T>(x: T) -> T?`, `wrap<int?>(nil)` (written `T`) | `int?` | `int??` |
-| `wrap(m)` with `m: int?` (`T = int?` inferred from a bare `T` parameter) | `int?`; nil when `m` is nil | `int??`; present, holding nil, when `m` is nil. **Silent**: `== nil` and `if let` give the other answer, with no type error. Warned (section 5) |
+| `let b = Box(v: m)`, `struct Box<T> { v: T? }`, `m: int?` (`T = int?` inferred) | `b.v` is `int?` | `b.v` is `int??`. **Silent** for nil tests on `b.v`. Warned (section 5) |
+| `print(wrap(m) ?? 5)`, `m: int?` nil | prints `5` | prints `nil`: `??` unwraps one level, the inner nil is present. **Silent** wherever the result goes to a sink that takes any type. Warned (section 5) |
+| `wrap(m) == nil`, `m: int?`, also through `let r = wrap(m)` with no annotation | `int?`; nil when `m` is nil | `int??`; present, holding nil, when `m` is nil. **Silent**: `== nil` and `if let` give the other answer, with no type error. Warned (section 5) |
 | `random.pick(xs)` with `xs: [int?]` | `int?` | `int??` (empty list vs nil element) |
 | `db.fetchOne<int?>(sql)` | `int?` | `int??` (no row vs NULL) |
 | `storage.getValue<int?>(key)` | `int?` | `int??` (missing key vs stored null) |
@@ -108,6 +110,12 @@ warning: this tests only the outer optional of int??; wrap(m) is present, holdin
 
 A written type argument (`wrap<int?>(m)`) or a declared `T??` variable shows that nesting is meant, and gets no warning. The warning is an ordinary one, so `-Werror` builds fail on it.
 
+The checker marks a value as an **inferred-optional result** when it is a `T??` that a call produced and whose outer level comes from a `T` inferred as an optional. The mark follows the value through un-annotated `let` and `var` bindings, through returns of un-annotated functions, and into the fields of a generic struct value made by an inferred call. An annotation (`let r: int?? = ...`, a declared field or parameter type, a written type argument) clears it. Three uses of a marked value are warned:
+
+1. **Nil tests and unwrapping**, as above (`== nil`, `!= nil`, `if`/`guard`/`while let`), also on a binding: `let r = wrap(m); if r == nil { ... }`.
+2. **Member reads of a generic struct's `T?` field** whose `T` was inferred as an optional: `let b = Box(v: m)` with `struct Box<T> { v: T? }`, then `b.v == nil` or `if let x = b.v`. The hint names the inferred argument: "Box's T is int? here, so b.v is int??".
+3. **`??` with a non-optional default**: `wrap(m) ?? 5`. The default converts to `T?`, so the result is the inner value, which may be nil, and printing or any other sink that takes any type shows `nil` where it showed `5`. The hint is "write `wrap(m) ?? nil ?? 5` to get 5 for both levels".
+
 ## 6. Documentation
 
 - SYNTAX.md: a "Nested optionals" paragraph after the optionals section, with the table in section 4. Remove "Iterable and Iterator can't hold optionals" (line 621) and the "can't hold optionals" hints. Line 3533 gains `int??`.
@@ -120,8 +128,12 @@ A written type argument (`wrap<int?>(m)`) or a declared `T??` variable shows tha
 - Error tests: the migration hint, `x?.m` on `T??`, the `x ?? nil ?? d` hint, the triple-optional warning, map values, and `?v` keeping one level.
 - Negative control for each: the goldens fail on main (they don't type-check), and the `?v` test fails if `elemValue` is moved onto the nesting rule.
 - The additive check from #460, widened: `vex check` on every `tests/run`, `tests/errors`, `examples` and std module with main's compiler and the branch's. Every difference must be one of section 4's rows, with each listed in the PR. Any other difference is a bug in the change.
-- Because the silent case doesn't show up as a type difference, the branch also lists, for those same files, every generic call that infers an optional type argument and every `== nil`, `!= nil` or `if`/`guard`/`while let` applied to such a call's result. The list goes into the PR for review, with each site marked as unchanged or adjusted.
-- Error tests for the warning: it fires for `== nil`, `!= nil` and each `let` form on an inferred-optional result. It doesn't fire for a written type argument or a declared `T??`. Negative control: the warning test fails with the warning removed.
+- Because the silent case doesn't show up as a type difference, the branch also lists, for those same files, every generic call that infers an optional type argument. With each one go the marked values it reaches (un-annotated bindings and returns, fields of generic struct values) and every nil test, `let` unwrap, member read of a `T?` field, and `??` with a non-optional default applied to them. The list goes into the PR for review, with each site marked as unchanged or adjusted.
+- Error tests for the warning, one per form:
+  - `== nil`, `!= nil` and each `let` form on an inferred-optional result, directly and through an un-annotated `let`/`var` and an un-annotated function's return;
+  - a member read of `b.v` for `let b = Box(v: m)`;
+  - `wrap(m) ?? 5`.
+  None fires for a written type argument, an annotated binding (`let r: int?? = wrap(m)`), a declared field type or `?? nil`. Negative control for each form: the test fails with that form's warning removed.
 - The differential generator (`tests/generate_test.go`) gains optional-of-optional values in its model where it produces optionals today, so the random programs cover nesting.
 
 ## 8. Cost and risk
