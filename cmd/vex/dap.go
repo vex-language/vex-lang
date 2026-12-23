@@ -30,7 +30,9 @@ Launch arguments:
   program           the .vx file or project folder to debug
   args              the program's arguments
   cwd               the folder it runs in
-  env               more environment variables, e.g. {"DEBUG": "1"}
+  env               more environment variables, e.g. {"DEBUG": "1"}; the
+                    program otherwise gets the adapter's environment, as
+                    under vex run
   stopOnEntry       stop at the start of main
   test              debug the tests whose names contain this text instead of
                     main, or every test when it is ""; they run one after
@@ -44,8 +46,7 @@ lldb runs without DEBUGINFOD_URLS, which Ubuntu and other distributions set
 in every login shell: with it, lldb asks those servers for debug
 information about each library the program loads, which adds seconds to
 every launch, and longer when a server is slow. The program still
-gets the variable where it inherits lldb's environment. Set
-VEX_DAP_DEBUGINFOD=1 to let lldb use the servers.
+gets the variable. Set VEX_DAP_DEBUGINFOD=1 to let lldb use the servers.
 
 To see why a session misbehaves, the adapter can log every message between
 the editor, itself and lldb: the breakpoints and whether they were verified,

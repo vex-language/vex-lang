@@ -438,8 +438,7 @@ func TestDAPPause(t *testing.T) {
 }
 
 // Checks that lldb runs without DEBUGINFOD_URLS unless
-// VEX_DAP_DEBUGINFOD=1 keeps it, and that the program's environment
-// doesn't change.
+// VEX_DAP_DEBUGINFOD=1 keeps it, and that the program gets it either way.
 func TestDAPDebuginfod(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the lldb wrapper is a shell script")
@@ -491,12 +490,47 @@ func TestDAPDebuginfod(t *testing.T) {
 			c.mu.Lock()
 			out := c.output.String()
 			c.mu.Unlock()
-			// The program's environment is as it was without the change:
-			// DEBUGINFOD_URLS where it inherits lldb's variables at all.
-			inherits := strings.Contains(out, "probe=inherited")
-			if gets := strings.Contains(out, "urls="+urls); gets != inherits {
-				t.Errorf("the program got DEBUGINFOD_URLS: %v, other variables: %v (output %q)", gets, inherits, out)
+			// The program gets the variable either way, as under vex run.
+			if !strings.Contains(out, "urls="+urls+" probe=inherited") {
+				t.Errorf("the program's output %q lacks urls=%s and probe=inherited", out, urls)
 			}
 		})
+	}
+}
+
+// Checks that a debugged program sees the environment it sees under
+// vex run, with the launch's variables on top.
+func TestDAPEnvMatchesRun(t *testing.T) {
+	if _, err := exec.LookPath("lldb"); err != nil {
+		dapSkip(t, "no lldb to debug with")
+	}
+	t.Setenv("VEX_PROBE", "from the editor")
+	path := writeFile(t, "import \"vex:os\"\n\nfn main() {\n    for name in [\"HOME\", \"VEX_PROBE\", \"VEX_LAUNCH\"] {\n        println(\"{name}={os.env(name) ?? \"-\"}\")\n    }\n}\n")
+	code, run, errOut := runCLI("run", path)
+	if code != exitOK {
+		t.Fatalf("vex run: %d %s", code, errOut)
+	}
+	if !strings.Contains(run, "VEX_PROBE=from the editor\n") || strings.Contains(run, "HOME=-") {
+		t.Fatalf("vex run printed %q", run)
+	}
+
+	c := newDAPClient(t)
+	c.ok("initialize", map[string]any{"adapterID": "vex"})
+	launch := map[string]any{"program": path, "env": map[string]string{"VEX_LAUNCH": "from the launch"}}
+	if r := c.request("launch", launch); r["success"] != true {
+		dapSkip(t, "lldb can't debug here: %v", r["message"])
+	}
+	c.event("initialized")
+	if r := c.request("configurationDone", nil); r["success"] != true {
+		dapSkip(t, "lldb can't run the program here: %v", r["message"])
+	}
+	c.event("terminated")
+	c.ok("disconnect", nil)
+	c.mu.Lock()
+	got := c.output.String()
+	c.mu.Unlock()
+	want := strings.Replace(run, "VEX_LAUNCH=-", "VEX_LAUNCH=from the launch", 1)
+	if got != want {
+		t.Errorf("under vex dap the program printed\n%s\nwant, as under vex run plus the launch's variable,\n%s", got, want)
 	}
 }

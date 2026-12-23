@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,15 +44,48 @@ type lldb struct {
 	// The last lines lldb wrote that weren't replies, for error messages.
 	tailMu sync.Mutex
 	tail   []string
-
-	// The debuginfod servers taken out of lldb's environment, which the
-	// debugged program gets back; "" when none were.
-	debuginfod string
 }
 
 // The variable that names the debuginfod servers debuggers download
 // debug information from.
 const debuginfodVar = "DEBUGINFOD_URLS"
+
+// Returns the environment of a debugged program: [environ] with the
+// variables of [launch] on top, replacing those of the same name.
+func programEnv(environ []string, launch map[string]string) []string {
+	env := make([]string, 0, len(environ)+len(launch))
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if _, ok := lookupName(launch, name); !ok {
+			env = append(env, kv)
+		}
+	}
+	names := make([]string, 0, len(launch))
+	for k := range launch {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	for _, k := range names {
+		env = append(env, k+"="+launch[k])
+	}
+	return env
+}
+
+// Finds the variable [name] in [vars], ignoring case on Windows, where
+// variable names are.
+func lookupName(vars map[string]string, name string) (string, bool) {
+	if v, ok := vars[name]; ok {
+		return v, true
+	}
+	if runtime.GOOS == "windows" {
+		for k, v := range vars {
+			if strings.EqualFold(k, name) {
+				return v, true
+			}
+		}
+	}
+	return "", false
+}
 
 // Returns [environ] without [debuginfodVar], and the value it had, unless
 // [keep] is set. lldb asks those servers about every library a program
@@ -129,7 +163,7 @@ func startLLDB(path, dir string, trace *tracer) (*lldb, error) {
 	default:
 		trace.log("vex", "debuginfod: off, "+debuginfodVar+" isn't set")
 	}
-	l := &lldb{cmd: cmd, stdin: stdin, trace: trace, pending: map[int]chan reply{}, done: make(chan struct{}), debuginfod: removed}
+	l := &lldb{cmd: cmd, stdin: stdin, trace: trace, pending: map[int]chan reply{}, done: make(chan struct{})}
 	go l.readReplies(stdout)
 	fmt.Fprintf(stdin, "command script import %s\n", strconv.Quote(filepath.ToSlash(script)))
 	if _, err := l.callTimeout(30*time.Second, map[string]any{"cmd": "ping"}); err != nil {
