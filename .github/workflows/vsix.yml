@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: lts/*
       - name: Install clang, lldb and a display
-        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y clang lldb libssl-dev xvfb
+        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y clang lldb libssl-dev xvfb imagemagick
       - name: Build vex
         run: go build -o "$RUNNER_TEMP/bin/vex" ./cmd/vex && "$RUNNER_TEMP/bin/vex" version
       - name: Package the extension
@@ -42,3 +42,19 @@ jobs:
           set -o pipefail
           xvfb-run -a npm run test:integration 2>&1 | tee integration.log
           if grep -q '^- ' integration.log; then echo "a test was skipped"; exit 1; fi
+      - name: Screenshots
+        if: matrix.vscode == 'stable'
+        working-directory: editors/vscode
+        env:
+          VEX_EXTENSION: ${{ runner.temp }}/vsix/extension
+          VEX: ${{ runner.temp }}/bin/vex
+          SHOTS: ${{ runner.temp }}/shots
+        run: |
+          mkdir -p "$SHOTS"
+          xvfb-run -a -s "-screen 0 1600x1000x24" node test/shots/run.mjs
+          ls -la "$SHOTS"
+      - uses: actions/upload-artifact@v4
+        if: matrix.vscode == 'stable'
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots
