@@ -107,7 +107,7 @@ func (c *checker) ifaceBodies(i *Interface) {
 func (c *checker) genericIfaceInst(te *ast.NamedType, g *genericIface, args []Type) Type {
 	params := c.ifaceParams(g)
 	if len(args) != len(params) {
-		c.errorAt(te, "", "%s takes %s, found %d", te.Name, plural(len(params), "type argument"), len(args))
+		c.errorAt(te, c.hiddenTypeHint(te, takesTypeArgs(len(args)), ""), "%s takes %s, found %d", te.Name, plural(len(params), "type argument"), len(args))
 		return Invalid
 	}
 	for n, p := range params {

@@ -598,6 +598,7 @@ func (c *checker) collect() {
 	})
 	c.reexport(true)
 	c.checkImportLists()
+	c.warnHiddenImports()
 	c.queueGenericBodies()
 	for _, i := range c.info.Interfaces {
 		c.ifaceMembers(i)
@@ -1022,15 +1023,15 @@ func (c *checker) typeOf(te ast.TypeExpr) Type {
 			return c.genericEnumInst(te, g, nil)
 		}
 		if g := c.genStructs[te.Name]; g != nil {
-			c.errorAt(te, fmt.Sprintf("write its type arguments, e.g. %s<%s>", te.Name, typeParamExample(g.params)), "%s is generic, so it needs type arguments", te.Name)
+			c.errorAt(te, c.hiddenTypeHint(te, notGenericType, fmt.Sprintf("write its type arguments, e.g. %s<%s>", te.Name, typeParamExample(g.params))), "%s is generic, so it needs type arguments", te.Name)
 			return Invalid
 		}
 		if g := c.genEnums[te.Name]; g != nil {
-			c.errorAt(te, fmt.Sprintf("write its type arguments, e.g. %s<%s>", te.Name, typeParamExample(g.params)), "%s is generic, so it needs type arguments", te.Name)
+			c.errorAt(te, c.hiddenTypeHint(te, notGenericType, fmt.Sprintf("write its type arguments, e.g. %s<%s>", te.Name, typeParamExample(g.params))), "%s is generic, so it needs type arguments", te.Name)
 			return Invalid
 		}
 		if g := c.genIfaces[te.Name]; g != nil {
-			c.errorAt(te, fmt.Sprintf("write its type arguments, e.g. %s<%s>", te.Name, typeParamExample(c.ifaceParams(g))), "%s is generic, so it needs type arguments", te.Name)
+			c.errorAt(te, c.hiddenTypeHint(te, notGenericType, fmt.Sprintf("write its type arguments, e.g. %s<%s>", te.Name, typeParamExample(c.ifaceParams(g)))), "%s is generic, so it needs type arguments", te.Name)
 			return Invalid
 		}
 		if s := c.structs[te.Name]; s != nil {
@@ -1267,7 +1268,7 @@ func (c *checker) genericType(te *ast.NamedType) Type {
 			c.handles[te.Name] == nil && cNumbers[te.Name] == "" && !param {
 			c.errorAt(te, c.orRenamed(te.Name, ""), "unknown type '%s'", te.Name)
 		} else {
-			c.errorAt(te, "", "'%s' is not generic, so it takes no type arguments", te.Name)
+			c.errorAt(te, c.hiddenTypeHint(te, takesTypeArgs(len(te.Args)), ""), "'%s' is not generic, so it takes no type arguments", te.Name)
 		}
 		return Invalid
 	}
