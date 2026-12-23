@@ -140,9 +140,13 @@ func (c *checker) exprType(e ast.Expr, want Type) Type {
 		c.errorAt(e, "use it inside a list or map literal, e.g. [...xs, 4]", "'...' can only be used in a list or map literal")
 		return Invalid
 	case *ast.UnaryExpr:
-		return c.unary(e, want)
+		t := c.unary(e, want)
+		c.foldInts(e, t)
+		return t
 	case *ast.BinaryExpr:
-		return c.binary(e, want)
+		t := c.binary(e, want)
+		c.foldInts(e, t)
+		return t
 	case *ast.RangeExpr:
 		c.rangeBounds(e, false)
 		return Range
