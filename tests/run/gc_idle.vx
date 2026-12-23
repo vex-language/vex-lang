@@ -28,9 +28,13 @@ fn frame(i: int) -> int {
 fn main() {
     let start = runtime.stats()
     var idle = 0
+    // The deadline is an hour away. An idle collection declines when its
+    // predicted pause passes the deadline, and the prediction follows
+    // the longest recent pause, which VEX_GC_VERIFY or a loaded machine
+    // can stretch past a second; no pause comes near an hour.
     for i in 0..40 {
         frame(i)
-        if runtime.collectIdle(time.nanos() + 1_000_000_000) {
+        if runtime.collectIdle(time.nanos() + 3_600_000_000_000) {
             idle += 1
         }
     }
