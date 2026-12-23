@@ -1,0 +1,92 @@
+# Soak before 1.0
+
+Status: proposal for review, 2026-12-23. Plan task P7.6, issue #439. The soak week is 2027-01-12 to 2027-01-19; the harness is due 2027-01-10.
+
+Before 1.0 every supported platform runs the same commit for a week under continuous fuzzing, GC stress, the sanitizers and repeated full test suites. This note defines what counts as a pass first, then the harness that measures it. The workflow is built only after this note is approved.
+
+## 1. Pass
+
+The soak passes when all of these hold at one commit, the **soak commit**:
+
+1. **168 hours.** The clock has run for 168 consecutive hours (7 days) since it last started.
+2. **No new red.** No lane produced a new red in that time (section 2). Any new red stops the clock at once; whether it restarts or resumes is decided by its class (section 3).
+3. **Every lane did its share.** Each lane in section 4 ran its workload for at least 5 hours in each of the 7 UTC days, counted from job durations, never estimated. A lane that misses a day because no runner was acquired gets that day added to the end of the week for that lane only; the soak isn't passed until it is made up. 6 of 7 days is a fail, not a pass.
+4. **Every red is classified.** Every red in the week has a `soak` issue with a class agreed by the audit, and none is left unclassified.
+5. **Leaks and hangs.** No test reports memory that doesn't go back (`TestMemoryGoesBack` and the other memory checks in the suite), and no run times out. A timeout is a red, never "slow runner": it is a hang until a stack sample shows otherwise.
+
+The result is written once, at the end, as a comment on #439 with the soak commit, the clock's start and end, the hours per lane per day, every red with its issue and class, and what wasn't run.
+
+## 2. What a red is
+
+A red is any failing job step in a soak run: a test failure, a sanitizer report, a fuzz crasher, a GC verify failure, a timeout, or a harness error. It is **new** unless its signature (section 5) matches an approved known limit (section 6).
+
+A red is never rerun to green. A second run of the same signature is recorded as a recurrence on the same issue.
+
+## 3. Classes
+
+| Class | Meaning | Clock |
+|---|---|---|
+| P0 | Wrong output from a valid program (miscompile or runtime bug), a memory-safety error (any ASan, UBSan or TSan report from runtime or generated code), a GC verify failure, a crash or hang of a valid program, data loss or corruption (files, `vex:storage`, `vex:sqlite`), a security issue, or a compiler crash on a valid program. | Restarts at the commit that fixes it, after the fix merges. |
+| P1 | A compiler crash or hang on invalid input (fuzz), a wrong or missing diagnostic, a leak, a reproducible failure of a documented feature on one platform, or a timing-dependent failure caused by the product (as rows 55 and 58 were before they were understood). | Restarts at the fix commit. |
+| Test bug | The product behaves as documented and the test is wrong, with the proof in the issue (a repro or the documented contract). | Restarts at the commit that fixes the test. |
+| Infra | Nothing of ours ran or could fail: no runner acquired, a download or package install failed before any test started, or GitHub cancelled the job. | Resumes; the lost hours are made up under rule 3. |
+
+Until the audit agrees on a class, a red counts as P1. Only infra resumes the clock; everything else restarts it, so the week ends with a full 168 hours on the commit that ships. Fixes during the soak merge only for reds found by it, each with its regression test, and each merge becomes the new soak commit.
+
+## 4. Lanes
+
+A lane is one platform running one workload. Each scheduled run gives every lane one job of up to 5 hours (the hosted limit is 6), in which the workload repeats until its time is up, each round with a fresh seed where the workload has one.
+
+| Platform | Runner | Full suite | GC stress + verify | ASan + UBSan | TSan | Fuzz | Generated programs |
+|---|---|---|---|---|---|---|---|
+| Linux x64 | ubuntu-24.04 | yes | yes | yes | yes | yes | yes |
+| Linux arm64 | ubuntu-24.04-arm | yes | yes | yes | no | no | no |
+| Linux armv7 | ubuntu-24.04, qemu-arm | examples and `tests/run`, ARM and Thumb | no | no | no | no | no |
+| Windows x64 | windows-latest | yes | yes | no | no | no | no |
+| macOS arm64 | macos-latest | yes | yes | no | no | no | no |
+| macOS x64 | macos-15-intel | yes | yes | no | no | no | no |
+| Android arm64 | phone RZCY21QK7MA on the build Mac | phone suite | no | no | no | no | no |
+
+- **Full suite:** `go test -count=1 ./...` with the same setup as the platform's job in `ci.yml`, repeated.
+- **GC stress + verify:** the suite with `VEX_GC_STRESS=1` and `VEX_GC_VERIFY=1`, as `stress-nightly.yml` runs it.
+- **Sanitizers:** the flags of `stress-nightly.yml`. TSan runs the concurrency examples, as `ci.yml` does. Both stay on Linux, where they are supported for the runtime today.
+- **Fuzz:** the six targets of `fuzz-nightly.yml` in two jobs of three, each target for a third of the job, with the corpus cache carried between runs, so the corpus grows all week.
+- **Generated programs:** `TestGeneratedPrograms` and the mutants of `differential-nightly.yml`, with a new seed range each round, so the week covers well over the nightly's 10,000 programs.
+- **armv7:** the job of `ci.yml`, repeated; GC stress there already runs inside `TestExamples`.
+- **Android:** the phone suite needs the owner's OK for each slot and runs on the build Mac, not in CI. It runs at least on days 1, 4 and 7; a missing slot fails rule 3 for that lane like any other.
+
+This is 17 CI jobs per scheduled run (fuzz in two). A run every 6 hours from 00:00 UTC gives each CI lane 20 hours a day at most. macOS runners are capacity-limited (ledger rows 45, 51, 54); the macOS lanes use the same "not acquired" detection as `ci.yml`'s fallback gate, so a missed macOS job is marked "not acquired" by the harness and confirmed as infra by the audit.
+
+## 5. Signatures and the ledger
+
+Each failing job writes its failures to a JSON file before it ends: lane, round, seed, test name, the first line of the error, and the log. The signature is a hash of the lane's workload, the test name and that first line with addresses, numbers, temporary paths and durations replaced by placeholders, so the same failure on another day or another platform matches.
+
+A last job in each run collects the files and, for each signature:
+
+- **new:** opens an issue labelled `soak` titled with the test and the normalized line, linked to #439, holding the platform, commit, seed, run and job links and the log excerpt;
+- **seen before:** adds a comment to that issue with the new run, platform and seed, and reopens it if it was closed;
+- **known limit:** adds the comment but marks it as matching the approved limit.
+
+The harness never closes an issue and never classifies a red; people do both. The issues are the machine-readable ledger; hardening copies each one to the flake ledger with its row number the same day, and the audit checks the two agree once a day.
+
+A failing round also uploads its log, any fuzz crasher (also committed to `tests/testdata/fuzz/<Target>/` with its fix), and, for a timeout, the thread stacks the test harness prints when a program hangs (#415).
+
+## 6. Before the clock starts
+
+- **Known limits.** Every open ledger row that could recur in a lane is either fixed before 2027-01-12 or approved by the head of development as a known limit, with its signature pinned in `tools/soak/known.txt`. Today that means at least rows 61 (Intel GC stress `isolates_deep` and `isolates_move` time out) and 62 (SQLite turn holders on Intel under load). Nothing else is ever treated as known.
+- **Freeze.** Main takes only soak fixes during the week.
+- **Negative controls, run on a throwaway branch before Jan 10:** a planted crash in one lane must open exactly one issue with the right signature; the same crash in a second round and on a second platform must comment on that issue, not open another; a planted known-limit failure must be marked as known; a planted hang must be recorded as a timeout red with a stack sample; and a job that gets no runner must be marked "not acquired".
+- **Rehearsal:** one 24-hour run of every CI lane, from 2027-01-05, to find harness faults before the week.
+
+## 7. Workflow
+
+`.github/workflows/soak.yml`, scheduled every 6 hours and dispatchable by hand with inputs: hours per job (default 5), lanes to run (default all), and the commit (default main). Scripts live in `tools/soak/`: the round loop, the signature, and the ledger job. The schedule is enabled for the week and the rehearsal only, and disabled otherwise, so it doesn't compete with pull request CI.
+
+Everything runs in CI except the phone lane. Nothing heavy runs on the build Mac.
+
+## 8. Not covered
+
+- Android x64, Android armv7 and iOS devices: no device in the soak (iOS builds are covered by the suite's build tests on macOS; there is no iPhone).
+- Microcontrollers: `ci.yml`'s qemu and Renode job covers RP2040 per pull request, not in the soak.
+- LeakSanitizer stays off (`detect_leaks=0`, as in `stress-nightly.yml`), since memory held for the life of the process isn't freed at exit; leaks are measured by the suite's memory tests instead. Turning it on needs a suppression list, which is open for the head to decide.
+- Sanitizers on macOS and Windows, and TSan on arm64.
