@@ -20,6 +20,8 @@ import (
 	"github.com/vex-language/vex-lang/compiler/lexer"
 	"github.com/vex-language/vex-lang/compiler/modules"
 	"github.com/vex-language/vex-lang/compiler/parser"
+
+	"github.com/vex-language/vex-lang/compiler/panics"
 )
 
 // Exit codes returned by the command.
@@ -347,10 +349,15 @@ func main() {
 
 // Runs the command line [args] and returns the exit code. A panic, which
 // is a bug in vex, becomes an internal error with a report link rather
-// than a Go stack dump.
+// than a Go stack dump; one in a worker goroutine comes here through
+// [panics.Rethrow] with the worker's stack.
 func run(args []string, stdout, stderr io.Writer) (code int) {
 	defer func() {
 		if r := recover(); r != nil {
+			if w, ok := r.(*panics.Worker); ok {
+				code = internalError(w.Value, w.Stack, stderr)
+				return
+			}
 			code = internalError(r, debug.Stack(), stderr)
 		}
 	}()
