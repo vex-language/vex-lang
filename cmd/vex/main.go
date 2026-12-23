@@ -169,12 +169,15 @@ package.toml follow --target.
   linux-armv7       32-bit ARM with hardware floating point (ARMv7-A, VFPv3),
                     such as a Raspberry Pi 2 or later running a 32-bit system
   windows-x64       on another system, set CC to the clang of LLVM-MinGW
-  ios-arm64         an iPhone or iPad, built on a Mac with Xcode's iOS SDK;
-                    only --archive and --shared, since Xcode builds the app
+  ios-arm64         an iPhone or iPad, built on a Mac with Xcode's iOS SDK
   ios-sim-arm64     the iOS Simulator on Apple silicon, or on an Intel Mac
-  ios-sim-x64       (x64), with the simulator SDK. os.target is ios and
-                    os.isSimulator is true. vex:process and os.run throw,
-                    since iOS apps can't start programs
+  ios-sim-x64       (x64), with the simulator SDK. iOS builds a library
+                    only, never a program: use --archive, --shared,
+                    --reloadable or --xcode, and Xcode builds the app.
+                    os.target is ios, and os.isSimulator is true in a
+                    simulator build. By platform design an iOS app can't
+                    start other programs, so vex:process, os.run and
+                    os.output throw there
   android-arm64     Android phones and tablets (arm64-v8a), older 32-bit
   android-armv7     ones (armeabi-v7a) and the x86-64 emulator (x86_64),
   android-x64       built by the clang of the Android NDK, found through
@@ -215,7 +218,8 @@ func init() {
 			"Flags:\n  -o out            where to write the program (default: its name); missing\n" +
 				"                    folders are created, and a name ending in / is a folder\n" +
 				"  --archive         build a static library, lib<name>.a, and its C header\n" +
-				"                    <name>.h, for a host app such as an iOS or Android one\n" +
+				"                    <name>.h, for a host app such as an iOS or Android one;\n" +
+				"                    for Windows it is linked with LLVM-MinGW\n" +
 				"  --shared          build a shared library, lib<name>.dylib, lib<name>.so or\n" +
 				"                    <name>.dll, and its C header; it exports the runtime's\n" +
 				"                    entry points, export fns and [c] exports\n" +
@@ -268,7 +272,7 @@ func init() {
 				"\nWith --debug, a debugger such as lldb or gdb shows the Vex source: set\nbreakpoints by .vx line (breakpoint set --file app.vx --line 12) and step from\nstatement to statement. The generated C is kept next to the program as\n<out>.c, for the code that comes from no statement, such as the runtime.\n" +
 				"\nRuntime errors show their source line. Stack traces, on for vex run and vex\ntest, cost time in programs made of many small calls, so a build leaves them\nout unless --traces or --debug is given.\n" +
 				"\nos.isDebug is true with --debug, as in vex run and vex test, and false\notherwise, so code in if os.isDebug { ... } is left out of the program.\n" +
-				"\nA library has no C main. Its host calls vex_start() once, which runs main on\nthe calling thread and returns, or else the first call of an export fn does\nthe same, then vex_poll() from its run loop, which runs\nthe tasks and timers that are ready, or vex_poll_until(deadline) to stop between\ntasks once a frame's time is up. The header declares them and the\nprogram's export fn functions, and vex_wake_fd(), a descriptor the host can\nsleep on until vex_poll has work, and vex_collect_idle(deadline), which\ncollects garbage between frames when the pause fits before the deadline.\nFor a static library, vex build prints the libraries the host links with it,\nsuch as -lm.\n" + xcodeHelp + gradleHelp + targetHelp},
+				"\nA library has no C main. Its host calls vex_start() once, which runs main on\nthe calling thread and returns, or else the first call of an export fn does\nthe same, then vex_poll() from its run loop, which runs\nthe tasks and timers that are ready, or vex_poll_until(deadline) to stop between\ntasks once a frame's time is up. The header declares them and the\nprogram's export fn functions, and vex_wake_fd(), a descriptor the host can\nsleep on until vex_poll has work, and vex_collect_idle(deadline), which\ncollects garbage between frames when the pause fits before the deadline.\nFor a static library, vex build prints the libraries the host links with it,\nsuch as -lm.\nFor Windows, link with -Wl,--whole-archive before the library and\n-Wl,--no-whole-archive after it when its C has code nothing calls, such as a\nconstructor.\n" + xcodeHelp + gradleHelp + targetHelp},
 		{"deploy", "[file or folder] [user@host[:dir]] [flags] [-- args]", "Run a program on a board over SSH", runDeploy, deployHelp},
 		{"flash", "[file or folder] [flags]", "Copy a program to a microcontroller over USB", runFlash, flashHelp},
 		{"monitor", "[--port path] [--baud n]", "Show a board's serial console", runMonitor, monitorHelp},

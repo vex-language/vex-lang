@@ -622,7 +622,8 @@ func TestBuildModes(t *testing.T) {
 		}
 	}
 	code, stdout, _ = runCLI("help", "build")
-	for _, want := range []string{"--debug", "--sanitize=list", "--traces", "VEX_CFLAGS", "<out>.c"} {
+	for _, want := range []string{"--debug", "--sanitize=list", "--traces", "VEX_CFLAGS", "<out>.c",
+		"iOS builds a library\n                    only", "By platform design an iOS app"} {
 		if code != exitOK || !strings.Contains(stdout, want) {
 			t.Errorf("help build lacks %q:\n%s", want, stdout)
 		}

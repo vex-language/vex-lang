@@ -108,11 +108,8 @@ func TestTestArchiveErrors(t *testing.T) {
 // flags of vex test, and returns the exit status vex test would.
 func TestTestArchiveHost(t *testing.T) {
 	needCC(t)
-	if cc.Host().OS == "windows" {
-		t.Skip("the host is linked with the C compiler's Unix-style arguments")
-	}
 	dir, path, links := buildArchiveTests(t)
-	exe := filepath.Join(dir, "host")
+	exe := filepath.Join(dir, cc.Executable("host"))
 	compiler, _ := cc.Command()
 	args := append(append(compiler[1:len(compiler):len(compiler)], "-o", exe, filepath.Join(dir, "host.c"), filepath.Join(dir, "libcalc.a")), links...)
 	if out, err := exec.Command(compiler[0], append(args, "-lpthread")...).CombinedOutput(); err != nil {

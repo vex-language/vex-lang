@@ -72,7 +72,8 @@ fn check(command: string) throws {
 
 /// Runs [command] with the shell, letting it print to the terminal, and
 /// returns its exit status. The command is passed to the shell as written,
-/// so never build it from text a user typed.
+/// so never build it from text a user typed. Always throws on iOS, where by
+/// platform design an app can't start other programs.
 pub fn run(command: string) throws -> int {
     try check(command)
     let status = cRun(command)
@@ -83,7 +84,8 @@ pub fn run(command: string) throws -> int {
 }
 
 /// Runs [command] with the shell and returns what it printed. Throws if it
-/// can't start or exits with a status other than 0.
+/// can't start or exits with a status other than 0. Always throws on iOS,
+/// as [run] does.
 pub fn output(command: string) throws -> string {
     try check(command)
     guard let text = cOutput(command) else {
