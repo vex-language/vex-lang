@@ -70,6 +70,27 @@ func hasYield(body *ast.Block) bool {
 	return found
 }
 
+// Reports at [at], and returns false, when [bound] makes the core
+// module's Iterable or Iterator [i] hold an optional, as `U = int?` does
+// for `T: Iterable<U>`, before an instance is made that couldn't be
+// reported where the call chose it.
+func (c *checker) coreArgsBound(i *Interface, bound map[*TypeParam]Type, at ast.Node, callee string) bool {
+	if (!coreIface(i, "Iterable") && !coreIface(i, "Iterator")) || len(i.Args) != 1 {
+		return true
+	}
+	o, ok := c.substType(i.Args[0], bound).(*Optional)
+	if !ok {
+		return true
+	}
+	chose := o.String()
+	if tp, ok := i.Args[0].(*TypeParam); ok {
+		chose = tp.Name + " = " + chose
+	}
+	c.errorAt(at, fmt.Sprintf("pass a value of %s, or wrap each one in an enum or a struct", o.Elem),
+		"%s can't take %s: %s<%s> can't hold optionals, since nil from next marks the end", callee, chose, i.Base, o)
+	return false
+}
+
 // Reports, and returns false, when [args] holds an optional for the core
 // module's Iterable or Iterator: next gives nil when no values are left,
 // so a nil value couldn't be told apart from the end.
