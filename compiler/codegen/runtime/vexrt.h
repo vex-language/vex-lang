@@ -635,10 +635,10 @@ VX_DATA int vx_slots_made;
 
 // Publishes [t] as the running task, or no task when it is the main task
 // running the scheduler, or when [t] is NULL. A generator's body runs for
-// the task that asks it for values, so that task stays shown.
+// the task that asks it for values, so that task is shown in its place.
 VX_FN inline void vx_task_publish(vx_task *t) {
     if (__builtin_expect(!vx_slots_made, 1)) return;
-    if (t != NULL && t->gen) return;
+    while (t != NULL && t->gen && t->caller != NULL) t = t->caller;
     if (vx_my_slot != NULL) {
         uint64_t v = t == NULL || (t == &vx_main_task && vx_sched_depth > 0) ? 0 : t->turn_id;
         __atomic_store_n(&vx_my_slot->task, v, __ATOMIC_RELEASE);
@@ -692,9 +692,7 @@ vx_task_slot *vx_task_slot_take(void) {
         vx_my_slot = s;
         pthread_setspecific(vx_slot_key, s);
         __atomic_store_n(&vx_slots_made, 1, __ATOMIC_RELAXED);
-        vx_task *t = vx_cur;
-        while (t != NULL && t->gen && t->caller != NULL) t = t->caller;
-        vx_task_publish(t);
+        vx_task_publish(vx_cur);
     }
     __atomic_add_fetch(&vx_my_slot->refs, 1, __ATOMIC_ACQ_REL);
     return vx_my_slot;

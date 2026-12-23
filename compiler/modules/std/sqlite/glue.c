@@ -731,6 +731,8 @@ static int vxsql_queue_take(vxsql_queue *q, int ms, struct vxsql_conn *c, const 
     vxsql_checks checks = {vxsql_check_clock(vxsql_uptime()), 0};
     vxsql_seen seen = vxsql_seen_now(q);
     int capped = 0, stalled = 0;
+    // waited_on in tests/sqlite_glue_test.go copies this loop's schedule;
+    // keep the two in step.
     while (!w.granted) {
         int64_t to_cap = cap - vxsql_now();
         if (to_cap <= 0) {

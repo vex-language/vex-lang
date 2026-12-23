@@ -89,6 +89,75 @@ fn computeFor(db: sqlite.Database, ms: int, held: Channel<string>) throws {
     try db.execute("COMMIT")
 }
 
+// Waits until [stop] has a value.
+async fn idle(stop: Channel<string>) {
+    let _ = await stop.receive()
+}
+
+// Starts a task that waits for [stop], then yields now and then while it
+// computes for [ms] milliseconds.
+fn computeStarting(ms: int, stop: Channel<string>) -> Iterable<int> {
+    let task = idle(stop)
+    let until = time.nanos() + ms * 1_000_000
+    var i = 0
+    while time.nanos() < until {
+        i += 1
+        if i % 100_000 == 0 {
+            yield i
+        }
+    }
+    let _ = task
+}
+
+// Yields what [computeStarting] yields.
+fn computeOuter(ms: int, stop: Channel<string>) -> Iterable<int> {
+    for i in computeStarting(ms, stop) {
+        yield i
+    }
+}
+
+// Takes the turn, says so on [held], and waits for [stop] holding it.
+async fn holdIdle(db: sqlite.Database, held: Channel<string>, stop: Channel<string>) {
+    try db.execute("BEGIN") catch e {
+        held.send("{e}")
+        return
+    }
+    try db.execute("INSERT INTO t VALUES ('started', 1)") catch {}
+    held.send("held")
+    let _ = await stop.receive()
+    try db.execute("ROLLBACK") catch {}
+}
+
+// Starts [holdIdle] on [db], then yields now and then while it computes
+// for [ms] milliseconds.
+fn computeAfterHolder(db: sqlite.Database, ms: int, held: Channel<string>, stop: Channel<string>) -> Iterable<int> {
+    let task = holdIdle(db, held, stop)
+    let until = time.nanos() + ms * 1_000_000
+    var i = 0
+    while time.nanos() < until {
+        i += 1
+        if i % 100_000 == 0 {
+            yield i
+        }
+    }
+    let _ = task
+}
+
+// Holds the turn while it reads [values], then commits; [held] hears
+// once it holds the turn, and [stop] once it has read them.
+fn holdReading(db: sqlite.Database, values: fn() -> Iterable<int>, held: Channel<string>, stop: Channel<string>) throws {
+    try db.execute("BEGIN")
+    try db.execute("INSERT INTO t VALUES ('reading', 1)")
+    held.send("held")
+    var sum = 0
+    for i in values() {
+        sum = sum &+ i
+    }
+    stop.send("stop")
+    try db.execute("INSERT INTO t VALUES ('read', {sum % 2})")
+    try db.execute("COMMIT")
+}
+
 // Starts a waiter on [path], tells it to go once [ready] has a value, and
 // prints how it ended.
 async fn watch(name: string, path: string, maxWaitMs: int?, ready: Channel<string>) {
@@ -183,6 +252,52 @@ async fn main() throws {
         db.close()
     })
     await watch("computing in a generator", computing, nil, computes)
+
+    // So is one whose generator started a task, which waits meanwhile,
+    // also when that generator is read by another generator.
+    for nested in [false, true] {
+        let path = dir + sep() + "starting{nested}.db"
+        try create(path)
+        let ready = Channel<string>()
+        isolate.spawn(async fn() {
+            let db = try sqlite.Database.open(path, busyTimeoutMs: timeoutMs) catch e {
+                ready.send("{e}")
+                return
+            }
+            let stop = Channel<string>()
+            let values = if nested {
+                fn() -> Iterable<int> => computeOuter(3 * timeoutMs, stop)
+            } else {
+                fn() -> Iterable<int> => computeStarting(3 * timeoutMs, stop)
+            }
+            try holdReading(db, values, ready, stop) catch e {
+                ready.send("{e}")
+            }
+            db.close()
+        })
+        let name = if nested { "a generator in a generator starting a task" } else { "a generator starting a task" }
+        await watch(name, path, nil, ready)
+    }
+
+    // A task that a generator started, holding the turn while it waits,
+    // makes no progress while the generator computes.
+    let startedPath = dir + sep() + "started.db"
+    try create(startedPath)
+    let startedHeld = Channel<string>()
+    isolate.spawn(async fn() {
+        let db = try sqlite.Database.open(startedPath, busyTimeoutMs: timeoutMs) catch e {
+            startedHeld.send("{e}")
+            return
+        }
+        let stop = Channel<string>()
+        var sum = 0
+        for i in computeAfterHolder(db, 6 * timeoutMs, startedHeld, stop) {
+            sum = sum &+ i
+        }
+        stop.send("stop")
+        let _ = sum
+    })
+    await watch("a task a generator started, waiting", startedPath, nil, startedHeld)
 
     // The cap still ends a wait behind a holder that keeps going.
     let long = dir + sep() + "long.db"
