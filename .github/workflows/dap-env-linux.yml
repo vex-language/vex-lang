@@ -1,0 +1,38 @@
+name: dap-env-linux
+on:
+  push:
+    branches: ['ci-throwaway/dap-env-linux']
+permissions:
+  contents: read
+jobs:
+  dap:
+    name: ${{ matrix.name }} on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        name: ['#509', 'P9.52']
+        include:
+          - name: '#509'
+            ref: 74888ef461b5c9779b6ebaf54aba1fa3a4cd3eb8
+          - name: 'P9.52'
+            ref: 1a593e3a6e948e0d593d88e20e9b6b030f47a23f
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CC: clang
+      VEX_DAP_REQUIRED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install clang and lldb
+        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y clang lldb libssl-dev
+      - name: The debug adapter's environment tests, verbose
+        run: |
+          git log --oneline -1
+          go test -v -count=1 -run 'TestDAPDebuginfod|TestDAPEnvMatchesRun|TestLLDBEnv|TestProgramEnv' ./compiler/dap ./cmd/vex
