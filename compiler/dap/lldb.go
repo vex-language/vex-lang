@@ -62,7 +62,7 @@ func findLLDB(path string) (string, error) {
 	if p, err := exec.LookPath("lldb"); err == nil {
 		return p, nil
 	}
-	return "", errors.New("lldb wasn't found; install it (Xcode's command line tools on macOS, the lldb package on Linux) or set VEX_LLDB")
+	return "", errors.New("lldb wasn't found; install it (Xcode's command line tools on macOS, the lldb package on Linux, LLVM-MinGW on Windows) or set VEX_LLDB")
 }
 
 // Starts lldb at [path] and loads the adapter's commands, writing the
@@ -88,7 +88,7 @@ func startLLDB(path, dir string) (*lldb, error) {
 	}
 	l := &lldb{cmd: cmd, stdin: stdin, pending: map[int]chan reply{}, done: make(chan struct{})}
 	go l.readReplies(stdout)
-	fmt.Fprintf(stdin, "command script import %s\n", strconv.Quote(script))
+	fmt.Fprintf(stdin, "command script import %s\n", strconv.Quote(filepath.ToSlash(script)))
 	if _, err := l.callTimeout(30*time.Second, map[string]any{"cmd": "ping"}); err != nil {
 		l.close()
 		return nil, fmt.Errorf("lldb can't run the adapter's Python commands; it needs to be built with Python: %v", err)

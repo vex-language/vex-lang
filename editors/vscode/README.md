@@ -50,7 +50,7 @@ The extension is a thin client of the `vex` command. The compiler, the language 
 | Visual Studio Code 1.91 or newer | Also works in editors built on it that support the same extension API |
 | Vex | `brew install vex-language/tap/vex` on macOS and Linux; see the [install guide](https://vexlang.org/docs/install) for Windows and the SDK archives |
 | A C toolchain | Used by `vex` to build programs. `vex doctor` reports what is missing and how to install it |
-| lldb with Python | Only for debugging. Part of the Xcode command line tools on macOS; the `lldb` package on Linux |
+| lldb with Python | Only for debugging. Part of the Xcode command line tools on macOS; the `lldb` package on Linux; part of LLVM-MinGW on Windows |
 
 The extension finds `vex` on the `PATH` and in the folders installers use (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.vex/bin`, `~/.local/bin`). Set `vex.path` when it is somewhere else.
 
@@ -361,7 +361,7 @@ Type a prefix and press `Tab`. The snippets are shared with the other editor plu
 | "couldn't start vex" | Run `vex version` in a terminal. If it works there, set `vex.path` to the path `which vex` prints (`where vex` on Windows): an editor started from the Dock or Start menu may not have the shell's `PATH` |
 | No errors, hover or completion | Check `vex.server.enabled`, run **Vex: Restart Language Server**, and read **Vex: Show Language Server Output** |
 | Builds fail before compiling | Run **Vex: Run Doctor**; it reports a missing C compiler and how to install it |
-| The debugger doesn't start | Debugging needs lldb with Python. Install the Xcode command line tools (`xcode-select --install`) or the `lldb` package, or point `VEX_LLDB` at another lldb through `vex.env` |
+| The debugger doesn't start | Debugging needs lldb with Python. Install the Xcode command line tools (`xcode-select --install`), the `lldb` package on Linux or LLVM-MinGW on Windows, or point `VEX_LLDB` at another lldb through `vex.env` |
 | Tests are missing from the Testing view | Tests are found in `.vx` files outside `node_modules`, `.git`, `build` and `out`. Check `vex.test.enabled` and press **Refresh Tests** |
 | Format on save does nothing | The file must be free of syntax errors, and the language server must be running |
 | The status bar shows a warning | `vex` wasn't found. Click the item, or set `vex.path` |
@@ -371,7 +371,6 @@ When reporting a problem, include the output of **Vex: Show Version**, `vex doct
 ## Known limits
 
 - Semantic highlighting, inlay hints, the server's outline and debugging a test need a `vex` that has them; with an older one the extension falls back to grammar highlighting and its own outline, and says so when a test can't be debugged.
-- Pausing a running program in the debugger isn't supported on Windows.
 - The run target is this computer or a board over SSH. Simulators, emulators and phones are picked in the Vex UI extension.
 - Debugging runs on the computer the editor runs on, not on a board.
 

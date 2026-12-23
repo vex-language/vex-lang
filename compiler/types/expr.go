@@ -32,7 +32,7 @@ func (c *checker) expr(e ast.Expr, want Type) Type {
 		c.optWants[call] = o
 		defer delete(c.optWants, call)
 	}
-	t := c.exprType(e, hint)
+	t := c.exprType(e, listHint(e, hint))
 	t = c.throwingRef(e, t, hint)
 	c.info.Types[e] = t
 	return c.fit(e, t, want, hint)
@@ -52,6 +52,9 @@ func (c *checker) fit(e ast.Expr, t, want, hint Type) Type {
 			c.info.Converts[e] = want
 			return want
 		}
+	case c.listAsIterable(hint, t):
+		c.info.Converts[e] = hint
+		t = hint
 	case convertible(hint, t):
 		c.info.Converts[e] = hint
 		t = hint
@@ -109,7 +112,7 @@ func (c *checker) exprType(e ast.Expr, want Type) Type {
 		for i, x := range e.Exprs {
 			t := c.expr(x, nil)
 			if !printable(t) {
-				c.errorAt(x, "", "this expression has no value to put in a string")
+				c.errorAt(x, "", "%s has no value to put in a string", c.valueless(x))
 			} else if i < len(e.Specs) && e.Specs[i] != nil {
 				c.formatSpec(e.Specs[i], t)
 			}
@@ -139,19 +142,14 @@ func (c *checker) exprType(e ast.Expr, want Type) Type {
 		c.expr(e.X, nil)
 		c.errorAt(e, "use it inside a list or map literal, e.g. [...xs, 4]", "'...' can only be used in a list or map literal")
 		return Invalid
-	case *ast.OptionalElem:
-		c.expr(e.X, nil)
-		c.errorAt(e, "use ?x inside a list or map literal, e.g. [a, ?b]", "'?' before a value can only be used in a list or map literal")
-		return Invalid
-	case *ast.MapEntry:
-		c.expr(e.Key, nil)
-		c.expr(e.Value, nil)
-		c.errorAt(e, "", "unexpected 'key: value' outside a map literal")
-		return Invalid
 	case *ast.UnaryExpr:
-		return c.unary(e, want)
+		t := c.unary(e, want)
+		c.foldInts(e, t)
+		return t
 	case *ast.BinaryExpr:
-		return c.binary(e, want)
+		t := c.binary(e, want)
+		c.foldInts(e, t)
+		return t
 	case *ast.RangeExpr:
 		c.rangeBounds(e, false)
 		return Range
@@ -473,7 +471,7 @@ func (c *checker) listLit(e *ast.ListLit, want Type) Type {
 		}
 		t := c.expr(x, elem)
 		if t == Void {
-			c.errorAt(x, "", "this expression has no value")
+			c.errorAt(x, "", "%s has no value", c.valueless(x))
 			continue
 		}
 		if elem == nil || elem == Invalid {
@@ -715,17 +713,13 @@ func (c *checker) binary(e *ast.BinaryExpr, want Type) Type {
 		case x == Bool && y == Bool && e.Op == lexer.Pipe:
 			hint = "use || for logical or"
 		}
-		if bitwise(e.Op) {
-			// An int literal beside a float has already become a float, so
-			// only the operand that isn't an int is named.
-			bad := x
-			if x == Int {
-				bad = y
-			}
-			c.errorAt(e, hint, "'%s' works only on int, found %s", op, bad)
-			return Invalid
+		// An int literal beside a float has already become a float, so
+		// only the operand that isn't an int is named.
+		bad := x
+		if x == Int {
+			bad = y
 		}
-		c.errorAt(e, hint, "'%s' works only on int, found %s and %s", op, x, y)
+		c.errorAt(e, hint, "'%s' works only on int, found %s", op, bad)
 		return Invalid
 	}
 	if Identical(x, y) {
@@ -913,7 +907,7 @@ func (c *checker) index(e *ast.IndexExpr) Type {
 // Checks the index of [e], whose indexed value has type [x].
 func (c *checker) indexOf(e *ast.IndexExpr, x Type) Type {
 	if _, ok := x.(*Optional); ok {
-		c.expr(e.Index, nil)
+		c.skipIndex(e.Index)
 		c.errorAt(e.X, "use ?[ ] to read it, or unwrap it first with if let", "can't index a %s: it may be nil", x)
 		return Invalid
 	}
@@ -925,7 +919,7 @@ func (c *checker) indexOf(e *ast.IndexExpr, x Type) Type {
 		f := s.Operator("[]")
 		if f == nil {
 			name, _ := ownerName(s)
-			c.expr(e.Index, nil)
+			c.skipIndex(e.Index)
 			c.errorAt(e.X, fmt.Sprintf("define it in %s: operator [](index: int) -> ...", name), "can't index a value of type %s", s)
 			return Invalid
 		}
@@ -936,6 +930,14 @@ func (c *checker) indexOf(e *ast.IndexExpr, x Type) Type {
 	}
 	_, list := x.(*List)
 	list = list || x == Bytes
+	_, pointer := x.(*Pointer)
+	if !list && !pointer && x != String {
+		c.skipIndex(e.Index)
+		if x != Invalid {
+			c.errorAt(e.X, "", "can't index a value of type %s", x)
+		}
+		return Invalid
+	}
 	if r, ok := e.Index.(*ast.RangeExpr); ok && (list || x == String) {
 		c.rangeBounds(r, true)
 		c.info.Types[r] = Range
@@ -961,11 +963,18 @@ func (c *checker) indexOf(e *ast.IndexExpr, x Type) Type {
 	if x == Bytes {
 		return Int
 	}
-	if x == Invalid {
-		return Invalid
-	}
-	c.errorAt(e.X, "", "can't index a value of type %s", x)
 	return Invalid
+}
+
+// Checks the index [x] of a value that can't be indexed, so only
+// mistakes inside the index itself are reported.
+func (c *checker) skipIndex(x ast.Expr) {
+	if r, ok := x.(*ast.RangeExpr); ok {
+		c.rangeBounds(r, true)
+		c.info.Types[r] = Range
+		return
+	}
+	c.expr(x, nil)
 }
 
 // Returns the struct named by [e] when it is used as a type, as in

@@ -22,6 +22,6 @@ fn main() {
 // error: 9:5: the key may be missing, so '+=' can't be used on a map entry
 // error: 10:13: can't tell the type of an empty map
 // error: 11:14: [int] can't be a map key
-// error: 12:19: this expression has no value
+// error: 12:19: noValue() has no value
 // error: 14:19: map values can't be optional, since a missing key already reads as nil
 // error: 15:25: mapValues needs a function that takes int, found fn(string) -> string

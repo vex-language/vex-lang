@@ -658,7 +658,7 @@ func (l *lexer) singleQuoted() {
 	end := strings.IndexAny(l.src[start+1:], "'\n")
 	if end < 0 || l.src[start+1+end] != '\'' {
 		l.pos++
-		l.errorAt(start, 1, `strings use double quotes: "text"`, "unexpected character '")
+		l.errorAt(start, 1, `strings use double quotes: "text"`, "unexpected single quote")
 		return
 	}
 	l.pos = start + end + 2

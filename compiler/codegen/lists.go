@@ -230,6 +230,14 @@ func (g *gen) convert(to, from types.Type, x string) string {
 			wrapOpt(t, g.convert(t.Elem, f.Elem, unwrap(f, tmp))), ctype(t))
 	case *types.List, *types.Map:
 		return g.convertFunc(to, from) + "(" + x + ")"
+	case *types.Interface:
+		// A list used as an Iterable is wrapped in the core module's
+		// ListIterable, which reads the list itself.
+		if s := g.info.ListIterables[t]; s != nil {
+			if _, ok := from.(*types.List); ok {
+				return "new_" + structName(s) + "(" + x + ")"
+			}
+		}
 	}
 	if to == types.AnyHashable {
 		return g.toAnyHashable(from, x)

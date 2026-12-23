@@ -16,7 +16,7 @@ type genericEnum struct {
 }
 
 func (c *checker) declareGenericEnum(ed *ast.EnumDecl) {
-	if c.reserved(ed.Name, "an enum") || c.taken(ed.Name) {
+	if c.reserved(ed.Name, "an enum") || c.taken(ed.Name, "an enum") {
 		return
 	}
 	g := &genericEnum{decl: ed, insts: map[string]*Enum{}}

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -307,5 +308,73 @@ async fn main() throws {
 	want := "47\n" + inherited + "\n3 hi\nError(message: \"'echo hi; exit 4' failed with exit status 4\")\n130\n0\n"
 	if string(out) != want {
 		t.Errorf("got\n%s--- want\n%s", out, want)
+	}
+}
+
+// When start can't make a thread it needs, it ends the child it began
+// and throws, rather than waiting for it here, where a child writing more
+// than the pipes hold would wait for this side forever. The runtime is
+// built with a define that makes the thread fail: the waiter's everywhere,
+// and on Windows also an output stream's relay.
+func TestStartWithoutThreads(t *testing.T) {
+	if _, err := cc.Command(); err != nil {
+		t.Skip(err)
+	}
+	faults := []string{"VXH_FAULT_NO_WAITER"}
+	if runtime.GOOS == "windows" {
+		faults = append(faults, "VXH_FAULT_NO_RELAY")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "threads.vx")
+	src := `import "vex:os"
+import "vex:process"
+
+async fn main() {
+    let big = if os.target == .windows {
+        ["cmd.exe", "/c", "for /L %i in (1,1,100000) do @echo 0123456789012345678901234567890123456789"]
+    } else {
+        ["sh", "-c", "head -c 4000000 /dev/zero"]
+    }
+    for _ in 0..3 {
+        let p = try process.start(big, stdout: .pipe) catch e {
+            println(e)
+            continue
+        }
+        println("started {p.pid > 0}")
+    }
+    println("done")
+}
+`
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, fault := range faults {
+		t.Run(fault, func(t *testing.T) {
+			c, opts, err := compileProgram(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts.Flags = append(opts.Flags, "-D"+fault)
+			exe := cc.Host().Executable(filepath.Join(dir, strings.ToLower(fault)))
+			if err := cc.CompileWith(c, exe, opts); err != nil {
+				t.Fatal(err)
+			}
+			var stderr bytes.Buffer
+			cmd := exec.Command(exe)
+			cmd.Stderr = &stderr
+			out, err := output(cmd)
+			if err != nil {
+				t.Fatalf("%v\n%s%s", err, out, stderr.String())
+			}
+			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+			if len(lines) != 4 || lines[3] != "done" {
+				t.Fatalf("got\n%s--- stderr\n%s", out, stderr.String())
+			}
+			for _, l := range lines[:3] {
+				if !strings.Contains(l, "can't start a thread") {
+					t.Errorf("start didn't throw: %s", l)
+				}
+			}
+		})
 	}
 }

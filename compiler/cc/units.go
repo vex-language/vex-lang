@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/vex-language/vex-lang/compiler/panics"
 )
 
 // A program's generated C split into translation units that compile on
@@ -170,12 +172,14 @@ func compileUnits(command []string, origin Origin, target Target, args []string,
 		jobs = append(jobs, j)
 	}
 	errs := make([]error, len(jobs))
+	caught := make([]*panics.Worker, len(jobs))
 	limit := make(chan struct{}, runtime.NumCPU())
 	var wg sync.WaitGroup
 	for i, j := range jobs {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer panics.Catch(&caught[i])
 			limit <- struct{}{}
 			defer func() { <-limit }()
 			unitArgs := args
@@ -190,6 +194,7 @@ func compileUnits(command []string, origin Origin, target Target, args []string,
 		}()
 	}
 	wg.Wait()
+	panics.Rethrow(caught)
 	var stats UnitStats
 	objs := make([]string, len(jobs))
 	for i, j := range jobs {

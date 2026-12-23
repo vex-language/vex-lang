@@ -1,0 +1,11 @@
+// Missing braces after a declaration or a condition.
+
+interface Shape
+
+fn f(a: bool) {
+    if a
+        println(1)
+}
+
+// error: 3:16: expected '{', found end of line
+// error: 6:9: expected '{' after the if condition, found end of line

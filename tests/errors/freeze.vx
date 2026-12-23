@@ -28,6 +28,6 @@ fn main() {
 // error: 16:5: freeze takes 1 value
 // error: 17:5: freeze takes 1 value
 // error: 18:5: freeze takes 1 value
-// error: 19:12: this expression has no value
+// error: 19:12: nothing() has no value
 // error: 20:21: expected string, found [int]
 // error: 21:12: 'freeze' is not generic, so it takes no type arguments

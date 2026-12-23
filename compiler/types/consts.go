@@ -54,7 +54,7 @@ func (k *Const) String() string {
 
 // Declares the top-level constant [d].
 func (c *checker) declareConst(d *ast.ConstDecl) {
-	if c.reserved(d.Name, "a constant") || c.ifaceTaken(d.Name) {
+	if c.reserved(d.Name, "a constant") || c.ifaceTaken(d.Name, "a constant") {
 		return
 	}
 	name := d.Name.Name
@@ -169,7 +169,7 @@ func (c *checker) checkConst(k *Const) {
 		return
 	}
 	if t == Void {
-		c.errorAt(k.Decl.Value, "", "this expression has no value to store in a %s", map[bool]string{true: "variable", false: "constant"}[k.Lazy])
+		c.errorAt(k.Decl.Value, "", "%s has no value to store in a %s", c.valueless(k.Decl.Value), map[bool]string{true: "variable", false: "constant"}[k.Lazy])
 		k.Type = Invalid
 		return
 	}
@@ -351,7 +351,7 @@ func (c *checker) fold(e ast.Expr, t Type) any {
 			}
 			if e.Op == lexer.Minus {
 				if v == math.MinInt64 {
-					c.errorAt(e, "", "this constant overflows int")
+					c.foldError(e, "", "this constant overflows int")
 					return nil
 				}
 				return -v
@@ -373,6 +373,27 @@ func (c *checker) fold(e ast.Expr, t Type) any {
 		return c.foldBinary(e, x, y)
 	}
 	return nil
+}
+
+// Reports an error found while folding [n], once: the same expression may
+// be folded both where it is checked and in a constant context.
+func (c *checker) foldError(n ast.Node, hint, format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	for _, d := range c.errs {
+		if d.File == c.file && d.Pos == n.Pos() && d.Message == msg {
+			return
+		}
+	}
+	c.errorAt(n, hint, "%s", msg)
+}
+
+// Folds the int expression [e] when all its operands are constants, so
+// that a certain overflow, division by zero or shift outside 0 to 63 is
+// an error in every context, not only in constants.
+func (c *checker) foldInts(e ast.Expr, t Type) {
+	if t == Int {
+		c.fold(e, Int)
+	}
 }
 
 func (c *checker) foldBinary(e *ast.BinaryExpr, x, y any) any {
@@ -436,7 +457,7 @@ func (c *checker) foldBinary(e *ast.BinaryExpr, x, y any) any {
 
 func (c *checker) foldInt(e *ast.BinaryExpr, a, b int64) any {
 	overflow := func() any {
-		c.errorAt(e, "use &+, &- or &* to wrap around instead", "this constant overflows int")
+		c.foldError(e, "use &+, &- or &* to wrap around instead", "this constant overflows int")
 		return nil
 	}
 	switch e.Op {
@@ -463,7 +484,7 @@ func (c *checker) foldInt(e *ast.BinaryExpr, a, b int64) any {
 		return int64(0)
 	case lexer.Slash, lexer.Percent:
 		if b == 0 {
-			c.errorAt(e, "", "this constant divides by zero")
+			c.foldError(e, "", "this constant divides by zero")
 			return nil
 		}
 		if a == math.MinInt64 && b == -1 {
@@ -490,7 +511,7 @@ func (c *checker) foldInt(e *ast.BinaryExpr, a, b int64) any {
 		return a ^ b
 	case lexer.Shl, lexer.Shr:
 		if b < 0 || b > 63 {
-			c.errorAt(e.Y, "", "this constant shifts by %d, outside 0 to 63", b)
+			c.foldError(e.Y, "", "this constant shifts by %d, outside 0 to 63", b)
 			return nil
 		}
 		if e.Op == lexer.Shl {

@@ -26,4 +26,4 @@ fn main() {
 // error: 12:13: unexpected zero-width space (U+200B)
 // error: 13:13: unexpected character 'é'
 // error: 14:15: unexpected character '’'
-// error: 15:13: unexpected character '
+// error: 15:13: unexpected single quote

@@ -289,6 +289,10 @@ func (c *checker) declareTypeParams(tps []*ast.TypeParam) []*TypeParam {
 				if hint == "" {
 					hint = "use an interface, or Equatable (==), Comparable (< >), Hashable (map keys), Codable (JSON) or Identity (== as ===)"
 				}
+				if _, _, what := c.declared(id.Name); what != "" {
+					c.errorAt(id, hint, "'%s' is %s, not an interface", id.Name, what)
+					continue
+				}
 				c.errorAt(id, hint, "unknown constraint '%s'", id.Name)
 				continue
 			}
@@ -532,7 +536,7 @@ func typeList(ts []Type) string {
 
 func (c *checker) declareGenericFunc(fd *ast.FuncDecl) {
 	name := fd.Name.Name
-	if c.reserved(fd.Name, "a function") || c.taken(fd.Name) {
+	if c.reserved(fd.Name, "a function") || c.taken(fd.Name, "a function") {
 		return
 	}
 	g := &genericFunc{decl: fd, insts: map[string]*Func{}}
@@ -542,7 +546,7 @@ func (c *checker) declareGenericFunc(fd *ast.FuncDecl) {
 
 func (c *checker) declareGenericStruct(sd *ast.StructDecl) {
 	name := sd.Name.Name
-	if c.reserved(sd.Name, "a struct") || c.taken(sd.Name) {
+	if c.reserved(sd.Name, "a struct") || c.taken(sd.Name, "a struct") {
 		return
 	}
 	g := &genericStruct{decl: sd, insts: map[string]*Struct{}, identity: c.listsIdentity(sd.Interfaces)}
@@ -551,35 +555,53 @@ func (c *checker) declareGenericStruct(sd *ast.StructDecl) {
 }
 
 // Reports, and returns true, if a top-level name is already declared.
-func (c *checker) taken(id *ast.Ident) bool {
-	var line int
-	what := ""
-	switch name := id.Name; {
-	case c.funcs[name] != nil:
-		line, what = c.funcs[name].Decl.Pos().Line, "a function"
-	case c.genFuncs[name] != nil:
-		line, what = c.genFuncs[name].decl.Pos().Line, "a function"
-	case c.structs[name] != nil:
-		line, what = c.structs[name].Decl.Pos().Line, "a struct"
-	case c.genStructs[name] != nil:
-		line, what = c.genStructs[name].decl.Pos().Line, "a struct"
-	case c.genEnums[name] != nil:
-		line, what = c.genEnums[name].decl.Pos().Line, "an enum"
-	case c.enums[name] != nil:
-		line, what = c.enums[name].Decl.Pos().Line, "an enum"
-	case c.interfaces[name] != nil:
-		line, what = c.interfaces[name].Decl.Pos().Line, "an interface"
-	case c.genIfaces[name] != nil:
-		line, what = c.genIfaces[name].decl.Pos().Line, "an interface"
-	case c.handles[name] != nil:
-		line, what = c.handles[name].Decl.Pos().Line, "an extern type"
-	case c.aliases[name] != nil:
-		line, what = c.aliases[name].decl.Pos().Line, "a typedef"
-	default:
+// [kind] names what [id] declares, such as "an enum".
+func (c *checker) taken(id *ast.Ident, kind string) bool {
+	d, prev, what := c.declared(id.Name)
+	if d == nil {
 		return false
 	}
-	c.errorAt(id, "", "'%s' is already declared as %s on line %d", id.Name, what, line)
+	c.nameClash(id, kind, d, prev, what)
 	return true
+}
+
+// Reports that [id], which declares [kind], reuses the name of [prev],
+// the name of [d], which declares [what]. The error goes on whichever
+// comes later in the file.
+func (c *checker) nameClash(id *ast.Ident, kind string, d ast.Node, prev *ast.Ident, what string) {
+	if c.units[d] == c.unit && prev.Pos().Offset > id.Pos().Offset {
+		c.errorAt(prev, "", "'%s' is already declared as %s on line %d", id.Name, kind, id.Pos().Line)
+		return
+	}
+	c.errorAt(id, "", "'%s' is already declared as %s on line %d", id.Name, what, prev.Pos().Line)
+}
+
+// Returns the top-level declaration of [name] in this module, its name
+// and what it declares, such as "a struct", or nil when there is none.
+func (c *checker) declared(name string) (d ast.Node, prev *ast.Ident, what string) {
+	switch {
+	case c.funcs[name] != nil:
+		d, prev, what = c.funcs[name].Decl, c.funcs[name].Decl.Name, "a function"
+	case c.genFuncs[name] != nil:
+		d, prev, what = c.genFuncs[name].decl, c.genFuncs[name].decl.Name, "a function"
+	case c.structs[name] != nil:
+		d, prev, what = c.structs[name].Decl, c.structs[name].Decl.Name, "a struct"
+	case c.genStructs[name] != nil:
+		d, prev, what = c.genStructs[name].decl, c.genStructs[name].decl.Name, "a struct"
+	case c.genEnums[name] != nil:
+		d, prev, what = c.genEnums[name].decl, c.genEnums[name].decl.Name, "an enum"
+	case c.enums[name] != nil:
+		d, prev, what = c.enums[name].Decl, c.enums[name].Decl.Name, "an enum"
+	case c.interfaces[name] != nil:
+		d, prev, what = c.interfaces[name].Decl, c.interfaces[name].Decl.Name, "an interface"
+	case c.genIfaces[name] != nil:
+		d, prev, what = c.genIfaces[name].decl, c.genIfaces[name].decl.Name, "an interface"
+	case c.handles[name] != nil:
+		d, prev, what = c.handles[name].Decl, c.handles[name].Decl.Name, "an extern type"
+	case c.aliases[name] != nil:
+		d, prev, what = c.aliases[name].decl, c.aliases[name].decl.Name, "a typedef"
+	}
+	return
 }
 
 // Queues checks of every generic body with its type parameters left
@@ -964,6 +986,7 @@ func (c *checker) inferBound(e *ast.CallExpr, b *binding, slots []slot, result, 
 		}
 	} else {
 		c.inferSeeded(e, b, slots, result, want)
+		c.inferFromConstraints(b)
 		// A result that is only a type parameter the arguments leave open
 		// takes the whole optional expected, so `let a: int? = decode()`
 		// decodes an int?.

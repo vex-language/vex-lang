@@ -19,7 +19,7 @@ type genericIface struct {
 }
 
 func (c *checker) declareInterface(d *ast.InterfaceDecl) {
-	if c.reserved(d.Name, "an interface") || c.taken(d.Name) {
+	if c.reserved(d.Name, "an interface") || c.taken(d.Name, "an interface") {
 		return
 	}
 	if len(d.TypeParams) > 0 {
@@ -821,6 +821,9 @@ func (c *checker) meetsConstraints(p *TypeParam, t Type, at ast.Node, callee str
 	}
 	for _, i := range p.Ifaces {
 		if i.abstract {
+			if !c.coreArgsBound(i, bound, at, callee) {
+				return false
+			}
 			if j, ok := c.substType(i, bound).(*Interface); ok {
 				i = j
 			}
@@ -832,6 +835,12 @@ func (c *checker) meetsConstraints(p *TypeParam, t Type, at ast.Node, callee str
 				hint = fmt.Sprintf("declare it: struct %s: %s", s.Name, i.Name)
 			case *Enum:
 				hint = fmt.Sprintf("declare it: enum %s: %s", s.Name, i.Name)
+			case *List:
+				if _, opt := s.Elem.(*Optional); opt && coreIface(i, "Iterable") {
+					hint = "a list of optionals isn't an Iterable, since nil from next() ends the loop"
+				} else if coreIface(i, "Iterable") {
+					hint = fmt.Sprintf("leave the type arguments out, or write %s for %s; a list is used as one", i.Name, p.Name)
+				}
 			}
 			c.errorAt(at, hint, "%s needs %s to implement %s, but %s doesn't", callee, p.Name, i.Name, t)
 			return false
