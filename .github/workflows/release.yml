@@ -31,7 +31,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.brew-check == ''
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Cache the builds
         id: cache
         uses: actions/cache@v4
@@ -83,7 +83,7 @@ jobs:
       WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
       WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -154,7 +154,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: tools/sdk
       - uses: actions/download-artifact@v4
@@ -217,7 +217,7 @@ jobs:
       - name: Install unpacking tools
         if: matrix.container
         run: apt-get update && apt-get install -y --no-install-recommends xz-utils ca-certificates
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: tools/sdk
       - uses: actions/download-artifact@v4
@@ -282,7 +282,7 @@ jobs:
     env:
       HOMEBREW_TAP_KEY: ${{ secrets.HOMEBREW_TAP_KEY }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: tools/sdk
       - uses: actions/download-artifact@v4
@@ -328,7 +328,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: tools/sdk
       - uses: actions/download-artifact@v4

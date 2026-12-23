@@ -30,7 +30,7 @@ jobs:
       VEX_CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
       ASAN_OPTIONS: detect_stack_use_after_return=0:detect_leaks=0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -69,7 +69,7 @@ jobs:
       VEX_CFLAGS: -fsanitize=thread -g
       ASAN_OPTIONS: detect_stack_use_after_return=0:detect_leaks=0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -112,7 +112,7 @@ jobs:
       VEX_GC_STRESS: "1"
       VEX_GC_VERIFY: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
