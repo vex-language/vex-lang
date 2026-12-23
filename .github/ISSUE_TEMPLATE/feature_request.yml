@@ -1,0 +1,56 @@
+name: Idea or feature request
+description: Suggest a change to the language, the standard library or the tools.
+labels: ["enhancement", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Until 1.0 the language and its APIs change only to fix bugs, apart from the changes the release notes list. New ideas are welcome and are considered for the releases after 1.0.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Language
+        - Standard library
+        - Compiler and diagnostics
+        - Tools (vex command, editor plugins, language server, debugger)
+        - Packages
+        - Platforms and targets
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you're trying to do, and why it's hard or impossible today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Your proposal
+      description: What you'd like. For a language change, show code as you'd want to write it.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other ways to solve it, including how other languages do it.
+  - type: dropdown
+    id: ai-use
+    attributes:
+      label: AI tool use
+      description: Did you use AI tools to write this issue or the code in it? See [AI_POLICY.md](https://github.com/vex-language/vex-lang/blob/main/AI_POLICY.md).
+      options:
+        - "No"
+        - "Yes, described below"
+    validations:
+      required: true
+  - type: textarea
+    id: ai-use-details
+    attributes:
+      label: How AI tools were used
+      description: If you used them, say which part they helped with and how you checked it.

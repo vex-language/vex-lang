@@ -541,6 +541,9 @@ func (g *gen) programMain(info *types.Info, vars, consts bool) {
 	g.line("    vx_argc = argc;")
 	g.line("    vx_argv = argv;")
 	g.line("    vx_init(__builtin_frame_address(0));")
+	g.line("#if !defined(_WIN32) && !defined(VX_FREESTANDING)")
+	g.line("    vx_catch_quit();")
+	g.line("#endif")
 	g.line("    vx_files = vx_srcs;")
 	if vars {
 		g.line("    vx_vars_parts = vx_v_parts;")

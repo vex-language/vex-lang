@@ -1,0 +1,7 @@
+import "package:ui/src"
+import "package:nope"
+
+fn main() {}
+
+// error: 1:8: module 'src' is private to package 'ui'
+// error: 2:8: no package 'nope' in package.toml
