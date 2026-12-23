@@ -2,6 +2,7 @@ package tests
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,13 +18,23 @@ import (
 // pointer to its own type. Calling it through the wrong type is undefined
 // behavior that UndefinedBehaviorSanitizer's function check stops, so the program goes through a
 // thunk of the right type. vex:process's handle has such a release.
+//
+// With VEX_RELEASE_THUNK_REQUIRED set, as CI sets it where the check is
+// known to work, a reason to skip is a failure instead.
 func TestReleaseThroughThunk(t *testing.T) {
+	skip := t.Skip
+	if os.Getenv("VEX_RELEASE_THUNK_REQUIRED") != "" {
+		skip = func(args ...any) {
+			t.Helper()
+			t.Fatal(append([]any{"VEX_RELEASE_THUNK_REQUIRED is set, but:"}, args...)...)
+		}
+	}
 	if runtime.GOOS == "windows" {
-		t.Skip("the program starts true")
+		skip("the program starts POSIX shell commands")
 	}
 	compiler, err := cc.Command()
 	if err != nil {
-		t.Skip(err)
+		skip(err)
 	}
 	dir := t.TempDir()
 	// The flags of the sanitizers job in ci.yml, which caught it first.
@@ -38,10 +49,10 @@ func TestReleaseThroughThunk(t *testing.T) {
 	probeExe := filepath.Join(dir, "probe")
 	args := append(append([]string{}, compiler[1:]...), append(flags, probe, "-o", probeExe)...)
 	if out, err := exec.Command(compiler[0], args...).CombinedOutput(); err != nil {
-		t.Skipf("the compiler can't build with %v: %v\n%s", flags, err, out)
+		skip(fmt.Sprintf("the compiler can't build with %v: %v\n%s", flags, err, out))
 	}
 	if exec.Command(probeExe).Run() == nil {
-		t.Skip("the compiler doesn't check the type of calls through pointers")
+		skip("the compiler doesn't check the type of calls through pointers")
 	}
 
 	path := filepath.Join(dir, "release.vx")

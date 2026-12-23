@@ -124,6 +124,9 @@ jobs:
         env:
           VEX_DAP_REQUIRED: ${{ matrix.cc == 'clang' && '1' || '' }}
           VEX_C_LIBS_REQUIRED: '1'
+          # clang checks the type of calls through pointers here (UBSan's
+          # function check), so the release thunk test must run.
+          VEX_RELEASE_THUNK_REQUIRED: ${{ matrix.cc == 'clang' && matrix.os == 'ubuntu-24.04' && '1' || '' }}
       # Every diagnostic the compiler reports has a case in tests/errors.
       - name: Diagnostics coverage
         if: matrix.cc == 'clang'
