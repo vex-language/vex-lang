@@ -1,0 +1,66 @@
+name: Probe windows dap
+on:
+  push:
+    branches: ["ci-throwaway/windows-dap"]
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [planted]
+    name: dap (${{ matrix.case }})
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      LLVM_MINGW: llvm-mingw-20261117-ucrt-x86_64
+      LLVM_MINGW_SHA256: 4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.case == 'main' && 'main' || github.sha }}
+      - name: Show the commit under test
+        run: git log -1 --format='%H %s'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.mod
+      - name: Install LLVM-MinGW
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $zip = "$env:LLVM_MINGW.zip"
+          Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/$zip" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($hash -ne $env:LLVM_MINGW_SHA256) { throw "checksum mismatch for ${zip}: $hash" }
+          & "$env:SystemRoot\System32\tar.exe" -xf $zip
+          Remove-Item $zip
+      - name: Put clang on the PATH
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP "$env:LLVM_MINGW\bin"
+          $bin >> $env:GITHUB_PATH
+          "CC=$(Join-Path $bin 'clang.exe')" >> $env:GITHUB_ENV
+      - name: Build
+        run: ./build.sh
+      - name: Plant a wrong expectation
+        if: matrix.case == 'planted'
+        run: |
+          sed -i 's/"n": "3", "ratio"/"n": "4", "ratio"/' cmd/vex/dap_test.go
+          git diff
+      - name: DAP tests
+        env:
+          VEX_DAP_REQUIRED: "1"
+        run: |
+          set +e
+          go test -count=1 -v -timeout 15m -run 'TestDAP' ./cmd/vex
+          code=$?
+          echo "go test exit $code"
+          if [ "${{ matrix.case }}" = planted ]; then
+            [ $code -ne 0 ] || { echo "the planted wrong expectation passed"; exit 1; }
+            exit 0
+          fi
+          exit $code
