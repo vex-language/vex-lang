@@ -485,6 +485,7 @@ typedef struct {
     size_t page_table_cap;
     vx_large **larges;         // every large object; sorted during a collection
     size_t larges_len, larges_cap;
+    size_t larges_sorted;      // the first of them, sorted by address at the last collection and so all old
     vx_span *gray;             // objects marked but not yet scanned
     size_t gray_len, gray_cap;
     vx_mixed *mixed;           // VX_MIXED kinds with mixed layouts, by vx_kind_slot
@@ -493,6 +494,8 @@ typedef struct {
     const void **rem;          // addresses written since the last collection
     size_t rem_len, rem_cap;
     size_t rem_done;           // entries before this one name distinct objects
+    const void *rem_holder;    // the object of the last element [vx_remember_slot] recorded, or NULL
+    size_t rem_card;           // and the card of it, so writes in one card record one entry
     size_t major_next;         // a major collection is due once gc_base passes this
     size_t minors;             // minor collections since the last major one
     size_t demand;             // the most pages needed at a collection since the last major one
@@ -1316,8 +1319,10 @@ VX_FN int vx_large_cmp(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
-VX_FN vx_large *vx_large_of(uintptr_t p) {
-    size_t lo = 0, hi = vx_larges_len;
+// Returns the large object holding [p] among the first [n], which are in
+// address order, or NULL.
+VX_FN vx_large *vx_large_of_in(uintptr_t p, size_t n) {
+    size_t lo = 0, hi = n;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
         if ((uintptr_t)(vx_larges[mid] + 1) <= p) lo = mid + 1;
@@ -1327,6 +1332,8 @@ VX_FN vx_large *vx_large_of(uintptr_t p) {
     vx_large *l = vx_larges[lo - 1];
     return p < (uintptr_t)(l + 1) + l->size ? l : NULL;
 }
+
+VX_FN vx_large *vx_large_of(uintptr_t p) { return vx_large_of_in(p, vx_larges_len); }
 
 VX_FN int vx_uintptr_cmp(const void *a, const void *b) {
     uintptr_t x = *(const uintptr_t *)a, y = *(const uintptr_t *)b;
@@ -1356,6 +1363,25 @@ VX_FN void vx_rem_compact(void) {
                 pg->marks[j] |= VX_REMEMBERED;
                 h->rem[k++] = pg->start + j * pg->size;
                 continue;
+            }
+        }
+        // An address inside an old large object stands for its card, so
+        // the set holds at most one entry per card however many elements
+        // are written. Card 0's is one byte past the start, which alone
+        // stands for the whole object.
+        vx_large *l = h->larges_sorted ? vx_large_of_in(p, h->larges_sorted) : NULL;
+        if (l && !l->atomic && p != (uintptr_t)(l + 1)) {
+            size_t card = (p - (uintptr_t)(l + 1)) / VX_CARD;
+            p = (uintptr_t)(l + 1) + card * VX_CARD + (card == 0);
+        } else if (!l) {
+            // One allocated since the last collection is young, which a
+            // minor collection doesn't rescan, so its start stands for it.
+            for (size_t i = h->larges_sorted; i < h->larges_len; i++) {
+                vx_large *y = h->larges[i];
+                if (p >= (uintptr_t)(y + 1) && p < (uintptr_t)(y + 1) + y->size) {
+                    p = (uintptr_t)(y + 1);
+                    break;
+                }
             }
         }
         h->rem[k++] = (const void *)p;
@@ -1460,6 +1486,22 @@ VX_FN inline void vx_remember(const void *p) {
     h->rem[h->rem_len++] = p;
 }
 
+// The write barrier for an element at [slot] of the object [holder], as
+// [vx_remember] is for the object: it records the element's address, so a
+// minor collection scans only the card of a large object that holds it,
+// and once for many writes into one card in a row.
+__attribute__((always_inline))
+VX_FN inline void vx_remember_slot(const void *holder, const void *slot) {
+    vx_heap *h = &vx_h;
+    if (__builtin_expect(h->pre_slow, 0)) vx_pair_check(slot);
+    size_t card = (size_t)((const char *)slot - (const char *)holder) / VX_CARD;
+    if (h->rem_holder == holder && h->rem_card == card && h->rem_len > 0) return;
+    h->rem_holder = holder;
+    h->rem_card = card;
+    if (__builtin_expect(h->rem_len == h->rem_cap, 0)) vx_rem_full();
+    h->rem[h->rem_len++] = slot;
+}
+
 // Stores the value after [lvalue], a word of the heap object [holder],
 // between the barriers. Generated code stores pointers into objects that
 // may be old only through this. The value is worked out first, so nothing
@@ -1476,7 +1518,7 @@ VX_FN inline void vx_remember(const void *p) {
 // their pre-write, which VEX_GC_VERIFY must catch.
 #define VX_STORE_ELEM(holder, lvalue, ...) do { \
     (lvalue) = (__VA_ARGS__); \
-    vx_remember(&(lvalue)); \
+    vx_remember_slot((holder), &(lvalue)); \
 } while (0)
 #else
 // Like [VX_STORE], for an element of a list. It records the element's own
@@ -1486,7 +1528,7 @@ VX_FN inline void vx_remember(const void *p) {
     __typeof__(lvalue) vx_sv_ = (__VA_ARGS__); \
     vx_pre_write(holder); \
     (lvalue) = vx_sv_; \
-    vx_remember(&(lvalue)); \
+    vx_remember_slot((holder), &(lvalue)); \
 } while (0)
 #endif
 
@@ -1841,6 +1883,7 @@ VX_FN void vx_mark_remembered(bool major) {
         }
     }
     vx_h.rem_len = vx_h.rem_done = 0;
+    vx_h.rem_holder = NULL;
 }
 
 // While set, the bytes from [vx_only_lo] to [vx_only_hi] are a
@@ -2274,7 +2317,7 @@ VX_FN void vx_collect_now(void) {
             vx_large_free(l);
         }
     }
-    vx_larges_len = kept;
+    vx_larges_len = vx_h.larges_sorted = kept;
     vx_h.gc_base = vx_heap_bytes;
     if (major) vx_h.major_next = vx_heap_bytes * 2 > VX_GC_MIN ? vx_heap_bytes * 2 : VX_GC_MIN;
     // The young objects may grow as large as the old ones before a minor
@@ -3981,7 +4024,7 @@ VX_FN bool vx_is_atomic(void *p) {
     if (__builtin_expect(vx_ref_l->len < vx_ref_l->cap, 1)) { \
         vx_pre_write(vx_ref_l->data); \
         ((T *)vx_ref_l->data)[vx_ref_l->len] = vx_ref_v; \
-        vx_remember(&((T *)vx_ref_l->data)[vx_ref_l->len++]); \
+        vx_remember_slot(vx_ref_l->data, &((T *)vx_ref_l->data)[vx_ref_l->len++]); \
     } else { \
         vx_list_push(vx_ref_l, &vx_ref_v); \
     } \
@@ -4063,7 +4106,15 @@ VX_FN void vx_list_push(vx_list *l, const void *item) {
     vx_pre_write_range(l->data, (size_t)(l->len * l->esz), (size_t)((l->len + 1) * l->esz));
     memcpy(l->data + l->len * l->esz, item, (size_t)l->esz);
     l->len++;
+#ifdef VX_GC_PLANT_PUSH_REMEMBERS_SLOT
+    // The negative control of the mover test: the push records only the
+    // element it wrote, so insert, which shifts every element after a push,
+    // records none of the moves.
+    vx_remember(l->data + (l->len - 1) * l->esz + (l->len == 1));
+#else
+    // The whole list: insert shifts every element after a push.
     vx_remember(l->data);
+#endif
 }
 
 // Marks [l] as frozen, as the lists of constants are: changing it is then
@@ -11553,7 +11604,7 @@ VX_FN void vx_moved_take(vx_moved *mv) {
     vx_larges = NULL;
     vx_h.chunks = NULL;
     vx_h.chunk = vx_h.chunk_end = NULL;
-    vx_pages_len = vx_pages_cap = vx_page_table_cap = vx_larges_len = vx_larges_cap = 0;
+    vx_pages_len = vx_pages_cap = vx_page_table_cap = vx_larges_len = vx_larges_cap = vx_h.larges_sorted = 0;
     vx_h.chunks_len = vx_h.chunks_cap = 0;
     for (size_t c = 0; c < VX_CLASSES; c++) {
         for (int a = 0; a < 2; a++) vx_h.kinds[a][c] = (vx_kind){NULL, NULL, NULL};
@@ -11563,6 +11614,7 @@ VX_FN void vx_moved_take(vx_moved *mv) {
     }
     vx_heap_bytes = vx_h.gc_base = vx_h.page_scan = 0;
     vx_h.rem_len = vx_h.rem_done = 0;
+    vx_h.rem_holder = NULL;
     vx_lo = UINTPTR_MAX;
     vx_hi = 0;
     for (size_t p = 0; p < vx_verify_pages_len; p++) free(vx_verify_pages[p]);
