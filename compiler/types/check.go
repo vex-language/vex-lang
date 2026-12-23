@@ -288,6 +288,7 @@ func newChecker() *checker {
 			Throwing:        map[ast.Expr]Type{},
 			Spawns:          map[*ast.CallExpr]bool{},
 			Iterables:       map[*ast.ForStmt]*Interface{},
+			ListIterables:   map[*Interface]*Struct{},
 			Tries:           map[*ast.TryExpr]*Try{},
 			CallerLocations: map[*ast.CallerLocation]*ast.CallExpr{},
 		},

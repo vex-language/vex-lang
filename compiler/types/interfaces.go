@@ -832,6 +832,10 @@ func (c *checker) meetsConstraints(p *TypeParam, t Type, at ast.Node, callee str
 				hint = fmt.Sprintf("declare it: struct %s: %s", s.Name, i.Name)
 			case *Enum:
 				hint = fmt.Sprintf("declare it: enum %s: %s", s.Name, i.Name)
+			case *List:
+				if coreIface(i, "Iterable") {
+					hint = fmt.Sprintf("leave the type arguments out, or write %s for %s; a list is used as one", i.Name, p.Name)
+				}
 			}
 			c.errorAt(at, hint, "%s needs %s to implement %s, but %s doesn't", callee, p.Name, i.Name, t)
 			return false

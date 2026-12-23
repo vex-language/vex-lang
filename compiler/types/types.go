@@ -1187,6 +1187,10 @@ type Info struct {
 	// through.
 	Iterables map[*ast.ForStmt]*Interface
 
+	// The struct that wraps a list used as each `Iterable<T>`, such as a
+	// [1, 2] passed where an Iterable<int> is expected.
+	ListIterables map[*Interface]*Struct
+
 	// How each try handles errors.
 	Tries map[*ast.TryExpr]*Try
 

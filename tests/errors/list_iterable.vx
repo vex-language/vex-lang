@@ -1,0 +1,15 @@
+// Lists that can't be used as the Iterable expected.
+fn total(xs: Iterable<int>) -> int => 0
+fn count<T: Iterable<int>>(xs: T) -> int => 0
+
+fn main() {
+    let names = ["a"]
+    println(total(names))
+    println(count<[int]>([1]))
+    let maybe: [int?] = [1, nil]
+    println(total(maybe))
+}
+
+// error: 7:19: argument 'xs': expected Iterable<int>, found [string]
+// error: 8:13: count needs T to implement Iterable<int>, but [int] doesn't
+// error: 10:19: argument 'xs': expected Iterable<int>, found [int?]

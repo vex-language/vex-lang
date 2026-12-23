@@ -32,7 +32,7 @@ func (c *checker) expr(e ast.Expr, want Type) Type {
 		c.optWants[call] = o
 		defer delete(c.optWants, call)
 	}
-	t := c.exprType(e, hint)
+	t := c.exprType(e, listHint(e, hint))
 	t = c.throwingRef(e, t, hint)
 	c.info.Types[e] = t
 	return c.fit(e, t, want, hint)
@@ -52,6 +52,9 @@ func (c *checker) fit(e ast.Expr, t, want, hint Type) Type {
 			c.info.Converts[e] = want
 			return want
 		}
+	case c.listAsIterable(hint, t):
+		c.info.Converts[e] = hint
+		t = hint
 	case convertible(hint, t):
 		c.info.Converts[e] = hint
 		t = hint
