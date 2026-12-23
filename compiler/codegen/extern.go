@@ -133,6 +133,13 @@ func adopt(h *types.Handle, x string) string {
 // when it releases a value. The release function itself takes a pointer to
 // its own C type, and calling it through void (*)(void *) is undefined
 // behavior that UndefinedBehaviorSanitizer and control-flow integrity stop.
+// The thunk's own call still goes through a declaration that takes void *,
+// as every extern function's declaration here does for a pointer, while C
+// defines the function with its own pointer type and, as for sqlite3_close,
+// perhaps a result: a direct call through an incompatible declaration,
+// which no sanitizer checks and which is harmless where all object pointers
+// share one representation, as on every target Vex supports. Declaring each
+// C function with its real types is a change to the whole FFI.
 func (g *gen) releaseThunks(info *types.Info) {
 	done := map[string]bool{}
 	for _, h := range info.Handles {
