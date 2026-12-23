@@ -1051,6 +1051,7 @@ type Info struct {
 	Structs    []*Struct
 	Funcs      []*Func
 	Interfaces []*Interface
+	Handles    []*Handle
 
 	// The constants, each after the ones its value uses.
 	Consts []*Const

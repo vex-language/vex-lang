@@ -26,6 +26,7 @@ func (c *checker) declareHandle(d *ast.ExternTypeDecl) {
 		return
 	}
 	h := &Handle{Name: d.Name.Name, Module: c.mod, Decl: d, CName: d.CName, Release: d.Release}
+	c.info.Handles = append(c.info.Handles, h)
 	if h.CName == "" {
 		h.CName = h.Name
 	}
