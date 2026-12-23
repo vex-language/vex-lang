@@ -50,6 +50,11 @@ func TestThreadStacksReportsAKilledSampler(t *testing.T) {
 	if _, err := exec.LookPath(tool); err != nil {
 		t.Skip(err)
 	}
+	if runtime.GOOS == "linux" && os.Geteuid() != 0 {
+		if err := exec.Command("sudo", "-n", "true").Run(); err != nil {
+			t.Skip("gdb can't attach without root, and sudo asks for a password")
+		}
+	}
 	cmd := exec.Command("sleep", "60")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
