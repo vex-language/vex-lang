@@ -41,6 +41,11 @@ on:
 permissions:
   contents: read
 
+# Golden tests write the output of each failure here, escaped in the log
+# and as it is in files, and a failing job uploads the folder (P9.41).
+env:
+  VEX_TEST_ARTIFACTS: ${{ github.workspace }}/test-artifacts
+
 jobs:
   test:
     name: test (${{ matrix.os }}, ${{ matrix.cc }})
@@ -128,6 +133,13 @@ jobs:
       - name: Diagnostics coverage
         if: matrix.cc == 'clang'
         run: tools/diagnostics-coverage.sh
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   armv7:
     name: run programs (linux-armv7, qemu)
@@ -155,6 +167,13 @@ jobs:
         env:
           VEX_CFLAGS: -mthumb
         run: go test -count=1 ./tests -run 'TestExamples|TestQuitPrintsStacks' -target linux-armv7 -runner qemu-arm -parallel 2
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   windows:
     name: test (windows-latest, clang)
@@ -211,6 +230,13 @@ jobs:
         run: go test -count=1 -v ./tests -run 'TestProcessEverywhere|TestStartWhileReadingInput|TestExamples/process'
       - name: Run 100 random map programs against a model
         run: go test -count=1 ./tests -run TestMapOperations -maps 100
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   sanitizers:
     name: sanitizers (ubuntu, clang)
@@ -234,6 +260,13 @@ jobs:
         env:
           VEX_CFLAGS: -fsanitize=thread -g
         run: go test -count=1 -run 'TestExamples/(async|isolates|net_|mqtt_|http_|sqlite|storage)|TestNet' ./tests
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   macos:
     name: test (macos-latest, clang)
@@ -266,6 +299,13 @@ jobs:
   # test. It runs after every macos-latest job, whatever its result: a
   # check on needs.macos.result skipped it when no runner was acquired, so
   # the jobs API decides instead.
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
   macos-gate:
     name: macOS fallback check
     needs: macos
@@ -324,6 +364,13 @@ jobs:
           xcrun --sdk iphonesimulator --show-sdk-path
       - name: Test
         run: go test -count=1 -timeout "$TEST_TIMEOUT" ./...
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   microcontroller:
     name: microcontroller (qemu, renode)
@@ -400,6 +447,13 @@ jobs:
           grep -qx '> temp' "$RUNNER_TEMP/console.txt"
           grep -qx '2[0-9]\.[0-9] C' "$RUNNER_TEMP/console.txt"
           grep -qx '[1-6]' "$RUNNER_TEMP/console.txt"
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   devices:
     name: devices (ubuntu, simulated)
@@ -415,6 +469,13 @@ jobs:
         run: sudo tools/devsim.sh >> "$GITHUB_ENV"
       - name: Test the device modules against them
         run: go test -count=1 -v -run 'TestDevices|Encoding' ./tests
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   fuzz:
     name: fuzz
@@ -464,6 +525,13 @@ jobs:
         run: go test ./tests -run TestGeneratedPrograms -programs 200
       - name: Run 100 random map programs against a model
         run: go test ./tests -run TestMapOperations -maps 100
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   vscode:
     name: VS Code extension

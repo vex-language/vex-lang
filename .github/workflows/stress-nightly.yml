@@ -15,6 +15,11 @@ on:
 permissions:
   contents: read
 
+# Golden tests write the output of each failure here, escaped in the log
+# and as it is in files, and a failing job uploads the folder (P9.41).
+env:
+  VEX_TEST_ARTIFACTS: ${{ github.workspace }}/test-artifacts
+
 jobs:
   asan:
     name: ASan and UBSan (ubuntu-24.04, clang)
@@ -47,6 +52,13 @@ jobs:
         with:
           name: asan-log
           path: stress.log
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   tsan:
     name: TSan (ubuntu-24.04, clang)
@@ -79,6 +91,13 @@ jobs:
         with:
           name: tsan-log
           path: stress.log
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   gc-stress:
     name: GC stress (${{ matrix.os }}, clang)
@@ -115,3 +134,10 @@ jobs:
         with:
           name: gc-stress-log-${{ matrix.os }}
           path: stress.log
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
