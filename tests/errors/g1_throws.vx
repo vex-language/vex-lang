@@ -62,6 +62,6 @@ fn main() {
 // error: 44:20: the error can't pass up: the closure doesn't throw
 // error: 48:13: nothing after try can throw
 // error: 49:13: nothing after try can throw
-// error: 49:13: this expression has no value to store
+// error: 49:13: noValue() has no value to store
 // error: 52:5: the catch block must give a value of type int
 // error: 53:13: try? needs a call that returns a value

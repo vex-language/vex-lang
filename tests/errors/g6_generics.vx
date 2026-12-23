@@ -51,9 +51,9 @@ fn main() {
 // error: 15:28: Shape<int> is listed twice
 // error: 18:8: 'go' is already declared on line 17
 // error: 26:12: unknown constraint 'Bogus'
-// error: 27:12: unknown constraint 'Sq'
+// error: 27:12: 'Sq' is a struct, not an interface
 // error: 28:12: 'Opt<int>' is not an interface
-// error: 30:6: 'Boxed' is already declared as a typedef on line 31
+// error: 31:9: 'Boxed' is already declared as an enum on line 30
 // error: 39:5: named needs T to implement Named, but Sq doesn't
 // error: 40:5: show needs T to implement Shape<int>, but Sq doesn't
 // error: 41:13: 'Opt' is a type, not a value

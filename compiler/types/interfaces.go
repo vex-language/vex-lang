@@ -19,7 +19,7 @@ type genericIface struct {
 }
 
 func (c *checker) declareInterface(d *ast.InterfaceDecl) {
-	if c.reserved(d.Name, "an interface") || c.taken(d.Name) {
+	if c.reserved(d.Name, "an interface") || c.taken(d.Name, "an interface") {
 		return
 	}
 	if len(d.TypeParams) > 0 {

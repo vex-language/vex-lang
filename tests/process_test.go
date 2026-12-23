@@ -16,9 +16,6 @@ import (
 // library's lock on stdin. Starting a program, with its stdin piped,
 // discarded or inherited, and os.run must not wait for that lock.
 func TestStartWhileReadingInput(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("vex:process can't start programs on Windows yet")
-	}
 	if _, err := cc.Command(); err != nil {
 		t.Skip(err)
 	}
@@ -30,6 +27,16 @@ import "vex:process"
 import "vex:time"
 
 async fn main() throws {
+    let a = os.args()
+    if a[0] == "echo" {
+        println(a[1])
+        return
+    }
+    if a[0] == "cat" {
+        println(input())
+        return
+    }
+    let me = a[0]
     let reader = isolate.run {
         var n = 0
         while n >= 0 {
@@ -38,11 +45,11 @@ async fn main() throws {
         return n
     }
     await time.sleep(100)
-    let echoed = try await process.output(["echo", "output"])
+    let echoed = try await process.output([me, "echo", "output"])
     print(echoed.stdout)
-    let piped = try await process.output(["cat"], stdin: "piped\n".toBytes())
+    let piped = try await process.output([me, "cat"], stdin: "piped\n".toBytes())
     print(piped.stdout)
-    let p = try process.start(["echo", "inherited"])
+    let p = try process.start([me, "echo", "inherited"])
     println(await p.wait())
     println(try os.run("echo run"))
     reader.cancel()
@@ -55,7 +62,7 @@ async fn main() throws {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exe := filepath.Join(dir, "reader")
+	exe := cc.Host().Executable(filepath.Join(dir, "reader"))
 	if err := cc.CompileWith(c, exe, opts); err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +74,7 @@ async fn main() throws {
 	}
 	defer w.Close()
 	var out bytes.Buffer
-	cmd := exec.Command(exe)
+	cmd := exec.Command(exe, exe)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = r, &out, &out
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -85,9 +92,46 @@ async fn main() throws {
 		<-done
 		t.Fatalf("still running after 30s, killed; output so far:\n%s", out.String())
 	}
-	want := "output\npiped\ninherited\nexit code 0\nrun\n0\n"
+	// The shell of os.run is cmd.exe on Windows, whose echo ends lines in
+	// \r\n.
+	run := "run\n"
+	if runtime.GOOS == "windows" {
+		run = "run\r\n"
+	}
+	want := "output\npiped\ninherited\nexit code 0\n" + run + "0\n"
 	if out.String() != want {
 		t.Errorf("got\n%s--- want\n%s", out.String(), want)
+	}
+}
+
+// vex:process starts programs the same way on every system it can:
+// tests/process/portable.vx starts itself as each child it needs, so it
+// runs as it is on Windows too, and prints portable.out.
+func TestProcessEverywhere(t *testing.T) {
+	if _, err := cc.Command(); err != nil {
+		t.Skip(err)
+	}
+	c, opts, err := compileProgram("process/portable.vx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := cc.Host().Executable(filepath.Join(t.TempDir(), "portable"))
+	if err := cc.CompileWith(c, exe, opts); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd := exec.Command(exe, exe)
+	cmd.Stderr = &stderr
+	got, err := output(cmd)
+	if err != nil {
+		t.Fatalf("%v\n%s%s", err, got, stderr.String())
+	}
+	want, err := os.ReadFile("process/portable.out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("got\n%s--- want\n%s--- stderr\n%s", got, want, stderr.String())
 	}
 }
 

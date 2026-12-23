@@ -18,7 +18,7 @@ var cNumbers = map[string]string{
 }
 
 func (c *checker) declareHandle(d *ast.ExternTypeDecl) {
-	if c.reserved(d.Name, "an extern type") || c.taken(d.Name) {
+	if c.reserved(d.Name, "an extern type") || c.taken(d.Name, "an extern type") {
 		return
 	}
 	if cNumbers[d.Name.Name] != "" {
@@ -198,9 +198,6 @@ func (c *checker) nativeTypes(f *Func) {
 		c.errorAt(f.Decl.Result, hint, "%s can't be %s", r, what)
 	}
 	if f.Decl.Export {
-		if f.Owner != nil || f.Enum != nil {
-			c.errorAt(f.Decl.Name, "move it to the top level", "only top-level functions can be exported")
-		}
 		if f.Name == "main" {
 			c.errorAt(f.Decl.Name, "", "main can't be exported; it is where the program starts")
 		}

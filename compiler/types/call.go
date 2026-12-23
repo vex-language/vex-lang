@@ -254,7 +254,7 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 		if m := owner.Method(name); m != nil {
 			if !m.Static && c.self == nil {
 				c.checkArgs(e)
-				c.errorAt(id, "static methods have no instance to call it on", "%s can't call method '%s'", c.staticCode(), name)
+				c.errorAt(id, "call it on a value, e.g. value."+name+"()", "method '%s' needs %s value, and %s has none", name, article(owner), c.staticCode())
 				return Invalid
 			}
 			if c.methodPrivate(id, m) {
@@ -324,7 +324,7 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 		if m := en.Method(name); m != nil {
 			if !m.Static && c.self == nil {
 				c.checkArgs(e)
-				c.errorAt(id, "static methods have no instance to call it on", "%s can't call method '%s'", c.staticCode(), name)
+				c.errorAt(id, "call it on a value, e.g. value."+name+"()", "method '%s' needs %s value, and %s has none", name, article(en), c.staticCode())
 				return Invalid
 			}
 			c.info.Uses[id] = m
@@ -1092,7 +1092,7 @@ func (c *checker) callBuiltin(e *ast.CallExpr, name string) Type {
 	case "print", "println", "eprint", "eprintln":
 		for _, a := range e.Args {
 			if t := c.expr(a.Value, nil); !printable(t) {
-				c.errorAt(a.Value, "", "this expression has no value to print")
+				c.errorAt(a.Value, "", "%s has no value to print", c.valueless(a.Value))
 			}
 		}
 		return Void
@@ -1110,7 +1110,7 @@ func (c *checker) callBuiltin(e *ast.CallExpr, name string) Type {
 	switch {
 	case t == Invalid:
 	case t == Void:
-		c.errorAt(arg, "", "this expression has no value to convert")
+		c.errorAt(arg, "", "%s has no value to convert", c.valueless(arg))
 	case name == "str":
 	case t != Int && t != Float && t != String:
 		c.errorAt(arg, "", "can't convert %s to %s", t, name)
@@ -1240,7 +1240,7 @@ func (c *checker) reduceCall(e *ast.CallExpr, m *ast.MemberExpr, l *List) Type {
 		return Invalid
 	}
 	if r == Void {
-		c.errorAt(init, "", "this expression has no value to start from")
+		c.errorAt(init, "", "%s has no value to start from", c.valueless(init))
 		return Invalid
 	}
 	want := &FuncType{Params: []Type{r, l.Elem}, Result: r}

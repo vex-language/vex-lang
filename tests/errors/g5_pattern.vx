@@ -114,7 +114,7 @@ fn main() {
 }
 
 // Expected errors:
-// error: 34:13: pattern: expected string, found int
+// error: 34:13: this pattern matches int, but the value is a string
 // error: 34:23: 'x' is a string here but an int in the first alternative
 // error: 38:9: a literal can't match a Shape value
 // error: 42:9: a literal can't match a value of type Point
@@ -125,7 +125,7 @@ fn main() {
 // error: 62:9: Shape has no case 'square'
 // error: 66:9: Shape has no case 'square'
 // error: 70:9: case 'empty' carries no values
-// error: 74:9: a Other pattern can't match a value of type Point
+// error: 74:9: a pattern for Other can't match a value of type Point
 // error: 78:9: 'Point(...)' can't match a value of type int
 // error: 82:24: case 'rect' mixes named and positional fields
 // error: 86:9: the pattern must match every field of (int, string)

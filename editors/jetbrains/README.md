@@ -10,14 +10,11 @@ Vex language support for IntelliJ IDEA (including the free edition), Android Stu
 
 It needs [Vex](https://vexlang.org) installed, and the LSP4IJ plugin, which runs the language server and the debugger.
 
-## Install from disk
+## Install
 
-The plugin isn't on the JetBrains Marketplace yet. To install a build:
+Install **Vexlang Support** from the [JetBrains Marketplace](https://plugins.jetbrains.com/plugin/37641-vexlang-support): in **Settings | Plugins**, search the **Marketplace** tab for **Vexlang Support**, click **Install**, accept LSP4IJ when the IDE offers it, and restart the IDE. Code completion needs a Vex release newer than 1.0.0-rc.1.
 
-1. Get `vex-jetbrains-<version>.zip`: download the `vex-jetbrains` artifact of a CI run, or build it (see below). Don't unzip it.
-2. In the IDE, open **Settings | Plugins**, search the **Marketplace** tab for **LSP4IJ** and install it.
-3. Still in **Settings | Plugins**, click the gear icon, choose **Install Plugin from Disk...**, and pick the zip.
-4. Restart the IDE.
+To try an unreleased build, download the `vex-jetbrains` artifact of a CI run, or build it (see below), then choose **Install Plugin from Disk...** from the gear icon in **Settings | Plugins** and pick the zip without unzipping it.
 
 If `vex` isn't on the `PATH` the IDE sees (an IDE started from the Dock or Finder on macOS doesn't get your shell's `PATH`), set it in **Settings | Languages & Frameworks | Vex**. The same page turns the language server off.
 
@@ -46,4 +43,3 @@ The highlighting comes from the VS Code extension's grammar, `editors/vscode/syn
 
 - Debugging tests from the test runner, and rerunning a single test from the tree.
 - Run and debug icons in the gutter next to `fn main` and each `test` block: TextMate files have no syntax tree to hang them on.
-- Publishing to the JetBrains Marketplace (V-514).

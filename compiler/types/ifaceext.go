@@ -62,8 +62,7 @@ func (c *checker) ifaceExts() {
 }
 
 // Reports, and returns true, when [f] can't be added to [i]: the name is
-// required by it, added by another extension, or already a method of a
-// type that implements it.
+// required by it or added by another extension.
 func (c *checker) extClash(i *Interface, f *Func) bool {
 	if j, m := ifaceMethod(i, f.Name); m != nil {
 		c.errorAt(f.Decl.Name, "give it another name", "'%s' is already required by %s", f.Name, j.Name)
@@ -76,12 +75,6 @@ func (c *checker) extClash(i *Interface, f *Func) bool {
 		}
 		c.errorAt(f.Decl.Name, "give it another name", "'%s' is already added to %s %s", f.Name, i.Name, where)
 		return true
-	}
-	for _, s := range c.info.Structs {
-		if implements(s, i) && s.Method(f.Name) != nil {
-			c.errorAt(f.Decl.Name, "give it another name", "%s implements %s and already has a method '%s'", s.Name, i.Name, f.Name)
-			return true
-		}
 	}
 	return false
 }

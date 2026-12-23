@@ -1,0 +1,38 @@
+[two words]
+[]
+[a"b]
+[back\slash\]
+[end\\]
+[\"q\"]
+[tab	here]
+[$HOME]
+[%PATH%]
+[é 漢]
+exit code 0 true
+oops 3 false
+exit code 42
+true
+cat: got first
+cat: got second
+exit code 0 3
+300005 400000 true
+500000
+false
+killed by signal 15 true
+true
+killed by signal 9
+timed out
+hi
+work
+- hi set
+this - -
+a b last end
+6 Bytes(0 bytes)
+stdin is closed
+stdout isn't piped; start the program with stdout: .pipe
+stdin isn't piped; start the program with stdin: .pipe
+stdout is closed
+can't find the program no-such-program-anywhere
+./notprog isn't executable
+can't use the folder /no/such/folder: No such file or directory
+210

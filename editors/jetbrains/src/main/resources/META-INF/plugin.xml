@@ -1,7 +1,7 @@
 <idea-plugin>
     <id>org.vexlang.jetbrains</id>
-    <name>Vex</name>
-    <vendor url="https://vexlang.org">vex-language</vendor>
+    <name>Vexlang Support</name>
+    <vendor url="https://vexlang.org" email="hello@vexlang.org">vexlang</vendor>
     <description><![CDATA[
     Support for the <a href="https://vexlang.org">Vex</a> programming language:
     <ul>
