@@ -2,14 +2,14 @@
   "name": "vex",
   "displayName": "Vex",
   "description": "Vex language support: highlighting, code completion, errors as you type, formatting, running, debugging, tests, tasks and project tools.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "vex-language",
   "author": "vex-language",
   "license": "MIT OR Apache-2.0",
   "homepage": "https://vexlang.org",
   "icon": "images/icon.png",
   "galleryBanner": {
-    "color": "#0F172A",
+    "color": "#0B1220",
     "theme": "dark"
   },
   "repository": {

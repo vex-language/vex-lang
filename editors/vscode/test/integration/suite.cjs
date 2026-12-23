@@ -139,6 +139,45 @@ test("goes to the definition", async () => {
   assert.equal(range.start.line, 1);
 }, true);
 
+test("finds the references of a name", async () => {
+  const found = await vscode.commands.executeCommand("vscode.executeReferenceProvider", main.uri, new vscode.Position(14, 13));
+  const lines = found.map((l) => l.range.start.line).sort((a, b) => a - b);
+  assert.deepEqual(lines, [1, 14, 15]);
+}, true);
+
+test("renames a function everywhere", async () => {
+  const edit = await vscode.commands.executeCommand("vscode.executeDocumentRenameProvider", main.uri, new vscode.Position(14, 13), "hello");
+  const changes = edit.get(main.uri);
+  assert.deepEqual(changes.map((c) => c.range.start.line).sort((a, b) => a - b), [1, 14, 15]);
+  assert.ok(changes.every((c) => c.newText === "hello"));
+}, true);
+
+test("shows the signature of a call", async () => {
+  const help = await vscode.commands.executeCommand("vscode.executeSignatureHelpProvider", main.uri, new vscode.Position(14, 18), "(");
+  assert.ok(help && help.signatures.length > 0, "a signature is shown");
+  assert.match(help.signatures[0].label, /greet\(name: string\)/);
+}, true);
+
+test("offers a quick fix", async () => {
+  const editor = await vscode.window.showTextDocument(main);
+  await editor.edit((e) => e.insert(main.lineAt(15).range.end, '\n    println(gret("x"))'));
+  const diagnostics = await until("the misspelled name", () => {
+    const d = vscode.languages.getDiagnostics(main.uri);
+    return d.length > 0 ? d : undefined;
+  });
+  const actions = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", main.uri, diagnostics[0].range);
+  assert.ok(actions.some((a) => a.title === "Change to 'greet'"), `the fix is offered, got ${actions.map((a) => a.title)}`);
+  await vscode.commands.executeCommand("undo");
+  await until("diagnostics to clear", () => vscode.languages.getDiagnostics(main.uri).length === 0);
+}, true);
+
+test("offers snippets", async () => {
+  const list = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", main.uri, new vscode.Position(0, 0));
+  const snippets = list.items.filter((i) => i.kind === vscode.CompletionItemKind.Snippet);
+  const labels = snippets.map((i) => (typeof i.label === "string" ? i.label : i.label.label));
+  assert.ok(labels.includes("main"), `main is offered, got ${labels.slice(0, 10)}`);
+});
+
 test("completes members", async () => {
   const list = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", main.uri, new vscode.Position(13, 12), ".");
   const labels = list.items.map((i) => (typeof i.label === "string" ? i.label : i.label.label));

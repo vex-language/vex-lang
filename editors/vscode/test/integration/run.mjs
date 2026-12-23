@@ -1,6 +1,8 @@
 // Starts VS Code with the extension and the fixture project, and runs suite.cjs inside it.
-// VSCODE_PATH names an installed VS Code to use instead of downloading one, and
-// VEX the vex executable to test with instead of the one on the PATH.
+// VSCODE_PATH names an installed VS Code to use instead of downloading one,
+// VSCODE_VERSION the version to download, VEX the vex executable to test with
+// instead of the one on the PATH, and VEX_EXTENSION the folder of the
+// extension to load, such as a packaged .vsix unpacked, instead of this one.
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -24,7 +26,8 @@ if (process.env.VEX) {
 try {
   await runTests({
     vscodeExecutablePath: process.env.VSCODE_PATH,
-    extensionDevelopmentPath: resolve(here, "..", ".."),
+    version: process.env.VSCODE_VERSION,
+    extensionDevelopmentPath: process.env.VEX_EXTENSION ? resolve(process.env.VEX_EXTENSION) : resolve(here, "..", ".."),
     extensionTestsPath: join(here, "suite.cjs"),
     launchArgs: [workspace, "--disable-extensions", "--disable-workspace-trust"],
     extensionTestsEnv: env,

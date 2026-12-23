@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0
+
+### Changed
+
+- A shorter Marketplace page, with screenshots; the full guide moved to GUIDE.md.
+- The gallery banner uses the Vex Night color, #0B1220.
+
+### Added
+
+- Integration tests for references, rename, signature help, quick fixes and snippets, and a way to run them against a packaged `.vsix`.
+
 ## 0.2.0
 
 ### Added
