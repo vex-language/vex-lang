@@ -21,9 +21,10 @@ Optionals already nest in some places and collapse in others. Where they collaps
 
 **Collapsed.** `optionalOf` in `compiler/types/optional.go` returns `t` itself when `t` is already optional. It is called in four places:
 
-1. Substituting a type argument into `T?`: `substType` (interfaces.go) and `binding.subst` (generics.go). So `fn wrap<T>(x: T) -> T?` with `T = int?` returns `int?`, not `int??`.
-2. A written `T?` whose `T` is a typedef of an optional: `typedef M = int?` then `M?` is `int?`.
-3. The `?v` element of a collection literal (`elemValue`, builder.go).
+1. `substType` (interfaces.go), substituting a type argument into `T?`.
+2. `binding.subst` (generics.go), the same during inference. With 1, `fn wrap<T>(x: T) -> T?` with `T = int?` returns `int?`, not `int??`.
+3. `resolveType` for a written `T?` (check.go, the `*ast.OptionalType` case): a typedef of an optional, `typedef M = int?`, then `M?` is `int?`.
+4. `elemValue` (builder.go) for the `?v` element of a collection literal.
 
 **Rejected outright.**
 
@@ -37,9 +38,9 @@ The issue and the rc.1 notes name a list's `removeLast`, but lists have no `remo
 
 **An optional of an optional is `T??`, everywhere.**
 
-1. **Substitution keeps both levels.** `T?` with `T = int?` is `int??`. `optionalOf` stops collapsing at call sites 1 and 2.
+1. **Substitution keeps both levels.** `T?` with `T = int?` is `int??`. `optionalOf` stops collapsing at call sites 1 to 3.
 2. **`T??` can be written.** The parser accepts `int??` and `int???`. A third level is legal but warned against: "an optional of an optional of an optional; use an enum to name the cases".
-3. **Inference stays as it is.** `unify` already strips one level when a `T?` parameter meets an optional argument, so `wrap(maybeInt)` binds `T = int` and returns `int?`, as today. Only an argument that is itself `T??`, or a written `T = int?`, makes `T` optional. The special case in `inferBound` (a bare `T` result expected as an optional takes the whole optional, so `let a: int? = decode()` decodes an `int?`) is unchanged.
+3. **Inference rules stay as they are, but their results can now nest.** `unify` strips one level only when a `T?` parameter meets an optional argument: `fn f<T>(x: T?)` with an `int?` binds `T = int`. A **bare `T` parameter binds `T` to the whole optional**: `fn wrap<T>(x: T) -> T? => x` with `m: int?` binds `T = int?`. Today `wrap(m)` is then `int?`, and with this proposal it is `int??`. That is a silent change (section 4): when `m` is nil, `wrap(m) == nil` is true today and false under this proposal, because the result is a present `int??` holding nil and `== nil` tests only the outer level. `if let` changes the same way. Section 5 adds a warning for exactly these sites. The special case in `inferBound` (a bare `T` result expected as an optional takes the whole optional, so `let a: int? = decode()` decodes an `int?`) is unchanged.
 4. **One level on purpose: `?v` in a literal.** `[?a, ?b]` adds each value only when it is present. For a `[int?]` list, `?v` with `v: int?` keeps meaning "skip it when nil", not "always add, maybe as nil". `elemValue` keeps one level of `want`, explicitly rather than through `optionalOf`, so this is the only remaining collapse and it is documented.
 5. **Map values stay non-optional.** V-106 is unchanged. `m[k]` stays `V?`, and storing an optional is still an error with its current hint.
 
@@ -69,7 +70,8 @@ With nesting, `Iterator<T>.next() -> T?` is `T??` for an optional `T`, and the o
 
 | Code | Today | 1.0 |
 |---|---|---|
-| `fn wrap<T>(x: T) -> T?`, `wrap<int?>(nil)` | `int?` | `int??` |
+| `fn wrap<T>(x: T) -> T?`, `wrap<int?>(nil)` (written `T`) | `int?` | `int??` |
+| `wrap(m)` with `m: int?` (`T = int?` inferred from a bare `T` parameter) | `int?`; nil when `m` is nil | `int??`; present, holding nil, when `m` is nil. **Silent**: `== nil` and `if let` give the other answer, with no type error. Warned (section 5) |
 | `random.pick(xs)` with `xs: [int?]` | `int?` | `int??` (empty list vs nil element) |
 | `db.fetchOne<int?>(sql)` | `int?` | `int??` (no row vs NULL) |
 | `storage.getValue<int?>(key)` | `int?` | `int??` (missing key vs stored null) |
@@ -78,7 +80,7 @@ With nesting, `Iterator<T>.next() -> T?` is `T??` for an optional `T`, and the o
 | `Iterable<int?>` | error | accepted |
 | `xs.first`, `xs.last`, `xs.find` on `[int?]` | `int??` | `int??` (unchanged) |
 
-Code that breaks is code that put a `T?` built from an optional `T` where a single optional was expected: `let x: int? = wrap(m)` with `T` written or inferred as `int?`. Nothing that type-checks today changes meaning silently. Either it still type-checks with the same value (the single-optional cases), or it stops compiling with the error below. Section 7 is the check that proves this on the repository's own code.
+Most code that changes stops compiling: it put a `T?` built from an optional `T` where a single optional was expected, as in `let x: int? = wrap(m)`, and now gets the error in section 5. **One kind of code changes meaning without a type error**: a result of type `T?` whose `T` was inferred as an optional, tested with `== nil` or `if let` and never stored where a single optional is expected. `if wrap(m) == nil { ... }` type-checks both ways, and when `m` is nil it takes the other branch. Two safeguards cover it (section 5): a compiler warning at each such test, and the whole-repository check (section 7), which lists every such site for review. The 1.0 release notes list the change under "Breaking", with this case spelled out.
 
 ## 5. Migration error
 
@@ -94,11 +96,23 @@ error: expected int?, found int??
 
 When the `T??` comes from a generic call whose `T` was chosen as an optional, the hint also names it ("T = int? here"), reusing `instSite.chose`. The same hint applies to arguments, returns, fields and assignments, since they all go through `assignable`/`mismatch`.
 
+**The warning for the silent case.** `== nil`, `!= nil`, `if let`, `guard let` and `while let` applied to a `T??` that is the result of a call whose `T` was *inferred* as an optional give a warning, kept at least through 1.0:
+
+```
+warning: this tests only the outer optional of int??; wrap(m) is present, holding nil, when m is nil
+  --> main.vx:9:8
+   |
+ 9 |     if wrap(m) == nil {
+   |        ^^^^^^^^^^^^^^ write `wrap(m) ?? nil == nil` to test both levels, or `let r: int?? = wrap(m)` first to show the nesting is meant
+```
+
+A written type argument (`wrap<int?>(m)`) or a declared `T??` variable shows that nesting is meant, and gets no warning. The warning is an ordinary one, so `-Werror` builds fail on it.
+
 ## 6. Documentation
 
 - SYNTAX.md: a "Nested optionals" paragraph after the optionals section, with the table in section 4. Remove "Iterable and Iterator can't hold optionals" (line 621) and the "can't hold optionals" hints. Line 3533 gains `int??`.
 - The rc.1 notes' "Before 1.0" entry is corrected: `first`, `last` and `find` already give `T??`. What changes is generic substitution and the std functions in section 4, and lists have no `removeLast`.
-- Release notes for 1.0 list the change under "Breaking" with the migration hint.
+- Release notes for 1.0 list the change under "Breaking", with the migration hint and the silent case of section 4 (a nil test on a result whose `T` was inferred as an optional) spelled out with an example.
 
 ## 7. Tests and evidence
 
@@ -106,12 +120,14 @@ When the `T??` comes from a generic call whose `T` was chosen as an optional, th
 - Error tests: the migration hint, `x?.m` on `T??`, the `x ?? nil ?? d` hint, the triple-optional warning, map values, and `?v` keeping one level.
 - Negative control for each: the goldens fail on main (they don't type-check), and the `?v` test fails if `elemValue` is moved onto the nesting rule.
 - The additive check from #460, widened: `vex check` on every `tests/run`, `tests/errors`, `examples` and std module with main's compiler and the branch's. Every difference must be one of section 4's rows, with each listed in the PR. Any other difference is a bug in the change.
+- Because the silent case doesn't show up as a type difference, the branch also lists, for those same files, every generic call that infers an optional type argument and every `== nil`, `!= nil` or `if`/`guard`/`while let` applied to such a call's result. The list goes into the PR for review, with each site marked as unchanged or adjusted.
+- Error tests for the warning: it fires for `== nil`, `!= nil` and each `let` form on an inferred-optional result. It doesn't fire for a written type argument or a declared `T??`. Negative control: the warning test fails with the warning removed.
 - The differential generator (`tests/generate_test.go`) gains optional-of-optional values in its model where it produces optionals today, so the random programs cover nesting.
 
 ## 8. Cost and risk
 
 - **Code size.** Each nested type gets its own C optional struct (`opt_` of `opt_...`), as `receiveSync` instances already do. Only programs that use nesting pay for it.
-- **Risk: generic code that silently relied on collapsing**, such as a `fn get<T>() -> T?` inside the std library used with an optional `T`. Section 7's whole-repository check catches every such site that type-checks differently. A site whose types happen to line up but whose meaning changes, from "missing or nil" to "missing", is only possible through a written `T = X?`, and the check lists every written type argument that is an optional for review.
+- **Risk: generic code that silently relied on collapsing**, such as a `fn get<T>() -> T?` inside the std library used with an optional `T`. Section 7's whole-repository check catches every such site that type-checks differently. A site whose types line up but whose meaning changes, from "missing or nil" to "missing", comes from either a written `T = X?` or a `T` inferred as an optional from a bare `T` parameter (section 2.3). The check lists both kinds for review: every written optional type argument, every call that infers one, and every nil test on such a call's result. The warning in section 5 covers the inferred kind in users' code too.
 - **Risk: `?v` and `elemValue`.** Kept on one level deliberately, with a negative control (section 7).
 
 ## 9. Rejected
@@ -124,7 +140,7 @@ When the `T??` comes from a generic call whose `T` was chosen as an optional, th
 ## 10. Plan
 
 1. This note: audit, then the owner's approval of the user-visible rules (sections 2 and 4), which come under "each new piece of syntax is approved before it is built".
-2. Checker: `optionalOf` call sites 1 and 2, the parser rule, the explicit one-level `elemValue`, and the migration hint. Goldens and error tests.
+2. Checker: `optionalOf` call sites 1 to 3, the parser rule, the explicit one-level `elemValue`, the migration hint and the warning for nil tests on inferred-optional results. Goldens and error tests.
 3. Lift the `Iterable`/`Iterator` restriction (section 3). This removes #460's guard and #462's check, with their tests turned into run tests.
 4. Std library and docs (sections 4 and 6), and the whole-repository check (section 7).
 
