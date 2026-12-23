@@ -327,7 +327,8 @@ jobs:
   ledger:
     name: ledger
     needs: [suite, sanitizers, generated, fuzz, armv7]
-    if: always() && !cancelled()
+    # Also after a cancel: jobs that finished before it left records.
+    if: always()
     runs-on: ubuntu-24.04
     permissions:
       actions: read

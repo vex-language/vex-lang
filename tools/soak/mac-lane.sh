@@ -9,8 +9,10 @@
 # final 12 hours with its hours 12 to 24, windows of the same length (the
 # soak's rule 5); a run of 24 to 47 hours, the rehearsal, compares its
 # final 10 hours with hours 2 to 12 instead. A breach is recorded in
-# <out-folder>/records.jsonl for the ledger. Stop it at once with tools/soak/mac-lane.sh stop
-# <out-folder>.
+# <out-folder>/records.jsonl, and the lane ends by giving its records to
+# the ledger, which needs gh signed in; without it the lane fails and
+# <out-folder>/ledger-pending.txt says what to run. Stop it at once with
+# tools/soak/mac-lane.sh stop <out-folder>.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 
@@ -54,4 +56,15 @@ fi
 	-samples "$out/samples.csv" -early "$early" -late "$late" -bound 5 -out "$out/records.jsonl"
 plateau=$?
 rm -f "$out/lane.pid"
+# The ledger exits 1 for reds, which the issues then hold, and 2 when it
+# couldn't run.
+ledger="cd $(cd "$here/../.." && pwd) && $tool ledger -records $out -known tools/soak/known.txt"
+if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+	(cd "$here/../.." && "$tool" ledger -records "$out" -known tools/soak/known.txt) | tee "$out/ledger.txt"
+	[ "${PIPESTATUS[0]}" -le 1 ] || { echo "$ledger" >"$out/ledger-pending.txt"; exit 1; }
+else
+	echo "$ledger" >"$out/ledger-pending.txt"
+	echo "mac-lane: gh isn't signed in, so the records didn't reach the ledger; run: $ledger" >&2
+	exit 1
+fi
 [ "$status" -eq 0 ] && [ "$plateau" -eq 0 ]

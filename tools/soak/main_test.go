@@ -398,14 +398,15 @@ func TestLedgerOpensOnceThenComments(t *testing.T) {
 }
 
 func TestLedgerMarksKnownLimits(t *testing.T) {
+	// Row 61's GC stress timeouts are known on Intel macOS only.
 	r := rec("gc-stress", "macos-x64", "TestExamples/isolates_deep", "still running after 3m0s")
-	known, err := ReadKnown(strings.NewReader("# limits\n" + r.Signature + " 61 Intel GC stress timeouts\n"))
+	known, err := ReadKnown(strings.NewReader("# limits\n" + r.Signature + " 61 macos-x64 Intel GC stress timeouts\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	is := &fakeIssues{}
 	out, _ := Keep(GroupRecords([]Record{r}), known, is)
-	if out[0].Red || !out[0].Known || !strings.Contains(is.list[0].body, "row 61") {
+	if out[0].Red || !out[0].Known || !strings.Contains(is.list[0].body, "row 61 on macos-x64") {
 		t.Fatalf("out %+v body %s", out, is.list[0].body)
 	}
 	other := rec("gc-stress", "macos-x64", "TestExamples/isolates_move", "still running after 3m0s")
@@ -415,8 +416,45 @@ func TestLedgerMarksKnownLimits(t *testing.T) {
 	}
 }
 
+func TestLedgerKeepsKnownLimitsToTheirPlatforms(t *testing.T) {
+	// The same signature on a platform the limit doesn't cover is a red,
+	// on the same issue, saying so.
+	intel := rec("gc-stress", "macos-x64", "TestExamples/isolates_deep", "still running after 3m0s")
+	known, err := ReadKnown(strings.NewReader(intel.Signature + " 61 macos-x64 Intel GC stress timeouts\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	is := &fakeIssues{}
+	Keep(GroupRecords([]Record{intel}), known, is)
+	arm := rec("gc-stress", "linux-arm64", "TestExamples/isolates_deep", "still running after 3m0s")
+	if arm.Signature != intel.Signature {
+		t.Fatal("the signature depends on the platform")
+	}
+	out, _ := Keep(GroupRecords([]Record{arm}), known, is)
+	if len(is.list) != 1 || !out[0].Red || out[0].Known {
+		t.Fatalf("out %+v, %d issues", out, len(is.list))
+	}
+	if c := is.list[0].comments; len(c) != 1 || !strings.Contains(c[0], "outside the platforms it is known on (macos-x64)") {
+		t.Fatalf("comments %q", c)
+	}
+	// One run seeing it on both: red, since one record is out of scope.
+	out, _ = Keep(GroupRecords([]Record{intel, arm}), known, is)
+	if !out[0].Red {
+		t.Fatal("a group with a record outside the known platforms wasn't red")
+	}
+	// all covers every platform.
+	known, _ = ReadKnown(strings.NewReader(intel.Signature + " 61 all\n"))
+	out, _ = Keep(GroupRecords([]Record{arm}), known, is)
+	if out[0].Red {
+		t.Fatal("a limit known on all platforms was red")
+	}
+}
+
 func TestReadKnownRejectsBadLines(t *testing.T) {
-	if _, err := ReadKnown(strings.NewReader("abc 61\n")); err == nil {
+	if _, err := ReadKnown(strings.NewReader("abc 61 all\n")); err == nil {
 		t.Fatal("short signature accepted")
+	}
+	if _, err := ReadKnown(strings.NewReader("ae694deca4c3 61\n")); err == nil {
+		t.Fatal("a limit without platforms accepted")
 	}
 }

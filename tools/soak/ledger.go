@@ -13,13 +13,30 @@ import (
 	"strings"
 )
 
-// A Known is an approved known limit: a signature and its ledger row.
+// A Known is an approved known limit: a signature, its ledger row and the
+// platforms it is known on.
 type Known struct {
 	Signature, Row, Note string
+	// The platforms, such as macos-x64, or nil for all of them.
+	Platforms []string
+}
+
+// Covers reports whether the limit is known on [platform].
+func (k Known) Covers(platform string) bool {
+	if k.Platforms == nil {
+		return true
+	}
+	for _, p := range k.Platforms {
+		if p == platform {
+			return true
+		}
+	}
+	return false
 }
 
 // ReadKnown reads known.txt: one limit per line as a signature, the
-// ledger row and a note; '#' starts a comment.
+// ledger row, the platforms (comma-separated, or all) and a note; '#'
+// starts a comment.
 func ReadKnown(r io.Reader) (map[string]Known, error) {
 	out := map[string]Known{}
 	sc := bufio.NewScanner(r)
@@ -34,10 +51,14 @@ func ReadKnown(r io.Reader) (map[string]Known, error) {
 			continue
 		}
 		f := strings.Fields(line)
-		if len(f) < 2 || len(f[0]) != 12 {
-			return nil, fmt.Errorf("known.txt:%d: want <12-hex signature> <row> [note]", n)
+		if len(f) < 3 || len(f[0]) != 12 {
+			return nil, fmt.Errorf("known.txt:%d: want <12-hex signature> <row> <platforms|all> [note]", n)
 		}
-		out[f[0]] = Known{Signature: f[0], Row: f[1], Note: strings.Join(f[2:], " ")}
+		k := Known{Signature: f[0], Row: f[1], Note: strings.Join(f[3:], " ")}
+		if f[2] != "all" {
+			k.Platforms = strings.Split(f[2], ",")
+		}
+		out[f[0]] = k
 	}
 	return out, sc.Err()
 }
@@ -81,12 +102,21 @@ type Outcome struct {
 	Red       bool
 }
 
-// Keep opens or comments on the issue of each group. Groups that match a
-// known limit are recorded, marked as known, and aren't red.
+// Keep opens or comments on the issue of each group. A group whose
+// signature is a known limit on the platform of each of its records is
+// recorded, marked as known, and isn't red; a record from a platform the
+// limit doesn't cover keeps the group red, on the same issue.
 func Keep(groups []Group, known map[string]Known, is Issues) ([]Outcome, error) {
 	var out []Outcome
 	for _, g := range groups {
 		k, isKnown := known[g.Signature]
+		if isKnown {
+			for _, r := range g.Records {
+				if !k.Covers(r.Platform) {
+					isKnown = false
+				}
+			}
+		}
 		num, open, err := is.Find(g.Signature)
 		if err != nil {
 			return out, err
@@ -146,7 +176,21 @@ func seenLines(g Group) string {
 }
 
 func knownLine(k Known) string {
-	return fmt.Sprintf("Matches the approved known limit of flake ledger row %s (tools/soak/known.txt): recorded, not a red.\n\n", k.Row)
+	where := "every platform"
+	if k.Platforms != nil {
+		where = strings.Join(k.Platforms, ", ")
+	}
+	return fmt.Sprintf("Matches the approved known limit of flake ledger row %s on %s (tools/soak/known.txt): recorded, not a red.\n\n", k.Row, where)
+}
+
+func outOfScopeLine(k Known, g Group) string {
+	var outside []string
+	for _, r := range g.Records {
+		if !k.Covers(r.Platform) {
+			outside = append(outside, r.Platform)
+		}
+	}
+	return fmt.Sprintf("The signature of the known limit of flake ledger row %s, but on %s, outside the platforms it is known on (%s): a red.\n\n", k.Row, strings.Join(outside, ", "), strings.Join(k.Platforms, ", "))
 }
 
 func issueBody(g Group, k Known, isKnown bool) string {
@@ -155,6 +199,8 @@ func issueBody(g Group, k Known, isKnown bool) string {
 	fmt.Fprintf(&b, "Signature: `%s`\nWorkload: `%s`\nTest: `%s`\nLine: `%s`\n\n", g.Signature, r.Workload, r.Test, r.Line)
 	if isKnown {
 		b.WriteString(knownLine(k))
+	} else if k.Signature != "" {
+		b.WriteString(outOfScopeLine(k, g))
 	}
 	b.WriteString("Seen:\n")
 	b.WriteString(seenLines(g))
@@ -170,6 +216,9 @@ func commentBody(g Group, k Known, isKnown bool) string {
 	if isKnown {
 		b.WriteString("\n")
 		b.WriteString(knownLine(k))
+	} else if k.Signature != "" {
+		b.WriteString("\n")
+		b.WriteString(outOfScopeLine(k, g))
 	}
 	return b.String()
 }
