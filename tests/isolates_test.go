@@ -46,7 +46,7 @@ func TestIsolateDeepValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := run(exe, "VEX_ISOLATE_COPY=1"); got != string(want) {
-		t.Errorf("with results copied\n--- got\n%s--- want\n%s", got, want)
+		reportDiff(t, "with results copied", []byte(got), want, nil)
 	}
 
 	if runtime.GOOS == "windows" {
@@ -55,6 +55,11 @@ func TestIsolateDeepValues(t *testing.T) {
 	opts.Sanitize = []string{"address", "undefined"}
 	sanitized := filepath.Join(t.TempDir(), "deep-sanitized")
 	if err := cc.CompileWith(src, sanitized, opts); err != nil {
+		// CI sets VEX_ASAN_REQUIRED where ASan must work, so that the
+		// sanitized runs below can't be skipped there unnoticed.
+		if os.Getenv("VEX_ASAN_REQUIRED") != "" {
+			t.Fatalf("VEX_ASAN_REQUIRED is set, but the sanitized build failed: %v", err)
+		}
 		t.Skipf("no sanitizers: %v", err)
 	}
 	moved := run(sanitized, "VEX_DEEP_COUNT=30000")
@@ -62,6 +67,13 @@ func TestIsolateDeepValues(t *testing.T) {
 		t.Errorf("sanitized build printed\n%s", moved)
 	}
 	if copied := run(sanitized, "VEX_DEEP_COUNT=30000", "VEX_ISOLATE_COPY=1"); copied != moved {
-		t.Errorf("sanitized build with results copied\n--- got\n%s--- want\n%s", copied, moved)
+		reportDiff(t, "sanitized build with results copied", []byte(copied), []byte(moved), nil)
 	}
+	// The heap verifier copies the heaps it adopts from ended isolates,
+	// and then the heap grows on: with the full count, a copy that didn't
+	// keep its arrays in step wrote past their end (#472).
+	if got := run(sanitized, "VEX_GC_STRESS=400000", "VEX_GC_VERIFY=1"); got != string(want) {
+		t.Errorf("sanitized build under VEX_GC_STRESS and VEX_GC_VERIFY\n--- got\n%s--- want\n%s", got, want)
+	}
+	t.Logf("the sanitized build ran under VEX_GC_STRESS and VEX_GC_VERIFY")
 }

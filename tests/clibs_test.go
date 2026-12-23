@@ -95,7 +95,7 @@ func checkCExample(t *testing.T, name, exe string, args ...string) {
 			return
 		}
 		if !bytes.Equal(got, want) {
-			t.Errorf("%v output differs from %s.out\n--- got\n%s--- want\n%s", env, name, got, want)
+			reportDiff(t, fmt.Sprintf("%v output differs from %s.out", env, name), got, want, nil)
 		}
 	}
 }

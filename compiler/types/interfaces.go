@@ -107,7 +107,7 @@ func (c *checker) ifaceBodies(i *Interface) {
 func (c *checker) genericIfaceInst(te *ast.NamedType, g *genericIface, args []Type) Type {
 	params := c.ifaceParams(g)
 	if len(args) != len(params) {
-		c.errorAt(te, "", "%s takes %s, found %d", te.Name, plural(len(params), "type argument"), len(args))
+		c.errorAt(te, c.hiddenTypeHint(te, takesTypeArgs(len(args)), ""), "%s takes %s, found %d", te.Name, plural(len(params), "type argument"), len(args))
 		return Invalid
 	}
 	for n, p := range params {
@@ -629,7 +629,13 @@ func convertible(want, got Type) bool {
 		return ok && Identical(w.Key, g.Key) && elemConverts(w.Value, g.Value)
 	case *Optional:
 		g, ok := got.(*Optional)
-		return ok && elemConverts(w.Elem, g.Elem)
+		switch {
+		case !ok || optDepth(want) < optDepth(got):
+			return false
+		case optDepth(want) > optDepth(got):
+			return elemConverts(w.Elem, got)
+		}
+		return elemConverts(w.Elem, g.Elem)
 	}
 	return false
 }
@@ -641,10 +647,10 @@ func elemConverts(want, got Type) bool {
 		return true
 	}
 	if o, ok := want.(*Optional); ok {
-		if g, ok := got.(*Optional); ok {
+		if g, ok := got.(*Optional); ok && optDepth(want) == optDepth(got) {
 			return elemConverts(o.Elem, g.Elem)
 		}
-		return elemConverts(o.Elem, got)
+		return optDepth(want) > optDepth(got) && elemConverts(o.Elem, got)
 	}
 	return convertible(want, got)
 }
@@ -883,7 +889,7 @@ func (c *checker) substType(t Type, bound map[*TypeParam]Type) Type {
 	case *Set:
 		return &Set{Elem: c.substType(t.Elem, bound)}
 	case *Optional:
-		return optionalOf(c.substType(t.Elem, bound))
+		return &Optional{Elem: c.substType(t.Elem, bound)}
 	case *Future:
 		return &Future{Elem: c.substType(t.Elem, bound), Throws: t.Throws}
 	case *Channel:

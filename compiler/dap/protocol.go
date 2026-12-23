@@ -5,6 +5,7 @@ package dap
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,7 +30,8 @@ type message struct {
 
 // Reads messages framed with a `Content-Length` header.
 type reader struct {
-	r *bufio.Reader
+	r     *bufio.Reader
+	trace *tracer
 }
 
 // Returns the next message, or [io.EOF] when the stream ends.
@@ -49,6 +51,7 @@ func (r *reader) read() (*message, error) {
 	if _, err := io.ReadFull(r.r, body); err != nil {
 		return nil, err
 	}
+	r.trace.log("editor->vex", oneLine(body))
 	var m message
 	if err := json.Unmarshal(body, &m); err != nil {
 		return nil, fmt.Errorf("bad message: %v", err)
@@ -56,13 +59,24 @@ func (r *reader) read() (*message, error) {
 	return &m, nil
 }
 
+// Returns the JSON [body] without line breaks, so it takes one line of a
+// trace.
+func oneLine(body []byte) string {
+	var b bytes.Buffer
+	if json.Compact(&b, body) != nil {
+		return strconv.Quote(string(body))
+	}
+	return b.String()
+}
+
 // Writes messages framed with a `Content-Length` header, numbering them.
 // It is safe to use from several goroutines.
 type writer struct {
-	mu  sync.Mutex
-	w   io.Writer
-	seq int
-	err error
+	mu    sync.Mutex
+	w     io.Writer
+	seq   int
+	err   error
+	trace *tracer
 }
 
 // Writes the response to [req]: its [body], or the failure [msg] when
@@ -100,6 +114,7 @@ func (w *writer) write(m map[string]any) {
 		w.err = err
 		return
 	}
+	w.trace.log("vex->editor", string(body))
 	if _, err := fmt.Fprintf(w.w, "Content-Length: %d\r\n\r\n%s", len(body), body); err != nil {
 		w.err = err
 	}

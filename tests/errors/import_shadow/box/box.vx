@@ -1,0 +1,24 @@
+pub struct Box<T> {
+    pub v: T
+}
+
+pub struct Tag {
+    pub name: string
+}
+
+pub enum Slot<T> {
+    empty
+    full(value: T)
+}
+
+pub enum Mode { on, off }
+
+pub interface Shape {
+    fn area() -> int
+}
+
+pub fn make() -> int => 1
+
+pub struct Note {
+    pub text: string
+}

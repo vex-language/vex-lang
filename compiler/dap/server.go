@@ -26,20 +26,27 @@ type Options struct {
 
 	// The lldb to run; by default $VEX_LLDB, then lldb on the PATH.
 	LLDB string
+
+	// Where to log every message between the editor, the adapter and lldb;
+	// nil logs nothing.
+	Trace io.Writer
 }
 
 // Runs the debug adapter, reading requests from [in] and writing responses
 // and events to [out], until the editor disconnects or [in] ends.
 func Serve(in io.Reader, out io.Writer, opts Options) error {
-	s := &session{opts: opts, w: &writer{w: out}, breakpoints: map[string][]int{}}
+	trace := newTracer(opts.Trace)
+	s := &session{opts: opts, trace: trace, w: &writer{w: out, trace: trace}, breakpoints: map[string][]int{}}
 	defer s.shutdown()
-	r := &reader{r: bufio.NewReader(in)}
+	r := &reader{r: bufio.NewReader(in), trace: trace}
 	for {
 		m, err := r.read()
 		if err == io.EOF {
+			trace.log("vex", "the editor closed the connection")
 			return nil
 		}
 		if err != nil {
+			trace.log("vex", "can't read from the editor: "+err.Error())
 			return err
 		}
 		if m.Type != "request" {
@@ -53,8 +60,9 @@ func Serve(in io.Reader, out io.Writer, opts Options) error {
 
 // The state of one debugging session.
 type session struct {
-	opts Options
-	w    *writer
+	opts  Options
+	w     *writer
+	trace *tracer
 
 	// The temporary folder that holds the build and lldb's files.
 	dir  string
@@ -227,7 +235,7 @@ func (s *session) handleLaunch(m *message) {
 		s.w.respond(m, nil, err.Error())
 		return
 	}
-	db, err := startLLDB(path, dir)
+	db, err := startLLDB(path, dir, s.trace)
 	if err != nil {
 		s.w.respond(m, nil, err.Error())
 		return
@@ -333,7 +341,10 @@ func (s *session) whileStopped(fn func()) {
 	pid := s.pid
 	s.mu.Unlock()
 	if first {
-		interrupt(pid)
+		s.trace.log("vex", fmt.Sprintf("interrupting process %d to reach lldb", pid))
+		if err := interrupt(pid); err != nil {
+			s.trace.log("vex", err.Error())
+		}
 	}
 }
 
@@ -497,6 +508,7 @@ func (s *session) handlePause(m *message) {
 	}
 	s.mu.Unlock()
 	if running {
+		s.trace.log("vex", fmt.Sprintf("interrupting process %d to pause it", pid))
 		if err := interrupt(pid); err != nil {
 			s.w.respond(m, nil, err.Error())
 			return

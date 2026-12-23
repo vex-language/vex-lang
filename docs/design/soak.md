@@ -58,6 +58,7 @@ A lane is one platform running one workload. Each scheduled run gives every lane
 
 - **Full suite:** `go test -count=1 ./...` with the same setup as the platform's job in `ci.yml`, repeated. Soak lanes never set `SQLITE_ALONE` (flake ledger row 62): SQLite runs under full load there.
 - **GC stress + verify:** the suite with `VEX_GC_STRESS=1` and `VEX_GC_VERIFY=1`, as `stress-nightly.yml` runs it.
+  No memory check runs with `VEX_GC_VERIFY` on, neither a memory plateau (rule 5) nor `TestMemoryGoesBack`: the verifier keeps its copy buffers at the heap's peak for the thread's life (#472), so resident memory under it never falls back.
 - **Sanitizers:** the flags of `stress-nightly.yml`. TSan runs the concurrency examples, as `ci.yml` does. Both stay on Linux, where they are supported for the runtime today.
 - **Fuzz:** the six targets of `fuzz-nightly.yml` in two jobs of three, each target for a third of the job. Each target's corpus folder (the target's own folder under `$(go env GOCACHE)/fuzz`, not the whole fuzz cache, since three targets share a job) is saved under its own key, `soak-corpus-<Target>-<run id>`, and restored by the prefix `soak-corpus-<Target>-`, as `fuzz-nightly.yml` keys its caches per target. One target's corpus never overwrites another's, and each grows all week.
 - **Generated programs:** `TestGeneratedPrograms` and the mutants of `differential-nightly.yml`, with a new seed range each round, so the week covers well over the nightly's 10,000 programs.

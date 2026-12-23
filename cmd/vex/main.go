@@ -335,7 +335,7 @@ func init() {
 		{"doc", "[path] [name]", "Show or write the API documentation", runDoc, docHelp},
 		{"doctor", "[-v]", "Check the tools Vex builds with", runDoctor, doctorHelp},
 		{"lsp", "", "Run the language server for editors", runLSP, lspHelp},
-		{"dap", "", "Run the debug adapter for editors", runDAP, dapHelp},
+		{"dap", "[--trace <file | stderr>]", "Run the debug adapter for editors", runDAP, dapHelp},
 		{"ast", "<file>", "Print the syntax tree of a source file", runAST, ""},
 		{"tokens", "<file>", "Print the tokens of a source file", runTokens, ""},
 		{"version", "", "Print the Vex version", runVersion, ""},

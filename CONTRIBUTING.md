@@ -60,6 +60,15 @@ A change to the runtime, code generation or the collector also passes its tests 
 
 Other labels sort pull requests and issues: `area: runtime`, `area: gc`, `area: compiler`, `area: ci`, `area: editors`, `platform: windows`, `platform: android`, `platform: ios`, and `P0` or `P1` for the most urgent bugs.
 
+## Bots
+
+- **Labeler**: labels each pull request by the paths it changes (`.github/labeler.yml`), and adds `needs audit` when it is opened. `area: gc` is added by hand.
+- **Dependabot**: weekly updates of GitHub Actions, Go modules, the VS Code extension's npm packages and the JetBrains plugin's Gradle build, labelled `dependencies`, with minor and patch updates grouped.
+- **CodeQL**: analyzes the Go code and the C runtime and standard library every week and on each pull request; results are in the Security tab.
+- **Welcome**: a short note on a contributor's first issue and first pull request.
+- GitHub runs `pull_request_target` workflows only when the repository's Actions policy 39311 lists them (labeler, welcome, autosubmit and post-merge-ci). A new one is added to that policy by an admin, after audit.
+- Security: secret scanning blocks pushes that contain secrets, and vulnerabilities can be reported privately from the Security tab.
+
 ## Code style
 
 - Go code is formatted with `gofmt`, Vex code with `vex fmt`.

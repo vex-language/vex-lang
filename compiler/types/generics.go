@@ -169,7 +169,7 @@ func typeArgCount(params []*TypeParam) string {
 // too many are written for [callee].
 func (c *checker) withDefaults(params []*TypeParam, args []Type, at ast.Node, callee string) []Type {
 	if len(args) < requiredParams(params) || len(args) > len(params) {
-		c.errorAt(at, "", "%s takes %s, found %d", callee, typeArgCount(params), len(args))
+		c.errorAt(at, c.typeArgsHint(at, callee, len(args)), "%s takes %s, found %d", callee, typeArgCount(params), len(args))
 		return nil
 	}
 	out := slices.Clone(args)
@@ -1034,6 +1034,7 @@ func (c *checker) inferBound(e *ast.CallExpr, b *binding, slots []slot, result, 
 		}
 		args[i] = t
 	}
+	c.noteInferred(e, params, args, result)
 	return args
 }
 
@@ -1372,7 +1373,7 @@ func (b *binding) subst(t Type) Type {
 		return nil
 	case *Optional:
 		if e := b.subst(t.Elem); e != nil {
-			return optionalOf(e)
+			return &Optional{Elem: e}
 		}
 		return nil
 	case *Future:

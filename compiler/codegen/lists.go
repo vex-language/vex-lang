@@ -222,7 +222,7 @@ func (g *gen) convert(to, from types.Type, x string) string {
 	switch t := to.(type) {
 	case *types.Optional:
 		f, ok := from.(*types.Optional)
-		if !ok {
+		if !ok || optDepth(t) > optDepth(f) {
 			return wrapOpt(t, g.convert(t.Elem, from, x))
 		}
 		tmp := g.temp()
