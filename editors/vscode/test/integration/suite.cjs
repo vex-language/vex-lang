@@ -162,14 +162,22 @@ test("shows the signature of a call", async () => {
 test("offers a quick fix", async () => {
   const editor = await vscode.window.showTextDocument(main);
   await editor.edit((e) => e.insert(main.lineAt(15).range.end, '\n    println(gret("x"))'));
-  const diagnostics = await until("the misspelled name", () => {
-    const d = vscode.languages.getDiagnostics(main.uri);
-    return d.length > 0 ? d : undefined;
-  });
-  const actions = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", main.uri, diagnostics[0].range);
-  assert.ok(actions.some((a) => a.title === "Change to 'greet'"), `the fix is offered, got ${actions.map((a) => a.title)}`);
-  await vscode.commands.executeCommand("undo");
-  await until("diagnostics to clear", () => vscode.languages.getDiagnostics(main.uri).length === 0);
+  try {
+    const diagnostics = await until("the misspelled name", () => {
+      const d = vscode.languages.getDiagnostics(main.uri);
+      return d.length > 0 ? d : undefined;
+    });
+    // Only quick fixes, and asked again until the server has analyzed the
+    // edit: the editor may offer actions of its own, and answer first.
+    const actions = await until("the quick fix", async () => {
+      const a = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", main.uri, diagnostics[0].range, vscode.CodeActionKind.QuickFix.value);
+      return a && a.some((x) => x.title === "Change to 'greet'") ? a : undefined;
+    });
+    assert.ok(actions.length > 0);
+  } finally {
+    await vscode.commands.executeCommand("undo");
+    await until("diagnostics to clear", () => vscode.languages.getDiagnostics(main.uri).length === 0);
+  }
 }, true);
 
 test("offers snippets", async () => {
