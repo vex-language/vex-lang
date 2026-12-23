@@ -6,10 +6,12 @@
 #   tools/soak/longrun.sh <vex> <seconds> <out-folder>
 #
 # Each program prints "sample <heapBytes> <liveBytes> <work>" every
-# SOAK_SAMPLE_SECONDS (default 300); at each one this script also reads the
-# process's resident memory (private bytes on Windows) and appends to
-# <out-folder>/samples.csv the lines "unix,program,metric,value" with the
-# metrics mem_kb, heap_bytes and live_bytes. Each program's output goes to
+# SOAK_SAMPLE_SECONDS (default 300), and right after it, between rounds and
+# after a collection, "quiet ..." with the same fields; at each line this
+# script also reads the process's resident memory (private bytes on
+# Windows) and appends to <out-folder>/samples.csv the lines
+# "unix,program,metric,value" with the metrics mem_kb, heap_bytes and
+# live_bytes, or mem_kb.quiet, heap_bytes.quiet and live_bytes.quiet. Each program's output goes to
 # <out-folder>/<program>.log. Exits non-zero if a program fails or stops
 # before its time.
 set -u
@@ -52,13 +54,17 @@ watch() {
 	pid=$!
 	echo "$pid" >"$out/$p.pid"
 	tail -n +1 -F "$out/$p.log" 2>/dev/null | while read -r word heap live _; do
-		[ "$word" = sample ] || continue
+		case $word in
+		sample) suffix= ;;
+		quiet) suffix=.quiet ;;
+		*) continue ;;
+		esac
 		now=$(date +%s)
 		# The last sample can come after the program has exited.
 		kb=$(mem_kb "$pid") || continue
 		[ -n "$kb" ] || continue
-		printf '%s,%s,mem_kb,%s\n%s,%s,heap_bytes,%s\n%s,%s,live_bytes,%s\n' \
-			"$now" "$p" "$kb" "$now" "$p" "$heap" "$now" "$p" "$live" >>"$out/samples.csv"
+		printf '%s,%s,mem_kb%s,%s\n%s,%s,heap_bytes%s,%s\n%s,%s,live_bytes%s,%s\n' \
+			"$now" "$p" "$suffix" "$kb" "$now" "$p" "$suffix" "$heap" "$now" "$p" "$suffix" "$live" >>"$out/samples.csv"
 	done &
 	tailer=$!
 	wait "$pid"

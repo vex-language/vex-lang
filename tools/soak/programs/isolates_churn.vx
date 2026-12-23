@@ -69,6 +69,12 @@ fn main() {
             let s = runtime.stats()
             println("sample {s.heapBytes} {s.liveBytes} {messages}")
             os.stdout.flush()
+            // Between rounds and after a collection: the quiet sample the
+            // plateau check reads, free of a round's own garbage.
+            runtime.collect()
+            let q = runtime.stats()
+            println("quiet {q.heapBytes} {q.liveBytes} {messages}")
+            os.stdout.flush()
             next += every
         }
         let n = 200

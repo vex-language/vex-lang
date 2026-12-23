@@ -64,31 +64,66 @@ func (w Window) bounds(first, last int64) (int64, int64) {
 	return from, to
 }
 
-// A PlateauResult is the check of one program's metric.
+// A PlateauResult is the check of one program's counter, such as its
+// resident memory or one of its GC heap counters.
 type PlateauResult struct {
-	Program, Metric       string
-	EarlyPeak, LatePeak   float64
+	Program, Metric string
+
+	// Stat names what the plateau compares: "p25 quiet", the 25th
+	// percentile of the samples taken between rounds after a collection,
+	// or "median", for a program without them.
+	Stat                      string
+	EarlyPlateau, LatePlateau float64
+	Growth                    float64 // percent
+	PlateauBreach             bool
+
+	// The 95th percentile of the samples taken under load, for footprint
+	// growth.
+	EarlyP95, LateP95 float64
+	FootprintBreach   bool
+
 	EarlyCount, LateCount int
-	Growth                float64 // percent
-	Breach                bool
 }
 
 // minSamples is the fewest samples a window may hold: a window with fewer
 // can't be checked, and that is an error, never a pass.
 const minSamples = 6
 
+// footprintRatio is how much the late window's 95th percentile may exceed
+// the early one's before footprint growth is reported.
+const footprintRatio = 1.25
+
 // bytesOf returns a metric's value in bytes.
 func bytesOf(metric string, v float64) float64 {
-	if strings.HasSuffix(metric, "_kb") {
+	if strings.HasSuffix(strings.TrimSuffix(metric, quietSuffix), "_kb") {
 		return v * 1024
 	}
 	return v
 }
 
-// CheckPlateau compares, for each program and metric, the peak in the late
-// window with the peak in the early one. Growth is a breach when it is over
-// [bound] percent and also over [floor] bytes, so a small live set, where a
-// few kilobytes are many percent, can't breach on noise.
+// quietSuffix marks a metric sampled between rounds after a collection.
+const quietSuffix = ".quiet"
+
+// percentile returns the [q]th percentile of [v], by nearest rank.
+func percentile(v []float64, q float64) float64 {
+	s := append([]float64(nil), v...)
+	sort.Float64s(s)
+	k := int(q/100*float64(len(s))+0.999999) - 1
+	return s[max(0, min(k, len(s)-1))]
+}
+
+// CheckPlateau compares, for each program and counter, a late window of
+// samples with an early one of the same length, in two ways (the soak's
+// rule 5):
+//
+//   - plateau: the 25th percentile of the quiet samples, or the median
+//     when a program has none, may grow by at most [bound] percent, and a
+//     growth of [floor] bytes or less is never a breach;
+//   - footprint: the 95th percentile of the samples under load may grow by
+//     at most 25%, beyond the same floor.
+//
+// Percentiles rather than peaks, since a peak depends on which of a
+// round's passing highs a sample happened to land on.
 func CheckPlateau(samples []Sample, early, late Window, bound, floor float64) ([]PlateauResult, error) {
 	if len(samples) == 0 {
 		return nil, errors.New("no samples")
@@ -99,36 +134,50 @@ func CheckPlateau(samples []Sample, early, late Window, bound, floor float64) ([
 	}
 	ef, et := early.bounds(first, last)
 	lf, lt := late.bounds(first, last)
+	if et-ef != lt-lf {
+		return nil, fmt.Errorf("the windows differ in length: early %ds, late %ds", et-ef, lt-lf)
+	}
 	type key struct{ p, m string }
-	res := map[key]*PlateauResult{}
+	type series struct{ early, late []float64 }
+	all := map[key]*series{}
 	for _, s := range samples {
 		k := key{s.Program, s.Metric}
-		r := res[k]
-		if r == nil {
-			r = &PlateauResult{Program: s.Program, Metric: s.Metric}
-			res[k] = r
+		sr := all[k]
+		if sr == nil {
+			sr = &series{}
+			all[k] = sr
 		}
 		if s.At >= ef && s.At <= et {
-			r.EarlyPeak = max(r.EarlyPeak, s.Value)
-			r.EarlyCount++
+			sr.early = append(sr.early, s.Value)
 		}
 		if s.At >= lf && s.At <= lt {
-			r.LatePeak = max(r.LatePeak, s.Value)
-			r.LateCount++
+			sr.late = append(sr.late, s.Value)
 		}
 	}
 	var out []PlateauResult
 	var short []string
-	for _, r := range res {
-		if r.EarlyCount < minSamples || r.LateCount < minSamples {
-			short = append(short, fmt.Sprintf("%s %s (%d early, %d late)", r.Program, r.Metric, r.EarlyCount, r.LateCount))
+	for k, busy := range all {
+		if strings.HasSuffix(k.m, quietSuffix) {
 			continue
 		}
-		if r.EarlyPeak > 0 {
-			r.Growth = (r.LatePeak - r.EarlyPeak) / r.EarlyPeak * 100
+		r := PlateauResult{Program: k.p, Metric: k.m, Stat: "median"}
+		plateau, q := busy, 50.0
+		if quiet := all[key{k.p, k.m + quietSuffix}]; quiet != nil {
+			plateau, q, r.Stat = quiet, 25, "p25 quiet"
 		}
-		r.Breach = r.Growth > bound && bytesOf(r.Metric, r.LatePeak-r.EarlyPeak) > floor
-		out = append(out, *r)
+		r.EarlyCount, r.LateCount = min(len(busy.early), len(plateau.early)), min(len(busy.late), len(plateau.late))
+		if r.EarlyCount < minSamples || r.LateCount < minSamples {
+			short = append(short, fmt.Sprintf("%s %s (%d early, %d late)", k.p, k.m, r.EarlyCount, r.LateCount))
+			continue
+		}
+		r.EarlyPlateau, r.LatePlateau = percentile(plateau.early, q), percentile(plateau.late, q)
+		if r.EarlyPlateau > 0 {
+			r.Growth = (r.LatePlateau - r.EarlyPlateau) / r.EarlyPlateau * 100
+		}
+		r.PlateauBreach = r.Growth > bound && bytesOf(k.m, r.LatePlateau-r.EarlyPlateau) > floor
+		r.EarlyP95, r.LateP95 = percentile(busy.early, 95), percentile(busy.late, 95)
+		r.FootprintBreach = r.LateP95 > r.EarlyP95*footprintRatio && bytesOf(k.m, r.LateP95-r.EarlyP95) > floor
+		out = append(out, r)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Program != out[j].Program {
@@ -202,15 +251,21 @@ func plateauCmd(args []string) error {
 	var recs []Record
 	for _, r := range results {
 		mark := "ok"
-		if r.Breach {
+		if r.PlateauBreach {
 			mark = "BREACH"
 			line := fmt.Sprintf("memory grew past the bound: %s %s", r.Program, r.Metric)
-			ex := fmt.Sprintf("early %s peak %.0f (%d samples), late %s peak %.0f (%d samples), growth %.2f%%, bound %.2f%%\n",
-				*earlyS, r.EarlyPeak, r.EarlyCount, *lateS, r.LatePeak, r.LateCount, r.Growth, *bound)
+			ex := fmt.Sprintf("plateau (%s): early %s %.0f, late %s %.0f, growth %.2f%%, bound %.2f%%, floor %.0f bytes (%d and %d samples)\n",
+				r.Stat, *earlyS, r.EarlyPlateau, *lateS, r.LatePlateau, r.Growth, *bound, *floor, r.EarlyCount, r.LateCount)
 			recs = append(recs, c.record("plateau/"+r.Program, line, ex, false))
 		}
-		fmt.Printf("%-6s %s %s: early peak %.0f, late peak %.0f, growth %.2f%% (bound %.2f%%)\n",
-			mark, r.Program, r.Metric, r.EarlyPeak, r.LatePeak, r.Growth, *bound)
+		if r.FootprintBreach {
+			mark = "BREACH"
+			line := fmt.Sprintf("footprint grew past 1.25x: %s %s", r.Program, r.Metric)
+			ex := fmt.Sprintf("footprint (p95 under load): early %s %.0f, late %s %.0f\n", *earlyS, r.EarlyP95, *lateS, r.LateP95)
+			recs = append(recs, c.record("footprint/"+r.Program, line, ex, false))
+		}
+		fmt.Printf("%-6s %s %s: plateau %s %.0f -> %.0f (%.2f%%), footprint p95 %.0f -> %.0f\n",
+			mark, r.Program, r.Metric, r.Stat, r.EarlyPlateau, r.LatePlateau, r.Growth, r.EarlyP95, r.LateP95)
 	}
 	if checkErr != nil {
 		recs = append(recs, c.record("plateau", "memory samples can't be checked: too few samples", checkErr.Error(), false))

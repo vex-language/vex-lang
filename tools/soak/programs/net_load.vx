@@ -6,7 +6,8 @@
 // ports, even on Windows. Prints a sample line
 // every SOAK_SAMPLE_SECONDS (default 300) and runs for SOAK_SECONDS
 // (default 0: until stopped). A wrong reply stops it with a non-zero
-// status.
+// status. SOAK_PLANT_SLOW_KB_MIN keeps that many KB more each minute, a
+// slow leak for the harness's negative control.
 import "vex:http"
 import "vex:net"
 import "vex:os"
@@ -89,6 +90,9 @@ async fn main() throws {
     let seconds = envInt("SOAK_SECONDS", 0)
     let every = envInt("SOAK_SAMPLE_SECONDS", 300)
     let pause = envInt("SOAK_PAUSE_MS", 200)
+    let leakPerMinute = envInt("SOAK_PLANT_SLOW_KB_MIN", 0)
+    var kept: [Bytes] = []
+    var keptKB = 0
     let echoes = try await net.listen("127.0.0.1", 0)
     let pages = try await net.listen("127.0.0.1", 0)
     let _echoServer = serveEcho(echoes)
@@ -102,6 +106,12 @@ async fn main() throws {
             let s = runtime.stats()
             println("sample {s.heapBytes} {s.liveBytes} {exchanges}")
             os.stdout.flush()
+            // Between rounds and after a collection: the quiet sample the
+            // plateau check reads, free of a round's own garbage.
+            runtime.collect()
+            let q = runtime.stats()
+            println("quiet {q.heapBytes} {q.liveBytes} {exchanges}")
+            os.stdout.flush()
             next += every
         }
         var work: [Future<void, Error>] = []
@@ -112,6 +122,10 @@ async fn main() throws {
         try await all(work)
         exchanges += 16
         round += 1
+        while leakPerMinute > 0 && keptKB < (time.unix() - start) * leakPerMinute / 60 {
+            kept.push(Bytes(count: 1024))
+            keptKB += 1
+        }
         await time.sleep(pause)
     }
     let s = runtime.stats()

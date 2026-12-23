@@ -3,7 +3,9 @@
 // bounded: the table is trimmed to its newest 1,000 rows and the store
 // cycles through 100 keys. Prints a sample line every SOAK_SAMPLE_SECONDS
 // (default 300) and runs for SOAK_SECONDS (default 0: until stopped). A
-// wrong read stops it with a non-zero status.
+// wrong read stops it with a non-zero status. SOAK_PLANT_SPIKES=1 holds 8 MB
+// for one round every 30 seconds and then lets it go: spikes without a
+// leak, for the harness's negative control.
 import "vex:os"
 import "vex:runtime"
 import "vex:sqlite"
@@ -28,6 +30,8 @@ fn main() throws {
     let seconds = envInt("SOAK_SECONDS", 0)
     let every = envInt("SOAK_SAMPLE_SECONDS", 300)
     let pause = envInt("SOAK_PAUSE_MS", 20)
+    let spikes = envInt("SOAK_PLANT_SPIKES", 0) == 1
+    var nextSpike = time.unix() + 30
     guard let dir = os.env("SOAK_DIR"), dir != "" else {
         panic("SOAK_DIR is not set")
     }
@@ -45,6 +49,12 @@ fn main() throws {
         if time.unix() >= next {
             let s = runtime.stats()
             println("sample {s.heapBytes} {s.liveBytes} {operations}")
+            os.stdout.flush()
+            // Between rounds and after a collection: the quiet sample the
+            // plateau check reads, free of a round's own garbage.
+            runtime.collect()
+            let q = runtime.stats()
+            println("quiet {q.heapBytes} {q.liveBytes} {operations}")
             os.stdout.flush()
             next += every
         }
@@ -77,6 +87,11 @@ fn main() throws {
             }
         }
         operations += 64
+        if spikes && time.unix() >= nextSpike {
+            let spike = Bytes(count: 8 << 20)
+            spike[0] = 1
+            nextSpike = time.unix() + 30
+        }
         run(time.sleep(pause))
     }
     let s = runtime.stats()

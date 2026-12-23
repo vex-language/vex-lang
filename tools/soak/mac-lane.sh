@@ -6,9 +6,10 @@
 #   tools/soak/mac-lane.sh <vex> <hours> <out-folder>
 #
 # Memory is sampled every 5 minutes. The check compares each program's
-# peaks over its final 24 hours with those over hours 12 to 24, and a
-# breach is recorded in <out-folder>/records.jsonl for the ledger. Stop it
-# at once with tools/soak/mac-lane.sh stop <out-folder>.
+# final 12 hours with its hours 12 to 24, windows of the same length (the
+# soak's rule 5), and a breach is recorded in <out-folder>/records.jsonl
+# for the ledger. Stop it at once with tools/soak/mac-lane.sh stop
+# <out-folder>.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 
@@ -42,7 +43,7 @@ if [ "$status" -ne 0 ]; then
 		-excerpt "$out/status.txt" -out "$out/records.jsonl"
 fi
 "$tool" plateau -workload long-running -lane long-running-mac -platform macos-arm64 \
-	-samples "$out/samples.csv" -early 12h:24h -late -24h: -bound 5 -out "$out/records.jsonl"
+	-samples "$out/samples.csv" -early 12h:24h -late -12h: -bound 5 -out "$out/records.jsonl"
 plateau=$?
 rm -f "$out/lane.pid"
 [ "$status" -eq 0 ] && [ "$plateau" -eq 0 ]
