@@ -3,7 +3,9 @@
 // round also starts short-lived isolates. State stays bounded: every
 // round's results are read before the next. Prints a sample line every
 // SOAK_SAMPLE_SECONDS (default 300) and runs for SOAK_SECONDS (default 0:
-// until stopped). A wrong answer stops it with a non-zero status.
+// until stopped). A wrong answer stops it with a non-zero status. With
+// SOAK_PLANT_LEAK=1 it keeps 64 KB more each round, for the harness's
+// negative control.
 import "vex:isolate"
 import "vex:os"
 import "vex:runtime"
@@ -47,6 +49,8 @@ fn main() {
     let seconds = envInt("SOAK_SECONDS", 0)
     let every = envInt("SOAK_SAMPLE_SECONDS", 300)
     let pause = envInt("SOAK_PAUSE_MS", 50)
+    let leak = envInt("SOAK_PLANT_LEAK", 0) == 1
+    var kept: [Bytes] = []
     let jobs = Channel<Job>()
     let answers = Channel<Answer>()
     for _ in 0..4 {
@@ -108,6 +112,9 @@ fn main() {
             }
         }
         messages += 2 * n + 4
+        if leak {
+            kept.push(Bytes(count: 65536))
+        }
         round += 1
         run(time.sleep(pause))
     }
