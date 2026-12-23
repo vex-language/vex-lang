@@ -821,6 +821,9 @@ func (c *checker) meetsConstraints(p *TypeParam, t Type, at ast.Node, callee str
 	}
 	for _, i := range p.Ifaces {
 		if i.abstract {
+			if !c.coreArgsBound(i, bound, at, callee) {
+				return false
+			}
 			if j, ok := c.substType(i, bound).(*Interface); ok {
 				i = j
 			}
