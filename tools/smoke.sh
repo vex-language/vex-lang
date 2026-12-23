@@ -16,6 +16,7 @@ set -u
 [ $# -eq 1 ] || { echo "usage: $0 <sdk-archive | sdk-folder>" >&2; exit 2; }
 [ -e "$1" ] || { echo "smoke: $1 doesn't exist" >&2; exit 2; }
 src=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+tools=$(cd "$(dirname "$0")" && pwd)
 
 root=$(mktemp -d "${TMPDIR:-/tmp}/vex-smoke.XXXXXX") || exit 2
 trap 'rm -rf "$root"' EXIT
@@ -116,8 +117,7 @@ install_sdk() {
 		fi
 	else
 		case $src in
-		*.zip) unzip -q "$src" -d "$unpack" || die "can't unpack $src" ;;
-		*.tar.xz) tar -xJf "$src" -C "$unpack" || die "can't unpack $src" ;;
+		*.zip | *.tar.xz) "$tools/sdk/unpack.sh" "$src" "$unpack" || die "can't unpack $src" ;;
 		*) die "$src is neither a .tar.xz, a .zip nor a folder" ;;
 		esac
 	fi
