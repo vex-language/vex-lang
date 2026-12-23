@@ -64,4 +64,10 @@ func TestIsolateDeepValues(t *testing.T) {
 	if copied := run(sanitized, "VEX_DEEP_COUNT=30000", "VEX_ISOLATE_COPY=1"); copied != moved {
 		t.Errorf("sanitized build with results copied\n--- got\n%s--- want\n%s", copied, moved)
 	}
+	// The heap verifier copies the heaps it adopts from ended isolates,
+	// and then the heap grows on: with the full count, a copy that didn't
+	// keep its arrays in step wrote past their end (#472).
+	if got := run(sanitized, "VEX_GC_STRESS=400000", "VEX_GC_VERIFY=1"); got != string(want) {
+		t.Errorf("sanitized build under VEX_GC_STRESS and VEX_GC_VERIFY\n--- got\n%s--- want\n%s", got, want)
+	}
 }
