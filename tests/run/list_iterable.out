@@ -1,0 +1,27 @@
+-- arguments
+6
+9
+0
+15 -1
+-- results and declarations
+ann bo 
+[21, 31]
+[10, 20] [30]
+0:10 1:20 2:30 
+3
+6
+13.0
+-- the list itself, not a copy
+6
+-- leaving a loop early
+10 
+-- type parameters
+4 3
+[2, 4, 6]
+a 2
+none
+HI
+21
+AB
+-- lists keep their own methods
+[3, 6, 9] 2
