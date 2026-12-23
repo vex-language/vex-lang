@@ -45,7 +45,7 @@ jobs:
           for t in android-arm64 android-armv7 android-x64; do
             tools/android-openssl.sh $t dist/android-openssl/$t
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android-openssl
           path: dist/android-openssl
@@ -141,7 +141,7 @@ jobs:
       - name: Smoke-test the archive
         if: matrix.target != 'windows-x64' && matrix.target != 'macos-x64'
         run: tools/smoke.sh dist/vex-sdk-*-${{ matrix.target }}.tar.xz
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sdk-${{ matrix.target }}
           path: |
@@ -167,13 +167,13 @@ jobs:
           path: dist
       - name: Add each Linux SDK's sysroot to the other
         run: tools/sdk/add-sysroots.sh dist/vex-sdk-*-linux-x64.tar.xz dist/vex-sdk-*-linux-arm64.tar.xz
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sdk-linux-x64
           path: dist/vex-sdk-*-linux-x64.tar.xz
           if-no-files-found: error
           overwrite: true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sdk-linux-arm64
           path: dist/vex-sdk-*-linux-arm64.tar.xz
@@ -261,7 +261,7 @@ jobs:
           echo "$MINISIGN_KEY" > "$RUNNER_TEMP/minisign.key"
           echo "$MINISIGN_PASSWORD" | minisign -S -s "$RUNNER_TEMP/minisign.key" -m SHA256SUMS
           rm "$RUNNER_TEMP/minisign.key"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sdk-release
           path: dist/*

@@ -72,7 +72,7 @@ jobs:
           find crashers -type f
       - name: Upload the crashing inputs and log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-${{ matrix.target }}
           path: |

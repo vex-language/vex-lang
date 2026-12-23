@@ -48,13 +48,13 @@ jobs:
           echo "asan test step: $(( $(date +%s) - STARTED )) s" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload the log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: asan-log
           path: stress.log
       - name: Upload the output of failed tests
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-output-${{ github.job }}-${{ strategy.job-index }}
           path: ${{ github.workspace }}/test-artifacts
@@ -87,13 +87,13 @@ jobs:
           echo "tsan test step: $(( $(date +%s) - STARTED )) s" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload the log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tsan-log
           path: stress.log
       - name: Upload the output of failed tests
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-output-${{ github.job }}-${{ strategy.job-index }}
           path: ${{ github.workspace }}/test-artifacts
@@ -130,13 +130,13 @@ jobs:
           echo "gc-stress test step on ${{ matrix.os }}: $(( $(date +%s) - STARTED )) s" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload the log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gc-stress-log-${{ matrix.os }}
           path: stress.log
       - name: Upload the output of failed tests
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-output-${{ github.job }}-${{ strategy.job-index }}
           path: ${{ github.workspace }}/test-artifacts
