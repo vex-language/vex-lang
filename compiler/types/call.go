@@ -648,7 +648,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 				}
 			}
 		}
-		c.errorAt(m.Name, c.narrowHint(m.X, hint), "%s has no method '%s'", recv, name)
+		c.errorAt(m.Name, c.chainHint(m, recv, c.narrowHint(m.X, hint)), "%s has no method '%s'", recv, name)
 		return Invalid
 	}
 	if len(e.TypeArgs) > 0 && name != "cast" && builtinGeneric(recv, name) {
@@ -687,11 +687,11 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 			return Invalid
 		}
 		if hint := mapMethodHint(recv, name); hint != "" {
-			c.errorAt(m.Name, hint, "%s has no method '%s'", recv, name)
+			c.errorAt(m.Name, c.chainHint(m, recv, hint), "%s has no method '%s'", recv, name)
 		} else if name == "len" || name == "keys" || name == "values" || name == "entries" || name == "first" || name == "last" || name == "isEmpty" || name == "isFrozen" || name == "graphemeCount" || name == "isCancelled" || name == "isDone" || name == "stream" || name == "isClosed" {
 			c.errorAt(m.Name, "write it without (): ."+name, "%s is a property, not a method", name)
 		} else {
-			c.errorAt(m.Name, didYouMean(name, builtinMemberNames(recv)), "%s has no method '%s'", recv, name)
+			c.errorAt(m.Name, c.chainHint(m, recv, didYouMean(name, builtinMemberNames(recv))), "%s has no method '%s'", recv, name)
 		}
 		return Invalid
 	}

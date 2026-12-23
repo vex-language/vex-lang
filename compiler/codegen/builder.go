@@ -209,8 +209,8 @@ func (g *gen) elemValue(x ast.Expr, t types.Type, name string) int {
 	g.line("if (%s) {", present(o, tmp))
 	g.ind++
 	v := unwrap(o, tmp)
-	if want, ok := t.(*types.Optional); ok {
-		v = wrapOpt(want, v)
+	if optDepth(t) > optDepth(o.Elem) {
+		v = g.convert(t, o.Elem, v)
 	}
 	g.line("%s = %s;", decl(t, name), v)
 	return 1

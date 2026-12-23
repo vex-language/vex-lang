@@ -973,7 +973,6 @@ func TestErrors(t *testing.T) {
 		{"closure default", "fn main() {\n let f = fn(x = 1) {}\n}", "2:15", "closure parameters can't have default values", ""},
 		{"closure without body", "fn main() {\n let f = fn(x)\n}", "2:15", "expected '{' or '=>' to start the closure body, found end of line", ""},
 		{"unclosed block", "fn main() {\n f()", "1:11", "unclosed block", "add a matching }"},
-		{"double optional", "fn f(x: int??) {}", "1:12", "a type can only be optional once", "one ? is enough"},
 		{"throws after result", "fn f() -> int throws { return 1 }", "1:15", "throws comes before ->", "write fn f(...) throws -> ..."},
 		{"throw without value", "fn f() throws {\n throw\n}", "2:2", "throw needs an error to throw", `e.g. throw Error("file not found")`},
 		{"catch with try?", "fn main() {\n let n = try? f() catch { 0 }\n}", "2:19", "try? gives nil on an error, so it can't have a catch", "use try ... catch, or try? on its own"},

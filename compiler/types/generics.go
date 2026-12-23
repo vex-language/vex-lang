@@ -1034,6 +1034,7 @@ func (c *checker) inferBound(e *ast.CallExpr, b *binding, slots []slot, result, 
 		}
 		args[i] = t
 	}
+	c.noteInferred(e, params, args, result)
 	return args
 }
 
@@ -1372,7 +1373,7 @@ func (b *binding) subst(t Type) Type {
 		return nil
 	case *Optional:
 		if e := b.subst(t.Elem); e != nil {
-			return optionalOf(e)
+			return &Optional{Elem: e}
 		}
 		return nil
 	case *Future:

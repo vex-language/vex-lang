@@ -44,6 +44,14 @@ The issue and the rc.1 notes name a list's `removeLast`, but lists have no `remo
 4. **One level on purpose: `?v` in a literal.** `[?a, ?b]` adds each value only when it is present. For a `[int?]` list, `?v` with `v: int?` keeps meaning "skip it when nil", not "always add, maybe as nil". `elemValue` keeps one level of `want`, explicitly rather than through `optionalOf`, so this is the only remaining collapse and it is documented.
 5. **Map values stay non-optional.** V-106 is unchanged. `m[k]` stays `V?`, and storing an optional is still an error with its current hint.
 
+### Choices made while building
+
+1. `try?` and `?.` flatten in ordinary code, so `try? f()` and `a?.b` of an already optional value stay one level, as in Swift. A step on a type parameter keeps its level in every instance of the generic, and so does a nil beside a `T` in a list literal; otherwise `get<T>(h) -> T? => h?.v` would give a present nil for a missing `h`. This isn't the "two rules for one type" that section 9 rejects: it is decided by each expression as written, not by the type, and every `T??` still means the same thing wherever it appears.
+2. `?? return`, `?? throw`, `?? break` and `?? continue` on a marked value (section 5) warn like a non-optional default.
+3. Record fields carry the mark one by one, so an annotated value beside an inferred one doesn't warn.
+4. Warnings are also reported from checks of generic instances.
+5. `first`, `last`, `find`, `pop` and `receive` on a list or channel whose elements have one optional don't warn: the second level is the read's own, as it was before nesting.
+
 ### What a `T??` value can do
 
 The operators work one level at a time, as they do on `T?`:
@@ -71,7 +79,8 @@ With nesting, `Iterator<T>.next() -> T?` is `T??` for an optional `T`, and the o
 | Code | Today | 1.0 |
 |---|---|---|
 | `fn wrap<T>(x: T) -> T?`, `wrap<int?>(nil)` (written `T`) | `int?` | `int??` |
-| `let b = Box(v: m)`, `struct Box<T> { v: T? }`, `m: int?` (`T = int?` inferred) | `b.v` is `int?` | `b.v` is `int??`. **Silent** for nil tests on `b.v`. Warned (section 5) |
+| `Bare(v: m).get()` with `m: int?`, `struct Bare<T> { v: T }` with `fn get() -> T? => v` (`T = int?` inferred) | `int?` | `int??`. **Silent** for nil tests. Warned (section 5) |
+| `let b = Box(v: xs.first)`, `struct Box<T> { v: T? }`, `xs: [int?]` (`T = int?` inferred) | `b.v` is `int?` | `b.v` is `int??`. **Silent** for nil tests on `b.v`. Warned (section 5) |
 | `print(wrap(m) ?? 5)`, `m: int?` nil | prints `5` | prints `nil`: `??` unwraps one level, the inner nil is present. **Silent** wherever the result goes to a sink that takes any type. Warned (section 5) |
 | `wrap(m) == nil`, `m: int?`, also through `let r = wrap(m)` with no annotation | `int?`; nil when `m` is nil | `int??`; present, holding nil, when `m` is nil. **Silent**: `== nil` and `if let` give the other answer, with no type error. Warned (section 5) |
 | `random.pick(xs)` with `xs: [int?]` | `int?` | `int??` (empty list vs nil element) |
@@ -113,7 +122,7 @@ A written type argument (`wrap<int?>(m)`) or a declared `T??` variable shows tha
 The checker marks a value as an **inferred-optional result** when it is a `T??` that a call produced and whose outer level comes from a `T` inferred as an optional. The mark follows the value through un-annotated `let` and `var` bindings, through returns of un-annotated functions, and into the fields of a generic struct value made by an inferred call. It also follows a marked value into the elements of an un-annotated list or set literal (`let xs = [wrap(m)]` is `[int??]`) and into the fields of a record (`let r = (a: wrap(m))`). Element reads (`xs[i]`, `xs.first`, `xs.last`, `for x in xs`) and record field reads (`r.a`) carry the mark. Maps need nothing, since their values can't be optional (V-106). An annotation (`let r: int?? = ...`, a declared field or parameter type, a written type argument) clears it. Three uses of a marked value are warned:
 
 1. **Nil tests and unwrapping**, as above (`== nil`, `!= nil`, `if`/`guard`/`while let`), also on a binding: `let r = wrap(m); if r == nil { ... }`.
-2. **Member reads of a generic struct's `T?` field** whose `T` was inferred as an optional: `let b = Box(v: m)` with `struct Box<T> { v: T? }`, then `b.v == nil` or `if let x = b.v`. The hint names the inferred argument: "Box's T is int? here, so b.v is int??".
+2. **Member reads of a generic struct's `T?` field** whose `T` was inferred as an optional: `let b = Box(v: xs.first)` with `struct Box<T> { v: T? }` and `xs: [int?]`, then `b.v == nil` or `if let x = b.v`. The hint names the inferred argument: "Box's T is int? here, so b.v is int??".
 3. **`??` with a non-optional default**: `wrap(m) ?? 5`. The default converts to `T?`, so the result is the inner value, which may be nil, and printing or any other sink that takes any type shows `nil` where it showed `5`. The hint is "write `wrap(m) ?? nil ?? 5` to get 5 for both levels".
 
 ## 6. Documentation
@@ -131,7 +140,7 @@ The checker marks a value as an **inferred-optional result** when it is a `T??` 
 - Because the silent case doesn't show up as a type difference, the branch also lists, for those same files, every generic call that infers an optional type argument. With each one go the marked values it reaches (un-annotated bindings and returns, fields of generic struct values) and every nil test, `let` unwrap, member read of a `T?` field, element read of a list or set literal, record field read, and `??` with a non-optional default applied to them. The list goes into the PR for review, with each site marked as unchanged or adjusted.
 - Error tests for the warning, one per form:
   - `== nil`, `!= nil` and each `let` form on an inferred-optional result, directly and through an un-annotated `let`/`var` and an un-annotated function's return;
-  - a member read of `b.v` for `let b = Box(v: m)`;
+  - a member read of `b.v` for `let b = Box(v: xs.first)`;
   - an element of an un-annotated list literal: `xs[0] == nil` and `if let x = xs.first` for `let xs = [wrap(m)]`, and `for x in xs { if x == nil ... }`, plus the same through a set literal;
   - a record field: `r.a == nil` for `let r = (a: wrap(m))`;
   - `wrap(m) ?? 5`.
