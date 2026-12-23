@@ -46,7 +46,7 @@ func TestIsolateDeepValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := run(exe, "VEX_ISOLATE_COPY=1"); got != string(want) {
-		t.Errorf("with results copied\n--- got\n%s--- want\n%s", got, want)
+		reportDiff(t, "with results copied", []byte(got), want, nil)
 	}
 
 	if runtime.GOOS == "windows" {
@@ -62,6 +62,6 @@ func TestIsolateDeepValues(t *testing.T) {
 		t.Errorf("sanitized build printed\n%s", moved)
 	}
 	if copied := run(sanitized, "VEX_DEEP_COUNT=30000", "VEX_ISOLATE_COPY=1"); copied != moved {
-		t.Errorf("sanitized build with results copied\n--- got\n%s--- want\n%s", copied, moved)
+		reportDiff(t, "sanitized build with results copied", []byte(copied), []byte(moved), nil)
 	}
 }
