@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/vex-language/vex-lang/compiler/cc"
@@ -57,11 +58,14 @@ async fn main() throws {
 	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// VEX_CFLAGS reaches every compile, the release functions' C included:
+	// the check is made in the function called, so it must be built with
+	// it too.
+	t.Setenv("VEX_CFLAGS", strings.Join(flags, " "))
 	c, opts, err := compileProgram(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts.Flags = append(opts.Flags, flags...)
 	exe := filepath.Join(dir, "release")
 	if err := cc.CompileWith(c, exe, opts); err != nil {
 		t.Fatal(err)
