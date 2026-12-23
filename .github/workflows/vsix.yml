@@ -43,7 +43,7 @@ jobs:
           xvfb-run -a npm run test:integration 2>&1 | tee integration.log
           if grep -q '(skipped:' integration.log; then echo "a test was skipped"; exit 1; fi
       - name: Screenshots
-        if: matrix.vscode == 'stable'
+        if: always() && matrix.vscode == 'stable'
         working-directory: editors/vscode
         env:
           VEX_EXTENSION: ${{ runner.temp }}/vsix/extension
@@ -54,7 +54,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x1000x24" node test/shots/run.mjs
           ls -la "$SHOTS"
       - uses: actions/upload-artifact@v4
-        if: matrix.vscode == 'stable'
+        if: always() && matrix.vscode == 'stable'
         with:
           name: shots
           path: ${{ runner.temp }}/shots
