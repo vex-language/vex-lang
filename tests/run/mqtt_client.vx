@@ -298,11 +298,15 @@ async fn statuses(c: mqtt.Client, into: [string]) {
 
 async fn main() throws {
     let broker = Broker(listener: try await net.listen("127.0.0.1", 0))
+    // The broker runs in this process, so on a machine starved 18 to 37
+    // times over it can't answer a connect within the default 30 s; the
+    // clients wait 5 minutes instead.
+    let patience = 300000
     let server = broker.serve()
     let port = broker.listener.address.port
 
     // Credentials the broker refuses.
-    let wrong = mqtt.Client(host: "127.0.0.1", port: port, clientId: "wrong", username: "u", password: "guess")
+    let wrong = mqtt.Client(host: "127.0.0.1", port: port, clientId: "wrong", username: "u", password: "guess", timeoutMs: patience)
     try await wrong.connect() catch e {
         println("wrong password: {e}")
     }
@@ -310,8 +314,9 @@ async fn main() throws {
         println("publish before connecting: {e}")
     }
 
-    // A publisher leaves a retained message before anyone subscribes.
-    let publisher = mqtt.Client(host: "127.0.0.1", port: port, clientId: "pub", username: "u", password: "secret")
+    // A publisher leaves a retained message before anyone subscribes. No
+    // pings, like the subscriber below, so a starved run can't reconnect it.
+    let publisher = mqtt.Client(host: "127.0.0.1", port: port, clientId: "pub", username: "u", password: "secret", keepAlive: 0, timeoutMs: patience)
     try await publisher.connect()
     println("publisher connected: {publisher.isConnected}, session present: {publisher.sessionPresent}")
     try await publisher.publish("sensors/temp", "21".toBytes(), qos: 1, retain: true)
@@ -319,7 +324,7 @@ async fn main() throws {
     // A subscriber gets the retained message, then QoS 0, 1 and 2.
     // No pings, so a starved run can't reconnect it (and these steps take
     // no longer than its default keep-alive otherwise).
-    let sub = mqtt.Client(host: "127.0.0.1", port: port, clientId: "sub", keepAlive: 0)
+    let sub = mqtt.Client(host: "127.0.0.1", port: port, clientId: "sub", keepAlive: 0, timeoutMs: patience)
     try await sub.connect()
     var got: [string] = []
     let reading = collect(sub, got)
@@ -362,7 +367,7 @@ async fn main() throws {
     await until("the raw client's will") { got.len >= 7 }
 
     broker.corrupt.insert("bad")
-    let bad = mqtt.Client(host: "127.0.0.1", port: port, clientId: "bad", reconnect: false, will: mqtt.Message(topic: "status/bad", payload: "lost".toBytes(), qos: 1))
+    let bad = mqtt.Client(host: "127.0.0.1", port: port, clientId: "bad", reconnect: false, will: mqtt.Message(topic: "status/bad", payload: "lost".toBytes(), qos: 1), timeoutMs: patience)
     var badStatus: [string] = []
     let badWatch = statuses(bad, badStatus)
     try await bad.connect()
@@ -375,7 +380,7 @@ async fn main() throws {
     }
 
     // A clean disconnect sends no will.
-    let polite = mqtt.Client(host: "127.0.0.1", port: port, clientId: "polite", will: mqtt.Message(topic: "status/polite", payload: "unseen".toBytes()))
+    let polite = mqtt.Client(host: "127.0.0.1", port: port, clientId: "polite", will: mqtt.Message(topic: "status/polite", payload: "unseen".toBytes()), timeoutMs: patience)
     try await polite.connect()
     await polite.disconnect()
     await polite.disconnect()
@@ -385,7 +390,7 @@ async fn main() throws {
     // machine doesn't count as lost. The wait has a lower bound only, as
     // load can delay a ping but can't send it early. The client stops as
     // soon as it is back, so no later ping races a slow broker.
-    let pinger = mqtt.Client(host: "127.0.0.1", port: port, clientId: "pinger", keepAlive: 3)
+    let pinger = mqtt.Client(host: "127.0.0.1", port: port, clientId: "pinger", keepAlive: 3, timeoutMs: patience)
     var pingStatus: [string] = []
     let pingWatch = statuses(pinger, pingStatus)
     // Timed from before connect(): a starved task resumes from connect()
@@ -404,7 +409,7 @@ async fn main() throws {
     // A reconnect after the broker drops the connection, with the
     // subscription made again on the new session. The keep-alive is the
     // default, far longer than these steps, so no ping is due meanwhile.
-    let rejoin = mqtt.Client(host: "127.0.0.1", port: port, clientId: "rejoin")
+    let rejoin = mqtt.Client(host: "127.0.0.1", port: port, clientId: "rejoin", timeoutMs: patience)
     var rejoinStatus: [string] = []
     let rejoinWatch = statuses(rejoin, rejoinStatus)
     try await rejoin.connect()
@@ -425,7 +430,7 @@ async fn main() throws {
 
     // A QoS 1 publish whose connection drops is sent again, marked as a
     // duplicate, once the client has reconnected.
-    let resend = mqtt.Client(host: "127.0.0.1", port: port, clientId: "resend")
+    let resend = mqtt.Client(host: "127.0.0.1", port: port, clientId: "resend", timeoutMs: patience)
     try await resend.connect()
     broker.dropNext.insert("resend")
     try await resend.publish("sensors/r", "kept".toBytes(), qos: 1)
@@ -435,7 +440,7 @@ async fn main() throws {
     let acks = ["puback", "pubrec", "pubrel", "pubcomp"]
     println("subscriber acks: {broker.logs("sub").filter { acks.contains(it) }}, connections: {broker.connectionsOf("sub")}")
     println("publisher log:")
-    for line in broker.session("pub")?.log ?? [] {
+    for line in broker.logs("pub") {
         println("  {line}")
     }
 
