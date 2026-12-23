@@ -110,8 +110,7 @@ func (c *checker) tryExpr(e *ast.TryExpr, want Type, stmt bool) Type {
 
 	switch {
 	case e.Optional:
-		switch t.(type) {
-		case *Optional:
+		if _, ok := t.(*Optional); ok && !c.addsLevel(e, t) {
 			return t
 		}
 		if t == Invalid {
@@ -121,6 +120,7 @@ func (c *checker) tryExpr(e *ast.TryExpr, want Type, stmt bool) Type {
 			c.errorAt(e, "use try ... catch { } to ignore the error", "try? needs a call that returns a value")
 			return Invalid
 		}
+		c.addsLevel(e, t)
 		return &Optional{Elem: t}
 
 	case e.Catch != nil:

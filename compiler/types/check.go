@@ -208,6 +208,10 @@ type checker struct {
 	// The type each catch receives, for instances of generic code whose
 	// calls don't throw.
 	catchTargets map[recvSite]Type
+	// The optional steps generic code takes on a type parameter.
+	typeParamSteps map[recvSite]bool
+	// The type arguments calls inferred as optionals.
+	inferred map[ast.Expr]string
 
 	// The closures that tear-offs stand for.
 	tearLits map[*ast.FuncLit]bool
@@ -358,6 +362,9 @@ func (c *checker) mismatch(n ast.Node, want, got Type, what string) {
 		msg = what + ": " + msg
 	}
 	hint := c.wrapHint(n, want, got)
+	if hint == "" {
+		hint = c.nestingHint(n, want, got)
+	}
 	if hint == "" {
 		hint = conversionHint(want, got)
 	}
@@ -947,7 +954,12 @@ func (c *checker) typeOf(te ast.TypeExpr) Type {
 	case *ast.MapType:
 		return c.mapType(te)
 	case *ast.OptionalType:
-		return optionalOf(c.resolveType(te.Elem))
+		if inner, ok := te.Elem.(*ast.OptionalType); ok {
+			if _, ok := inner.Elem.(*ast.OptionalType); ok {
+				c.warnAt(te, "use an enum to name the cases", "an optional of an optional of an optional")
+			}
+		}
+		return &Optional{Elem: c.resolveType(te.Elem)}
 	case *ast.FuncType:
 		ft := &FuncType{Result: Void, Async: te.Async}
 		for _, p := range te.Params {
@@ -1461,7 +1473,11 @@ func (c *checker) stmt(s ast.Stmt) {
 	case *ast.LetStmt:
 		if s.Pattern != nil {
 			t := c.expr(s.Value, nil)
+			n := len(c.locals)
 			c.declPattern(s.Pattern, t, LocalVar, s.Mutable)
+			for _, l := range c.locals[n:] {
+				l.v.inferred = c.inferredFrom(s.Value)
+			}
 			break
 		}
 		var want Type
@@ -1473,12 +1489,15 @@ func (c *checker) stmt(s ast.Stmt) {
 			c.errorAt(s.Value, "", "%s has no value to store", c.valueless(s.Value))
 			t = Invalid
 		}
+		from, fields := "", map[string]string(nil)
 		if want != nil {
 			c.assignable(want, t, s.Value, "")
 		} else {
 			want = t
+			from, fields = c.inferredFrom(s.Value), c.inferredFields(s.Value)
 		}
-		c.declare(s.Name, want, s.Mutable, LocalVar)
+		v := c.declare(s.Name, want, s.Mutable, LocalVar)
+		v.inferred, v.fields = from, fields
 	case *ast.AssignStmt:
 		c.assign(s)
 	case *ast.ExprStmt:
@@ -1832,9 +1851,17 @@ func (c *checker) forLoop(s *ast.ForStmt, body func()) {
 	if s.Index != nil {
 		c.declare(s.Index, Int, false, LoopVar)
 	}
-	c.declare(s.Elem, elem, false, LoopVar)
+	n := len(c.locals)
+	v := c.declare(s.Elem, elem, false, LoopVar)
 	if s.Pattern != nil {
 		c.declPattern(s.Pattern, elem, LoopVar, false)
+	}
+	if _, ok := s.Iter.(*ast.RangeExpr); !ok {
+		from := c.inferredFrom(s.Iter)
+		v.inferred = from
+		for _, l := range c.locals[n:] {
+			l.v.inferred = from
+		}
 	}
 	c.loops++
 	body()

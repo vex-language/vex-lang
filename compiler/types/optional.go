@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
+	"github.com/vex-language/vex-lang/compiler/lexer"
 )
 
 // Returns the type inside the optional [t], which [what] unwraps,
@@ -65,6 +66,11 @@ func (c *checker) nilComparison(e *ast.BinaryExpr) Type {
 	t := c.expr(value, nil)
 	if _, ok := t.(*Optional); ok {
 		c.expr(nilSide, t)
+		op := "== nil"
+		if e.Op == lexer.NotEq {
+			op = "!= nil"
+		}
+		c.warnOuterTest(e, value, "%s "+op)
 		return Bool
 	}
 	c.info.Types[nilSide] = Invalid
@@ -92,9 +98,14 @@ func (c *checker) coalesce(e *ast.BinaryExpr, want Type) Type {
 		return x
 	}
 	if j, ok := e.Y.(*ast.JumpExpr); ok {
-		return c.jumpExpr(j, o.Elem)
+		c.jumpExpr(j, o.Elem)
+		c.warnOuterDefault(e, x)
+		return o.Elem
 	}
 	y := c.expr(e.Y, o.Elem)
+	if y != Invalid {
+		c.warnOuterDefault(e, x)
+	}
 	switch {
 	case y == Invalid, assignableType(o.Elem, y):
 		return o.Elem
@@ -149,20 +160,12 @@ func (c *checker) optChain(e ast.Expr, optional bool, t Type) Type {
 	if !optional || t == Invalid {
 		return t
 	}
-	if _, ok := t.(*Optional); ok || t == Void {
+	_, ok := t.(*Optional)
+	if !c.addsLevel(e, t) && ok || t == Void {
 		c.info.Chains[e] = false
 		return t
 	}
 	c.info.Chains[e] = true
-	return &Optional{Elem: t}
-}
-
-// Returns the optional of [t]. Optionals don't nest, so `T?` for an
-// optional T, such as `int?`, is [t] itself.
-func optionalOf(t Type) Type {
-	if _, ok := t.(*Optional); ok {
-		return t
-	}
 	return &Optional{Elem: t}
 }
 

@@ -253,7 +253,7 @@ func endsOperand(e *elem) bool {
 	case lexer.Ident, lexer.Int, lexer.Float, lexer.String, lexer.StringTail, lexer.True, lexer.False, lexer.Nil,
 		lexer.RParen, lexer.RBracket, lexer.RBrace:
 		return true
-	case lexer.Question:
+	case lexer.Question, lexer.QuestionQuestion:
 		return e.role == postfix
 	case lexer.Gt:
 		return e.role == typeClose
@@ -263,6 +263,21 @@ func endsOperand(e *elem) bool {
 
 // Reports whether the source has nothing between [a] and [b].
 func glued(a, b *elem) bool { return a != nil && b.newlines == 0 && b.gap == "" }
+
+// Reports whether a `??` at element [i] could end a type: the line ends
+// after it, or a token that can follow a type does.
+func (p *printer) closesType(i int) bool {
+	next := p.nextToken(i)
+	if next == nil || next.newlines > 0 {
+		return true
+	}
+	switch next.tok.Kind {
+	case lexer.Assign, lexer.RParen, lexer.RBracket, lexer.RBrace, lexer.LBrace, lexer.Comma, lexer.Gt,
+		lexer.Question, lexer.QuestionQuestion, lexer.Throws, lexer.Semi, lexer.Colon, lexer.FatArrow:
+		return true
+	}
+	return false
+}
 
 // Sets the role of each token from the tokens around it.
 func (p *printer) classify() {
@@ -301,6 +316,13 @@ func (p *printer) classify() {
 				e.role = typeClose
 				typeDepth--
 				declParams = declParams && typeDepth > 0
+			} else {
+				e.role = binary
+			}
+		case lexer.QuestionQuestion:
+			// Glued to a type, as in `int??`, it is part of the type.
+			if adjacent && p.closesType(i) {
+				e.role = postfix
 			} else {
 				e.role = binary
 			}
@@ -412,7 +434,7 @@ func (p *printer) closesTypeArgs(i int, defaults bool) bool {
 // Reports whether [k] can appear inside type arguments.
 func inTypeArgs(k lexer.Kind) bool {
 	switch k {
-	case lexer.Ident, lexer.LBracket, lexer.RBracket, lexer.Colon, lexer.Comma, lexer.Question, lexer.Fn,
+	case lexer.Ident, lexer.LBracket, lexer.RBracket, lexer.Colon, lexer.Comma, lexer.Question, lexer.QuestionQuestion, lexer.Fn,
 		lexer.LParen, lexer.RParen, lexer.Arrow, lexer.Throws, lexer.Dot, lexer.LBrace, lexer.RBrace,
 		lexer.Lt, lexer.Gt, lexer.GtEq:
 		return true

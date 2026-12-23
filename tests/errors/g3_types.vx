@@ -23,8 +23,6 @@ fn emptyBraces(a: ({})) {}
 fn emptyRecord(a: ()) {}
 
 // Expected errors:
-// error: 3:25: a type can only be optional once
-// error: 5:27: a type can only be optional once
 // error: 7:23: type arguments go right after the type's name
 // error: 9:23: expected 'fn' after 'async', found 'int'
 // error: 11:19: expected a type, found ')'

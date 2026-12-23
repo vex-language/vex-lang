@@ -241,7 +241,7 @@ func (l *lexer) closesTypeArgs() bool {
 				// which the parser reports.
 				return prev.End == t.Pos.Offset || i > 1 && (l.toks[i-2].Kind == Colon || l.toks[i-2].Kind == Arrow)
 			}
-		case Ident, LBracket, RBracket, Colon, Comma, Question, Fn, Async, LParen, RParen, Arrow, Dot, Throws, LBrace, RBrace:
+		case Ident, LBracket, RBracket, Colon, Comma, Question, QuestionQuestion, Fn, Async, LParen, RParen, Arrow, Dot, Throws, LBrace, RBrace:
 		default:
 			return false
 		}
