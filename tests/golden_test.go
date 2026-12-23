@@ -85,29 +85,49 @@ func output(cmd *exec.Cmd) ([]byte, error) {
 // How long a program that ran too long gets to print its stacks.
 const dumpWait = 5 * time.Second
 
-// How long one try at taking a process's stacks may run. sample reads
-// every library's symbols, which on a loaded runner took more than a
-// minute (flake ledger row 64).
-const stacksLimit = 3 * time.Minute
+// How long taking a process's stacks may run in all, both tries
+// together. sample reads every library's symbols, which on a loaded runner
+// took more than a minute (flake ledger row 64); the total stays far
+// inside go test's limit for the package even when a program hangs.
+const stacksTotal = 3 * time.Minute
 
 // Returns the stack of every thread of the running process [pid], or
 // why they couldn't be taken.
 func threadStacks(pid int) string {
-	return threadStacksWithin(pid, stacksLimit)
+	return threadStacksWithin(pid, stacksTotal)
 }
 
-// Like [threadStacks], with each try limited to [limit]. A sampler that
-// is killed at the limit is tried once more, and what happened to both
-// tries is said, so a cut-off sample is never mistaken for an empty one.
-func threadStacksWithin(pid int, limit time.Duration) string {
+// Returns how long try [try] (1 or 2) of taking stacks may run, out of
+// [total] for both, when [spent] of it is gone: half of it for the first
+// try, the rest for the second, so the two never add up to more.
+func tryLimit(total time.Duration, try int, spent time.Duration) time.Duration {
+	if try == 1 {
+		return total / 2
+	}
+	if spent >= total {
+		return 0
+	}
+	return total - spent
+}
+
+// Like [threadStacks], with both tries together limited to [total]. A
+// sampler killed at its limit is tried once more, and what happened to
+// both tries is said, so a cut-off sample is never mistaken for an empty
+// one.
+func threadStacksWithin(pid int, total time.Duration) string {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		return "no stack sampler on " + runtime.GOOS + "\n"
 	}
 	if p, err := os.FindProcess(pid); err != nil || p.Signal(syscall.Signal(0)) != nil {
 		return fmt.Sprintf("process %d had already exited, so it has no stacks\n", pid)
 	}
+	began := time.Now()
 	var notes []string
 	for try := 1; try <= 2; try++ {
+		limit := tryLimit(total, try, time.Since(began))
+		if limit <= 0 {
+			break
+		}
 		start := time.Now()
 		out, killed := sampleOnce(pid, limit)
 		if !killed {
@@ -118,7 +138,7 @@ func threadStacksWithin(pid int, limit time.Duration) string {
 		}
 		notes = append(notes, fmt.Sprintf("try %d: the sampler was killed after %v, at its limit of %v\n%s", try, time.Since(start).Round(time.Millisecond), limit, out))
 	}
-	return strings.Join(notes, "") + "the sampler was killed on both tries; no stacks\n"
+	return strings.Join(notes, "") + fmt.Sprintf("the sampler was killed on every try (%d); no stacks\n", len(notes))
 }
 
 // Takes the stacks of [pid] once, within [limit]. Reports whether the

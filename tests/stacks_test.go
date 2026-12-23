@@ -55,8 +55,10 @@ func TestThreadStacksReportsAKilledSampler(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cmd.Process.Kill()
-	got := threadStacksWithin(cmd.Process.Pid, time.Millisecond)
-	for _, want := range []string{"try 1: the sampler was killed", "try 2: the sampler was killed", "killed on both tries"} {
+	// 200 ms in all: 100 for the first try and the rest for the second,
+	// both far less than the second of samples sample takes.
+	got := threadStacksWithin(cmd.Process.Pid, 200*time.Millisecond)
+	for _, want := range []string{"try 1: the sampler was killed", "try 2: the sampler was killed", "killed on every try (2)"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
 		}
@@ -75,5 +77,22 @@ func TestThreadStacksOfAnExitedProcess(t *testing.T) {
 	}
 	if got := threadStacks(cmd.Process.Pid); !strings.Contains(got, "had already exited") {
 		t.Errorf("got:\n%s", got)
+	}
+}
+
+// Both tries together stay within the total, however long the first took.
+func TestStackTriesStayWithinTheTotal(t *testing.T) {
+	total := 3 * time.Minute
+	for _, spent := range []time.Duration{0, time.Second, total / 2, total/2 + time.Second, total - time.Millisecond, total, 2 * total} {
+		first := tryLimit(total, 1, 0)
+		// The first try ran [spent], at most its limit when killed.
+		ran := min(spent, first)
+		second := tryLimit(total, 2, ran)
+		if ran+second > total || first > total {
+			t.Errorf("first try ran %v: limits %v and %v exceed %v", ran, first, second, total)
+		}
+	}
+	if tryLimit(total, 2, total+time.Second) != 0 {
+		t.Error("a second try was given time past the total")
 	}
 }
