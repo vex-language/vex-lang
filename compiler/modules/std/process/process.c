@@ -1337,6 +1337,7 @@ vxh_proc *vxh_proc_start(const char **argv, const char **env, bool clear, const 
     si.StartupInfo.hStdInput = child[0];
     si.StartupInfo.hStdOutput = child[1];
     si.StartupInfo.hStdError = child[2];
+    si.lpAttributeList = attrs;
     // Text this program printed goes out before the child's. Only stdout
     // and stderr: fflush(NULL) also locks stdin, which input() holds while
     // it waits for a line on another isolate.

@@ -7127,6 +7127,154 @@ VX_FN const char *vx_os_output(const char *cmd) {
     vx_os_last_status = status == -1 ? -1 : vx_os_status(status);
     return buf;
 }
+#elif defined(_WIN32)
+// Sets vx_errno from a Windows error that stopped a start.
+VX_FN void vx_os_win_fail(DWORD e) {
+    vx_errno = e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? ENOENT
+               : e == ERROR_ACCESS_DENIED                          ? EACCES
+               : e == ERROR_NOT_ENOUGH_MEMORY || e == ERROR_OUTOFMEMORY ? ENOMEM
+                                                                    : EIO;
+}
+
+// Returns an inheritable copy of this program's standard handle [which],
+// or of the null device when it has none.
+VX_FN HANDLE vx_os_win_std(DWORD which) {
+    HANDLE self = GetCurrentProcess(), h = NULL, std = GetStdHandle(which);
+    if (std && std != INVALID_HANDLE_VALUE && DuplicateHandle(self, std, self, &h, 0, TRUE, DUPLICATE_SAME_ACCESS)) return h;
+    SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
+    h = CreateFileW(L"NUL", which == STD_INPUT_HANDLE ? GENERIC_READ : GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    return h == INVALID_HANDLE_VALUE ? NULL : h;
+}
+
+// Starts [cmd] with the command interpreter, as system() does, with this
+// program's stdin and stderr and its stdout sent to [out], or this
+// program's when [out] is NULL, and returns the process, or NULL with
+// vx_errno set. The child inherits only those three handles, never one
+// that vex:process is handing to a program it starts on another isolate:
+// system() and popen() pass every inheritable handle on, which kept a
+// pipe of another child open after that child ended.
+VX_FN HANDLE vx_os_win_start(const char *cmd, HANDLE out) {
+    wchar_t *wcmd = vx_utf16_of(cmd);
+    wchar_t shell[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"ComSpec", shell, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) wcscpy(shell, L"cmd.exe");
+    size_t len = wcslen(shell) + wcslen(wcmd) + 8;
+    wchar_t *line = malloc(len * sizeof(wchar_t));
+    HANDLE child[3] = {vx_os_win_std(STD_INPUT_HANDLE), NULL, vx_os_win_std(STD_ERROR_HANDLE)};
+    HANDLE self = GetCurrentProcess(), proc = NULL;
+    if (out) {
+        if (!DuplicateHandle(self, out, self, &child[1], 0, TRUE, DUPLICATE_SAME_ACCESS)) child[1] = NULL;
+    } else {
+        child[1] = vx_os_win_std(STD_OUTPUT_HANDLE);
+    }
+    LPPROC_THREAD_ATTRIBUTE_LIST attrs = NULL;
+    DWORD e = ERROR_NOT_ENOUGH_MEMORY;
+    if (!line || !child[0] || !child[1] || !child[2]) {
+        if (line) e = GetLastError();
+        goto done;
+    }
+    wcscpy(line, L"\"");
+    wcscat(line, shell);
+    wcscat(line, L"\" /c ");
+    wcscat(line, wcmd);
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &size);
+    if (!(attrs = malloc(size))) goto done;
+    if (!InitializeProcThreadAttributeList(attrs, 1, 0, &size)) {
+        e = GetLastError();
+        free(attrs);
+        attrs = NULL;
+        goto done;
+    }
+    if (!UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, child, sizeof child, NULL, NULL)) {
+        e = GetLastError();
+        goto done;
+    }
+    STARTUPINFOEXW si;
+    memset(&si, 0, sizeof si);
+    si.StartupInfo.cb = sizeof si;
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = child[0];
+    si.StartupInfo.hStdOutput = child[1];
+    si.StartupInfo.hStdError = child[2];
+    si.lpAttributeList = attrs;
+    PROCESS_INFORMATION pi;
+    if (CreateProcessW(shell, line, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL, &si.StartupInfo, &pi)) {
+        CloseHandle(pi.hThread);
+        proc = pi.hProcess;
+    } else {
+        e = GetLastError();
+    }
+done:
+    if (attrs) {
+        DeleteProcThreadAttributeList(attrs);
+        free(attrs);
+    }
+    for (int i = 0; i < 3; i++) {
+        if (child[i]) CloseHandle(child[i]);
+    }
+    free(line);
+    free(wcmd);
+    if (!proc) vx_os_win_fail(e);
+    return proc;
+}
+
+// Waits for [proc], closes it and returns its exit status, or -1.
+VX_FN int64_t vx_os_win_reap(HANDLE proc) {
+    DWORD code = 0;
+    bool ok = WaitForSingleObject(proc, INFINITE) == WAIT_OBJECT_0 && GetExitCodeProcess(proc, &code);
+    CloseHandle(proc);
+    return ok ? (int64_t)code : -1;
+}
+
+// Runs [cmd] with the shell; returns its exit status, or -1 if it couldn't
+// start.
+VX_FN int64_t vx_os_run(const char *cmd) {
+    fflush(stdout);
+    HANDLE proc = vx_os_win_start(cmd, NULL);
+    if (!proc) return -1;
+    int64_t status = vx_os_win_reap(proc);
+    if (status == -1) vx_errno = EIO;
+    return status;
+}
+
+// Runs [cmd] with the shell and returns what it printed, with each \r\n
+// read as \n as from popen(); its exit status is left in
+// vx_os_last_status.
+VX_FN const char *vx_os_output(const char *cmd) {
+    fflush(stdout);
+    HANDLE rd, wr;
+    if (!CreatePipe(&rd, &wr, NULL, 0)) {
+        vx_os_win_fail(GetLastError());
+        return NULL;
+    }
+    HANDLE proc = vx_os_win_start(cmd, wr);
+    CloseHandle(wr);
+    if (!proc) {
+        CloseHandle(rd);
+        return NULL;
+    }
+    size_t cap = 4096, len = 0;
+    char *buf = vx_alloc_atomic(cap);
+    for (;;) {
+        DWORD n = 0;
+        if (!ReadFile(rd, buf + len, (DWORD)(cap - len - 1), &n, NULL) || n == 0) break;
+        len += n;
+        if (cap - len < 2) {
+            buf = vx_realloc(buf, cap * 2, 1); // gc: atomic: text
+            cap *= 2;
+        }
+    }
+    CloseHandle(rd);
+    size_t j = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (buf[i] == '\r' && i + 1 < len && buf[i + 1] == '\n') continue;
+        buf[j++] = buf[i];
+    }
+    buf[j] = 0;
+    vx_os_last_status = vx_os_win_reap(proc);
+    return buf;
+}
 #else
 // Runs [cmd] with the shell; returns its exit status, or -1 if it couldn't
 // start.
