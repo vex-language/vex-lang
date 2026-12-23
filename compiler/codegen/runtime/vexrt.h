@@ -498,6 +498,10 @@ typedef struct {
     size_t rem_card;           // and the card of it, so writes in one card record one entry
     size_t major_next;         // a major collection is due once gc_base passes this
     size_t minors;             // minor collections since the last major one
+    size_t major_alloc;        // bytes allocated since the last major collection
+    size_t young_cap;          // the most young bytes a minor collection may find, 0 until measured
+    double young_rate;         // average nanoseconds a minor collection takes per surviving young byte
+    double young_fixed;        // average nanoseconds of a minor collection's other work: roots, remembered set, sweep
     size_t demand;             // the most pages needed at a collection since the last major one
     char **chunks;             // the memory pages are cut from
     size_t chunks_len, chunks_cap;
@@ -2349,9 +2353,43 @@ VX_FN void vx_collect(void) {
     if (vx_gc_count != count) vx_pause_note(vx_time_ns() - start, bytes, vx_h.last_major);
 }
 
+// The time a minor collection may take, and the bounds of the young
+// budget worked out from it (docs/design/gc.md, section 6).
+#define VX_MINOR_BUDGET_NS 2500000.0
+#define VX_YOUNG_MIN ((size_t)1 << 20)
+#define VX_YOUNG_MAX ((size_t)16 << 20)
+
+// Keeps the average [*avg] of samples [x]: a slower sample raises it at
+// once, faster ones lower it slowly, as for [vx_pause_note].
+VX_FN void vx_average_up(double *avg, double x) {
+    *avg = *avg == 0 || x > *avg ? x : *avg * 0.75 + x * 0.25;
+}
+
+// Learns from the minor collection timed by [phase], in which [survived]
+// young bytes survived, how long its young objects take, and sets the
+// young budget so that a minor collection in which every young byte
+// survives stays within [VX_MINOR_BUDGET_NS]. Freestanding heaps, a few
+// hundred KB, keep their fixed budget.
+VX_FN void vx_young_note(const int64_t *phase, size_t survived) {
+#ifndef VX_FREESTANDING
+    if (vx_gc_stress) return;
+    // Below this many survivors the trace time is mostly fixed costs.
+    if (survived >= ((size_t)256 << 10)) vx_average_up(&vx_h.young_rate, (double)(phase[2] - phase[1]) / (double)survived);
+    vx_average_up(&vx_h.young_fixed, (double)(phase[1] - phase[0]) + (double)(phase[3] - phase[2]));
+    if (vx_h.young_rate <= 0) return;
+    double room = VX_MINOR_BUDGET_NS - vx_h.young_fixed;
+    double cap = room > 0 ? room / vx_h.young_rate : 0;
+    vx_h.young_cap = cap < (double)VX_YOUNG_MIN ? VX_YOUNG_MIN : cap > (double)VX_YOUNG_MAX ? VX_YOUNG_MAX : (size_t)cap;
+#else
+    (void)phase;
+    (void)survived;
+#endif
+}
+
 // Returns whether collection number [count] is major.
 VX_FN bool vx_major_due(size_t count) {
-    bool stalled = vx_h.minors >= 16 && vx_h.gc_base < vx_h.major_next / 2 + vx_h.major_next / 8;
+    size_t live = vx_h.major_next / 2 > VX_GC_MIN ? vx_h.major_next / 2 : VX_GC_MIN;
+    bool stalled = vx_h.major_alloc >= 16 * live && vx_h.gc_base < vx_h.major_next / 2 + vx_h.major_next / 8;
     return vx_gc_stress ? count % 4 == 0 || vx_h.major_next == 0 : vx_h.gc_base >= vx_h.major_next || stalled;
 }
 
@@ -2359,18 +2397,23 @@ VX_FN bool vx_major_due(size_t count) {
 // a minor collection marks only from the roots and the old objects written
 // since, so it doesn't trace the old objects again. A major collection
 // clears every mark first and traces everything, once the old objects
-// have doubled since the last one, or after 16 minor collections in a row
-// in which they grew by less than a quarter, so that old objects that died
-// are found even when the old objects stop growing.
+// have doubled since the last one, or once 16 times the live heap after
+// it has been allocated while they grew by less than a quarter, so that
+// old objects that died are found even when the old objects stop growing.
+// The rule counts bytes, not minor collections, so a smaller young budget
+// doesn't make majors more frequent.
 __attribute__((noinline))
 VX_FN void vx_collect_now(void) {
     if (!vx_stack_base) return;
     vx_gc_count++;
+    size_t young = vx_heap_bytes > vx_h.gc_base ? vx_heap_bytes - vx_h.gc_base : 0;
+    size_t old = vx_h.gc_base;
     vx_gc_total += vx_heap_bytes - vx_h.gc_base;
     if (vx_heap_bytes > vx_gc_peak) vx_gc_peak = vx_heap_bytes;
     if (vx_larges_len > 1) qsort(vx_larges, vx_larges_len, sizeof(vx_large *), vx_large_cmp);
     bool major = vx_h.last_major = vx_major_due(vx_gc_count);
     vx_h.minors = major ? 0 : vx_h.minors + 1;
+    vx_h.major_alloc = major ? 0 : vx_h.major_alloc + young;
     vx_h.gc_majors += major;
     if (vx_gc_verify && !major) vx_verify_writes();
     int64_t phase[VX_PHASES + 1];
@@ -2434,10 +2477,13 @@ VX_FN void vx_collect_now(void) {
     vx_larges_len = vx_h.larges_sorted = kept;
     vx_h.gc_base = vx_heap_bytes;
     if (major) vx_h.major_next = vx_heap_bytes * 2 > VX_GC_MIN ? vx_heap_bytes * 2 : VX_GC_MIN;
-    // The young objects may grow as large as the old ones before a minor
-    // collection.
-    vx_gc_next = vx_heap_bytes + (vx_heap_bytes > VX_GC_MIN ? vx_heap_bytes : VX_GC_MIN);
     phase[3] = vx_time_ns();
+    if (!major) vx_young_note(phase, vx_heap_bytes > old ? vx_heap_bytes - old : 0);
+    // The young objects may grow as large as the old ones before a minor
+    // collection, but no larger than [young_cap].
+    size_t budget = vx_heap_bytes > VX_GC_MIN ? vx_heap_bytes : VX_GC_MIN;
+    if (vx_h.young_cap && budget > vx_h.young_cap) budget = vx_h.young_cap;
+    vx_gc_next = vx_heap_bytes + budget;
     vx_release_pages(major);
     phase[4] = vx_time_ns();
     for (int i = 0; i < VX_PHASES; i++) {
