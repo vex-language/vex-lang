@@ -2424,7 +2424,7 @@ __attribute__((visibility("default"))) int64_t vex_test_young_note(int64_t trace
 #elif defined(VX_FREESTANDING)
 #define VX_MAJOR_STEP_BYTES ((size_t)0)
 #else
-#define VX_MAJOR_STEP_BYTES ((size_t)16 << 20)
+#define VX_MAJOR_STEP_BYTES ((size_t)8 << 20)
 #endif
 #endif
 
