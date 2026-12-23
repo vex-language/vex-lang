@@ -2360,9 +2360,13 @@ VX_FN void vx_collect(void) {
 #define VX_YOUNG_MAX ((size_t)16 << 20)
 
 // Keeps the average [*avg] of samples [x]: a slower sample raises it at
-// once, faster ones lower it slowly, as for [vx_pause_note].
+// once, by at most half again, and faster ones lower it slowly. The limit
+// keeps one collection that the system preempted from shrinking the young
+// budget at once; a lasting slowdown still reaches it in a few collections.
 VX_FN void vx_average_up(double *avg, double x) {
-    *avg = *avg == 0 || x > *avg ? x : *avg * 0.75 + x * 0.25;
+    if (*avg == 0) *avg = x;
+    else if (x > *avg) *avg = x < *avg * 1.5 ? x : *avg * 1.5;
+    else *avg = *avg * 0.75 + x * 0.25;
 }
 
 // Learns from the minor collection timed by [phase], in which [survived]
