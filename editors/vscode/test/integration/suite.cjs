@@ -31,6 +31,21 @@ function hasVex() {
 const tests = [];
 const test = (name, run, needsVex = false) => tests.push({ name, run, needsVex });
 
+// Every message between the editor and vex dap, so a debugger test that
+// fails shows whether the breakpoint was verified and "stopped" was sent.
+const dapLog = [];
+vscode.debug.registerDebugAdapterTrackerFactory("vex", {
+  createDebugAdapterTracker() {
+    const at = () => new Date().toISOString().slice(11, 23);
+    return {
+      onWillReceiveMessage: (m) => dapLog.push(`${at()} -> ${JSON.stringify(m)}`),
+      onDidSendMessage: (m) => dapLog.push(`${at()} <- ${JSON.stringify(m)}`),
+      onError: (e) => dapLog.push(`${at()} error ${e && e.message}`),
+      onExit: (code, signal) => dapLog.push(`${at()} vex dap exited ${code} ${signal ?? ""}`),
+    };
+  },
+});
+
 let root;
 let main;
 let internals;
@@ -346,12 +361,16 @@ exports.run = async function run() {
       console.log(`- ${t.name} (skipped: vex isn't on the PATH)`);
       continue;
     }
+    dapLog.length = 0;
     try {
       await t.run();
       console.log(`✓ ${t.name}`);
     } catch (err) {
       failed++;
       console.log(`✗ ${t.name}\n  ${err && err.stack ? err.stack : err}`);
+      if (dapLog.length > 0) {
+        console.log(`  --- debug adapter messages (${dapLog.length}, last 200)\n  ${dapLog.slice(-200).join("\n  ")}`);
+      }
     }
   }
   if (failed > 0) throw new Error(`${failed} integration test${failed === 1 ? "" : "s"} failed`);
