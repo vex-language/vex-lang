@@ -5,7 +5,9 @@
 /// arguments need no quoting. Reading its output, writing its input and
 /// waiting for it to exit wait without blocking: other tasks keep running.
 /// On Windows programs still build, and starting a program throws a
-/// [ProcessError] saying that Windows isn't supported yet.
+/// [ProcessError] saying that Windows isn't supported yet. On iOS they
+/// build too, but by platform design an app can't start other programs, so
+/// [start] and [output] always throw a [ProcessError] there.
 
 import "vex:time"
 

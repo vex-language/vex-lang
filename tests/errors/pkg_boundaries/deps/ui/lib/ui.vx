@@ -1,0 +1,21 @@
+pub struct Key {
+    pub name: string
+    internal tag: int = 0
+    pub internal(set) count: int = 0
+}
+
+pub fn id(key: string, internal at: string = "here") -> string {
+    return key + at
+}
+
+pub sealed interface Shape {}
+
+pub sealed interface Round: Shape {}
+
+pub struct Dot: Shape {}
+
+internal fn hidden() -> int {
+    return 1
+}
+
+pub interface Open: Shape {}

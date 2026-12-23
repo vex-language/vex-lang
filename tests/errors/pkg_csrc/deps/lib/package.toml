@@ -1,0 +1,7 @@
+[package]
+name = "lib"
+version = "0.1.0"
+
+[c]
+sources = ["native/gone.c"]
+# error: 1:1: C source 'native/gone.c' of package 'lib' not found

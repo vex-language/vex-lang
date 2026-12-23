@@ -167,6 +167,11 @@ type checker struct {
 	depth   int
 	tooDeep map[string]bool
 
+	// The call that chose the type arguments of the generic function whose
+	// instance signature is being checked, so errors that come from those
+	// arguments point at it; nil otherwise.
+	instSite *instSite
+
 	scope *scope
 
 	// The function being checked, its `self` (nil outside instance
@@ -1843,6 +1848,14 @@ func (c *checker) returnStmt(s *ast.ReturnStmt) {
 		return
 	}
 	f := c.fn
+	if f == nil {
+		// Such as in a field's default value.
+		if s.Value != nil {
+			c.expr(s.Value, nil)
+		}
+		c.errorAt(s, "give the value itself, or compute it in a function", "return only works inside a function")
+		return
+	}
 	switch {
 	case f.Streams() && s.Value != nil:
 		c.expr(s.Value, nil)

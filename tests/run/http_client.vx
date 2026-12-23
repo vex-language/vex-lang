@@ -177,7 +177,7 @@ struct Server {
         }
         if path == "/stall" {
             await write(c, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npart")
-            await time.sleep(2000)
+            await time.sleep(3000)
             return false
         }
         if path == "/big" {
@@ -408,7 +408,11 @@ async fn main() throws {
     let quick = http.Client(timeoutMs: 200)
     await show("slow", quick.get("{base}/slow"))
     await show("stalled", quick.get("{base}/stall"))
-    let stalled = try await quick.stream(http.Request(url: "{base}/stall"))
+    // The header comes at once, but under GC stress connecting and reading
+    // it can take longer than 200 ms; the body read must still time out
+    // well before the server gives up.
+    let patient = http.Client(timeoutMs: 1000)
+    let stalled = try await patient.stream(http.Request(url: "{base}/stall"))
     println("stalled header: {stalled.status}")
     let firstPiece = try await stalled.read()
     println("first piece: {firstPiece?.decodeUtf8() ?? "nil"}")

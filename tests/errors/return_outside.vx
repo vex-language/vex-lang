@@ -1,0 +1,16 @@
+struct Box {
+    v = match 1 {
+        0 => return
+        _ => 2
+    }
+    w = match 2 {
+        0 => return 5
+        _ => 3
+    }
+}
+fn main() {}
+
+// error: 3:14: a match used as a value needs an expression after =>
+// error: 3:14: return only works inside a function
+// error: 7:14: a match used as a value needs an expression after =>
+// error: 7:14: return only works inside a function
