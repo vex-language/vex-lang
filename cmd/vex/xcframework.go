@@ -15,7 +15,6 @@ import (
 	"github.com/vex-language/vex-lang/compiler/cc"
 	"github.com/vex-language/vex-lang/compiler/codegen"
 	"github.com/vex-language/vex-lang/compiler/modules"
-
 	"github.com/vex-language/vex-lang/compiler/panics"
 )
 
