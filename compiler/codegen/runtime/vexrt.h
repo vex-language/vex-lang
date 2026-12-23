@@ -428,7 +428,17 @@ typedef struct {
     uint32_t mark;
     uint64_t mask;    // the layout of its words, repeating every esz bytes
     size_t esz;
+    // One byte for each [VX_CARD] bytes, set for a part written since the
+    // last collection while old, so a minor collection scans only those
+    // parts; NULL until first needed.
+    uint8_t *cards;
+    size_t pad;
 } vx_large;
+
+// The bytes of a large object that one card covers.
+#define VX_CARD 512
+// A large object's mark flag while its cards are being scanned.
+#define VX_CARDED 4
 
 // An object marked but not yet scanned. [info] is the page of an object
 // with a mixed layout, or the size shifted left by 2 and tagged with
@@ -1466,11 +1476,18 @@ VX_FN inline void vx_remember(const void *p) {
 // their pre-write, which VEX_GC_VERIFY must catch.
 #define VX_STORE_ELEM(holder, lvalue, ...) do { \
     (lvalue) = (__VA_ARGS__); \
-    vx_remember(holder); \
+    vx_remember(&(lvalue)); \
 } while (0)
 #else
-// Like [VX_STORE], for an element of a list.
-#define VX_STORE_ELEM VX_STORE
+// Like [VX_STORE], for an element of a list. It records the element's own
+// address, so that in a large list a minor collection scans only the card
+// holding it.
+#define VX_STORE_ELEM(holder, lvalue, ...) do { \
+    __typeof__(lvalue) vx_sv_ = (__VA_ARGS__); \
+    vx_pre_write(holder); \
+    (lvalue) = vx_sv_; \
+    vx_remember(&(lvalue)); \
+} while (0)
 #endif
 
 VX_FN void vx_gray_push(char *ptr, uintptr_t info) {
@@ -1729,19 +1746,65 @@ VX_FN bool vx_object_at(uintptr_t p, char **start, size_t *size, bool *marked, b
     return true;
 }
 
+// The old large objects with dirty cards in the minor collection running.
+VX_DATA VX_TLS vx_large **vx_carded;
+VX_DATA VX_TLS size_t vx_carded_len, vx_carded_cap;
+
+// Scans the dirty cards of the old large object [l], unless it is being
+// scanned whole, and cleans them.
+__attribute__((no_sanitize_address))
+VX_FN void vx_scan_cards(vx_large *l) {
+    size_t cards = (l->size + VX_CARD - 1) / VX_CARD;
+    bool whole = (l->mark & VX_REMEMBERED) != 0;
+    char *obj = (char *)(l + 1);
+    vx_marker m = vx_marker_of(&vx_h);
+    for (size_t c = 0; c < cards; c++) {
+        if (!l->cards[c]) continue;
+        l->cards[c] = 0;
+        if (whole) continue;
+#ifdef VX_GC_PLANT_WRONG_CARD
+        // The negative control of the card test: the card after the one
+        // written is scanned instead.
+        size_t lo = (c + 1) * VX_CARD / 8, hi = (c + 2) * VX_CARD / 8;
+#else
+        size_t lo = c * VX_CARD / 8, hi = (c + 1) * VX_CARD / 8;
+#endif
+        if (hi > l->size / 8) hi = l->size / 8;
+        for (size_t w = lo; w < hi; w++) {
+            if (vx_large_word(l, w)) vx_mark_slot(&m, obj + w * 8);
+        }
+    }
+}
+
 // Empties the remembered set, clearing its flags. Unless [major], the
 // marked objects in it are scanned again, once each however often they
 // were written, so what they now point to is marked too.
 VX_FN void vx_mark_remembered(bool major) {
+    vx_carded_len = 0;
     for (size_t i = 0; i < vx_h.rem_len; i++) {
         char *start;
         size_t size;
         bool marked, atomic;
-        if (!vx_object_at((uintptr_t)vx_h.rem[i], &start, &size, &marked, &atomic)) {
+        const char *at = vx_h.rem[i];
+        if (!vx_object_at((uintptr_t)at, &start, &size, &marked, &atomic)) {
             vx_h.rem[i] = NULL;
             continue;
         }
         vx_h.rem[i] = start;
+        // A write inside an old large object, not at its start, dirties
+        // the card holding it; its entry is then done with.
+        vx_large *l = vx_page_of((uintptr_t)start) ? NULL : (vx_large *)start - 1;
+        if (!major && l && at != start && (l->mark & 1) && !l->atomic) {
+            if (!l->cards && !(l->cards = calloc((l->size + VX_CARD - 1) / VX_CARD, 1))) vx_out_of_memory();
+            l->cards[(size_t)(at - start) / VX_CARD] = 1;
+            if (!(l->mark & VX_CARDED)) {
+                l->mark |= VX_CARDED;
+                if (vx_carded_len == vx_carded_cap) vx_carded = vx_grow(vx_carded, &vx_carded_cap, sizeof(vx_large *));
+                vx_carded[vx_carded_len++] = l;
+            }
+            vx_h.rem[i] = NULL;
+            continue;
+        }
         vx_page *pg = vx_page_of((uintptr_t)start);
         if (pg) pg->marks[(size_t)(start - pg->start) / pg->size] &= 1;
     }
@@ -1760,10 +1823,15 @@ VX_FN void vx_mark_remembered(bool major) {
                 vx_gray_push(start, vx_page_info(pg));
             } else {
                 vx_large *l = (vx_large *)start - 1;
-                if (l->mark != 1 || l->atomic) continue;
+                if ((l->mark & ~(uint32_t)VX_CARDED) != 1 || l->atomic) continue;
                 l->mark |= VX_REMEMBERED;
                 vx_gray_push(start, vx_large_info(l));
             }
+        }
+        // The cards of an object pushed whole are cleaned without a scan.
+        for (size_t i = 0; i < vx_carded_len; i++) {
+            vx_scan_cards(vx_carded[i]);
+            vx_carded[i]->mark &= ~(uint32_t)VX_CARDED;
         }
         for (size_t i = first; i < vx_gray_len; i++) {
             char *start = vx_gray[i].ptr;
@@ -1911,6 +1979,7 @@ VX_FN void vx_verify_copy(void) {
 #define VX_LARGE_OS ((size_t)1 << 20)
 
 VX_FN void vx_large_free(vx_large *l) {
+    free(l->cards);
     size_t total = sizeof(vx_large) + l->size;
     vx_committed(0, total);
     if (total >= VX_LARGE_OS) vx_os_free((char *)l, total);
@@ -3911,8 +3980,8 @@ VX_FN bool vx_is_atomic(void *p) {
     T vx_ref_v = (v); \
     if (__builtin_expect(vx_ref_l->len < vx_ref_l->cap, 1)) { \
         vx_pre_write(vx_ref_l->data); \
-        ((T *)vx_ref_l->data)[vx_ref_l->len++] = vx_ref_v; \
-        vx_remember(vx_ref_l->data); \
+        ((T *)vx_ref_l->data)[vx_ref_l->len] = vx_ref_v; \
+        vx_remember(&((T *)vx_ref_l->data)[vx_ref_l->len++]); \
     } else { \
         vx_list_push(vx_ref_l, &vx_ref_v); \
     } \
