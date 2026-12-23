@@ -3,7 +3,7 @@
   "displayName": "Vex",
   "description": "Vex language support: highlighting, code completion, errors as you type, formatting, running, debugging, tests, tasks and project tools.",
   "version": "0.2.0",
-  "publisher": "vex-language",
+  "publisher": "vexlang",
   "author": "vex-language",
   "license": "MIT OR Apache-2.0",
   "homepage": "https://vexlang.org",
@@ -199,7 +199,7 @@
     "configurationDefaults": {
       "[vex]": {
         "editor.formatOnSave": true,
-        "editor.defaultFormatter": "vex-language.vex",
+        "editor.defaultFormatter": "vexlang.vex",
         "editor.insertSpaces": true,
         "editor.tabSize": 4,
         "editor.semanticHighlighting.enabled": true
