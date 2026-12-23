@@ -1,0 +1,64 @@
+name: p925a
+on:
+  push:
+    branches: ['ci-throwaway/p925a']
+permissions:
+  contents: read
+jobs:
+  overlap:
+    name: overlap (${{ matrix.runtime }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [fix, main, nolist]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      LLVM_MINGW: llvm-mingw-20261117-ucrt-x86_64
+      LLVM_MINGW_SHA256: 4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.mod
+      - name: Install LLVM-MinGW
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $zip = "$env:LLVM_MINGW.zip"
+          Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/$zip" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($hash -ne $env:LLVM_MINGW_SHA256) { throw "checksum mismatch for ${zip}: $hash" }
+          & "$env:SystemRoot\System32\tar.exe" -xf $zip
+          Remove-Item $zip
+      - name: Put clang on the PATH
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP "$env:LLVM_MINGW\bin"
+          $bin >> $env:GITHUB_PATH
+          "CC=$(Join-Path $bin 'clang.exe')" >> $env:GITHUB_ENV
+      - name: Use main's runtime
+        if: matrix.runtime == 'main'
+        run: |
+          git checkout origin/main -- compiler/codegen/runtime/vexrt.h compiler/modules/std/process/process.c
+          git status --short
+      - name: Drop the handle list from the fix
+        if: matrix.runtime == 'nolist'
+        run: |
+          sed -i '/si.lpAttributeList = attrs;/d' compiler/codegen/runtime/vexrt.h compiler/modules/std/process/process.c
+          if grep -n 'lpAttributeList' compiler/codegen/runtime/vexrt.h compiler/modules/std/process/process.c; then exit 1; fi
+          git diff --stat
+      - name: Build
+        run: ./build.sh
+      - name: Overlap test, 3 times
+        run: go test -count=3 -v -run '^TestShellLeavesPipesAlone$' ./tests
+      - name: Examples and process tests
+        if: matrix.runtime == 'fix'
+        run: go test -count=1 -run 'TestExamples|TestProcess|TestStart|TestShell' ./tests
