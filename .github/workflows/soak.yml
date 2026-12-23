@@ -19,6 +19,10 @@ on:
       ref:
         description: Commit, branch or tag to soak (default the branch run from)
         default: ""
+      dry:
+        description: Print the issue changes instead of making them, for the harness's own controls
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -350,5 +354,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh label create soak --color B60205 --description "Found by the soak before 1.0 (#439)" 2>/dev/null || true
-          go run ./tools/soak ledger -records records -known tools/soak/known.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          set -o pipefail
+          if [ "${{ inputs.dry }}" = true ]; then
+            go run ./tools/soak ledger -dry -records records -known tools/soak/known.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            gh label create soak --color B60205 --description "Found by the soak before 1.0 (#439)" 2>/dev/null || true
+            go run ./tools/soak ledger -records records -known tools/soak/known.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
