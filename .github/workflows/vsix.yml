@@ -10,8 +10,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        vscode: [stable, '1.91.0']
-        attempt: [1, 2, 3]
+        vscode: ['1.91.0']
+        attempt: [1, 2, 3, 4, 5, 6]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
