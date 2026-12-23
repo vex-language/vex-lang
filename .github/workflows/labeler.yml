@@ -1,0 +1,31 @@
+name: Labeler
+
+# Labels each pull request by the paths it changes (.github/labeler.yml),
+# and asks for an audit when it is opened or reopened. It runs with this
+# repository's token on any pull request, so it never checks out or runs
+# the pull request's code; the labeler reads the paths through the API.
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  label:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/labeler@v5
+        with:
+          sync-labels: false
+      - name: Ask for an audit
+        if: github.event.action == 'opened' || github.event.action == 'reopened'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh pr edit "$PR" --repo "$REPO" --add-label "needs audit"
