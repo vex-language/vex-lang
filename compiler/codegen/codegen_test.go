@@ -1443,6 +1443,7 @@ fn main() {
 		if code != 0 || out != fmt.Sprintf("%d 300000\n", n) {
 			t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
 		}
+		t.Logf("%d live objects: %s", n, strings.TrimSpace(errOut))
 		i := strings.Index(errOut, " major, ")
 		var kb int
 		if i < 0 {

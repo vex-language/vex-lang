@@ -500,8 +500,9 @@ typedef struct {
     size_t minors;             // minor collections since the last major one
     size_t major_alloc;        // bytes allocated since the last major collection
     size_t young_cap;          // the most young bytes a minor collection may find, 0 until measured
-    double young_rate;         // average nanoseconds a minor collection takes per surviving young byte
-    double young_fixed;        // average nanoseconds of a minor collection's other work: roots, remembered set, sweep
+    double young_rates[8];     // nanoseconds per surviving young byte of the last VX_YOUNG_WINDOW minor collections
+    double young_fixeds[8];    // nanoseconds of their other work: roots, remembered set, sweep
+    uint32_t young_rates_len, young_fixeds_len, young_at;
     size_t demand;             // the most pages needed at a collection since the last major one
     char **chunks;             // the memory pages are cut from
     size_t chunks_len, chunks_cap;
@@ -2356,17 +2357,22 @@ VX_FN void vx_collect(void) {
 // The time a minor collection may take, and the bounds of the young
 // budget worked out from it (docs/design/gc.md, section 6).
 #define VX_MINOR_BUDGET_NS 2500000.0
-#define VX_YOUNG_MIN ((size_t)1 << 20)
+#define VX_YOUNG_MIN ((size_t)2 << 20)
 #define VX_YOUNG_MAX ((size_t)16 << 20)
+// The young budget follows the median of this many minor collections, so
+// one slow sample, as when the system preempts the thread, doesn't shrink
+// it; a slowdown that lasts does, within a few collections.
+#define VX_YOUNG_WINDOW 8
 
-// Keeps the average [*avg] of samples [x]: a slower sample raises it at
-// once, by at most half again, and faster ones lower it slowly. The limit
-// keeps one collection that the system preempted from shrinking the young
-// budget at once; a lasting slowdown still reaches it in a few collections.
-VX_FN void vx_average_up(double *avg, double x) {
-    if (*avg == 0) *avg = x;
-    else if (x > *avg) *avg = x < *avg * 1.5 ? x : *avg * 1.5;
-    else *avg = *avg * 0.75 + x * 0.25;
+// Returns the median of the [n] samples [xs].
+VX_FN double vx_median(const double *xs, uint32_t n) {
+    double v[VX_YOUNG_WINDOW];
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t j = i;
+        for (; j > 0 && v[j - 1] > xs[i]; j--) v[j] = v[j - 1];
+        v[j] = xs[i];
+    }
+    return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
 }
 
 // Learns from the minor collection timed by [phase], in which [survived]
@@ -2377,18 +2383,34 @@ VX_FN void vx_average_up(double *avg, double x) {
 VX_FN void vx_young_note(const int64_t *phase, size_t survived) {
 #ifndef VX_FREESTANDING
     if (vx_gc_stress) return;
+    uint32_t at = vx_h.young_at++ % VX_YOUNG_WINDOW;
     // Below this many survivors the trace time is mostly fixed costs.
-    if (survived >= ((size_t)256 << 10)) vx_average_up(&vx_h.young_rate, (double)(phase[2] - phase[1]) / (double)survived);
-    vx_average_up(&vx_h.young_fixed, (double)(phase[1] - phase[0]) + (double)(phase[3] - phase[2]));
-    if (vx_h.young_rate <= 0) return;
-    double room = VX_MINOR_BUDGET_NS - vx_h.young_fixed;
-    double cap = room > 0 ? room / vx_h.young_rate : 0;
+    if (survived >= ((size_t)256 << 10)) {
+        vx_h.young_rates[vx_h.young_rates_len < VX_YOUNG_WINDOW ? vx_h.young_rates_len++ : at] = (double)(phase[2] - phase[1]) / (double)survived;
+    }
+    vx_h.young_fixeds[vx_h.young_fixeds_len < VX_YOUNG_WINDOW ? vx_h.young_fixeds_len++ : at] = (double)(phase[1] - phase[0]) + (double)(phase[3] - phase[2]);
+    if (vx_h.young_rates_len == 0) return;
+    double rate = vx_median(vx_h.young_rates, vx_h.young_rates_len), fixed = vx_median(vx_h.young_fixeds, vx_h.young_fixeds_len);
+    if (rate <= 0) return;
+    double room = VX_MINOR_BUDGET_NS - fixed;
+    double cap = room > 0 ? room / rate : 0;
     vx_h.young_cap = cap < (double)VX_YOUNG_MIN ? VX_YOUNG_MIN : cap > (double)VX_YOUNG_MAX ? VX_YOUNG_MAX : (size_t)cap;
 #else
     (void)phase;
     (void)survived;
 #endif
 }
+
+#ifdef VX_TEST_HOOKS
+// For tests only: notes a minor collection whose survivors took [trace_ns]
+// for [survived] bytes and whose other work took [fixed_ns], and returns
+// the young budget that leaves.
+__attribute__((visibility("default"))) int64_t vex_test_young_note(int64_t trace_ns, int64_t survived, int64_t fixed_ns) {
+    int64_t phase[4] = {0, 0, trace_ns, trace_ns + fixed_ns};
+    vx_young_note(phase, (size_t)survived);
+    return (int64_t)vx_h.young_cap;
+}
+#endif
 
 // Returns whether collection number [count] is major.
 VX_FN bool vx_major_due(size_t count) {
