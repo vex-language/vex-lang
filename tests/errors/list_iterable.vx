@@ -1,4 +1,6 @@
-// Lists that can't be used as the Iterable expected.
+// Lists that can't be used as the Iterable expected. The struct that
+// wraps a list isn't visible, and a list of optionals isn't Iterable,
+// since nil from next() ends the loop.
 fn total(xs: Iterable<int>) -> int => 0
 fn count<T: Iterable<int>>(xs: T) -> int => 0
 
@@ -8,8 +10,12 @@ fn main() {
     println(count<[int]>([1]))
     let maybe: [int?] = [1, nil]
     println(total(maybe))
+    let hidden: ListIterator<int>? = nil
+    let withNil: Iterable<int?> = [1, nil, 3]
 }
 
-// error: 7:19: argument 'xs': expected Iterable<int>, found [string]
-// error: 8:13: count needs T to implement Iterable<int>, but [int] doesn't
-// error: 10:19: argument 'xs': expected Iterable<int>, found [int?]
+// error: 9:19: argument 'xs': expected Iterable<int>, found [string]
+// error: 10:13: count needs T to implement Iterable<int>, but [int] doesn't
+// error: 12:19: argument 'xs': expected Iterable<int>, found [int?]
+// error: 13:17: unknown type 'ListIterator'
+// error: 14:18: Iterable<int?> can't hold optionals, since nil from next marks the end
