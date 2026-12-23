@@ -1,0 +1,44 @@
+name: Autosubmit
+
+# Turns auto-merge on for a pull request labelled `autosubmit` once it
+# also has `audit ok` and not `do not merge`, and off when that stops
+# being true; GitHub then merges it, with a merge commit, as soon as
+# ci-gate and the other required checks pass. See CONTRIBUTING.md.
+#
+# pull_request_target runs with this repository's token on any pull
+# request, so this workflow never checks out or runs the pull request's
+# code: it reads only the labels of the event.
+on:
+  pull_request_target:
+    types: [labeled, unlabeled]
+
+permissions: {}
+
+jobs:
+  autosubmit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Turn auto-merge on or off
+        env:
+          # A merge made with the workflow's own token starts no workflows
+          # on main, such as CI's push run; a token of the repository's
+          # owner, when set, does.
+          GH_TOKEN: ${{ secrets.AUTOSUBMIT_TOKEN || github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          pr=$(jq -r '.pull_request.number' "$GITHUB_EVENT_PATH")
+          labels=$(jq -r '.pull_request.labels[].name' "$GITHUB_EVENT_PATH")
+          has() { printf '%s\n' "$labels" | grep -qxF "$1"; }
+          if has autosubmit && has "audit ok" && ! has "do not merge"; then
+            echo "#$pr: autosubmit and audit ok, no do not merge: auto-merge on"
+            gh pr merge "$pr" --repo "$REPO" --auto --merge
+          elif [ "$(jq -r '.pull_request.auto_merge != null' "$GITHUB_EVENT_PATH")" = true ]; then
+            echo "#$pr: no longer ready (labels: $(printf '%s' "$labels" | tr '\n' ',')): auto-merge off"
+            gh pr merge "$pr" --repo "$REPO" --disable-auto
+          else
+            echo "#$pr: not ready, and auto-merge is off; nothing to do"
+          fi
