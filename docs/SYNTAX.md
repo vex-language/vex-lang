@@ -4543,3 +4543,4 @@ warning: 'total' is never used
 - A call of an async function that throws, used as a statement without `await`: its error would be lost.
 
 Features from other languages that Vex lacks get an error that names them and shows what to write instead: `x!` (use `??`, `if let` or `guard let`), `x++` and `++x` (`x += 1`), `do`/`while` (`repeat { } while`), `switch` (`match`) and `class` (`struct`).
+
