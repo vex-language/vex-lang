@@ -833,7 +833,9 @@ func (c *checker) meetsConstraints(p *TypeParam, t Type, at ast.Node, callee str
 			case *Enum:
 				hint = fmt.Sprintf("declare it: enum %s: %s", s.Name, i.Name)
 			case *List:
-				if coreIface(i, "Iterable") {
+				if _, opt := s.Elem.(*Optional); opt && coreIface(i, "Iterable") {
+					hint = "a list of optionals isn't an Iterable, since nil from next() ends the loop"
+				} else if coreIface(i, "Iterable") {
 					hint = fmt.Sprintf("leave the type arguments out, or write %s for %s; a list is used as one", i.Name, p.Name)
 				}
 			}

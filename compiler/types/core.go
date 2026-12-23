@@ -114,10 +114,13 @@ func (c *checker) inferFromConstraints(b *binding) {
 				continue
 			}
 			for _, i := range p.Ifaces {
+				// A list of optionals isn't an Iterable, so it tells nothing.
 				if l, ok := t.(*List); ok && coreIface(i, "Iterable") && len(i.Args) == 1 {
-					b.unify(i.Args[0], l.Elem)
-					if it := c.listIterable(l); it != nil && Identical(b.subst(i.Args[0]), l.Elem) {
-						b.types[p], t, changed = it, it, true
+					if it := c.listIterable(l); it != nil {
+						b.unify(i.Args[0], l.Elem)
+						if Identical(b.subst(i.Args[0]), l.Elem) {
+							b.types[p], t, changed = it, it, true
+						}
 					}
 				}
 				if !i.abstract || i.generic == nil {
