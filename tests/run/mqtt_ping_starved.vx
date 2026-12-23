@@ -1,0 +1,95 @@
+// An MQTT client whose thread stalls past a ping's deadline, while the
+// answer waits unread or before the ping is written, keeps its connection.
+// The broker runs in this program, so blocking the thread stalls both, and
+// the stalled tasks run in the order their timers were due.
+import "vex:mqtt"
+import "vex:net"
+import "vex:time"
+
+/// Blocks the thread for [ms] milliseconds, so nothing else runs.
+fn stall(ms: int) {
+    let start = time.nanos()
+    while time.nanos() - start < ms * 1000000 {}
+}
+
+/// Stalls the thread for [ms] milliseconds once [after] have passed.
+async fn stallAt(after: int, ms: int) {
+    await time.sleep(after)
+    stall(ms)
+}
+
+struct Broker {
+    let listener: net.Listener
+    /// The milliseconds to stall after answering the first ping.
+    let stallAfterPong: int
+    pings = 0
+
+    async fn serve() {
+        let socket = try? await listener.accept()
+        guard let s = socket else {
+            return
+        }
+        defer { s.close() }
+        var buf = Bytes()
+        while true {
+            while let next = try? mqtt.Packet.decode(buf) {
+                let (packet, n) = next
+                buf = buf[n..]
+                match packet {
+                    connect(_, _, _, _, _, _) => try await s.write(mqtt.Packet.connack(sessionPresent: false, code: 0).encode()) catch {}
+                    pingreq => {
+                        pings += 1
+                        try await s.write(mqtt.Packet.pingresp.encode()) catch {}
+                        if pings == 1 {
+                            stall(stallAfterPong)
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let more = try? await s.read()
+            guard let data = more, !data.isEmpty else {
+                return
+            }
+            buf.append(data)
+        }
+    }
+}
+
+async fn statuses(c: mqtt.Client, into: [string]) {
+    for await s in c.status {
+        into.push("{s}")
+    }
+}
+
+/// Connects a client with a keep-alive of 2 seconds, whose pings are due an
+/// answer after 1, and reports what became of it after [ms] milliseconds.
+async fn check(what: string, stallAfterPong: int, stalls: [(int, int)], ms: int) throws {
+    let broker = Broker(listener: try await net.listen("127.0.0.1", 0), stallAfterPong: stallAfterPong)
+    let server = broker.serve()
+    let client = mqtt.Client(host: "127.0.0.1", port: broker.listener.address.port, keepAlive: 2, clientId: "c")
+    var seen: [string] = []
+    let watch = statuses(client, seen)
+    try await client.connect()
+    var waiting: [Future<void>] = []
+    for (after, length) in stalls {
+        waiting.push(stallAt(after, length))
+    }
+    await time.sleep(ms)
+    for w in waiting {
+        await w
+    }
+    println("{what}: pinged {broker.pings > 0}, {seen}")
+    await client.disconnect()
+    await watch
+    broker.listener.close()
+    await server
+}
+
+async fn main() throws {
+    // The answer is waiting on the socket when the deadline is checked.
+    try await check("unread answer", 1400, [], 4000)
+    // The thread stalls after the ping is queued and before it is written:
+    // one stall covers both the ping and the second stall's start.
+    try await check("late write", 0, [(1800, 400), (2020, 1400)], 4500)
+}

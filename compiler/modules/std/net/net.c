@@ -41,6 +41,7 @@ typedef SOCKET vxh_fd;
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/socket.h>
@@ -826,6 +827,22 @@ int64_t vxh_read(vxh_sock *s, uint8_t *buf, int64_t n) {
     int64_t r = vxh_ready(s);
     if (r != 0) return r;
     return s->tls ? vxh_tls_read(s->tls, buf, n) : vxh_raw_read(s->fd, buf, n);
+}
+
+// Returns whether reading [s] would give something now: bytes, the end of
+// the connection or an error.
+bool vxh_sock_readable(vxh_sock *s) {
+    if (s->fd == VXH_BAD) return false;
+#ifdef _WIN32
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET(s->fd, &set);
+    struct timeval now = {0, 0};
+    return select(0, &set, NULL, NULL, &now) > 0;
+#else
+    struct pollfd p = {s->fd, POLLIN, 0};
+    return poll(&p, 1, 0) > 0;
+#endif
 }
 
 // Writes up to [n] bytes to the connection [s], returning how many it
