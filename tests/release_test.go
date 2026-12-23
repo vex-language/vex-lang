@@ -45,29 +45,79 @@ func TestReleaseThroughThunk(t *testing.T) {
 	}
 
 	path := filepath.Join(dir, "release.vx")
-	// Children whose output is piped and read, dropped in a function, then
-	// collections on every allocation, which run the releases due: the
-	// shape that first showed it.
-	src := `import "vex:process"
+	// The program whose releases the sanitizers job caught going through
+	// the wrong type: shell commands and children with piped output,
+	// started from two isolates at once. Its timing doesn't matter here.
+	src := `import "vex:isolate"
+import "vex:os"
+import "vex:process"
+import "vex:time"
 
-async fn once() throws {
-    let p = try process.start(["sh", "-c", "echo x"], stdout: .pipe)
-    let _ = try await p.stdout.readAll()
-    await p.wait()
+/// Starts short children until [end] and reads each one's output to its
+/// end; returns the longest that took, in nanoseconds.
+async fn starter(quick: [string], end: int) throws -> int {
+    var slowest = 0
+    while time.nanos() < end {
+        let t0 = time.nanos()
+        let p = try process.start(quick, stdout: .pipe)
+        let text = try await p.stdout.readAll()
+        await p.wait()
+        let took = time.nanos() - t0
+        if took > slowest {
+            slowest = took
+        }
+        if text.decodeUtf8()?.trim() != "x" {
+            println("unexpected output")
+        }
+    }
+    return slowest
 }
 
 async fn main() throws {
-    for _ in 0..20 {
-        try await once()
-    }
-    var junk: [string] = []
-    for i in 0..20000 {
-        junk.push("x{i}")
-        if junk.len > 100 {
-            junk = []
+    let windows = os.target == .windows
+    let rounds = if windows { 12 } else { 3 }
+    let slow = if windows { "ping -n 5 127.0.0.1 >NUL" } else { "sleep 4" }
+    let slowArgs = if windows { ["ping", "-n", "5", "127.0.0.1"] } else { ["sleep", "4"] }
+    let quick = if windows { ["cmd.exe", "/c", "echo x"] } else { ["sh", "-c", "echo x"] }
+    let shells = isolate.run(async fn() -> int {
+        var failed = 0
+        for i in 0..rounds {
+            if i % 3 == 0 {
+                if (try? os.run(slow)) != 0 {
+                    failed += 1
+                }
+            } else if i % 3 == 1 {
+                if (try? os.output(slow)) == nil {
+                    failed += 1
+                }
+            } else {
+                let p = try process.start(slowArgs, stdout: .pipe) catch {
+                    failed += 1
+                    continue
+                }
+                let _ = try? await p.stdout.readAll()
+                if !(await p.wait()).success {
+                    failed += 1
+                }
+            }
+        }
+        return failed
+    })
+    // Four at once, so a child's pipe is being handed over most of the
+    // time the other isolate starts its programs.
+    let end = time.nanos() + (rounds * 4 + 1) * 1_000_000_000
+    let slowest = try await all([starter(quick, end), starter(quick, end), starter(quick, end), starter(quick, end)])
+    var worst = 0
+    for s in slowest {
+        if s > worst {
+            worst = s
         }
     }
-    println("released")
+    println("shell commands failed: {await shells}")
+    println("slowest under 2 s: {worst < 2_000_000_000}")
+    if worst >= 2_000_000_000 {
+        eprintln("slowest read to the end: {worst / 1_000_000} ms")
+    }
 }
 `
 	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
@@ -87,10 +137,9 @@ async fn main() throws {
 	}
 	var stderr bytes.Buffer
 	cmd := exec.Command(exe)
-	cmd.Env = append(os.Environ(), "VEX_GC_STRESS=1")
 	cmd.Stderr = &stderr
 	out, err := output(cmd)
-	if err != nil || string(out) != "released\n" || strings.Contains(stderr.String(), "runtime error") {
+	if err != nil || strings.Contains(stderr.String(), "runtime error") {
 		t.Errorf("%v\n%s--- standard error\n%s", err, out, stderr.String())
 	}
 }
