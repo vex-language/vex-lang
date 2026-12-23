@@ -641,7 +641,8 @@ for (i, x) in evens(limit: 6).enumerated() {}    // (0, 0) (1, 2) (2, 4)
 ```
 
 - `for i, x in items` gives the position as well, as for lists.
-- Lists, maps and ranges have their own eager methods and aren't `Iterable` values: a list can't be passed where an `Iterable<int>` is expected yet.
+- A list is used as an `Iterable<T>` where one is expected: `total([1, 2, 3])` for `fn total(xs: Iterable<int>)`, a result, a field or a declared variable. It reads the list itself, not a copy, so items pushed later are seen. The list's own `map` and `filter` stay eager and give lists; through the Iterable they are lazy. For `fn first<T: Iterable<U>, U>(xs: T)`, a list argument makes `T` the `Iterable<U>` and `U` its element type; a written `first<[int], int>(...)` is an error, so write `Iterable<int>` for `T`. A list of optionals isn't an Iterable. Maps and ranges aren't `Iterable` values.
+- A type argument that appears only in another's constraint is worked out from the argument: `first(words)` for a `Words: Iterable<string>` makes `U` a `string`.
 - An extension of `Iterable` adds methods to every Iterable, user types and generators included; its members use the interface's own `T`:
 
   ```swift

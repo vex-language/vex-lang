@@ -986,6 +986,7 @@ func (c *checker) inferBound(e *ast.CallExpr, b *binding, slots []slot, result, 
 		}
 	} else {
 		c.inferSeeded(e, b, slots, result, want)
+		c.inferFromConstraints(b)
 		// A result that is only a type parameter the arguments leave open
 		// takes the whole optional expected, so `let a: int? = decode()`
 		// decodes an int?.

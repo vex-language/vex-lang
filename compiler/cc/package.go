@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/vex-language/vex-lang/compiler/panics"
 )
 
 // The C code of a package the program depends on, from the [c] section of
@@ -86,17 +88,20 @@ func packageObjects(command []string, origin Origin, target Target, base []strin
 	errs := make([]error, len(jobs))
 	limit := make(chan struct{}, runtime.NumCPU())
 	sums := &fileSums{}
+	caught := make([]*panics.Worker, len(jobs))
 	var wg sync.WaitGroup
 	for i, j := range jobs {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer panics.Catch(&caught[i])
 			limit <- struct{}{}
 			defer func() { <-limit }()
 			j.obj, errs[i] = packageObject(command, origin, target, base, j.pkg, j.src, cache, sums)
 		}()
 	}
 	wg.Wait()
+	panics.Rethrow(caught)
 	for _, err := range errs {
 		if err != nil {
 			return nil, nil, err

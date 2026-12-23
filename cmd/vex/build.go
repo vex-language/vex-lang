@@ -734,7 +734,7 @@ func runRun(args []string, stdout, stderr io.Writer) int {
 	if code, ok := stop.stopped(); ok {
 		return code
 	}
-	cc.Tracef("running %s", strings.Join(append([]string{exe}, args...), " "))
+	cc.Tracef("running %s", cc.ShellLine(exe, args))
 	return execute(exe, args, stdout, stderr)
 }
 

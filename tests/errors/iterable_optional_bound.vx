@@ -1,0 +1,31 @@
+// A type parameter of an Iterable constraint bound to an optional, which
+// an Iterable can't hold, is reported at the call: through another
+// argument, a written type argument, or a user type's Iterable.
+struct Words: Iterable<string> {
+    fn iterator() -> Iterator<string> => Each(i: 0)
+}
+
+struct Each: Iterator<string> {
+    i: int
+
+    fn next() -> string? => nil
+}
+
+fn show<T: Iterable<U>, U>(xs: T, extra: U) {}
+fn only<T: Iterable<U>, U>(xs: T) {}
+
+fn main() {
+    let m: int? = nil
+    show(Words(), m)
+    only<Words, string?>(Words())
+    let n: string? = nil
+    show(Words(), n)
+    show([1, 2], m)
+    only<[int], int?>([1])
+}
+
+// error: 19:5: show can't take U = int?: Iterable<int?> can't hold optionals, since nil from next marks the end
+// error: 20:5: only can't take U = string?: Iterable<string?> can't hold optionals, since nil from next marks the end
+// error: 22:5: show can't take U = string?: Iterable<string?> can't hold optionals, since nil from next marks the end
+// error: 23:5: show can't take U = int?: Iterable<int?> can't hold optionals, since nil from next marks the end
+// error: 24:5: only can't take U = int?: Iterable<int?> can't hold optionals, since nil from next marks the end

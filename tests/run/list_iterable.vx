@@ -1,0 +1,151 @@
+// A list passes where an Iterable is expected: as an argument, a result,
+// a declared variable, a field and an optional, and for a type parameter
+// that requires an Iterable. Code that took lists before is unchanged.
+
+fn total(xs: Iterable<int>) -> int {
+    var s = 0
+    for x in xs {
+        s += x
+    }
+    return s
+}
+
+fn count<T: Iterable<int>>(xs: T) -> int {
+    var n = 0
+    for _ in xs {
+        n += 1
+    }
+    return n
+}
+
+fn doubled<T: Iterable<int>>(xs: T) -> [int] => xs.map(fn(x) => x * 2).toList()
+
+fn firstOf<T: Iterable<U>, U>(xs: T) -> U? {
+    for x in xs {
+        return x
+    }
+    return nil
+}
+
+fn joined<T: Iterable<U>, U>(xs: T, show: fn(U) -> string) -> string {
+    var out = ""
+    let it = xs.iterator()
+    while let x = it.next() {
+        out += show(x)
+    }
+    return out
+}
+
+fn names() -> Iterable<string> => ["ann", "bo"]
+
+fn sizeOf(xs: Iterable<int>?) -> int {
+    guard let xs = xs else { return -1 }
+    return total(xs)
+}
+
+struct Bag {
+    items: Iterable<int>
+}
+
+interface Shape {
+    fn area() -> float
+}
+
+struct Square: Shape {
+    side: float
+
+    fn area() -> float => side * side
+}
+
+fn areas(xs: Iterable<Shape>) -> float {
+    var a = 0.0
+    for s in xs {
+        a += s.area()
+    }
+    return a
+}
+
+struct Point {
+    x: int
+    y: int
+}
+
+struct Words: Iterable<string> {
+    items: [string]
+
+    fn iterator() -> Iterator<string> => WordsIterator(items: items, index: 0)
+}
+
+struct WordsIterator: Iterator<string> {
+    items: [string]
+    index: int
+
+    fn next() -> string? {
+        if index >= items.len { return nil }
+        index += 1
+        return items[index - 1].upper()
+    }
+}
+
+fn evens() -> Iterable<int> {
+    for i in 0..3 {
+        yield i * 2
+    }
+}
+
+fn main() {
+    println("-- arguments")
+    println(total([1, 2, 3]))
+    let xs = [4, 5]
+    println(total(xs))
+    println(total([]))
+    println(sizeOf([7, 8]), sizeOf(nil))
+
+    println("-- results and declarations")
+    for n in names() {
+        print(n, "")
+    }
+    println()
+    let it: Iterable<int> = [10, 20, 30]
+    println(it.filter(fn(x) => x > 10).map(fn(x) => x + 1).toList())
+    println(it.take(2).toList(), it.skip(2).toList())
+    for (i, x) in it.enumerated() {
+        print("{i}:{x} ")
+    }
+    println()
+    let bag = Bag(items: [1, 1, 1])
+    println(total(bag.items))
+    let many: [Iterable<int>] = [[1, 2], [3]]
+    println(total(many[0]) + total(many[1]))
+    println(areas([Square(side: 2.0), Square(side: 3.0)]))
+
+    println("-- the list itself, not a copy")
+    var live = [1]
+    let view: Iterable<int> = live
+    live.push(2)
+    live.push(3)
+    println(total(view))
+
+    println("-- leaving a loop early")
+    for x in it {
+        if x == 20 {
+            break
+        }
+        print(x, "")
+    }
+    println()
+
+    println("-- type parameters")
+    println(count([1, 2, 3, 4]), count(evens()))
+    println(doubled([1, 2, 3]))
+    println(firstOf(["a", "b"]) ?? "none", firstOf([Point(x: 1, y: 2)])?.y ?? -1)
+    let empty: [string] = []
+    println(firstOf(empty) ?? "none")
+    println(firstOf(Words(items: ["hi"])) ?? "none")
+    println(joined([[1, 2], [3]], fn(l) => "{l.len}"))
+    println(joined(Words(items: ["a", "b"]), fn(s) => s))
+
+    println("-- lists keep their own methods")
+    let ys = [1, 2, 3]
+    println(ys.map(fn(x) => x * 3), ys.filter(fn(x) => x != 2).len)
+}
