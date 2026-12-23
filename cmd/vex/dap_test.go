@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -207,9 +206,6 @@ func (c *dapClient) stopped() (float64, string) {
 }
 
 func TestDAP(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the debug adapter's test needs lldb on macOS or Linux")
-	}
 	if _, err := exec.LookPath("lldb"); err != nil {
 		dapSkip(t, "no lldb to debug with")
 	}
@@ -346,9 +342,6 @@ func TestDAP(t *testing.T) {
 // Debugging with "test" runs the tests in the debugged process, so a
 // breakpoint inside one is hit.
 func TestDAPTest(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the debug adapter's test needs lldb on macOS or Linux")
-	}
 	if _, err := exec.LookPath("lldb"); err != nil {
 		dapSkip(t, "no lldb to debug with")
 	}
@@ -395,9 +388,6 @@ func TestDAPTest(t *testing.T) {
 }
 
 func TestDAPPause(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("pausing needs lldb on macOS or Linux")
-	}
 	if _, err := exec.LookPath("lldb"); err != nil {
 		dapSkip(t, "no lldb to debug with")
 	}
