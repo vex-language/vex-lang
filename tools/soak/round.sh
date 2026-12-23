@@ -11,8 +11,9 @@
 # output is kept in <out-folder>/round-<n>.json until it passes; a round
 # that fails keeps it and appends its failures to
 # <out-folder>/records.jsonl. A round isn't started with less than a tenth
-# of the time left, and a round that would run past the end is still let
-# finish: go test's own -timeout bounds it. After 3 failing rounds in a
+# of the time left, or less than one and a half times the longest round so
+# far, so a job of rounds hours long isn't cut off mid-round; go test's own
+# -timeout bounds each round. After 3 failing rounds in a
 # row the loop stops, since the failure is recorded and more rounds would
 # only repeat it. Exits 1 if any round failed.
 set -u
@@ -32,12 +33,14 @@ end=$((start + minutes * 60))
 round=0
 failed=0
 run_of_fails=0
+longest=0
 summary=$out/summary.txt
 : >"$summary"
 while :; do
 	now=$(date +%s)
 	left=$((end - now))
 	[ "$left" -gt $((minutes * 6)) ] || break
+	[ "$left" -gt $((longest * 3 / 2)) ] || break
 	round=$((round + 1))
 	seed=$((base * 1000 + round))
 	args=()
@@ -56,6 +59,7 @@ while :; do
 	"${args[@]}" >"$log" 2>&1
 	status=$?
 	took=$(($(date +%s) - now))
+	[ "$took" -gt "$longest" ] && longest=$took
 	if [ "$status" -eq 0 ]; then
 		echo "round $round: pass in ${took}s" | tee -a "$summary"
 		rm -f "$log"
