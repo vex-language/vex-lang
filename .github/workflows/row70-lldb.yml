@@ -1,0 +1,59 @@
+name: row70-lldb
+on:
+  push:
+    branches: ['ci-throwaway/row70-lldb']
+permissions:
+  contents: read
+jobs:
+  lldb:
+    name: lldb launch timing (${{ matrix.attempt }})
+    strategy:
+      fail-fast: false
+      matrix:
+        attempt: [1, 2, 3, 4, 5, 6]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install clang and lldb
+        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y clang lldb libssl-dev
+      - name: Build vex and the fixture with debug information
+        run: |
+          go build -o "$RUNNER_TEMP/vex" ./cmd/vex
+          cp -R editors/vscode/test/integration/fixture "$RUNNER_TEMP/fx"
+          cd "$RUNNER_TEMP/fx" && "$RUNNER_TEMP/vex" build --debug main.vx -o "$RUNNER_TEMP/prog"
+          lldb --version
+      - name: Time lldb launches, alternating default and debuginfod off
+        run: |
+          out="$RUNNER_TEMP/timing"; mkdir -p "$out"
+          {
+            echo "DEBUGINFOD_URLS=${DEBUGINFOD_URLS-<unset>}"
+            for f in /etc/profile.d/*debuginfod*; do [ -e "$f" ] && echo "profile script: $f"; done
+            cat /etc/profile.d/*debuginfod* 2>/dev/null
+            lldb --batch -o "settings show plugin.symbol-locator.debuginfod" 2>&1
+          } | tee "$out/env.txt"
+          # The same steps as the adapter: target, a breakpoint, a launch that
+          # stops at entry, continue to the breakpoint.
+          run() {
+            label=$1; shift
+            start=$(date +%s.%N)
+            timeout 600 "$@" lldb --batch -o "breakpoint set --file main.vx --line 15" \
+              -o "process launch --stop-at-entry" -o "process continue" -o "bt 1" -o "process kill" "$RUNNER_TEMP/prog" > "$out/$label.log" 2>&1
+            code=$?
+            end=$(date +%s.%N)
+            printf '%s: exit %s, %.1f s, stopped at line 15: %s\n' "$label" "$code" "$(echo "$end - $start" | bc)" "$(grep -c 'main.vx:15' "$out/$label.log")" | tee -a "$out/summary.txt"
+          }
+          for i in 1 2 3; do
+            run "default-$i" env
+            run "off-$i" env -u DEBUGINFOD_URLS DEBUGINFOD_URLS=
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timing-${{ matrix.attempt }}
+          path: ${{ runner.temp }}/timing
