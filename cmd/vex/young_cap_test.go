@@ -113,6 +113,8 @@ func runHookHost(t *testing.T, main string) string {
 #include "app.h"
 
 int64_t vex_test_young_note(int64_t trace_ns, int64_t survived, int64_t fixed_ns);
+int64_t vex_test_stall_note(int64_t live, int64_t before, int64_t after, int stalled);
+int vex_test_stalled(int64_t live, int64_t alloc, int64_t base);
 
 `+main, lib, "-lm")
 	out, err := exec.Command(exe).CombinedOutput()
@@ -148,6 +150,77 @@ func TestYoungBudgetWithFewSurvivorsBetween(t *testing.T) {
 }
 `)
 	if want := "normal 9420 KB, after eight slow 2048 KB, dropped within eight 1"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// Each stalled major that frees less than an eighth of the old objects
+// doubles the stalled rule's multiple of the live heap, from 16 up to
+// 256; one that isn't stalled leaves it. VEX_TEST_GC_FLAGS set to
+// -DVX_GC_PLANT_NO_BACKOFF makes it fail.
+func TestStalledRuleBacksOff(t *testing.T) {
+	got := runHookHost(t, `int main(void) {
+    vex_start();
+    const int64_t mb = 1 << 20, live = 14 * mb;
+    int64_t f[6];
+    for (int i = 0; i < 6; i++) f[i] = vex_test_stall_note(live, live + mb, live, 1);
+    int64_t doubling = vex_test_stall_note(live, live + mb, live, 0);
+    // At 64 times, 16 or 63 times the live heap is too little.
+    int64_t live2 = 20 * mb;
+    vex_test_stall_note(live2, 2 * live2, live2, 1);
+    vex_test_stall_note(live2, live2, live2, 1);
+    vex_test_stall_note(live2, live2, live2, 1);
+    printf("factors %lld %lld %lld %lld %lld %lld, unstalled %lld; at 64 times: 16x %d, 63x %d, 64x %d\n",
+           (long long)f[0], (long long)f[1], (long long)f[2], (long long)f[3], (long long)f[4], (long long)f[5], (long long)doubling,
+           vex_test_stalled(live2, 16 * live2, live2), vex_test_stalled(live2, 63 * live2, live2), vex_test_stalled(live2, 64 * live2, live2));
+    vex_stop();
+    return 0;
+}
+`)
+	if want := "factors 32 64 128 256 256 256, unstalled 256; at 64 times: 16x 0, 63x 0, 64x 1"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// Any major that frees at least an eighth of the old objects sets the
+// multiple back to 16, a doubling major too. VEX_TEST_GC_FLAGS set to
+// -DVX_GC_PLANT_NO_RESET makes it fail.
+func TestStalledRuleResets(t *testing.T) {
+	got := runHookHost(t, `int main(void) {
+    vex_start();
+    const int64_t mb = 1 << 20, live = 16 * mb;
+    for (int i = 0; i < 3; i++) vex_test_stall_note(live, live, live, 1);
+    int64_t backed = vex_test_stall_note(live, live, live, 0);
+    // An eighth exactly is productive; just under it isn't.
+    int64_t under = vex_test_stall_note(live, live, live - 2 * mb + 1, 1);
+    int64_t reset = vex_test_stall_note(live, live, live - 2 * mb, 0);
+    printf("backed off to %lld, under an eighth %lld, reset by a doubling major to %lld\n", (long long)backed, (long long)under, (long long)reset);
+    vex_stop();
+    return 0;
+}
+`)
+	if want := "backed off to 128, under an eighth 256, reset by a doubling major to 16"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// The stalled rule divides the allocation rather than multiplying the
+// live heap, so a huge live heap can't wrap the product and start majors
+// at once. VEX_TEST_GC_FLAGS set to -DVX_GC_PLANT_MULTIPLY makes it fail.
+func TestStalledRuleCantWrap(t *testing.T) {
+	got := runHookHost(t, `int main(void) {
+    vex_start();
+    // Reset to 16 by a productive major.
+    vex_test_stall_note(1 << 20, 1 << 20, 0, 0);
+    // 16 times 2^60 wraps a 64-bit size to 0, as 16 times 256 MB wraps
+    // a 32-bit one.
+    const int64_t huge = (int64_t)1 << 60;
+    printf("1 MB allocated after a 2^60-byte heap: stalled %d\n", vex_test_stalled(huge, 1 << 20, huge));
+    vex_stop();
+    return 0;
+}
+`)
+	if want := "1 MB allocated after a 2^60-byte heap: stalled 0"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
