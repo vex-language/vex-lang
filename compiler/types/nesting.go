@@ -116,6 +116,9 @@ func (c *checker) inferredFrom(e ast.Expr) string {
 		if s := c.inferred[e]; s != "" {
 			return s
 		}
+		if m, ok := e.Fn.(*ast.MemberExpr); ok && c.addsOwnLevel(m) {
+			return ""
+		}
 		from := e.Fn
 		if m, ok := e.Fn.(*ast.MemberExpr); ok {
 			from = m.X
@@ -142,6 +145,9 @@ func (c *checker) inferredFrom(e ast.Expr) string {
 			return c.inferredResult(e)
 		}
 	case *ast.MemberExpr:
+		if c.addsOwnLevel(e) {
+			return ""
+		}
 		// A field declared without the struct's type parameters has the
 		// type written for it.
 		if f, _ := c.genericField(e); f != nil && !hasTypeParam(f.Type) {
@@ -185,6 +191,30 @@ func (c *checker) inferredFrom(e ast.Expr) string {
 		}
 	}
 	return ""
+}
+
+// Reports whether [m] reads an element that has at most one optional, so
+// that the second one of the result is the read's own, as in `xs.first` on
+// an [int?], which was an int?? before nesting.
+func (c *checker) addsOwnLevel(m *ast.MemberExpr) bool {
+	t := c.info.Types[m.X]
+	if o, ok := t.(*Optional); ok && m.Optional {
+		t = o.Elem
+	}
+	var elem Type
+	switch t := t.(type) {
+	case *List:
+		elem = t.Elem
+	case *Channel:
+		elem = t.Elem
+	default:
+		return false
+	}
+	switch m.Name.Name {
+	case "first", "last", "find", "pop", "receive", "receiveSync":
+		return optDepth(elem) < 2
+	}
+	return false
 }
 
 // Returns what [inferredFrom] gives for each field of [e] when it is a

@@ -119,6 +119,18 @@ fn meant(m: int?) {
     println(wrap(m) ?? nil == nil, wrap(m) ?? nil ?? 3)
 }
 
+fn listOf<T>(x: T) -> [T] => [x]
+
+// The second level is the list's own here, as it always was.
+fn lists(m: int?) {
+    let xs = listOf(m)
+    println(xs.first == nil, listOf(m).last == nil)
+    println(xs.find(fn(x) => true) == nil)
+    if let x = xs.pop() {
+        println(x)
+    }
+}
+
 fn triple(t: int???) {
     println(t)
 }
@@ -130,6 +142,7 @@ fn main() {
     records(nil)
     jumps(nil)
     meant(nil)
+    lists(nil)
     triple(nil)
 }
 
@@ -159,4 +172,4 @@ fn main() {
 // warning: 87:13: this tests only the outer optional of int??; r.a can be present, holding nil (T = int? here)
 // warning: 89:13: this tests only the outer optional of int??; p.$1 can be present, holding nil (T = int? here)
 // warning: 93:13: ?? gives its default only when wrap(m) has no value; a present nil stays nil (T = int? here)
-// warning: 122:14: an optional of an optional of an optional
+// warning: 134:14: an optional of an optional of an optional
