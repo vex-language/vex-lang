@@ -373,12 +373,9 @@ func (s *session) handleConfigurationDone(m *message) {
 			env[k] = v
 		}
 	}
-	req := map[string]any{"cmd": "launch", "args": args, "cwd": s.launch.Cwd, "env": env, "stdout": stdout, "stderr": stderr, "stopAtMain": s.launch.StopOnEntry}
-	if s.db.debuginfod != "" {
-		// lldb runs without it; the program gets it back where it gets
-		// lldb's environment.
-		req["inherited"] = map[string]string{debuginfodVar: s.db.debuginfod}
-	}
+	// The program runs in the adapter's environment, as under `vex run`,
+	// with the launch's variables on top; lldb's own is left out of it.
+	req := map[string]any{"cmd": "launch", "args": args, "cwd": s.launch.Cwd, "env": programEnv(os.Environ(), env), "stdout": stdout, "stderr": stderr, "stopAtMain": s.launch.StopOnEntry}
 	var st status
 	if err := s.db.call(req, &st); err != nil {
 		s.w.respond(m, nil, "can't start the program: "+err.Error())
