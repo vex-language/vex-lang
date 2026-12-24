@@ -1486,20 +1486,60 @@ VX_FN inline void vx_remember(const void *p) {
     h->rem[h->rem_len++] = p;
 }
 
-// The write barrier for an element at [slot] of the object [holder], as
-// [vx_remember] is for the object: it records the element's address, so a
-// minor collection scans only the card of a large object that holds it,
-// and once for many writes into one card in a row.
+// Returns whether a list element store can take the barrier's inline
+// path: no barrier check is on and the remembered set has room.
 __attribute__((always_inline))
-VX_FN inline void vx_remember_slot(const void *holder, const void *slot) {
+VX_FN inline bool vx_slot_fast(void) {
+    return !vx_h.pre_slow && vx_h.rem_len != vx_h.rem_cap;
+}
+
+// Records the element at [slot] of [holder] once [vx_slot_fast] holds. It
+// calls nothing, so the code it is inlined into keeps no copy of [holder]
+// or [slot] across a call: on Win64 such a copy goes in a callee-saved
+// register, which a callee's prologue then pushes onto the stack, where it
+// keeps a dropped list alive for the conservative scan.
+__attribute__((always_inline))
+VX_FN inline void vx_remember_slot_fast(const void *holder, const void *slot) {
     vx_heap *h = &vx_h;
-    if (__builtin_expect(h->pre_slow, 0)) vx_pair_check(slot);
     size_t card = (size_t)((const char *)slot - (const char *)holder) / VX_CARD;
     if (h->rem_holder == holder && h->rem_card == card && h->rem_len > 0) return;
     h->rem_holder = holder;
     h->rem_card = card;
-    if (__builtin_expect(h->rem_len == h->rem_cap, 0)) vx_rem_full();
     h->rem[h->rem_len++] = slot;
+}
+
+// The write barrier for an element at [slot] of the object [holder], as
+// [vx_remember] is for the object, when [vx_slot_fast] doesn't hold.
+__attribute__((noinline, cold))
+VX_FN void vx_remember_slot_slow(const void *holder, const void *slot) {
+    vx_heap *h = &vx_h;
+    if (h->pre_slow) vx_pair_check(slot);
+    size_t card = (size_t)((const char *)slot - (const char *)holder) / VX_CARD;
+    if (h->rem_holder == holder && h->rem_card == card && h->rem_len > 0) return;
+    h->rem_holder = holder;
+    h->rem_card = card;
+    if (h->rem_len == h->rem_cap) vx_rem_full();
+    h->rem[h->rem_len++] = slot;
+}
+
+// The write barrier for an element at [slot] of the object [holder], as
+// [vx_remember] is for the object: it records the element's address, so a
+// minor collection scans only the card of a large object that holds it,
+// and once for many writes into one card in a row. Its calls are out of
+// line and last, so nothing needs [holder] or [slot] after one.
+__attribute__((always_inline))
+VX_FN inline void vx_remember_slot(const void *holder, const void *slot) {
+    if (__builtin_expect(vx_slot_fast(), 1)) vx_remember_slot_fast(holder, slot);
+    else vx_remember_slot_slow(holder, slot);
+}
+
+// Stores the [size] bytes at [v] into the element at [slot] of [holder]
+// between the barriers, for a store [vx_slot_fast] can't take inline.
+__attribute__((noinline, cold))
+VX_FN void vx_store_slot_slow(const void *holder, void *slot, const void *v, size_t size) {
+    vx_pre_write(slot);
+    memcpy(slot, v, size);
+    vx_remember_slot_slow(holder, slot);
 }
 
 // Stores the value after [lvalue], a word of the heap object [holder],
@@ -1532,12 +1572,16 @@ VX_FN inline void vx_remember_slot(const void *holder, const void *slot) {
 #else
 // Like [VX_STORE], for an element of a list. It records the element's own
 // address, so that in a large list a minor collection scans only the card
-// holding it.
+// holding it. The inline path calls nothing; every call is in
+// [vx_store_slot_slow].
 #define VX_STORE_ELEM(holder, lvalue, ...) do { \
     __typeof__(lvalue) vx_sv_ = (__VA_ARGS__); \
-    vx_pre_write(holder); \
-    (lvalue) = vx_sv_; \
-    vx_remember_slot((holder), &(lvalue)); \
+    if (__builtin_expect(vx_slot_fast(), 1)) { \
+        (lvalue) = vx_sv_; \
+        vx_remember_slot_fast((holder), &(lvalue)); \
+    } else { \
+        vx_store_slot_slow((holder), &(lvalue), &vx_sv_, sizeof vx_sv_); \
+    } \
 } while (0)
 #endif
 
@@ -4094,9 +4138,13 @@ VX_FN bool vx_is_atomic(void *p) {
     vx_list *vx_ref_l = (l); \
     T vx_ref_v = (v); \
     if (__builtin_expect(vx_ref_l->len < vx_ref_l->cap, 1)) { \
-        vx_pre_write(vx_ref_l->data); \
-        ((T *)vx_ref_l->data)[vx_ref_l->len] = vx_ref_v; \
-        vx_remember_slot(vx_ref_l->data, &((T *)vx_ref_l->data)[vx_ref_l->len++]); \
+        T *vx_ref_s = &((T *)vx_ref_l->data)[vx_ref_l->len++]; \
+        if (__builtin_expect(vx_slot_fast(), 1)) { \
+            *vx_ref_s = vx_ref_v; \
+            vx_remember_slot_fast(vx_ref_l->data, vx_ref_s); \
+        } else { \
+            vx_store_slot_slow(vx_ref_l->data, vx_ref_s, &vx_ref_v, sizeof vx_ref_v); \
+        } \
     } else { \
         vx_list_push(vx_ref_l, &vx_ref_v); \
     } \
