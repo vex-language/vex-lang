@@ -30,8 +30,8 @@ jobs:
       # catch rate with the earlier runs of this suite.
       - name: Build vex from the debuginfod fix
         run: |
-          git fetch -q origin b0baee99c9765d444e31f64bb3d97ad460704d07
-          git worktree add -q "$RUNNER_TEMP/fix" b0baee99c9765d444e31f64bb3d97ad460704d07
+          git fetch -q origin 6810304b21c16b1b139ed919cd28581d47fdaa06
+          git worktree add -q "$RUNNER_TEMP/fix" 6810304b21c16b1b139ed919cd28581d47fdaa06
           (cd "$RUNNER_TEMP/fix" && git log --oneline -1 && go build -o "$RUNNER_TEMP/bin/vex" ./cmd/vex)
           "$RUNNER_TEMP/bin/vex" version
       - name: Package the extension
