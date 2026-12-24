@@ -20,6 +20,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 if [ "${1:-}" = stop ]; then
 	[ $# -eq 2 ] || { echo "usage: $0 stop <out-folder>" >&2; exit 2; }
+	# Marks the stop first, so what it ends records no failure.
+	: >"$2/stopped"
 	for f in "$2"/lane.pid "$2"/*.pid; do
 		[ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null
 	done
@@ -44,6 +46,7 @@ else
 	exit 2
 fi
 mkdir -p "$out"
+rm -f "$out/stopped"
 echo $$ >"$out/lane.pid"
 export SOAK_SAMPLE_SECONDS=300
 

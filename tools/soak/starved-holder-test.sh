@@ -79,7 +79,7 @@ else
 		fi
 	done
 	kill "$step" 2>/dev/null
-	[ -s "$out/records.jsonl" ] || { echo "FAIL: stop: a stopped test left no record"; failed=1; }
+	[ -s "$out/records.jsonl" ] && { echo "FAIL: stop: a stop left a record"; failed=1; }
 fi
 [ "$failed" = 0 ] && echo "starved-holder.sh: all cases pass"
 exit "$failed"

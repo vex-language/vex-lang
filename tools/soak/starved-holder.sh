@@ -9,7 +9,7 @@
 #
 # The test and everything it starts run in a process group of their own,
 # named in <out-folder>/starved.pgid while they run, so that
-# tools/soak/mac-lane.sh stop ends all of it; caffeinate -i keeps the Mac
+# tools/soak/mac-lane.sh stop ends all of it, and records nothing then; caffeinate -i keeps the Mac
 # awake, as an idle sleep would starve the test for the wrong reason.
 set -u
 [ $# -eq 2 ] || { echo "usage: $0 <soak tool> <out-folder>" >&2; exit 2; }
@@ -28,6 +28,11 @@ echo "$job" >"$out/starved.pgid"
 wait "$job"
 code=$?
 rm -f "$out/starved.pgid"
+# mac-lane.sh stop ended it: a stop for the owner is not a failure.
+if [ -e "$out/stopped" ]; then
+	echo "starved holder: stopped"
+	exit 0
+fi
 if [ "$code" -eq 0 ] && grep -q -- '--- PASS: TestTurnsStarvedHolder ' "$log"; then
 	echo "starved holder: passed"
 	exit 0
