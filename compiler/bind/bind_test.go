@@ -525,6 +525,7 @@ func TestBitWidth(t *testing.T) {
 		{`"65"`, 0, false},
 		{`"-1"`, 0, false},
 		{`"4294967297"`, 0, false},
+		{`"1099511627776"`, 0, false},
 		{`"18446744073709551615"`, 0, false},
 	} {
 		w, ok := bitWidth(field(c.value))

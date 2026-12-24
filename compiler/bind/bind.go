@@ -1074,10 +1074,14 @@ func isBitfieldType(vt string) bool {
 // one outside 1 to 64 bits.
 func bitWidth(f *node) (int, bool) {
 	v, _ := intValue(f)
-	if v == nil || *v < 1 || *v > 64 {
+	if v == nil {
 		return 0, false
 	}
-	return int(*v), true
+	w := *v
+	if w < 1 || w > 64 {
+		return 0, false
+	}
+	return int(w), true
 }
 
 // Returns the first integer value clang computed for an expression inside
