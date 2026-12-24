@@ -546,14 +546,19 @@ func TestBigEnumValues(t *testing.T) {
 enum lib_mask : uint64_t { LIB_MASK_NONE = 0, LIB_MASK_ALL = UINT64_MAX, LIB_MASK_HIGH = 0xFFFFFFFF00000000ull, LIB_MASK_TOP = 0x8000000000000000ull };
 enum lib_wide { LIB_WIDE_LOW = 1, LIB_WIDE_HIGH = 0xF000000000000000ull };
 enum lib_small64 : uint64_t { LIB_SMALL64_A = 1, LIB_SMALL64_B = 2 };
-void lib_use(enum lib_mask m, enum lib_wide w, enum lib_small64 s);
+enum lib_after { LIB_AFTER_A = 0xF000000000000000ull, LIB_AFTER_B };
+enum lib_low : int64_t { LIB_LOW_MIN = INT64_MIN, LIB_LOW_ZERO = 0 };
+void lib_use(enum lib_mask m, enum lib_wide w, enum lib_small64 s, enum lib_after a, enum lib_low l);
 `
 	out := bindHeader(t, src, "lib_")
 	expectLines(t, out,
 		"pub extern enum LibMask: uint64 {\n    none = 0\n    all = -1           // 18446744073709551615 in C: the same 64 bits\n    high = -4294967296 // 18446744069414584320 in C: the same 64 bits\n}",
 		"pub extern enum LibWide: uint64 {\n    low = 1\n    high = -1152921504606846976 // 17293822569102704640 in C: the same 64 bits\n}",
 		"pub extern enum LibSmall64: uint64 {\n    a = 1\n    b = 2\n}",
-		"// LIB_MASK_TOP: its value 9223372036854775808 has the bits of the smallest int64, which no Vex literal can write",
+		"pub extern enum LibAfter: uint64 {\n    a = -1152921504606846976 // 17293822569102704640 in C: the same 64 bits\n    b = -1152921504606846975 // 17293822569102704641 in C: the same 64 bits\n}",
+		"pub extern enum LibLow: int {\n    zero = 0\n}",
+		"// LIB_MASK_TOP: its value, -9223372036854775808 (9223372036854775808 unsigned), has the bits of the smallest int64, which no Vex literal can write",
+		"// LIB_LOW_MIN: its value, -9223372036854775808 (9223372036854775808 unsigned), has the bits of the smallest int64, which no Vex literal can write",
 	)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "lib.h"), []byte(src), 0o644); err != nil {
@@ -567,6 +572,8 @@ void lib_use(enum lib_mask m, enum lib_wide w, enum lib_small64 s);
 		"LIB_MASK_ALL: the value 18446744073709551615 is above the largest int64, so the case holds the same 64 bits as -1",
 		"LIB_MASK_HIGH: the value 18446744069414584320 is above the largest int64, so the case holds the same 64 bits as -4294967296",
 		"LIB_WIDE_HIGH: the value 17293822569102704640 is above the largest int64, so the case holds the same 64 bits as -1152921504606846976",
+		"LIB_AFTER_A: the value 17293822569102704640 is above the largest int64, so the case holds the same 64 bits as -1152921504606846976",
+		"LIB_AFTER_B: the value 17293822569102704641 is above the largest int64, so the case holds the same 64 bits as -1152921504606846975",
 	}
 	if strings.Join(res.Notes, "\n") != strings.Join(want, "\n") {
 		t.Errorf("notes:\n%s\nwant:\n%s", strings.Join(res.Notes, "\n"), strings.Join(want, "\n"))

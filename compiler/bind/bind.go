@@ -1140,16 +1140,20 @@ func (b *binder) enumType(e *enum) (string, string) {
 	}
 	var cases []cs
 	var next int64
+	nextBig := false
 	for _, c := range e.def.Inner {
 		if c.Kind != "EnumConstantDecl" {
 			continue
 		}
-		v, big := next, false
-		if iv, b := intValue(c); iv != nil {
-			v, big = *iv, b
+		// A value C counts on from a big one is big too, unless it wrapped
+		// to 0.
+		v, big := next, nextBig
+		if iv, isBig := intValue(c); iv != nil {
+			v, big = *iv, isBig
 		}
 		cases = append(cases, cs{c.Name, v, big})
 		next = v + 1
+		nextBig = big && next != 0
 	}
 	if len(cases) == 0 {
 		e.err = fmt.Sprintf("enum %s has no cases", e.cName())
@@ -1192,10 +1196,10 @@ func (b *binder) enumType(e *enum) (string, string) {
 			b.skip(c.name, fmt.Sprintf("it has the value of %s, and the cases of an extern enum need their own values", prev))
 			continue
 		}
-		if c.big && c.val == math.MinInt64 {
-			// Its bit pattern is the smallest int64, whose negation
-			// overflows, so no Vex literal writes it.
-			b.skip(c.name, "its value 9223372036854775808 has the bits of the smallest int64, which no Vex literal can write")
+		if c.val == math.MinInt64 {
+			// The smallest int64, or 2^63 unsigned with the same bits: its
+			// negation overflows, so no Vex literal writes it.
+			b.skip(c.name, "its value, -9223372036854775808 (9223372036854775808 unsigned), has the bits of the smallest int64, which no Vex literal can write")
 			continue
 		}
 		seen[c.val] = c.name
