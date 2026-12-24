@@ -84,7 +84,7 @@ With nesting, `Iterator<T>.next() -> T?` is `T??` for an optional `T`, and the o
 | `print(wrap(m) ?? 5)`, `m: int?` nil | prints `5` | prints `nil`: `??` unwraps one level, the inner nil is present. **Silent** wherever the result goes to a sink that takes any type. Warned (section 5) |
 | `wrap(m) == nil`, `m: int?`, also through `let r = wrap(m)` with no annotation | `int?`; nil when `m` is nil | `int??`; present, holding nil, when `m` is nil. **Silent**: `== nil` and `if let` give the other answer, with no type error. Warned (section 5) |
 | `random.pick(xs)` with `xs: [int?]` | `int?` | `int??` (empty list vs nil element) |
-| `db.fetchOne<int?>(sql)` | `int?` | `int??` (no row vs NULL) |
+| `db.fetchOne<User?>(sql)` | `User?` | `User??` (outer nil is no row; present is a decoded row). A type change, not silent: any use that expects `User?` is a compile error with the hint of section 5 |
 | `storage.getValue<int?>(key)` | `int?` | `int??` (missing key vs stored null) |
 | A generic `struct Box<T> { v: T? }` with `T = int?` | field `int?` | field `int??` |
 | `let x: int?? = xs.first` | parse error | accepted |

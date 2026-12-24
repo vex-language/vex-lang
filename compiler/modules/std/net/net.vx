@@ -27,6 +27,7 @@ extern fn cAccept(h: Handle) -> Handle? as "vxh_accept"
 extern fn cHost(h: Handle, peer: bool) -> string? as "vxh_sock_host"
 extern fn cPort(h: Handle, peer: bool) -> int as "vxh_sock_port"
 extern fn cRead(h: Handle, buf: Bytes) -> int as "vxh_read"
+extern fn cReadable(h: Handle) -> bool as "vxh_sock_readable"
 extern fn cWrite(h: Handle, data: Bytes) -> int as "vxh_write"
 extern fn cFlush(h: Handle) -> int as "vxh_flush"
 extern fn cUdpBind(l: Lookup, i: int) -> Handle? as "vxh_udp_bind"
@@ -187,6 +188,19 @@ pub struct Socket {
             throw .closed
         }
         return s
+    }
+
+    /// Returns whether bytes, or the end of the connection, wait to be read.
+    /// A deadline on an answer checks it before giving up, as the task that
+    /// reads may not have run yet.
+    pub fn hasUnread() -> bool {
+        if pending.len > 0 {
+            return true
+        }
+        if let s = h {
+            return cReadable(s)
+        }
+        return false
     }
 
     /// Returns the bytes that have arrived, waiting until there is at least

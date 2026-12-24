@@ -4,7 +4,7 @@
 # editors/vscode/package.json. A manual run builds, tests and packages the
 # extension and publishes nothing.
 #
-# Secrets: VSCE_PAT, an Azure DevOps token of the vex-language publisher with
+# Secrets: VSCE_PAT, an Azure DevOps token of the vexlang publisher with
 # the Marketplace (Manage) scope, and OVSX_PAT, an Open VSX access token.
 # A registry whose secret is missing is skipped.
 name: VS Code extension release

@@ -14,7 +14,7 @@ bad publishes: the connection was lost: MQTT protocol error: PUBLISH to the topi
 first ping after the keep-alive: true
 rejoin log: ["connect rejoin user -", "subscribe [(\"rejoin/#\", 1)]"]
 resend log: ["connect resend user -", "publish sensors/r qos 1 retain false dup true"]
-subscriber acks: ["puback", "puback", "pubrec", "pubcomp", "puback", "puback"]
+subscriber acks: ["puback", "puback", "pubrec", "pubcomp", "puback", "puback"], connections: 1
 publisher log:
   connect pub user u
   publish sensors/temp qos 1 retain true dup false

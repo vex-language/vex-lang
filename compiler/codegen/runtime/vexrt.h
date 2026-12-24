@@ -3531,6 +3531,24 @@ VX_FN int64_t vx_time_ns(void) {
 #endif
 }
 
+// Nanoseconds the system has been awake, from a fixed point in the past:
+// time asleep or suspended doesn't count, for deadlines on an answer from
+// elsewhere.
+VX_FN int64_t vx_time_awake_ns(void) {
+#ifdef VX_TEST_CLOCK
+    if (vx_clock_on) return vx_clock_ns;
+#endif
+#ifdef _WIN32
+    ULONGLONG t;
+    QueryUnbiasedInterruptTime(&t);
+    return (int64_t)t * 100;
+#elif defined(__APPLE__)
+    return (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#else
+    return vx_time_ns();
+#endif
+}
+
 // Seconds since 1970-01-01 UTC.
 VX_FN int64_t vx_time_unix(void) {
 #ifdef VX_TEST_CLOCK

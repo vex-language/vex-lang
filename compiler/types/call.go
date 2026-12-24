@@ -227,7 +227,7 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 		return c.newPointer(e, want)
 	}
 	if len(e.TypeArgs) > 0 && c.genFuncs[name] == nil && c.genStructs[name] == nil && c.genIfaces[name] == nil && (c.aliases[name] == nil || len(c.aliases[name].params) == 0) {
-		c.errorAt(e.TypeArgs[0], "remove the <...>", "'%s' is not generic, so it takes no type arguments", name)
+		c.errorAt(e.TypeArgs[0], c.orHidden(name, takesTypeArgs(len(e.TypeArgs)), "remove the <...>"), "'%s' is not generic, so it takes no type arguments", name)
 	}
 	if v := c.lookupVar(name); v != nil {
 		if _, ok := v.Type.(*FuncType); ok || v.Type == Invalid {
@@ -809,7 +809,7 @@ func (c *checker) bind(e *ast.CallExpr, slots []slot, callee string) []ast.Expr 
 						names = append(names, s.name)
 					}
 				}
-				c.errorAt(a.Name, didYouMean(a.Name.Name, names), "%s has no parameter '%s'", callee, a.Name.Name)
+				c.errorAt(a.Name, c.orHidden(callee, hasField(a.Name.Name), didYouMean(a.Name.Name, names)), "%s has no parameter '%s'", callee, a.Name.Name)
 				misplaced = true
 			} else if slots[i].hidden() {
 				callee := "the initializer"
