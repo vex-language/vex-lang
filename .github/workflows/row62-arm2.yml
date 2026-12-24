@@ -1,0 +1,51 @@
+name: Row 62 arm64 starved
+
+# Throwaway: is the starved write turn holder on arm64 macOS starved or
+# hung? #475 (4daaee28), TestTurnsStarvedHolder with no burners and with
+# one per performance core (it must finish with the waiters' results),
+# and as CI runs it (2 per CPU) with the child's CPU time every 30 s.
+on:
+  push:
+    branches: [ci-throwaway/row62-arm2]
+
+permissions:
+  contents: read
+
+jobs:
+  starved:
+    name: starved (${{ matrix.mode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [burn0, pcores, default]
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      CC: clang
+      VEX_TURNS_STARVE: '1'
+      VEX_TURNS_STARVE_REQUIRED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Cores
+        run: sysctl hw.ncpu hw.perflevel0.physicalcpu hw.perflevel1.physicalcpu || true
+      - name: The starved holder, with the child's CPU time sampled
+        run: |
+          case "${{ matrix.mode }}" in
+          burn0) export VEX_TURNS_BURN=0 ;;
+          pcores) export VEX_TURNS_BURN=$(sysctl -n hw.perflevel0.physicalcpu) ;;
+          esac
+          go test -c -o turns.test ./tests
+          (while true; do
+            sleep 30
+            for p in $(pgrep -f 'turns starved 1 6'); do
+              echo "sample $(date +%T) pid $p cpu $(ps -o time= -p $p) state $(ps -o state= -p $p)"
+            done
+          done) &
+          sampler=$!
+          code=0
+          (cd tests && ../turns.test -test.count=1 -test.v -test.timeout 12m -test.run '^TestTurnsStarvedHolder$') || code=$?
+          kill $sampler
+          exit $code

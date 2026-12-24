@@ -83,7 +83,12 @@ func TestTurnsStarvedHolder(t *testing.T) {
 		cannot("can't lower the priority: " + strings.TrimSpace(string(out)))
 	}
 	exe := buildTurns(t)
-	stop := burn(2 * runtime.NumCPU())
+	burners := 2 * runtime.NumCPU()
+	if v := os.Getenv("VEX_TURNS_BURN"); v != "" {
+		burners, _ = strconv.Atoi(v)
+	}
+	t.Logf("%d burners on %d CPUs", burners, runtime.NumCPU())
+	stop := burn(burners)
 	defer stop()
 	// One round of 6 writers whose waits are capped at 2 minutes, well
 	// inside go test's limit even on a runner where the clamp leaves the
