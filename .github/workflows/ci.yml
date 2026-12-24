@@ -348,8 +348,9 @@ jobs:
       # core is busy, and the step times out (run 51532802747); with no load
       # it passes (run 51561663619, burn0). There it is skipped with a
       # notice. Linux runs it; macos-15-intel only when it stands in for
-      # macos-latest. Apple arm64 starvation is covered by the Mac soak and
-      # the phone (flake ledger row 62).
+      # macos-latest. Apple arm64 starvation isn't run in CI; it's to be
+      # covered by the Mac soak lane (tools/soak/mac-lane.sh, owner ui,
+      # before Jan 12, flake ledger row 62).
       - name: Test a starved write turn holder
         if: ${{ !cancelled() }}
         timeout-minutes: 8
@@ -441,8 +442,9 @@ jobs:
       # core is busy, and the step times out (run 51532802747); with no load
       # it passes (run 51561663619, burn0). There it is skipped with a
       # notice. Linux runs it; macos-15-intel only when it stands in for
-      # macos-latest. Apple arm64 starvation is covered by the Mac soak and
-      # the phone (flake ledger row 62).
+      # macos-latest. Apple arm64 starvation isn't run in CI; it's to be
+      # covered by the Mac soak lane (tools/soak/mac-lane.sh, owner ui,
+      # before Jan 12, flake ledger row 62).
       - name: Test a starved write turn holder
         if: ${{ !cancelled() }}
         timeout-minutes: 8
