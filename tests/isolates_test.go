@@ -71,7 +71,13 @@ func TestIsolateDeepValues(t *testing.T) {
 	}
 	// The heap verifier copies the heaps it adopts from ended isolates,
 	// and then the heap grows on: with the full count, a copy that didn't
-	// keep its arrays in step wrote past their end (#472).
+	// keep its arrays in step wrote past their end (#472). It takes more
+	// than the 3 minute limit on Intel macOS runners, so it runs only
+	// where CI sets VEX_ASAN_REQUIRED: the Linux clang jobs.
+	if os.Getenv("VEX_ASAN_REQUIRED") == "" {
+		t.Logf("the sanitized build didn't run under VEX_GC_STRESS and VEX_GC_VERIFY: VEX_ASAN_REQUIRED isn't set")
+		return
+	}
 	if got := run(sanitized, "VEX_GC_STRESS=400000", "VEX_GC_VERIFY=1"); got != string(want) {
 		t.Errorf("sanitized build under VEX_GC_STRESS and VEX_GC_VERIFY\n--- got\n%s--- want\n%s", got, want)
 	}
