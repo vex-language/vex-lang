@@ -54,7 +54,7 @@ A change to the runtime, code generation or the collector also passes its tests 
 ## Bots
 
 - **Labeler**: labels each pull request by the paths it changes (`.github/labeler.yml`), and adds `needs audit` when it is opened. `area: gc` is added by hand.
-- **Dependabot**: weekly updates of GitHub Actions, Go modules, the VS Code extension's npm packages and the JetBrains plugin's Gradle build, labelled `dependencies`, with minor and patch updates grouped.
+- **Dependabot**: weekly updates of GitHub Actions, Go modules, the VS Code extension's npm packages and the JetBrains plugin's Gradle build, labelled `dependencies`: one pull request per ecosystem with all its updates, major ones included. Security updates come on their own.
 - **CodeQL**: analyzes the Go code and the C runtime and standard library every week and on each pull request; results are in the Security tab.
 - **Welcome**: a short note on a contributor's first issue and first pull request.
 - GitHub runs `pull_request_target` workflows only when the repository's Actions policy 39311 lists them (labeler, welcome, autosubmit and post-merge-ci). A new one is added to that policy by an admin, after audit.
