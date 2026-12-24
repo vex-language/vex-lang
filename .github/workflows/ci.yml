@@ -5,10 +5,13 @@ name: CI
 # Before each apt-get update they drop every package list that points at
 # packages.microsoft.com, which apt rejects when its signing lapses.
 
-# Runs on every pull request and main push except those touching only docs,
-# Markdown, demos, QA notes, assets or benchmarks; new folders are covered
-# by default. Tests read docs/SYNTAX.md, docs/design/*.json, examples/ and
-# editors/, so those stay in. A release needs a green full run, started by hand.
+# Runs on every pull request, and on main pushes except those touching only
+# docs, Markdown, demos, QA notes, assets or benchmarks; new folders are
+# covered by default. Tests read docs/SYNTAX.md, docs/design/*.json,
+# examples/ and editors/, so those stay in. On a pull request the changes
+# job makes the same choice, so that ci-gate, the one check branch
+# protection requires, always reports. A release needs a green full run,
+# started by hand.
 on:
   push:
     branches: [main]
@@ -24,17 +27,6 @@ on:
       - "!assets/**"
       - "!bench/**"
   pull_request:
-    paths:
-      - "**"
-      - "!docs/**"
-      - "docs/design/*.json"
-      - "!**/*.md"
-      - ".github/**"
-      - "docs/SYNTAX.md"
-      - "!demo/**"
-      - "!qa/**"
-      - "!assets/**"
-      - "!bench/**"
   workflow_dispatch:
 
 # Jobs that need more than read access grant it in their own block.
@@ -47,7 +39,35 @@ env:
   VEX_TEST_ARTIFACTS: ${{ github.workspace }}/test-artifacts
 
 jobs:
+  # Whether the diff needs the full run (tools/ci/changes.sh): a pull
+  # request of docs only skips every other job, and ci-gate still passes.
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Classify the diff
+        id: classify
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git diff --name-only "$BASE...$HEAD" | tee changed.txt
+            code=$(tools/ci/changes.sh < changed.txt)
+          else
+            code=true
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: test (${{ matrix.os }}, ${{ matrix.cc }})
     strategy:
       fail-fast: false
@@ -108,6 +128,8 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: Check the macOS fallback job matches the macos job
         run: ruby tools/ci/fallback-in-sync.rb
+      - name: Check the diff classifier, ci-gate and autosubmit
+        run: tools/ci/changes-test.sh && ruby tools/ci/gate_test.rb && tools/ci/autosubmit-test.sh
       # Every script stays executable in git: a .sh file or one that starts
       # with #! and is kept as 100644 fails where CI or a user runs it.
       - name: Scripts are executable
@@ -145,6 +167,8 @@ jobs:
           if-no-files-found: ignore
 
   armv7:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: run programs (linux-armv7, qemu)
     runs-on: ubuntu-24.04
     # The job's cap (P9.19): 987 s with two programs at a time.
@@ -179,6 +203,8 @@ jobs:
           if-no-files-found: ignore
 
   windows:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: test (windows-latest, clang)
     runs-on: windows-latest
     timeout-minutes: 30
@@ -248,6 +274,8 @@ jobs:
           if-no-files-found: ignore
 
   sanitizers:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: sanitizers (ubuntu, clang)
     runs-on: ubuntu-24.04
     env:
@@ -278,6 +306,8 @@ jobs:
           if-no-files-found: ignore
 
   macos:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: test (macos-latest, clang)
     runs-on: macos-latest
     timeout-minutes: 60
@@ -326,8 +356,8 @@ jobs:
   # the jobs API decides instead.
   macos-gate:
     name: macOS fallback check
-    needs: macos
-    if: ${{ always() }}
+    needs: [changes, macos]
+    if: ${{ always() && needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -404,6 +434,8 @@ jobs:
           if-no-files-found: ignore
 
   microcontroller:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: microcontroller (qemu, renode)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -487,6 +519,8 @@ jobs:
           if-no-files-found: ignore
 
   devices:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: devices (ubuntu, simulated)
     runs-on: ubuntu-24.04
     env:
@@ -509,6 +543,8 @@ jobs:
           if-no-files-found: ignore
 
   fuzz:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: fuzz
     runs-on: ubuntu-24.04
     env:
@@ -543,6 +579,8 @@ jobs:
           path: tests/testdata/fuzz/**
 
   generated:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: generated programs
     runs-on: ubuntu-24.04
     env:
@@ -565,6 +603,8 @@ jobs:
           if-no-files-found: ignore
 
   vscode:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: VS Code extension
     runs-on: ubuntu-24.04
     defaults:
@@ -593,6 +633,8 @@ jobs:
           path: editors/vscode/*.vsix
 
   jetbrains:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: JetBrains plugin
     runs-on: ubuntu-24.04
     defaults:
@@ -619,3 +661,22 @@ jobs:
         with:
           name: vex-jetbrains
           path: editors/jetbrains/build/distributions/*.zip
+
+  # The one check branch protection requires. It passes only when every
+  # job above passed, or was skipped for a diff of docs only, or, for the
+  # macOS job, when it never got a runner and the Intel fallback passed
+  # (tools/ci/gate.rb).
+  ci-gate:
+    name: ci-gate
+    needs: [changes, test, armv7, windows, sanitizers, macos, macos-gate, macos-fallback, microcontroller, devices, fuzz, generated, vscode, jetbrains]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/ci
+      - name: Judge the run
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: ruby tools/ci/gate.rb
