@@ -37,15 +37,15 @@ jobs:
       CC: clang
       FUZZTIME: ${{ inputs.fuzztime || '30m' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: false
       - name: Find the fuzz cache directory
         run: echo "FUZZ_CACHE=$(go env GOCACHE)/fuzz" >> "$GITHUB_ENV"
       - name: Restore the corpus
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ env.FUZZ_CACHE }}
           key: fuzz-${{ matrix.target }}-${{ github.run_id }}
@@ -57,7 +57,7 @@ jobs:
           go test -run='^$' -fuzz='^${{ matrix.target }}$' -fuzztime="$FUZZTIME" ./tests 2>&1 | tee fuzz.log
       - name: Save the corpus
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ env.FUZZ_CACHE }}
           key: fuzz-${{ matrix.target }}-${{ github.run_id }}
@@ -72,7 +72,7 @@ jobs:
           find crashers -type f
       - name: Upload the crashing inputs and log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-${{ matrix.target }}
           path: |

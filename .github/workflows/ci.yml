@@ -48,7 +48,7 @@ jobs:
     outputs:
       code: ${{ steps.classify.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Classify the diff
@@ -83,8 +83,8 @@ jobs:
     env:
       CC: ${{ matrix.cc }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Install OpenSSL headers for vex:crypto, and SQLite and libcurl for examples/c, and Mosquitto for vex:mqtt
@@ -114,7 +114,7 @@ jobs:
       - name: Cache OpenSSL for Android
         if: runner.os == 'Linux' && runner.arch == 'X64'
         id: android-openssl
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/openssl-android-arm64
           key: android-openssl-arm64-${{ hashFiles('tools/android-openssl.sh', 'tools/sdk/build.sh') }}
@@ -163,7 +163,7 @@ jobs:
         run: tools/diagnostics-coverage.sh
       - name: Upload the output of failed tests
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-output-${{ github.job }}-${{ strategy.job-index }}
           path: ${{ github.workspace }}/test-artifacts
@@ -179,8 +179,8 @@ jobs:
     env:
       CC: clang
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Set up the linux-armv7 cross build
@@ -199,7 +199,7 @@ jobs:
         run: go test -count=1 ./tests -run 'TestExamples|TestQuitPrintsStacks' -target linux-armv7 -runner qemu-arm -parallel 2
       - name: Upload the output of failed tests
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-output-${{ github.job }}-${{ strategy.job-index }}
           path: ${{ github.workspace }}/test-artifacts
@@ -218,14 +218,14 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache-dependency-path: go.mod
       - name: Cache LLVM-MinGW
         id: llvm-mingw
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/${{ env.LLVM_MINGW }}
           key: ${{ env.LLVM_MINGW }}
@@ -270,7 +270,7 @@ jobs:
         run: go test -count=1 ./tests -run TestMapOperations -maps 100
       - name: Upload the output of failed tests
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-output-${{ github.job }}-${{ strategy.job-index }}
           path: ${{ github.workspace }}/test-artifacts
@@ -286,8 +286,8 @@ jobs:
       VEX_CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
       ASAN_OPTIONS: detect_stack_use_after_return=0:detect_leaks=0
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Install OpenSSL headers for vex:crypto
@@ -302,7 +302,7 @@ jobs:
         run: go test -count=1 -run 'TestExamples/(async|isolates|net_|mqtt_|http_|sqlite|storage)|TestNet' ./tests
       - name: Upload the output of failed tests
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-output-${{ github.job }}-${{ strategy.job-index }}
           path: ${{ github.workspace }}/test-artifacts
@@ -318,8 +318,8 @@ jobs:
       CC: clang
       TEST_TIMEOUT: 45m
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Select Xcode for the iOS, Xcode and reload tests
@@ -344,7 +344,7 @@ jobs:
         run: go test -count=1 -v -run '^TestExamples$/^sqlite' ./tests
       - name: Upload the output of failed tests
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-output-${{ github.job }}-${{ strategy.job-index }}
           path: ${{ github.workspace }}/test-artifacts
@@ -370,7 +370,7 @@ jobs:
     outputs:
       run: ${{ steps.check.outputs.run }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Check that the macos-latest job never started
         id: check
         env:
@@ -404,8 +404,8 @@ jobs:
       # ten runs on their own passed (run 51098387464).
       SQLITE_ALONE: '1'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Select Xcode for the iOS, Xcode and reload tests
@@ -430,7 +430,7 @@ jobs:
         run: go test -count=1 -v -run '^TestExamples$/^sqlite' ./tests
       - name: Upload the output of failed tests
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-output-${{ github.job }}-${{ strategy.job-index }}
           path: ${{ github.workspace }}/test-artifacts
@@ -445,14 +445,14 @@ jobs:
     env:
       CC: clang
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Install clang, lld, llvm-ar and QEMU
         run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update -q && sudo apt-get install -y clang lld llvm qemu-system-arm
       - name: Cache the builtins for ARMv6-M
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/sysroot-armv6m
           key: armv6m-builtins-${{ hashFiles('tools/mcu-sysroot.sh') }}
@@ -469,7 +469,7 @@ jobs:
       # Renode and the RP2040 models come from GitHub at run time, which
       # sometimes answers 504, so both are cached and fetched with retries.
       - name: Cache Renode and the RP2040 models
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ runner.temp }}/renode-1.17.1.tar.gz
@@ -515,7 +515,7 @@ jobs:
           grep -qx '[1-6]' "$RUNNER_TEMP/console.txt"
       - name: Upload the output of failed tests
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-output-${{ github.job }}-${{ strategy.job-index }}
           path: ${{ github.workspace }}/test-artifacts
@@ -529,8 +529,8 @@ jobs:
     env:
       CC: clang
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Set up simulated devices
@@ -539,7 +539,7 @@ jobs:
         run: go test -count=1 -v -run 'TestDevices|Encoding' ./tests
       - name: Upload the output of failed tests
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-output-${{ github.job }}-${{ strategy.job-index }}
           path: ${{ github.workspace }}/test-artifacts
@@ -553,8 +553,8 @@ jobs:
     env:
       CC: clang
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Fuzz the compiler
@@ -576,7 +576,7 @@ jobs:
         run: go test ./tests -run '^$' -fuzz FuzzJSONDecode -fuzztime 120s
       - name: Upload failing fuzz inputs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-inputs
           path: tests/testdata/fuzz/**
@@ -589,8 +589,8 @@ jobs:
     env:
       CC: clang
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Run 200 random programs with known output
@@ -599,7 +599,7 @@ jobs:
         run: go test ./tests -run TestMapOperations -maps 100
       - name: Upload the output of failed tests
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-output-${{ github.job }}-${{ strategy.job-index }}
           path: ${{ github.workspace }}/test-artifacts
@@ -614,8 +614,8 @@ jobs:
       run:
         working-directory: editors/vscode
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: lts/*
           cache: npm
@@ -630,7 +630,7 @@ jobs:
         run: npm test
       - name: Package
         run: npm run package
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: vex-vscode
           path: editors/vscode/*.vsix
@@ -644,14 +644,14 @@ jobs:
       run:
         working-directory: editors/jetbrains
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21.0.9"
       # Caches the Gradle distribution, the dependencies and the IDE the plugin
       # is built, tested and verified against.
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: Build
@@ -660,7 +660,7 @@ jobs:
         run: ./gradlew test
       - name: Verify
         run: ./gradlew verifyPlugin
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: vex-jetbrains
           path: editors/jetbrains/build/distributions/*.zip
@@ -676,7 +676,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: tools/ci
       - name: Judge the run
