@@ -53,10 +53,10 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache-dependency-path: go.mod
@@ -118,7 +118,7 @@ jobs:
             -samples "$RUNNER_TEMP/longrun/samples.csv" -early "${w}m:$(( 2 * w ))m" -late "-${w}m:" -bound 5 -out soak-out/records.jsonl
       - name: Upload the records and failed output
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: soak-${{ matrix.workload }}-${{ matrix.platform }}
           path: |
@@ -149,10 +149,10 @@ jobs:
       VEX_CFLAGS: ${{ matrix.flags }}
       ASAN_OPTIONS: detect_stack_use_after_return=0:detect_leaks=0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Install OpenSSL headers
@@ -164,7 +164,7 @@ jobs:
             go test -count=1 -timeout 300m -run '${{ matrix.run }}' ${{ matrix.packages }}
       - name: Upload the records and failed output
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: soak-${{ matrix.sanitizer }}-${{ matrix.platform }}
           path: |
@@ -183,10 +183,10 @@ jobs:
       CC: clang
       SOAK_PLATFORM: linux-x64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Repeat generated programs and mutants with a new seed each round
@@ -195,7 +195,7 @@ jobs:
             env VEX_DIFF_N=2000 VEX_MUTANTS=300 'VEX_DIFF_SEED={seed}' go test -count=1 -timeout 120m -run '^(TestGeneratedPrograms|TestMutatedPrograms)$' ./tests
       - name: Upload the records and failed output
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: soak-generated-linux-x64
           path: |
@@ -221,27 +221,27 @@ jobs:
       CC: clang
       SOAK_PLATFORM: linux-x64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Find the fuzz cache
         run: echo "FUZZ_CACHE=$(go env GOCACHE)/fuzz/github.com/vex-language/vex-lang/tests" >> "$GITHUB_ENV"
       # Each target's own corpus folder has its own cache key, so one
       # target's corpus never overwrites another's (soak.md, section 4).
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: ${{ env.FUZZ_CACHE }}/${{ matrix.t1 }}
           key: soak-corpus-${{ matrix.t1 }}-${{ github.run_id }}
           restore-keys: soak-corpus-${{ matrix.t1 }}-
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: ${{ env.FUZZ_CACHE }}/${{ matrix.t2 }}
           key: soak-corpus-${{ matrix.t2 }}-${{ github.run_id }}
           restore-keys: soak-corpus-${{ matrix.t2 }}-
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: ${{ env.FUZZ_CACHE }}/${{ matrix.t3 }}
           key: soak-corpus-${{ matrix.t3 }}-${{ github.run_id }}
@@ -256,24 +256,24 @@ jobs:
           cat soak-out/*/records.jsonl > soak-out/records.jsonl 2>/dev/null || true
           cat soak-out/*/summary.txt
           test ! -s soak-out/records.jsonl
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: always()
         with:
           path: ${{ env.FUZZ_CACHE }}/${{ matrix.t1 }}
           key: soak-corpus-${{ matrix.t1 }}-${{ github.run_id }}
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: always()
         with:
           path: ${{ env.FUZZ_CACHE }}/${{ matrix.t2 }}
           key: soak-corpus-${{ matrix.t2 }}-${{ github.run_id }}
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: always()
         with:
           path: ${{ env.FUZZ_CACHE }}/${{ matrix.t3 }}
           key: soak-corpus-${{ matrix.t3 }}-${{ github.run_id }}
       - name: Upload the records and crashers
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: soak-fuzz-${{ matrix.group }}
           path: |
@@ -292,10 +292,10 @@ jobs:
       CC: clang
       SOAK_PLATFORM: linux-armv7
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Set up the linux-armv7 cross build
@@ -314,7 +314,7 @@ jobs:
           test ! -s soak-out/records.jsonl
       - name: Upload the records and failed output
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: soak-armv7
           path: |
@@ -335,11 +335,11 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: soak-*
           path: records

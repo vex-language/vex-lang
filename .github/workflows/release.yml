@@ -32,10 +32,10 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.brew-check == ''
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Cache the builds
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: dist/android-openssl
           key: android-openssl-${{ hashFiles('tools/android-openssl.sh', 'tools/sdk/build.sh') }}
@@ -46,7 +46,7 @@ jobs:
           for t in android-arm64 android-armv7 android-x64; do
             tools/android-openssl.sh $t dist/android-openssl/$t
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android-openssl
           path: dist/android-openssl
@@ -84,8 +84,8 @@ jobs:
       WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
       WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Choose the version
@@ -100,7 +100,7 @@ jobs:
             echo "VEX_VERSION=$INPUT_VERSION" >> "$GITHUB_ENV"
           fi
       - name: Cache downloads
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: dist/cache
           key: sdk-${{ matrix.target }}-${{ hashFiles('tools/sdk/build.sh') }}
@@ -127,7 +127,7 @@ jobs:
           rm "$RUNNER_TEMP/cert.p12"
           identity=$(security find-identity -v -p codesigning "$keychain" | awk -F'"' '/Developer ID Application/ { print $2; exit }')
           echo "MACOS_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: android-openssl
           path: ${{ runner.temp }}/android-openssl
@@ -142,7 +142,7 @@ jobs:
       - name: Smoke-test the archive
         if: matrix.target != 'windows-x64' && matrix.target != 'macos-x64'
         run: tools/smoke.sh dist/vex-sdk-*-${{ matrix.target }}.tar.xz
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sdk-${{ matrix.target }}
           path: |
@@ -155,26 +155,26 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: tools/sdk
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: sdk-linux-x64
           path: dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: sdk-linux-arm64
           path: dist
       - name: Add each Linux SDK's sysroot to the other
         run: tools/sdk/add-sysroots.sh dist/vex-sdk-*-linux-x64.tar.xz dist/vex-sdk-*-linux-arm64.tar.xz
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sdk-linux-x64
           path: dist/vex-sdk-*-linux-x64.tar.xz
           if-no-files-found: error
           overwrite: true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sdk-linux-arm64
           path: dist/vex-sdk-*-linux-arm64.tar.xz
@@ -218,10 +218,10 @@ jobs:
       - name: Install unpacking tools
         if: matrix.container
         run: apt-get update && apt-get install -y --no-install-recommends xz-utils ca-certificates
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: tools
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: sdk-${{ matrix.target }}
           path: dist
@@ -245,7 +245,7 @@ jobs:
       MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: sdk-*
           path: dist
@@ -266,7 +266,7 @@ jobs:
           echo "$MINISIGN_KEY" > "$RUNNER_TEMP/minisign.key"
           echo "$MINISIGN_PASSWORD" | minisign -S -s "$RUNNER_TEMP/minisign.key" -m SHA256SUMS
           rm "$RUNNER_TEMP/minisign.key"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sdk-release
           path: dist/*
@@ -287,10 +287,10 @@ jobs:
     env:
       HOMEBREW_TAP_KEY: ${{ secrets.HOMEBREW_TAP_KEY }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: tools/sdk
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: sdk-release
           path: dist
@@ -333,10 +333,10 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: tools/sdk
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: sdk-release
           path: dist
