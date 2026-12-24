@@ -23,6 +23,10 @@ if [ "${1:-}" = stop ]; then
 	for f in "$2"/lane.pid "$2"/*.pid; do
 		[ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null
 	done
+	# A process group, such as the starved-holder test's, ends whole.
+	for f in "$2"/*.pgid; do
+		[ -f "$f" ] && kill -TERM -- "-$(cat "$f")" 2>/dev/null
+	done
 	echo "stopped; a stop for the owner is not a red, and the lane's clock restarts when it starts again"
 	exit 0
 fi
