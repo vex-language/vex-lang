@@ -1,0 +1,132 @@
+// Isolates passing messages over channels, for the soak's long-running
+// lane: four long-lived workers answer jobs sent over a channel, and each
+// round also starts short-lived isolates. State stays bounded: every
+// round's results are read before the next. Prints a sample line every
+// SOAK_SAMPLE_SECONDS (default 300) and runs for SOAK_SECONDS (default 0:
+// until stopped). A wrong answer stops it with a non-zero status. With
+// SOAK_PLANT_LEAK=1 it keeps 64 KB more each round, for the harness's
+// negative control.
+import "vex:isolate"
+import "vex:os"
+import "vex:runtime"
+import "vex:time"
+
+struct Job {
+    id: int
+    words: [string]
+}
+
+struct Answer {
+    id: int
+    joined: string
+    count: int
+}
+
+fn envInt(name: string, fallback: int) -> int {
+    if let s = os.env(name), s != "" {
+        return int(s)
+    }
+    return fallback
+}
+
+fn work(job: Job) -> Answer {
+    var parts: [string] = []
+    for w in job.words {
+        parts.push(w.upper())
+    }
+    return Answer(id: job.id, joined: parts.join("-"), count: parts.len)
+}
+
+fn expected(id: int, n: int) -> string {
+    var parts: [string] = []
+    for i in 0..n {
+        parts.push("W{id}X{i}")
+    }
+    return parts.join("-")
+}
+
+fn main() {
+    let seconds = envInt("SOAK_SECONDS", 0)
+    let every = envInt("SOAK_SAMPLE_SECONDS", 300)
+    let pause = envInt("SOAK_PAUSE_MS", 50)
+    let leak = envInt("SOAK_PLANT_LEAK", 0) == 1
+    var kept: [Bytes] = []
+    let jobs = Channel<Job>()
+    let answers = Channel<Answer>()
+    for _ in 0..4 {
+        isolate.spawn {
+            while let job = jobs.receiveSync() {
+                answers.send(work(job))
+            }
+        }
+    }
+    let start = time.unix()
+    var next = start
+    var round = 0
+    var messages = 0
+    while seconds == 0 || time.unix() - start < seconds {
+        if time.unix() >= next {
+            let s = runtime.stats()
+            println("sample {s.heapBytes} {s.liveBytes} {messages}")
+            os.stdout.flush()
+            // Between rounds and after a collection: the quiet sample the
+            // plateau check reads, free of a round's own garbage.
+            runtime.collect()
+            let q = runtime.stats()
+            println("quiet {q.heapBytes} {q.liveBytes} {messages}")
+            os.stdout.flush()
+            next += every
+        }
+        let n = 200
+        for k in 0..n {
+            let id = round * n + k
+            var words: [string] = []
+            for i in 0..(k % 16 + 1) {
+                words.push("w{id}x{i}")
+            }
+            jobs.send(Job(id: id, words: words))
+        }
+        var seen = 0
+        while seen < n {
+            guard let a = answers.receiveSync() else {
+                panic("answers closed")
+            }
+            let k = a.id - round * n
+            if k < 0 || k >= n || a.count != k % 16 + 1 || a.joined != expected(a.id, a.count) {
+                panic("worker: wrong answer for job {a.id}: {a.joined}")
+            }
+            seen += 1
+        }
+        var fs: [Future<int>] = []
+        for i in 0..4 {
+            fs.push(isolate.run(fn() -> int {
+                var xs: [int] = []
+                for j in 0..1000 {
+                    xs.push(j * i)
+                }
+                var t = 0
+                for x in xs {
+                    t += x
+                }
+                return t
+            }))
+        }
+        let sums = run(all(fs))
+        for i in 0..4 {
+            if sums[i] != 499500 * i {
+                panic("isolate.run: want {499500 * i}, got {sums[i]}")
+            }
+        }
+        messages += 2 * n + 4
+        if leak {
+            kept.push(Bytes(count: 65536))
+        }
+        round += 1
+        run(time.sleep(pause))
+    }
+    let s = runtime.stats()
+    println("sample {s.heapBytes} {s.liveBytes} {messages}")
+    os.stdout.flush()
+    println("done: {messages} messages")
+    os.exit(0)
+}
