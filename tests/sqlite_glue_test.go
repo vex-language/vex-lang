@@ -3,6 +3,7 @@ package tests
 import (
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,17 +52,44 @@ func TestSqliteGlue(t *testing.T) {
 	if out, err := exec.Command(command[0], cargs...).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
+	// Runs the check [name] of [exe] and returns whether it printed "ok",
+	// with what it printed.
+	check := func(exe, name string) (bool, string) {
+		var stderr bytes.Buffer
+		cmd := exec.Command(exe, name, t.TempDir())
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		return err == nil && strings.TrimSpace(string(out)) == "ok", fmt.Sprintf("%v\n%s%s", err, out, stderr.String())
+	}
 	for _, name := range []string{"fallback", "root", "finalize", "exited", "progress", "schedule", "clock"} {
 		t.Run(name, func(t *testing.T) {
-			var stderr bytes.Buffer
-			cmd := exec.Command(exe, name, t.TempDir())
-			cmd.Stderr = &stderr
-			out, err := cmd.Output()
-			if err != nil || strings.TrimSpace(string(out)) != "ok" {
-				t.Fatalf("%v\n%s%s", err, out, stderr.String())
+			if ok, out := check(exe, name); !ok {
+				t.Fatal(out)
 			}
 		})
 	}
+	// With a steady clock that moves in coarse steps, as Windows' does, a
+	// stalled holder's reported hold still covers the busy timeout; with
+	// the hold measured on that clock instead (VXSQL_PLANT_HELD_STEADY),
+	// some fall short.
+	t.Run("held", func(t *testing.T) {
+		for _, planted := range []bool{false, true} {
+			flags := []string{"-DVXSQL_PLANT_COARSE_NOW"}
+			if planted {
+				flags = append(flags, "-DVXSQL_PLANT_HELD_STEADY")
+			}
+			coarse := filepath.Join(dir, fmt.Sprintf("check-coarse-%v", planted))
+			args := append(cargs[:len(cargs)-4:len(cargs)-4], flags...)
+			args = append(args, "-o", coarse, file, "-lm")
+			if out, err := exec.Command(command[0], args...).CombinedOutput(); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			ok, out := check(coarse, "held")
+			if ok == planted {
+				t.Errorf("planted %v: ok %v\n%s", planted, ok, out)
+			}
+		}
+	})
 }
 
 // The C side of [TestSqliteGlue]: `check <name> <folder>` runs the check
@@ -355,6 +383,36 @@ static void check_clock(void) {
     CHECK(waited_on(1 * MS + 9 * MS / 10, MS * 15 / 100, 500 * MS) < 503 * MS);
 }
 
+// Under a steady clock that moves in 100 ms steps, each of 20 waits on a
+// holder that has just taken the turn and makes no progress reports a
+// hold of at least its busy timeout, as the stall it gave up on was.
+static void check_held(void) {
+    sqlite3 *setup = open_db(path);
+    EQ(run(setup, "CREATE TABLE t (i INTEGER)"), SQLITE_DONE);
+    sqlite3 *db = open_db(path);
+    sqlite3_busy_timeout(db, 50);
+    int short_holds = 0;
+    for (int i = 0; i < 20; i++) {
+        __atomic_store_n(&holding, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&release, 0, __ATOMIC_RELEASE);
+        pthread_t t;
+        pthread_create(&t, NULL, holder, NULL);
+        while (!__atomic_load_n(&holding, __ATOMIC_ACQUIRE)) usleep(100);
+        EQ(run(db, "INSERT INTO t VALUES (1)") & 0xFF, SQLITE_BUSY);
+        const char *msg = vxsql_errmsg(db), *at = strstr(msg, "kept the write turn for ");
+        long long held = at ? atoll(at + strlen("kept the write turn for ")) : -1;
+        if (held < 50) {
+            if (short_holds == 0) fprintf(stderr, "a hold of %lld ms under a 50 ms busy timeout: %s\n", held, msg);
+            short_holds++;
+        }
+        __atomic_store_n(&release, 1, __ATOMIC_RELEASE);
+        pthread_join(t, NULL);
+    }
+    CHECK(short_holds == 0);
+    sqlite3_close_v2(db);
+    sqlite3_close_v2(setup);
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
     char file[4096];
@@ -367,6 +425,7 @@ int main(int argc, char **argv) {
     else if (strcmp(argv[1], "progress") == 0) check_progress();
     else if (strcmp(argv[1], "schedule") == 0) check_schedule();
     else if (strcmp(argv[1], "clock") == 0) check_clock();
+    else if (strcmp(argv[1], "held") == 0) check_held();
     else return 2;
     if (failures == 0) printf("ok\n");
     return failures != 0;

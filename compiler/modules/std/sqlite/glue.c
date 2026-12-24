@@ -297,6 +297,7 @@ typedef struct vxsql_queue {
     vxsql_thread holder;    // the thread holding the turn, while held
     struct vxsql_conn *owner; // the connection holding it, while held
     int64_t taken_at;       // when the holder got it, in steady milliseconds
+    int64_t taken_up;       // the same, in nanoseconds of [vxsql_uptime]
     int64_t grants;         // how many times the turn was taken
     int woke;               // whether the holder has run since it got the turn
     vxsql_who who;          // the holder's thread and task, while held
@@ -349,7 +350,13 @@ static int64_t vxsql_now(void) {
 #else
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
-    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+    int64_t ms = (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+#ifdef VXSQL_PLANT_COARSE_NOW
+    // For tests: moves in 100 ms steps, coarser than GetTickCount64's
+    // 15.6 ms, so that a hold measured on it often falls short.
+    ms = ms / 100 * 100;
+#endif
+    return ms;
 #endif
 }
 
@@ -586,6 +593,7 @@ static void vxsql_queue_give(vxsql_queue *q) {
         q->holder = w->thread;
         q->owner = w->conn;
         q->taken_at = vxsql_now();
+        q->taken_up = vxsql_uptime();
         q->grants++;
         // Until it wakes, the new holder is in this file's own code.
         q->woke = 0;
@@ -617,7 +625,7 @@ static void vxsql_holder_give(vxsql_conn *c) {
 typedef struct vxsql_late {
     int capped;             // the total wait passed the cap, not one holder
     int stalled;            // the holder made no progress for a whole busy timeout
-    int64_t taken_at;       // when the holder it gave up on got the turn
+    int64_t held;           // how long the holder it gave up on has held the turn, in milliseconds
     int ahead;              // waiters ahead of this one when it gave up
     int64_t waited, slowest; // its total wait, and the longest hold it saw
 } vxsql_late;
@@ -695,6 +703,7 @@ static int vxsql_queue_take(vxsql_queue *q, int ms, struct vxsql_conn *c, const 
         q->holder = vxsql_self();
         q->owner = c;
         q->taken_at = vxsql_now();
+        q->taken_up = vxsql_uptime();
         q->grants++;
         q->woke = 1;
         vxsql_who_free(&q->who);
@@ -768,7 +777,16 @@ static int vxsql_queue_take(vxsql_queue *q, int ms, struct vxsql_conn *c, const 
         int64_t held = vxsql_now() - q->taken_at;
         late->capped = capped;
         late->stalled = stalled;
-        late->taken_at = q->taken_at;
+        // A stalled holder's hold is measured on the clock the stall was,
+        // from the take, before the waiter asked: so it is never shorter
+        // than the busy timeout, however coarse the clocks (GetTickCount64
+        // moves in 15.6 ms steps).
+#ifdef VXSQL_PLANT_HELD_STEADY
+        // The negative control of the hold's clock: the steady one.
+        late->held = held;
+#else
+        late->held = stalled ? (vxsql_uptime() - q->taken_up) / 1000000 : held;
+#endif
         late->ahead = 0;
         for (vxsql_waiter *p = q->head; p && p != &w; p = p->next) late->ahead++;
         late->waited = vxsql_now() - asked;
@@ -835,7 +853,7 @@ static int vxsql_turn_take(sqlite3 *db, const char *sql) {
         if (late.capped) {
             snprintf(c->err, sizeof c->err, "waited %lld ms behind %d writers for the write turn on %s, past the cap on the whole wait (%lld ms); the slowest holder kept it %lld ms, busy timeout %d ms", (long long)late.waited, late.ahead, sqlite3_db_filename(db, "main"), (long long)vxsql_cap_ms(ms, c->max_wait), (long long)late.slowest, ms);
         } else {
-            snprintf(c->err, sizeof c->err, "another connection of this program has an open write transaction on %s; its holder kept the write turn for %lld ms and made no progress for the last %d ms (the busy timeout), with %d waiters ahead", sqlite3_db_filename(db, "main"), (long long)(vxsql_now() - late.taken_at), ms, late.ahead);
+            snprintf(c->err, sizeof c->err, "another connection of this program has an open write transaction on %s; its holder kept the write turn for %lld ms and made no progress for the last %d ms (the busy timeout), with %d waiters ahead", sqlite3_db_filename(db, "main"), (long long)late.held, ms, late.ahead);
         }
         return SQLITE_BUSY;
     default:
