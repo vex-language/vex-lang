@@ -1,11 +1,7 @@
 package types
 
 import (
-	"fmt"
-	"unicode/utf8"
-
 	"github.com/vex-language/vex-lang/compiler/ast"
-	"github.com/vex-language/vex-lang/compiler/diag"
 	"github.com/vex-language/vex-lang/compiler/modules"
 )
 
@@ -49,14 +45,10 @@ func (c *checker) iterableOf(t Type) *Interface {
 }
 
 // Returns the `Iterable<T>` that a list of type [l] can be used as, and
-// records the struct that wraps it, or returns nil when its elements are
-// optionals, which an Iterable can't hold.
+// records the struct that wraps it.
 func (c *checker) listIterable(l *List) *Interface {
 	core := c.rootUnit.imports[coreKey]
 	if core == nil || l.Elem == Invalid || hasTypeParam(l.Elem) {
-		return nil
-	}
-	if _, ok := l.Elem.(*Optional); ok {
 		return nil
 	}
 	gi, gs := core.genIfaces["Iterable"], core.genStructs["ListIterable"]
@@ -114,7 +106,6 @@ func (c *checker) inferFromConstraints(b *binding) {
 				continue
 			}
 			for _, i := range p.Ifaces {
-				// A list of optionals isn't an Iterable, so it tells nothing.
 				if l, ok := t.(*List); ok && coreIface(i, "Iterable") && len(i.Args) == 1 {
 					if it := c.listIterable(l); it != nil {
 						b.unify(i.Args[0], l.Elem)
@@ -164,53 +155,4 @@ func hasYield(body *ast.Block) bool {
 		return !found
 	})
 	return found
-}
-
-// Reports at [at], and returns false, when [bound] makes the core
-// module's Iterable or Iterator [i] hold an optional, as `U = int?` does
-// for `T: Iterable<U>`, before an instance is made that couldn't be
-// reported where the call chose it.
-func (c *checker) coreArgsBound(i *Interface, bound map[*TypeParam]Type, at ast.Node, callee string) bool {
-	if (!coreIface(i, "Iterable") && !coreIface(i, "Iterator")) || len(i.Args) != 1 {
-		return true
-	}
-	o, ok := c.substType(i.Args[0], bound).(*Optional)
-	if !ok {
-		return true
-	}
-	chose := o.String()
-	if tp, ok := i.Args[0].(*TypeParam); ok {
-		chose = tp.Name + " = " + chose
-	}
-	c.errorAt(at, fmt.Sprintf("pass a value of %s, or wrap each one in an enum or a struct", o.Elem),
-		"%s can't take %s: %s<%s> can't hold optionals, since nil from next marks the end", callee, chose, i.Base, o)
-	return false
-}
-
-// Reports, and returns false, when [args] holds an optional for the core
-// module's Iterable or Iterator: next gives nil when no values are left,
-// so a nil value couldn't be told apart from the end.
-func (c *checker) coreArgsOK(g *genericIface, args []Type, at ast.Node) bool {
-	u := c.units[g.decl]
-	if u == nil || u.mod.Path != "vex:"+modules.CoreName || (g.decl.Name.Name != "Iterable" && g.decl.Name.Name != "Iterator") || len(args) != 1 {
-		return true
-	}
-	o, ok := args[0].(*Optional)
-	if !ok {
-		return true
-	}
-	if site := c.instSite; site != nil && site.file != nil {
-		// The generic is fine; the call chose an optional for it.
-		start, end := site.at.Pos().Offset, site.at.EndOffset()
-		length := 1
-		if end > start && end <= len(site.file.Src) {
-			length = utf8.RuneCountInString(site.file.Src[start:end])
-		}
-		c.errs = append(c.errs, diag.Diagnostic{File: site.file, Pos: site.at.Pos(), Len: length,
-			Message: fmt.Sprintf("%s can't take %s: %s<%s> can't hold optionals, since nil from next marks the end", site.name, site.chose(o), g.decl.Name.Name, o),
-			Hint:    fmt.Sprintf("%s is declared %s; pass a value of %s, or wrap each one in an enum or a struct", site.name, site.where(), o.Elem)})
-		return false
-	}
-	c.errorAt(at, fmt.Sprintf("give values of %s, or wrap each one in an enum or a struct", o.Elem), "%s<%s> can't hold optionals, since nil from next marks the end", g.decl.Name.Name, o)
-	return false
 }

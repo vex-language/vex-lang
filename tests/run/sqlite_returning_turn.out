@@ -1,0 +1,12 @@
+closed first row: 1
+closed in transaction after the end: false
+closed rows: 4
+reset first row: 1
+reset in transaction after the end: false
+reset rows: 4
+immediate first row: 1
+immediate in transaction after the end: false
+immediate rows: 4
+savepoint first row: 1
+savepoint refused: true false
+savepoint rows: 3

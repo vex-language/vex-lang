@@ -1,0 +1,100 @@
+// An Iterable or Iterator can hold optionals: next() gives a T??, whose
+// outer nil alone ends the loop, so every nil value is a value.
+struct Gappy: Iterable<string?> {
+    fn iterator() -> Iterator<string?> => Each(i: 0)
+}
+
+struct Each: Iterator<string?> {
+    i: int
+
+    fn next() -> string?? {
+        i += 1
+        if i > 3 {
+            return nil
+        }
+        let value: string? = if i == 2 { nil } else { "w{i}" }
+        return value
+    }
+}
+
+fn maybes() -> Iterable<int?> {
+    yield nil
+    yield 1
+    yield nil
+}
+
+fn twice<T>(x: T) -> Iterable<T> {
+    yield x
+    yield x
+}
+
+fn show(label: string, xs: Iterable<int?>) {
+    var out: [string] = []
+    for x in xs {
+        if let v = x {
+            out.push(str(v))
+        } else {
+            out.push("-")
+        }
+    }
+    println("{label} {out}")
+}
+
+fn count<T: Iterable<U>, U>(xs: T) -> int {
+    var n = 0
+    for _ in xs {
+        n += 1
+    }
+    return n
+}
+
+fn lists() {
+    let maybe: [int?] = [1, nil, 3]
+    show("list", maybe)
+    show("literal", [nil, nil])
+    let withNil: Iterable<int?> = [nil, 5]
+    show("annotated", withNil)
+    println(withNil.toList())
+    println(count(maybe), count([nil, 2]), count(Gappy()))
+}
+
+fn helpers() {
+    let parsed: Iterable<int?> = ["1", "x", "3"].map(fn(s) => int.parse(s))
+    show("parsed", parsed)
+    let xs: [int?] = [1, nil, 3, nil, 5]
+    let it: Iterable<int?> = xs
+    show("filter", it.filter(fn(x) => x == nil))
+    show("take", it.take(2))
+    show("skip", it.skip(3))
+    show("map", it.map(fn(x) => x))
+    for (i, x) in it.enumerated() {
+        if x == nil {
+            println("nil at {i}")
+        }
+    }
+    println(it.toList())
+}
+
+fn generators() {
+    show("yield", maybes())
+    println(maybes().toList())
+    let none: int? = nil
+    show("twice", twice(none))
+    for x in maybes() {
+        println("first {x}")
+        break
+    }
+    for word in Gappy() {
+        println(word ?? "-")
+    }
+    let it = Gappy().iterator()
+    while let next = it.next() {
+        println(next)
+    }
+}
+
+fn main() {
+    lists()
+    helpers()
+    generators()
+}

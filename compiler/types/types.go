@@ -771,6 +771,12 @@ type Var struct {
 	// variable it narrows. The two share storage.
 	Narrows *Var
 
+	// The type arguments inferred as optionals for the value the variable
+	// was declared with, when its type wasn't written.
+	inferred string
+	// The same for each field, when the value was a record literal.
+	fields map[string]string
+
 	// The closure the variable is declared in, or nil for a function body.
 	lit *ast.FuncLit
 }

@@ -36,7 +36,7 @@ let main;
 let internals;
 
 test("activates and registers every command", async () => {
-  const extension = vscode.extensions.getExtension("vex-language.vex");
+  const extension = vscode.extensions.getExtension("vexlang.vexlang");
   assert.ok(extension, "the extension is installed");
   internals = await extension.activate();
   const registered = new Set(await vscode.commands.getCommands(true));

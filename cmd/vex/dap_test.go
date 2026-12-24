@@ -2,12 +2,15 @@ package main
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -73,11 +76,18 @@ type dapClient struct {
 }
 
 func newDAPClient(t *testing.T) *dapClient {
+	return dapClientFor(t, func(in io.Reader, out io.Writer) {
+		dap.Serve(in, out, dap.Options{Build: buildForDebugger})
+	})
+}
+
+// Returns a client of the adapter that [serve] runs.
+func dapClientFor(t *testing.T, serve func(in io.Reader, out io.Writer)) *dapClient {
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	c := &dapClient{t: t, in: inW, notify: make(chan struct{}, 1)}
 	go func() {
-		dap.Serve(inR, outW, dap.Options{Build: buildForDebugger})
+		serve(inR, outW)
 		outW.Close()
 	}()
 	go func() {
@@ -427,4 +437,222 @@ func TestDAPPause(t *testing.T) {
 	c.ok("terminate", nil)
 	c.event("terminated")
 	c.ok("disconnect", nil)
+}
+
+// Checks that lldb runs without DEBUGINFOD_URLS unless
+// VEX_DAP_DEBUGINFOD=1 keeps it, and that the program gets it either way.
+func TestDAPDebuginfod(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the lldb wrapper is a shell script")
+	}
+	real, err := exec.LookPath("lldb")
+	if err != nil {
+		dapSkip(t, "no lldb to debug with")
+	}
+	// A closed port, so a debuginfod lookup fails at once.
+	const urls = "http://127.0.0.1:9"
+	path := writeFile(t, "import \"vex:os\"\n\nfn main() {\n    println(\"urls={os.env(\"DEBUGINFOD_URLS\") ?? \"-\"} probe={os.env(\"VEX_PROBE\") ?? \"-\"}\")\n}\n")
+	for _, keep := range []bool{false, true} {
+		t.Run(fmt.Sprintf("keep=%v", keep), func(t *testing.T) {
+			dir := t.TempDir()
+			envFile := filepath.Join(dir, "lldb-env")
+			wrapper := filepath.Join(dir, "lldb")
+			script := fmt.Sprintf("#!/bin/sh\nenv > %s\nexec %s \"$@\"\n", strconv.Quote(envFile), strconv.Quote(real))
+			if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("VEX_LLDB", wrapper)
+			t.Setenv("DEBUGINFOD_URLS", urls)
+			t.Setenv("VEX_PROBE", "inherited")
+			if keep {
+				t.Setenv("VEX_DAP_DEBUGINFOD", "1")
+			} else {
+				t.Setenv("VEX_DAP_DEBUGINFOD", "")
+			}
+			c := newDAPClient(t)
+			c.ok("initialize", map[string]any{"adapterID": "vex"})
+			if r := c.request("launch", map[string]any{"program": path}); r["success"] != true {
+				dapSkip(t, "lldb can't debug here: %v", r["message"])
+			}
+			c.event("initialized")
+			if r := c.request("configurationDone", nil); r["success"] != true {
+				dapSkip(t, "lldb can't run the program here: %v", r["message"])
+			}
+			c.event("terminated")
+			c.ok("disconnect", nil)
+
+			data, err := os.ReadFile(envFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			has := strings.Contains("\n"+string(data), "\nDEBUGINFOD_URLS="+urls+"\n")
+			if has != keep {
+				t.Errorf("lldb's environment has DEBUGINFOD_URLS: %v, want %v", has, keep)
+			}
+			c.mu.Lock()
+			out := c.output.String()
+			c.mu.Unlock()
+			// The program gets the variable either way, as under vex run.
+			if !strings.Contains(out, "urls="+urls+" probe=inherited") {
+				t.Errorf("the program's output %q lacks urls=%s and probe=inherited", out, urls)
+			}
+		})
+	}
+}
+
+// Checks that a debugged program sees the environment it sees under
+// vex run, with the launch's variables on top.
+func TestDAPEnvMatchesRun(t *testing.T) {
+	if _, err := exec.LookPath("lldb"); err != nil {
+		dapSkip(t, "no lldb to debug with")
+	}
+	t.Setenv("VEX_PROBE", "from the editor")
+	path := writeFile(t, "import \"vex:os\"\n\nfn main() {\n    for name in [\"HOME\", \"VEX_PROBE\", \"VEX_LAUNCH\"] {\n        println(\"{name}={os.env(name) ?? \"-\"}\")\n    }\n}\n")
+	code, run, errOut := runCLI("run", path)
+	if code != exitOK {
+		t.Fatalf("vex run: %d %s", code, errOut)
+	}
+	if !strings.Contains(run, "VEX_PROBE=from the editor\n") || strings.Contains(run, "HOME=-") {
+		t.Fatalf("vex run printed %q", run)
+	}
+
+	c := newDAPClient(t)
+	c.ok("initialize", map[string]any{"adapterID": "vex"})
+	launch := map[string]any{"program": path, "env": map[string]string{"VEX_LAUNCH": "from the launch"}}
+	if r := c.request("launch", launch); r["success"] != true {
+		dapSkip(t, "lldb can't debug here: %v", r["message"])
+	}
+	c.event("initialized")
+	if r := c.request("configurationDone", nil); r["success"] != true {
+		dapSkip(t, "lldb can't run the program here: %v", r["message"])
+	}
+	c.event("terminated")
+	c.ok("disconnect", nil)
+	c.mu.Lock()
+	got := c.output.String()
+	c.mu.Unlock()
+	want := strings.Replace(run, "VEX_LAUNCH=-", "VEX_LAUNCH=from the launch", 1)
+	if got != want {
+		t.Errorf("under vex dap the program printed\n%s\nwant, as under vex run plus the launch's variable,\n%s", got, want)
+	}
+}
+
+// Checks that the trace, meant to be shared, holds none of the editor's
+// environment, while the program still gets it.
+func TestDAPTraceKeepsTheEnvironmentOut(t *testing.T) {
+	if _, err := exec.LookPath("lldb"); err != nil {
+		dapSkip(t, "no lldb to debug with")
+	}
+	const secret = "vex-secret-4f1c9a"
+	t.Setenv("VEX_SECRET", secret)
+	path := writeFile(t, "import \"vex:os\"\n\nfn main() {\n    println(\"secret seen: {os.env(\"VEX_SECRET\") == \""+secret+"\"}\")\n}\n")
+	traceFile := filepath.Join(t.TempDir(), "trace.log")
+	f, err := os.Create(traceFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	c := dapClientFor(t, func(in io.Reader, out io.Writer) {
+		dap.Serve(in, out, dap.Options{Build: buildForDebugger, Trace: f})
+	})
+	c.ok("initialize", map[string]any{"adapterID": "vex"})
+	if r := c.request("launch", map[string]any{"program": path}); r["success"] != true {
+		dapSkip(t, "lldb can't debug here: %v", r["message"])
+	}
+	c.event("initialized")
+	if r := c.request("configurationDone", nil); r["success"] != true {
+		dapSkip(t, "lldb can't run the program here: %v", r["message"])
+	}
+	c.event("terminated")
+	c.ok("disconnect", nil)
+	c.mu.Lock()
+	out := c.output.String()
+	c.mu.Unlock()
+	if !strings.Contains(out, "secret seen: true") {
+		t.Fatalf("the program didn't get VEX_SECRET: %q", out)
+	}
+	data, err := os.ReadFile(traceFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace := string(data)
+	if !strings.Contains(trace, "variables, not logged") {
+		t.Errorf("the trace doesn't show the launch command:\n%s", trace)
+	}
+	if strings.Contains(trace, secret) || strings.Contains(trace, "VEX_SECRET") {
+		t.Errorf("the trace holds VEX_SECRET")
+	}
+	// Nor encoded, as in the commands lldb echoes.
+	for _, run := range regexp.MustCompile(`[A-Za-z0-9+/]{24,}={0,2}`).FindAllString(trace, -1) {
+		if b, err := base64.StdEncoding.DecodeString(run); err == nil && strings.Contains(string(b), secret) {
+			t.Errorf("the trace holds VEX_SECRET in base64")
+		}
+	}
+}
+
+// lldb dies while starting the program, right after echoing the launch
+// command, which holds the program's environment encoded; prints a line
+// first, which the error must show.
+const dyingLLDB = `#!/usr/bin/env python3
+import base64, json, re, subprocess, sys, threading
+lldb = subprocess.Popen([sys.argv[1]] + sys.argv[2:], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+def pump():
+    for line in lldb.stdout:
+        sys.stdout.buffer.write(line)
+        sys.stdout.flush()
+threading.Thread(target=pump, daemon=True).start()
+for line in sys.stdin:
+    m = re.search(r'script vexdap\.run\(\d+, "([^"]*)"\)', line)
+    if m and json.loads(base64.b64decode(m.group(1))).get("cmd") == "launch":
+        sys.stdout.write("error: lldb gave up starting the program\n")
+        sys.stdout.write("(lldb) " + line)
+        sys.stdout.flush()
+        lldb.kill()
+        sys.exit(1)
+    lldb.stdin.write(line.encode())
+    lldb.stdin.flush()
+`
+
+// Checks that when lldb stops answering, the error the editor gets, made
+// of lldb's last lines, holds none of the program's environment.
+func TestDAPErrorKeepsTheEnvironmentOut(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the lldb wrapper is a Python script run by its #! line")
+	}
+	real, err := exec.LookPath("lldb")
+	if err != nil {
+		dapSkip(t, "no lldb to debug with")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		dapSkip(t, "no python3 for the lldb wrapper")
+	}
+	const secret = "vex-secret-77d2e0"
+	t.Setenv("VEX_SECRET", secret)
+	dir := t.TempDir()
+	wrapper := filepath.Join(dir, "lldb")
+	script := strings.Replace(dyingLLDB, "[sys.argv[1]] + sys.argv[2:]", "["+strconv.Quote(real)+"] + sys.argv[1:]", 1)
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("VEX_LLDB", wrapper)
+	path := writeFile(t, "fn main() {\n    println(\"hi\")\n}\n")
+	c := newDAPClient(t)
+	c.ok("initialize", map[string]any{"adapterID": "vex"})
+	if r := c.request("launch", map[string]any{"program": path}); r["success"] != true {
+		dapSkip(t, "lldb can't debug here: %v", r["message"])
+	}
+	c.event("initialized")
+	r := c.request("configurationDone", nil)
+	msg := fmt.Sprint(r["message"])
+	if r["success"] == true || !strings.Contains(msg, "lldb gave up starting the program") {
+		t.Fatalf("configurationDone = %v, want lldb's last lines as the error", r)
+	}
+	if strings.Contains(msg, secret) || strings.Contains(msg, "VEX_SECRET") {
+		t.Errorf("the error holds VEX_SECRET: %s", msg)
+	}
+	for _, run := range regexp.MustCompile(`[A-Za-z0-9+/]{24,}={0,2}`).FindAllString(msg, -1) {
+		if b, err := base64.StdEncoding.DecodeString(run); err == nil && strings.Contains(string(b), secret) {
+			t.Errorf("the error holds VEX_SECRET in base64: %s", msg)
+		}
+	}
 }

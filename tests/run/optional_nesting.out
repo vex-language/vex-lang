@@ -1,0 +1,55 @@
+written
+present nil
+value 5
+no value
+present nil
+value 7
+value 9
+present nil
+present nil
+no value
+value 5
+operators
+false true true
+true false true false
+nil nil 7
+present nil
+nil 3 4
+nil
+head -
+nil
+generic
+no value
+present nil
+value 2
+no value
+present nil
+value 3
+nil
+no value
+present nil
+present nil
+absent
+absent
+present nil
+containers
+present nil
+present nil
+Pair(a: nil, b: nil)
+present nil
+value 2
+no value
+value 5
+value 5
+[nil, 2, nil, 5, 5]
+true true true
+[5, 1, nil]
+[1, 2, 5, 1, nil]
+[5, 1, nil]
+value 5
+value 1
+present nil
+last is nil
+(5, "x")
+false
+"a"

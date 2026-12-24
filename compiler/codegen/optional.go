@@ -28,6 +28,14 @@ func nullable(o *types.Optional) bool {
 	return false
 }
 
+// Returns how many optionals wrap [t].
+func optDepth(t types.Type) (n int) {
+	for o, ok := t.(*types.Optional); ok; o, ok = o.Elem.(*types.Optional) {
+		n++
+	}
+	return n
+}
+
 // Returns C code testing whether the optional [x] of type [o] holds a value.
 func present(o *types.Optional, x string) string {
 	if nullable(o) {

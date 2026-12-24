@@ -41,6 +41,7 @@ typedef SOCKET vxh_fd;
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/socket.h>
@@ -808,6 +809,7 @@ static int64_t vxh_raw_write(vxh_fd fd, const uint8_t *data, int64_t n) {
 }
 
 static int64_t vxh_tls_read(vxh_tls *t, uint8_t *buf, int64_t n);
+static bool vxh_tls_buffered(vxh_tls *t);
 static int64_t vxh_tls_write(vxh_tls *t, const uint8_t *data, int64_t n);
 static int64_t vxh_tls_flush(vxh_tls *t);
 int64_t vxh_tls_handshake(vxh_sock *s);
@@ -826,6 +828,24 @@ int64_t vxh_read(vxh_sock *s, uint8_t *buf, int64_t n) {
     int64_t r = vxh_ready(s);
     if (r != 0) return r;
     return s->tls ? vxh_tls_read(s->tls, buf, n) : vxh_raw_read(s->fd, buf, n);
+}
+
+// Returns whether reading [s] would give something now: bytes, the end of
+// the connection or an error.
+bool vxh_sock_readable(vxh_sock *s) {
+    if (s->fd == VXH_BAD) return false;
+    // The TLS session may hold bytes the socket no longer has.
+    if (s->tls && !s->handshaking && vxh_tls_buffered(s->tls)) return true;
+#ifdef _WIN32
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET(s->fd, &set);
+    struct timeval now = {0, 0};
+    return select(0, &set, NULL, NULL, &now) > 0;
+#else
+    struct pollfd p = {s->fd, POLLIN, 0};
+    return poll(&p, 1, 0) > 0;
+#endif
 }
 
 // Writes up to [n] bytes to the connection [s], returning how many it
@@ -1265,6 +1285,8 @@ int64_t vxh_tls_handshake(vxh_sock *s) {
     return code;
 }
 
+static bool vxh_tls_buffered(vxh_tls *t) { return SSL_pending(t->ssl) > 0; }
+
 static int64_t vxh_tls_read(vxh_tls *t, uint8_t *buf, int64_t n) {
     if (n > 1 << 30) n = 1 << 30;
     ERR_clear_error();
@@ -1581,6 +1603,11 @@ int64_t vxh_tls_handshake(vxh_sock *s) {
         vxh_fail_st(t, st, "the TLS handshake failed");
         return VXH_ERROR;
     }
+}
+
+static bool vxh_tls_buffered(vxh_tls *t) {
+    size_t n = 0;
+    return SSLGetBufferedReadSize(t->ctx, &n) == noErr && n > 0;
 }
 
 static int64_t vxh_tls_read(vxh_tls *t, uint8_t *buf, int64_t n) {
@@ -2107,6 +2134,9 @@ int64_t vxh_tls_handshake(vxh_sock *s) {
         if (st == SEC_E_OK) t->done = true;
     }
 }
+
+// Bytes still encrypted count unless they are only part of a record.
+static bool vxh_tls_buffered(vxh_tls *t) { return t->plain_len > 0 || (t->in_len > 0 && !t->need_more); }
 
 static int64_t vxh_tls_read(vxh_tls *t, uint8_t *buf, int64_t n) {
     for (;;) {
