@@ -122,10 +122,35 @@ func fromC(t types.Type, x string) string {
 }
 
 // Returns C code giving the C pointer [x] as a value of extern type [h],
-// which owns it and releases it once it is unreachable or closed.
+// which owns it and releases it once it is unreachable or closed, through
+// the thunk [releaseThunks] defines.
 func adopt(h *types.Handle, x string) string {
-	rel := "vx_rel_" + cid(h.Release)
-	return fmt.Sprintf("({ extern void %s(void *) __asm__(VX_SYM(%s)); vx_res_adopt(%s, %s, %s); })", rel, cQuote(h.Release), x, rel, cQuote(h.Name))
+	return fmt.Sprintf("vx_res_adopt(%s, vx_rel_%s, %s)", x, cid(h.Release), cQuote(h.Name))
+}
+
+// Defines, for the release function of each extern type in [info], a
+// function of type void (*)(void *) that calls it, which the runtime calls
+// when it releases a value. The release function itself takes a pointer to
+// its own C type, and calling it through void (*)(void *) is undefined
+// behavior that UndefinedBehaviorSanitizer and control-flow integrity stop.
+// The thunk's own call still goes through a declaration that takes void *,
+// as every extern function's declaration here does for a pointer, while C
+// defines the function with its own pointer type and, as for sqlite3_close,
+// perhaps a result: a direct call through an incompatible declaration,
+// which no sanitizer checks and which is harmless where all object pointers
+// share one representation, as on every target Vex supports. Declaring each
+// C function with its real types is a change to the whole FFI.
+func (g *gen) releaseThunks(info *types.Info) {
+	done := map[string]bool{}
+	for _, h := range info.Handles {
+		if h.Release == "" || done[h.Release] {
+			continue
+		}
+		done[h.Release] = true
+		id := cid(h.Release)
+		fmt.Fprintf(&g.codecDefs, "extern void vx_relc_%s(void *) __asm__(VX_SYM(%s));\n", id, cQuote(h.Release))
+		fmt.Fprintf(&g.codecDefs, "VX_FN void vx_rel_%s(void *p) { vx_relc_%s(p); }\n", id, id)
+	}
 }
 
 // Returns the two C arguments that pass [x], of type Bytes or Bytes?, to

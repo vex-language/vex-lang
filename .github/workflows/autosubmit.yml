@@ -18,6 +18,14 @@ permissions: {}
 
 jobs:
   autosubmit:
+    # Only events that can change the outcome start a runner: new commits,
+    # a reopen, or one of the three labels the script reads coming or
+    # going. Other label edits are skipped without taking a runner.
+    if: >-
+      github.event.action == 'synchronize' ||
+      github.event.action == 'reopened' ||
+      ((github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
+      contains(fromJSON('["autosubmit", "audit ok", "do not merge"]'), github.event.label.name))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

@@ -1,0 +1,364 @@
+name: Soak
+
+# The soak before 1.0 (docs/design/soak.md). Each run gives every lane one
+# job that repeats its workload for the minutes asked, records every
+# failure with a signature, and a last job opens or comments on a `soak`
+# issue for each one. The schedule runs only while the repository variable
+# SOAK_ENABLED is true: for the rehearsal and the soak week.
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes each lane repeats its workload (at most 300)
+        default: "300"
+      lanes:
+        description: "Lanes to run: all, or a comma-separated list of suite, sanitizers, generated, fuzz, armv7"
+        default: all
+      ref:
+        description: Commit, branch or tag to soak (default the branch run from)
+        default: ""
+      dry:
+        description: Print the issue changes instead of making them, for the harness's own controls
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  VEX_TEST_ARTIFACTS: ${{ github.workspace }}/test-artifacts
+  SOAK_MINUTES: ${{ inputs.minutes || '300' }}
+
+jobs:
+  suite:
+    name: ${{ matrix.workload }} (${{ matrix.platform }})
+    if: (github.event_name == 'workflow_dispatch' && (inputs.lanes == 'all' || contains(inputs.lanes, 'suite'))) || (github.event_name == 'schedule' && vars.SOAK_ENABLED == 'true')
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux-x64, linux-arm64, windows-x64, macos-arm64, macos-x64]
+        workload: [full, gc-stress]
+    # A map, not matrix includes, so a shorter platform list never adds a
+    # job without a workload.
+    runs-on: ${{ fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","windows-x64":"windows-latest","macos-arm64":"macos-latest","macos-x64":"macos-15-intel"}')[matrix.platform] }}
+    timeout-minutes: 355
+    env:
+      CC: clang
+      SOAK_PLATFORM: ${{ matrix.platform }}
+      LLVM_MINGW: llvm-mingw-20261117-ucrt-x86_64
+      LLVM_MINGW_SHA256: 4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.mod
+      - name: Install OpenSSL, SQLite, libcurl, Mosquitto, clang and lldb
+        if: runner.os == 'Linux'
+        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y libssl-dev libsqlite3-dev libcurl4-openssl-dev mosquitto clang lldb
+      - name: Install LLVM-MinGW
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $zip = "$env:LLVM_MINGW.zip"
+          Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/$zip" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($hash -ne $env:LLVM_MINGW_SHA256) { throw "checksum mismatch for ${zip}: $hash" }
+          & "$env:SystemRoot\System32\tar.exe" -xf $zip
+          Remove-Item $zip
+          $bin = Join-Path $env:RUNNER_TEMP "$env:LLVM_MINGW\bin"
+          $bin >> $env:GITHUB_PATH
+          "CC=$(Join-Path $bin 'clang.exe')" >> $env:GITHUB_ENV
+      - name: Select Xcode
+        if: runner.os == 'macOS'
+        run: if [ -d /Applications/Xcode.app ]; then sudo xcode-select -s /Applications/Xcode.app; fi
+      - name: Build vex
+        run: |
+          # A plain if: a failed test inside $(...) in an assignment ends
+          # the step under bash -e.
+          if [ "$RUNNER_OS" = Windows ]; then exe=.exe; else exe=; fi
+          go build -o "$RUNNER_TEMP/bin/vex$exe" ./cmd/vex
+          echo "VEX_BIN=$RUNNER_TEMP/bin/vex$exe" >> "$GITHUB_ENV"
+      - name: Start the long-running programs
+        if: matrix.workload == 'full'
+        run: |
+          # Every 5 minutes in a full-length job; a shorter run samples
+          # more often, so each window still holds a dozen samples.
+          export SOAK_SAMPLE_SECONDS=$(( SOAK_MINUTES < 300 ? SOAK_MINUTES : 300 ))
+          nohup tools/soak/longrun.sh "$VEX_BIN" $(( SOAK_MINUTES * 60 )) "$RUNNER_TEMP/longrun" > "$RUNNER_TEMP/longrun.log" 2>&1 &
+          echo "LONGRUN_PID=$!" >> "$GITHUB_ENV"
+      - name: Repeat the workload
+        env:
+          VEX_C_LIBS_REQUIRED: ${{ runner.os == 'Linux' && '1' || '' }}
+          VEX_GC_STRESS: ${{ matrix.workload == 'gc-stress' && '1' || '' }}
+          VEX_GC_VERIFY: ${{ matrix.workload == 'gc-stress' && '1' || '' }}
+        run: tools/soak/round.sh ${{ matrix.workload }} "${{ matrix.workload }}-${{ matrix.platform }}" "$SOAK_MINUTES" soak-out go test -count=1 -timeout 300m ./...
+      - name: Check that memory plateaued
+        if: matrix.workload == 'full' && !cancelled()
+        run: |
+          while kill -0 "$LONGRUN_PID" 2>/dev/null; do sleep 10; done
+          cat "$RUNNER_TEMP/longrun.log"
+          if grep -q "exited [1-9]\|stopped after" "$RUNNER_TEMP/longrun/status.txt"; then
+            soak-out/soak-tool note -workload long-running -lane "long-running-${{ matrix.platform }}" -platform "${{ matrix.platform }}" \
+              -test longrun -line "a long-running program failed or stopped early" -excerpt "$RUNNER_TEMP/longrun/status.txt" -out soak-out/records.jsonl
+          fi
+          # Rule 5: the last fifth of the job against its second fifth, an
+          # hour each in a 5-hour job.
+          w=$(( SOAK_MINUTES / 5 ))
+          soak-out/soak-tool plateau -workload long-running -lane "long-running-${{ matrix.platform }}" -platform "${{ matrix.platform }}" \
+            -samples "$RUNNER_TEMP/longrun/samples.csv" -early "${w}m:$(( 2 * w ))m" -late "-${w}m:" -bound 5 -out soak-out/records.jsonl
+      - name: Upload the records and failed output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: soak-${{ matrix.workload }}-${{ matrix.platform }}
+          path: |
+            soak-out/records.jsonl
+            soak-out/summary.txt
+            soak-out/round-*.json
+            ${{ github.workspace }}/test-artifacts
+            ${{ runner.temp }}/longrun/*.csv
+            ${{ runner.temp }}/longrun/*.log
+            ${{ runner.temp }}/longrun/status.txt
+          if-no-files-found: ignore
+
+  sanitizers:
+    name: ${{ matrix.sanitizer }} (${{ matrix.platform }})
+    if: (github.event_name == 'workflow_dispatch' && (inputs.lanes == 'all' || contains(inputs.lanes, 'sanitizers'))) || (github.event_name == 'schedule' && vars.SOAK_ENABLED == 'true')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { sanitizer: asan, platform: linux-x64, os: ubuntu-24.04, flags: "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer", packages: "./tests/ ./compiler/..." }
+          - { sanitizer: asan, platform: linux-arm64, os: ubuntu-24.04-arm, flags: "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer", packages: "./tests/ ./compiler/..." }
+          - { sanitizer: tsan, platform: linux-x64, os: ubuntu-24.04, flags: "-fsanitize=thread -g", packages: "./tests", run: "TestExamples/(async|isolates|net_|mqtt_|http_|sqlite|storage)|TestNet" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 355
+    env:
+      CC: clang
+      SOAK_PLATFORM: ${{ matrix.platform }}
+      VEX_CFLAGS: ${{ matrix.flags }}
+      ASAN_OPTIONS: detect_stack_use_after_return=0:detect_leaks=0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install OpenSSL headers
+        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y libssl-dev clang
+      - name: Repeat the workload
+        run: |
+          # shellcheck disable=SC2086
+          tools/soak/round.sh ${{ matrix.sanitizer }} "${{ matrix.sanitizer }}-${{ matrix.platform }}" "$SOAK_MINUTES" soak-out \
+            go test -count=1 -timeout 300m -run '${{ matrix.run }}' ${{ matrix.packages }}
+      - name: Upload the records and failed output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: soak-${{ matrix.sanitizer }}-${{ matrix.platform }}
+          path: |
+            soak-out/records.jsonl
+            soak-out/summary.txt
+            soak-out/round-*.json
+            ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
+
+  generated:
+    name: generated programs (linux-x64)
+    if: (github.event_name == 'workflow_dispatch' && (inputs.lanes == 'all' || contains(inputs.lanes, 'generated'))) || (github.event_name == 'schedule' && vars.SOAK_ENABLED == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      CC: clang
+      SOAK_PLATFORM: linux-x64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Repeat generated programs and mutants with a new seed each round
+        run: |
+          tools/soak/round.sh generated generated-linux-x64 "$SOAK_MINUTES" soak-out \
+            env VEX_DIFF_N=2000 VEX_MUTANTS=300 'VEX_DIFF_SEED={seed}' go test -count=1 -timeout 120m -run '^(TestGeneratedPrograms|TestMutatedPrograms)$' ./tests
+      - name: Upload the records and failed output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: soak-generated-linux-x64
+          path: |
+            soak-out/records.jsonl
+            soak-out/summary.txt
+            soak-out/round-*.json
+            ${{ github.workspace }}/test-artifacts
+            tests/testdata/mutants
+          if-no-files-found: ignore
+
+  fuzz:
+    name: fuzz (${{ matrix.group }})
+    if: (github.event_name == 'workflow_dispatch' && (inputs.lanes == 'all' || contains(inputs.lanes, 'fuzz'))) || (github.event_name == 'schedule' && vars.SOAK_ENABLED == 'true')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { group: compiler, t1: FuzzCompiler, t2: FuzzTypeCheck, t3: FuzzCodegen }
+          - { group: runtime, t1: FuzzGeneratedC, t2: FuzzJSONDecode, t3: FuzzParseFormat }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      CC: clang
+      SOAK_PLATFORM: linux-x64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Find the fuzz cache
+        run: echo "FUZZ_CACHE=$(go env GOCACHE)/fuzz/github.com/vex-language/vex-lang/tests" >> "$GITHUB_ENV"
+      # Each target's own corpus folder has its own cache key, so one
+      # target's corpus never overwrites another's (soak.md, section 4).
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.FUZZ_CACHE }}/${{ matrix.t1 }}
+          key: soak-corpus-${{ matrix.t1 }}-${{ github.run_id }}
+          restore-keys: soak-corpus-${{ matrix.t1 }}-
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.FUZZ_CACHE }}/${{ matrix.t2 }}
+          key: soak-corpus-${{ matrix.t2 }}-${{ github.run_id }}
+          restore-keys: soak-corpus-${{ matrix.t2 }}-
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.FUZZ_CACHE }}/${{ matrix.t3 }}
+          key: soak-corpus-${{ matrix.t3 }}-${{ github.run_id }}
+          restore-keys: soak-corpus-${{ matrix.t3 }}-
+      - name: Fuzz each target for a third of the time
+        run: |
+          third=$(( SOAK_MINUTES / 3 ))
+          for target in ${{ matrix.t1 }} ${{ matrix.t2 }} ${{ matrix.t3 }}; do
+            tools/soak/round.sh "fuzz-$target" "fuzz-$target" "$third" "soak-out/$target" \
+              go test -count=1 -run '^$' -fuzz "^$target\$" -fuzztime "$(( third > 3 ? third - 2 : 1 ))m" ./tests || true
+          done
+          cat soak-out/*/records.jsonl > soak-out/records.jsonl 2>/dev/null || true
+          cat soak-out/*/summary.txt
+          test ! -s soak-out/records.jsonl
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: ${{ env.FUZZ_CACHE }}/${{ matrix.t1 }}
+          key: soak-corpus-${{ matrix.t1 }}-${{ github.run_id }}
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: ${{ env.FUZZ_CACHE }}/${{ matrix.t2 }}
+          key: soak-corpus-${{ matrix.t2 }}-${{ github.run_id }}
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: ${{ env.FUZZ_CACHE }}/${{ matrix.t3 }}
+          key: soak-corpus-${{ matrix.t3 }}-${{ github.run_id }}
+      - name: Upload the records and crashers
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: soak-fuzz-${{ matrix.group }}
+          path: |
+            soak-out/records.jsonl
+            soak-out/*/summary.txt
+            soak-out/*/round-*.json
+            tests/testdata/fuzz
+          if-no-files-found: ignore
+
+  armv7:
+    name: examples (linux-armv7, qemu)
+    if: (github.event_name == 'workflow_dispatch' && (inputs.lanes == 'all' || contains(inputs.lanes, 'armv7'))) || (github.event_name == 'schedule' && vars.SOAK_ENABLED == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      CC: clang
+      SOAK_PLATFORM: linux-armv7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Set up the linux-armv7 cross build
+        run: |
+          grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update -q && sudo apt-get install -y lld qemu-user clang
+          tools/sysroot.sh linux-armv7 "$RUNNER_TEMP/sysroot-linux-armv7"
+          echo "VEX_SYSROOT_LINUX_ARMV7=$RUNNER_TEMP/sysroot-linux-armv7" >> "$GITHUB_ENV"
+      - name: Repeat the examples under qemu-arm, ARM then Thumb
+        run: |
+          half=$(( SOAK_MINUTES / 2 ))
+          tools/soak/round.sh armv7 armv7-arm "$half" soak-out/arm \
+            go test -count=1 -timeout 120m ./tests -run 'TestExamples|TestQuitPrintsStacks' -target linux-armv7 -runner qemu-arm -parallel 2 || true
+          VEX_CFLAGS=-mthumb tools/soak/round.sh armv7-thumb armv7-thumb "$half" soak-out/thumb \
+            go test -count=1 -timeout 120m ./tests -run 'TestExamples|TestQuitPrintsStacks' -target linux-armv7 -runner qemu-arm -parallel 2 || true
+          cat soak-out/*/records.jsonl > soak-out/records.jsonl 2>/dev/null || true
+          test ! -s soak-out/records.jsonl
+      - name: Upload the records and failed output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: soak-armv7
+          path: |
+            soak-out/records.jsonl
+            soak-out/*/summary.txt
+            soak-out/*/round-*.json
+            ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
+
+  ledger:
+    name: ledger
+    needs: [suite, sanitizers, generated, fuzz, armv7]
+    # Also after a cancel: jobs that finished before it left records.
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: soak-*
+          path: records
+      - name: Mark the jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0) | .name' > not-acquired.txt
+          { echo "## Jobs that never got a runner (infra once the audit agrees)"; sed 's/^/- /' not-acquired.txt; } >> "$GITHUB_STEP_SUMMARY"
+          cat not-acquired.txt
+      - name: Open or comment on a soak issue for each signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          if [ "${{ inputs.dry }}" = true ]; then
+            go run ./tools/soak ledger -dry -records records -known tools/soak/known.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            gh label create soak --color B60205 --description "Found by the soak before 1.0 (#439)" 2>/dev/null || true
+            go run ./tools/soak ledger -records records -known tools/soak/known.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          fi

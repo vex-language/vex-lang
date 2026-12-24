@@ -129,7 +129,7 @@ jobs:
       - name: Check the macOS fallback job matches the macos job
         run: ruby tools/ci/fallback-in-sync.rb
       - name: Check the diff classifier, ci-gate and autosubmit
-        run: tools/ci/changes-test.sh && ruby tools/ci/gate_test.rb && tools/ci/autosubmit-test.sh
+        run: tools/ci/changes-test.sh && ruby tools/ci/gate_test.rb && tools/ci/autosubmit-test.sh && ruby tools/ci/autosubmit_if_test.rb
       # Every script stays executable in git: a .sh file or one that starts
       # with #! and is kept as 100644 fails where CI or a user runs it.
       - name: Scripts are executable
@@ -154,6 +154,9 @@ jobs:
           # The sanitized isolate runs (TestIsolateDeepValues) fail rather
           # than skip where ASan must work.
           VEX_ASAN_REQUIRED: ${{ matrix.cc == 'clang' && '1' || '' }}
+          # clang checks the type of calls through pointers here (UBSan's
+          # function check), so the release thunk test must run.
+          VEX_RELEASE_THUNK_REQUIRED: ${{ matrix.cc == 'clang' && matrix.os == 'ubuntu-24.04' && '1' || '' }}
       # A starved write turn holder needs the runner to itself, so it runs
       # after the suite (docs/design/sqlite-turns.md).
       - name: Test a starved write turn holder
