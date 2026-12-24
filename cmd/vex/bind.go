@@ -161,6 +161,9 @@ func runBind(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "vex bind: %v\n", err)
 		return exitError
 	}
+	for _, n := range res.Notes {
+		fmt.Fprintf(stderr, "vex bind: note: %s\n", n)
+	}
 	if *out == "" {
 		stdout.Write(res.Source)
 		return exitOK

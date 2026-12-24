@@ -4,9 +4,11 @@ package bind
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -57,6 +59,10 @@ type Result struct {
 	// How many declarations were written and how many C names were left
 	// out.
 	Bound, Skipped int
+
+	// What was bound but needs a word, such as an enum value kept as its
+	// bit pattern, one line each.
+	Notes []string
 }
 
 // Returns the Vex declarations for the header [opts] names.
@@ -162,7 +168,7 @@ func Generate(opts Options) (*Result, error) {
 			return nil, fmt.Errorf("--async %s: no bound function has a callback of that name", name)
 		}
 	}
-	res := &Result{Bound: b.bound, Skipped: len(b.skipped)}
+	res := &Result{Bound: b.bound, Skipped: len(b.skipped), Notes: b.notes}
 	for _, f := range files {
 		if rel, ok := inside(dir, f); ok {
 			res.Inputs = append(res.Inputs, rel)
@@ -360,6 +366,7 @@ type binder struct {
 
 	consts, handles, enums, structs, fns, helpers []item
 	skipped                                       []string
+	notes                                         []string
 	bound                                         int
 }
 
@@ -1018,8 +1025,12 @@ func (b *binder) structType(rec *record) (string, string) {
 		}
 		line := "pub " + fieldName(c.Name) + ": " + vt
 		if c.IsBitfield {
-			width := bitWidth(c)
-			if width <= 0 || strings.HasPrefix(vt, "[") || strings.HasSuffix(vt, "?") || !isBitfieldType(vt) {
+			width, ok := bitWidth(c)
+			if !ok {
+				rec.err = fmt.Sprintf("field '%s' of %s is a bitfield without a width of 1 to 64 bits", c.Name, rec.describe())
+				return "", rec.err
+			}
+			if strings.HasPrefix(vt, "[") || strings.HasSuffix(vt, "?") || !isBitfieldType(vt) {
 				rec.err = fmt.Sprintf("field '%s' of %s is a bitfield of %s, which Vex can't hold", c.Name, rec.describe(), ft)
 				return "", rec.err
 			}
@@ -1059,36 +1070,47 @@ func isBitfieldType(vt string) bool {
 	return false
 }
 
-// Returns the width of bitfield [f].
-func bitWidth(f *node) int {
-	if v := intValue(f); v != nil {
-		return int(*v)
+// Returns the width of bitfield [f], and false when clang gave none or
+// one outside 1 to 64 bits.
+func bitWidth(f *node) (int, bool) {
+	v, _ := intValue(f)
+	if v == nil {
+		return 0, false
 	}
-	return 0
+	w := *v
+	if w < 1 || w > 64 {
+		return 0, false
+	}
+	return int(w), true
 }
 
 // Returns the first integer value clang computed for an expression inside
-// [n], or nil.
-func intValue(n *node) *int64 {
+// [n], or nil, and whether it is an unsigned value above the largest
+// int64 (see [exprValue]).
+func intValue(n *node) (*int64, bool) {
 	for _, c := range n.Inner {
-		if v := exprValue(c); v != nil {
-			return v
+		if v, big := exprValue(c); v != nil {
+			return v, big
 		}
 	}
-	return nil
+	return nil, false
 }
 
 // Returns the integer value of expression [n], or of the first expression
-// inside it with one, or nil.
-func exprValue(n *node) *int64 {
+// inside it with one, or nil. An unsigned value above the largest int64,
+// such as UINT64_MAX, is kept as the same 64 bits, and the second result
+// is true: the caller binds it to an unsigned 64-bit type and says so.
+func exprValue(n *node) (*int64, bool) {
 	if len(n.Value) > 0 {
 		s := strings.Trim(string(n.Value), `"`)
 		if v, err := strconv.ParseInt(s, 10, 64); err == nil {
-			return &v
+			return &v, false
 		}
 		if v, err := strconv.ParseUint(s, 10, 64); err == nil {
-			i := int64(v)
-			return &i
+			// v is above the largest int64, so its top bit is set: the low
+			// 63 bits plus that bit give the same 64 bits as an int64.
+			i := int64(v&math.MaxInt64) | math.MinInt64
+			return &i, true
 		}
 	}
 	return intValue(n)
@@ -1118,19 +1140,24 @@ func (b *binder) enumType(e *enum) (string, string) {
 	type cs struct {
 		name string
 		val  int64
+		big  bool // an unsigned value above the largest int64, kept as its 64 bits
 	}
 	var cases []cs
 	var next int64
+	nextBig := false
 	for _, c := range e.def.Inner {
 		if c.Kind != "EnumConstantDecl" {
 			continue
 		}
-		v := next
-		if iv := intValue(c); iv != nil {
-			v = *iv
+		// A value C counts on from a big one is big too, unless it wrapped
+		// to 0.
+		v, big := next, nextBig
+		if iv, isBig := intValue(c); iv != nil {
+			v, big = *iv, isBig
 		}
-		cases = append(cases, cs{c.Name, v})
+		cases = append(cases, cs{c.Name, v, big})
 		next = v + 1
+		nextBig = big && next != 0
 	}
 	if len(cases) == 0 {
 		e.err = fmt.Sprintf("enum %s has no cases", e.cName())
@@ -1144,6 +1171,10 @@ func (b *binder) enumType(e *enum) (string, string) {
 			return "", e.err
 		}
 		e.raw = n
+	} else if slices.ContainsFunc(cases, func(c cs) bool { return c.big }) {
+		// C gives an enum with a value above the largest int64 an
+		// unsigned 64-bit type.
+		e.raw = "uint64"
 	} else {
 		lo, hi := cases[0].val, cases[0].val
 		for _, c := range cases {
@@ -1169,8 +1200,22 @@ func (b *binder) enumType(e *enum) (string, string) {
 			b.skip(c.name, fmt.Sprintf("it has the value of %s, and the cases of an extern enum need their own values", prev))
 			continue
 		}
+		if c.val == math.MinInt64 {
+			// The smallest int64, or 2^63 unsigned with the same bits: its
+			// negation overflows, so no Vex literal writes it.
+			b.skip(c.name, "its value, -9223372036854775808 (9223372036854775808 unsigned), has the bits of the smallest int64, which no Vex literal can write")
+			continue
+		}
 		seen[c.val] = c.name
-		lines = append(lines, vexNames[i]+" = "+strconv.FormatInt(c.val, 10))
+		line := vexNames[i] + " = " + strconv.FormatInt(c.val, 10)
+		if c.big {
+			// Vex literals stop at the largest int64, so the case holds the
+			// same 64 bits as the C value, written as a negative number.
+			cv := strconv.FormatUint(uint64(c.val), 10)
+			line += " // " + cv + " in C: the same 64 bits"
+			b.notes = append(b.notes, fmt.Sprintf("%s: the value %s is above the largest int64, so the case holds the same 64 bits as %d", c.name, cv, c.val))
+		}
+		lines = append(lines, line)
 		if c.val == 0 {
 			e.zero = vexNames[i]
 		}
@@ -1180,8 +1225,12 @@ func (b *binder) enumType(e *enum) (string, string) {
 		e.vex = b.typeName("Enum")
 	}
 	raw := ""
-	if e.raw != "int32" {
-		raw = ": " + strings.Replace(e.raw, "int64", "int", 1)
+	switch e.raw {
+	case "int32":
+	case "int64":
+		raw = ": int"
+	default:
+		raw = ": " + e.raw
 	}
 	text := "pub extern enum " + e.vex + raw + " {\n    " + strings.Join(lines, "\n    ") + "\n}"
 	b.enums = append(b.enums, item{e.order, text})
