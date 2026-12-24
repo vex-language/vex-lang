@@ -1,0 +1,4 @@
+// A file without the import still hides the name for the files that have it.
+struct Note {}
+
+// warning: 2:8: struct Note hides Note from box in this module

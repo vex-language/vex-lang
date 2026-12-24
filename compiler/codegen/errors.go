@@ -90,7 +90,7 @@ func (g *gen) tryExpr(e *ast.TryExpr) string {
 		fmt.Fprintf(&b, "%s; ", decl(t, r))
 	}
 	value := x
-	if _, already := g.info.Types[e.X].(*types.Optional); e.Optional && !already {
+	if e.Optional && !types.Identical(t, g.typeOf(e.X)) {
 		value = wrapOpt(t.(*types.Optional), x)
 	}
 	if r != "" {

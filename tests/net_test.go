@@ -131,7 +131,7 @@ func TestNetTls(t *testing.T) {
 		got, err := output(cmd)
 		got = bytes.ReplaceAll(got, []byte("\r\n"), []byte("\n"))
 		if err != nil || !bytes.Equal(got, want) {
-			t.Errorf("stress %q: %v\n--- got\n%s--- want\n%s--- standard error\n%s", stress, err, got, want, stderr.Bytes())
+			reportDiff(t, fmt.Sprintf("stress %q: %v", stress, err), got, want, stderr.Bytes())
 		}
 	}
 }
@@ -182,7 +182,7 @@ func TestNetTlsAndroid(t *testing.T) {
 		}
 		got, stderr, err := d.run(exe, nil, env)
 		if err != nil || !bytes.Equal(got, want) {
-			t.Errorf("stress %q: %v\n--- got\n%s--- want\n%s--- standard error\n%s", stress, err, got, want, stderr)
+			reportDiff(t, fmt.Sprintf("stress %q: %v", stress, err), got, want, stderr)
 		}
 	}
 }
@@ -276,7 +276,7 @@ func TestNetTlsServer(t *testing.T) {
 		err = cmd.Wait()
 		timer.Stop()
 		if err != nil || !bytes.Equal(got.Bytes(), want) {
-			t.Errorf("stress %q: %v\n--- got\n%s--- want\n%s--- standard error\n%s", stress, err, got.Bytes(), want, stderr.Bytes())
+			reportDiff(t, fmt.Sprintf("stress %q: %v", stress, err), got.Bytes(), want, stderr.Bytes())
 		}
 	}
 }
@@ -375,7 +375,7 @@ func TestNetTlsSlowCheck(t *testing.T) {
 		timer.Stop()
 		got := bytes.ReplaceAll(stdout.Bytes(), []byte("\r\n"), []byte("\n"))
 		if err != nil || !bytes.Equal(got, want) {
-			t.Errorf("trusted %v: %v\n--- got\n%s--- want\n%s--- standard error\n%s", trusted, err, got, want, stderr.Bytes())
+			reportDiff(t, fmt.Sprintf("trusted %v: %v", trusted, err), got, want, stderr.Bytes())
 		}
 	}
 }

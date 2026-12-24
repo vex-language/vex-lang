@@ -307,7 +307,7 @@ func TestDevices(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !bytes.Equal(got, want) {
-				t.Errorf("output differs\n--- got\n%s--- want\n%s", got, want)
+				reportDiff(t, "output differs", got, want, nil)
 			}
 		})
 	}

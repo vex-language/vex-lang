@@ -2,11 +2,13 @@ package tests
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -102,6 +104,99 @@ async fn main() throws {
 	want := "output\npiped\ninherited\nexit code 0\n" + run + "0\n"
 	if out.String() != want {
 		t.Errorf("got\n%s--- want\n%s", out.String(), want)
+	}
+}
+
+// A program that crashes reads as stopped by its fault's signal, with
+// code 128 plus its number, on Windows as on Linux and macOS: there the
+// exit code of an access violation, 0xC0000005, reads as SIGSEGV, and
+// that of an in-page error, 0xC0000006, as SIGBUS, as on Linux. An
+// ordinary exit code stays as it is.
+func TestCrashReadsAsSignal(t *testing.T) {
+	if _, err := cc.Command(); err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "crash.vx")
+	src := `import "vex:os"
+import "vex:process"
+
+async fn main() throws {
+    let windows = os.target == .windows
+    let crash = if windows { ["cmd.exe", "/c", "exit -1073741819"] } else { ["sh", "-c", "kill -SEGV $$"] }
+    let bus = if windows { ["cmd.exe", "/c", "exit -1073741818"] } else { ["sh", "-c", "kill -BUS $$"] }
+    let plain = if windows { ["cmd.exe", "/c", "exit 3"] } else { ["sh", "-c", "exit 3"] }
+    for args in [crash, bus, plain] {
+        let s = await (try process.start(args)).wait()
+        println("{s}, code {s.code}, signal {s.signal ?? -1}")
+    }
+}
+`
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, opts, err := compileProgram(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := cc.Host().Executable(filepath.Join(dir, "crash"))
+	if err := cc.CompileWith(c, exe, opts); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd := exec.Command(exe)
+	cmd.Stderr = &stderr
+	out, err := output(cmd)
+	if err != nil {
+		t.Fatalf("%v\n%s%s", err, out, stderr.String())
+	}
+	// SIGBUS is 7 on Linux, and so on Windows; macOS numbers it 10.
+	bus := int(syscall.SIGBUS)
+	want := fmt.Sprintf("killed by signal 11, code 139, signal 11\nkilled by signal %d, code %d, signal %d\nexit code 3, code 3, signal -1\n", bus, 128+bus, bus)
+	if string(out) != want {
+		t.Errorf("got\n%s--- want\n%s--- stderr\n%s", out, want, stderr.String())
+	}
+}
+
+// On Windows, environment names match without case, so of two entries in
+// env that differ only in case the child gets one, not both.
+func TestEnvNamesWithoutCase(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("environment names keep their case outside Windows")
+	}
+	if _, err := cc.Command(); err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "envcase.vx")
+	src := `import "vex:process"
+
+async fn main() throws {
+    let r = try await process.output(["cmd.exe", "/c", "set soakx"], env: ["soakx": "a", "SOAKX": "b"])
+    let lines = r.stdout.trim().split("\n")
+    println(lines.len)
+}
+`
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, opts, err := compileProgram(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := cc.Host().Executable(filepath.Join(dir, "envcase"))
+	if err := cc.CompileWith(c, exe, opts); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd := exec.Command(exe)
+	cmd.Stderr = &stderr
+	out, err := output(cmd)
+	if err != nil {
+		t.Fatalf("%v\n%s%s", err, out, stderr.String())
+	}
+	if string(out) != "1\n" {
+		t.Errorf("child saw %s lines, want 1; stderr\n%s", out, stderr.String())
 	}
 }
 

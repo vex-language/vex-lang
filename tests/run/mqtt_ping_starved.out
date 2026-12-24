@@ -1,0 +1,3 @@
+unread answer: pinged true, ["Status.connected"]
+late write: pinged true, ["Status.connected"]
+answer unread for good: gave up before it was read: true, the connection was lost: no answer to a ping

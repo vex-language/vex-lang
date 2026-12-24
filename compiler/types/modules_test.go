@@ -242,6 +242,84 @@ fn main() {
 	}
 }
 
+func TestHiddenImportHint(t *testing.T) {
+	fsys := fstest.MapFS{
+		"app/package.toml": {Data: []byte("[package]\nname = \"app\"\n")},
+		"app/main.vx": {Data: []byte(`import "box"
+
+struct Box {
+    w: string
+}
+
+struct Plain<T> {
+    v: T
+}
+
+struct Pair<T> {
+    a: T
+}
+
+enum Slot {
+    none
+}
+
+fn main() {
+    let g = Box<int>(v: 2)
+    let t: Box<int> = box.Box<int>(v: 1)
+    let p: Plain = Plain<int>(v: 1)
+    let q: Pair<int, int> = Pair<int>(a: 1)
+    let s = Slot.full(value: 1)
+    let n = Box(nope: "x")
+    println(g, t, p, q, s, n)
+}
+`)},
+		"app/box/box.vx": {Data: []byte(`pub struct Box<T> {
+    pub v: T
+}
+
+pub struct Plain {
+    pub v: int
+}
+
+pub struct Pair<A, B> {
+    pub a: A
+    pub b: B
+}
+
+pub enum Slot<T> {
+    empty
+    full(value: T)
+}
+`)},
+	}
+	prog, err := modules.LoadFS(fsys, "app", "app", true)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	_, err = CheckProgram(prog)
+	var list diag.List
+	if !errors.As(err, &list) {
+		t.Fatalf("want errors, got %v", err)
+	}
+	list.Sort()
+	var got []string
+	for _, d := range list {
+		got = append(got, fmt.Sprintf("%s: %s (%s)", d.Pos, d.Message, d.Hint))
+	}
+	want := []string{
+		"20:17: 'Box' is not generic, so it takes no type arguments (struct Box in this module hides Box from box; write box.Box for the imported one)",
+		"20:22: Box has no parameter 'v' (struct Box in this module hides Box from box; write box.Box for the imported one)",
+		"21:12: 'Box' is not generic, so it takes no type arguments (struct Box in this module hides Box from box; write box.Box for the imported one)",
+		"22:12: Plain is generic, so it needs type arguments (struct Plain in this module hides Plain from box; write box.Plain for the imported one)",
+		"23:12: Pair takes 1 type argument, found 2 (struct Pair in this module hides Pair from box; write box.Pair for the imported one)",
+		"24:18: Slot has no case 'full' (enum Slot in this module hides Slot from box; write box.Slot for the imported one)",
+		"25:17: Box has no parameter 'nope' ()",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 func TestGlobalsReachedFromGenericCalls(t *testing.T) {
 	fsys := fstest.MapFS{
 		"app/package.toml": {Data: []byte("[package]\nname = \"app\"\n")},

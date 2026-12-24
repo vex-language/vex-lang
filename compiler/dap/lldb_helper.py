@@ -90,9 +90,9 @@ def breakpoints_cmd(req):
 def launch_cmd(req):
     t = state["target"]
     info = lldb.SBLaunchInfo(req.get("args") or [])
-    env = ["%s=%s" % kv for kv in sorted((req.get("env") or {}).items())]
-    if env:
-        info.SetEnvironmentEntries(env, True)
+    # The whole environment of the program, which replaces whatever lldb
+    # would give it: nothing on macOS, its own elsewhere.
+    info.SetEnvironmentEntries(req.get("env") or [], False)
     if req.get("cwd"):
         info.SetWorkingDirectory(req["cwd"])
     null = "NUL" if os.name == "nt" else "/dev/null"

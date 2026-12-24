@@ -1,0 +1,78 @@
+// A write with RETURNING that is stepped only part way, then a BEGIN on
+// the same connection: the transaction holds the write turn from then on,
+// so its end gives it back even when the write is finalized or reset
+// inside the transaction, and another connection can write after. The
+// transaction opens with BEGIN or BEGIN IMMEDIATE. SQLite refuses an
+// outer SAVEPOINT while the write runs, with its own message, and the
+// write's reset then gives the turn back.
+import "vex:os"
+import "vex:sqlite"
+import "vex:time"
+
+fn tempDir() throws -> string {
+    if os.target == .windows {
+        let dir = (os.env("TEMP") ?? ".") + "\\vex-returning-{time.nanos()}"
+        try os.output("mkdir \"{dir}\"")
+        return dir
+    }
+    return (try os.output("mktemp -d")).split("\n")[0]
+}
+
+fn sep() -> string => if os.target == .windows { "\\" } else { "/" }
+
+fn main() throws {
+    let dir = try tempDir()
+    // Each case: its name, how it opens and ends the transaction, and
+    // whether it closes the write or resets it.
+    let cases = [
+        ("closed", "BEGIN", "COMMIT", true),
+        ("reset", "BEGIN", "COMMIT", false),
+        ("immediate", "BEGIN IMMEDIATE", "COMMIT", false),
+    ]
+    for (name, begin, end, finish) in cases {
+        let path = dir + sep() + name + ".db"
+        let db = try sqlite.Database.open(path, busyTimeoutMs: 300)
+        let other = try sqlite.Database.open(path, busyTimeoutMs: 300)
+        try db.execute("CREATE TABLE t (i INTEGER)")
+        let write = try db.prepare("INSERT INTO t VALUES (1), (2) RETURNING i")
+        let first = try write.step()
+        println(name, "first row:", first?.getInt("i") ?? -1)
+        try db.execute(begin)
+        if finish {
+            write.close()
+        } else {
+            write.reset()
+        }
+        try db.execute("INSERT INTO t VALUES (10)")
+        try db.execute(end)
+        println(name, "in transaction after the end:", db.inTransaction)
+        try other.execute("INSERT INTO t VALUES (20)") catch e {
+            println(name, "other connection:", "{e}")
+        }
+        let n = try other.queryOne("SELECT count(*) AS c FROM t")?.getInt("c") ?? -1
+        println(name, "rows:", n)
+        write.close()
+        other.close()
+        db.close()
+    }
+
+    let path = dir + sep() + "savepoint.db"
+    let db = try sqlite.Database.open(path, busyTimeoutMs: 300)
+    let other = try sqlite.Database.open(path, busyTimeoutMs: 300)
+    try db.execute("CREATE TABLE t (i INTEGER)")
+    let write = try db.prepare("INSERT INTO t VALUES (1), (2) RETURNING i")
+    let first = try write.step()
+    println("savepoint first row:", first?.getInt("i") ?? -1)
+    try db.execute("SAVEPOINT a") catch e {
+        println("savepoint refused:", "{e}".contains("cannot open savepoint - SQL statements in progress"), db.inTransaction)
+    }
+    write.reset()
+    try other.execute("INSERT INTO t VALUES (20)") catch e {
+        println("savepoint other connection:", "{e}")
+    }
+    let n = try other.queryOne("SELECT count(*) AS c FROM t")?.getInt("c") ?? -1
+    println("savepoint rows:", n)
+    write.close()
+    other.close()
+    db.close()
+}

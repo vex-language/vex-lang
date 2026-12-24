@@ -1,0 +1,31 @@
+// A type parameter of an Iterable constraint bound to an optional needs an
+// Iterable of that optional: not one of its value type, whether chosen by
+// another argument or a written type argument.
+struct Words: Iterable<string> {
+    fn iterator() -> Iterator<string> => Each(i: 0)
+}
+
+struct Each: Iterator<string> {
+    i: int
+
+    fn next() -> string? => nil
+}
+
+fn show<T: Iterable<U>, U>(xs: T, extra: U) {}
+fn only<T: Iterable<U>, U>(xs: T) {}
+
+fn main() {
+    let m: int? = nil
+    show(Words(), m)
+    only<Words, string?>(Words())
+    let n: string? = nil
+    show(Words(), n)
+    show([1, 2], m)
+    only<[int], int?>([1])
+}
+
+// error: 19:5: show needs T to implement Iterable<int?>, but Words doesn't
+// error: 20:5: only needs T to implement Iterable<string?>, but Words doesn't
+// error: 22:5: show needs T to implement Iterable<string?>, but Words doesn't
+// error: 23:5: show needs T to implement Iterable<int?>, but [int] doesn't
+// error: 24:5: only needs T to implement Iterable<int?>, but [int] doesn't

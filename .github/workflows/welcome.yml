@@ -1,0 +1,27 @@
+name: Welcome
+
+# A short note on a contributor's first issue and first pull request.
+on:
+  issues:
+    types: [opened]
+  pull_request_target:
+    types: [opened]
+
+permissions: {}
+
+jobs:
+  welcome:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      # Pinned by commit: it runs with a write token on any pull request.
+      - uses: actions/first-interaction@3c71ce730280171fd1cfb57c00c774f8998586f7 # v1
+        with:
+          repo-token: ${{ github.token }}
+          issue-message: |
+            Thanks for your first issue in Vex, and welcome! [CONTRIBUTING.md](https://github.com/vex-language/vex-lang/blob/main/CONTRIBUTING.md) says how issues are handled, and the form's question about the tools you used is explained in [AI_POLICY.md](https://github.com/vex-language/vex-lang/blob/main/AI_POLICY.md). Someone from the team will reply here.
+          pr-message: |
+            Thanks for your first pull request to Vex, and welcome! [CONTRIBUTING.md](https://github.com/vex-language/vex-lang/blob/main/CONTRIBUTING.md) has the checks to run and how a pull request merges: CI's `ci-gate`, then a review (`needs audit`, then `audit ok`), then `autosubmit`. Please answer the form's question about the tools you used; [AI_POLICY.md](https://github.com/vex-language/vex-lang/blob/main/AI_POLICY.md) explains it.

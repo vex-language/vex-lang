@@ -227,7 +227,7 @@ func (c *checker) callName(e *ast.CallExpr, id *ast.Ident, want Type) Type {
 		return c.newPointer(e, want)
 	}
 	if len(e.TypeArgs) > 0 && c.genFuncs[name] == nil && c.genStructs[name] == nil && c.genIfaces[name] == nil && (c.aliases[name] == nil || len(c.aliases[name].params) == 0) {
-		c.errorAt(e.TypeArgs[0], "remove the <...>", "'%s' is not generic, so it takes no type arguments", name)
+		c.errorAt(e.TypeArgs[0], c.orHidden(name, takesTypeArgs(len(e.TypeArgs)), "remove the <...>"), "'%s' is not generic, so it takes no type arguments", name)
 	}
 	if v := c.lookupVar(name); v != nil {
 		if _, ok := v.Type.(*FuncType); ok || v.Type == Invalid {
@@ -648,7 +648,7 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 				}
 			}
 		}
-		c.errorAt(m.Name, c.narrowHint(m.X, hint), "%s has no method '%s'", recv, name)
+		c.errorAt(m.Name, c.chainHint(m, recv, c.narrowHint(m.X, hint)), "%s has no method '%s'", recv, name)
 		return Invalid
 	}
 	if len(e.TypeArgs) > 0 && name != "cast" && builtinGeneric(recv, name) {
@@ -687,11 +687,11 @@ func (c *checker) callMember(e *ast.CallExpr, m *ast.MemberExpr, want Type) Type
 			return Invalid
 		}
 		if hint := mapMethodHint(recv, name); hint != "" {
-			c.errorAt(m.Name, hint, "%s has no method '%s'", recv, name)
+			c.errorAt(m.Name, c.chainHint(m, recv, hint), "%s has no method '%s'", recv, name)
 		} else if name == "len" || name == "keys" || name == "values" || name == "entries" || name == "first" || name == "last" || name == "isEmpty" || name == "isFrozen" || name == "graphemeCount" || name == "isCancelled" || name == "isDone" || name == "stream" || name == "isClosed" {
 			c.errorAt(m.Name, "write it without (): ."+name, "%s is a property, not a method", name)
 		} else {
-			c.errorAt(m.Name, didYouMean(name, builtinMemberNames(recv)), "%s has no method '%s'", recv, name)
+			c.errorAt(m.Name, c.chainHint(m, recv, didYouMean(name, builtinMemberNames(recv))), "%s has no method '%s'", recv, name)
 		}
 		return Invalid
 	}
@@ -809,7 +809,7 @@ func (c *checker) bind(e *ast.CallExpr, slots []slot, callee string) []ast.Expr 
 						names = append(names, s.name)
 					}
 				}
-				c.errorAt(a.Name, didYouMean(a.Name.Name, names), "%s has no parameter '%s'", callee, a.Name.Name)
+				c.errorAt(a.Name, c.orHidden(callee, hasField(a.Name.Name), didYouMean(a.Name.Name, names)), "%s has no parameter '%s'", callee, a.Name.Name)
 				misplaced = true
 			} else if slots[i].hidden() {
 				callee := "the initializer"

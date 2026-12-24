@@ -74,7 +74,7 @@ func shardSpec(t *testing.T) (shard, shards int) {
 }
 
 // Compiles and runs random valid programs whose output is known in advance.
-// Each program mixes ints, strings, lists, optionals, structs, enums,
+// Each program mixes ints, strings, lists, optionals and optionals of them, structs, enums,
 // closures, loops and match, and must print exactly what the generator
 // computed, both normally and while the collector runs on every allocation.
 //
@@ -182,6 +182,7 @@ const (
 	tStr
 	tList
 	tOpt
+	tOpt2
 	tPoint
 	tShape
 	tFnInt     // fn(int) -> int
@@ -190,7 +191,7 @@ const (
 )
 
 var typeNames = map[typ]string{
-	tInt: "int", tBool: "bool", tStr: "string", tList: "[int]", tOpt: "int?", tPoint: "Point", tShape: "Shape",
+	tInt: "int", tBool: "bool", tStr: "string", tList: "[int]", tOpt: "int?", tOpt2: "int??", tPoint: "Point", tShape: "Shape",
 }
 
 // Values of the generated program as the generator evaluates it.
@@ -206,6 +207,11 @@ type (
 	}
 	fnInt  func(env, int64) int64
 	fnVoid func(env)
+	// An int??: no value, or an int? that may itself be nil.
+	opt2 struct {
+		present bool
+		v       *int64
+	}
 )
 
 // Variable values by name; names are unique, so one map serves every scope.
@@ -255,6 +261,10 @@ fn even(x: int) -> int? {
 }
 
 fn twice(f: fn(int) -> int, x: int) -> int => f(f(x))
+
+fn kept(x: int?) -> int?? => x
+
+fn wrapped<T>(x: T) -> T? => x
 
 `
 
@@ -441,11 +451,14 @@ func (g *generator) let() stmt {
 		kw = "var"
 	}
 	decl := kw + " " + name
-	if t == tOpt || t == tShape || g.r.Intn(4) == 0 {
+	if t == tOpt || t == tOpt2 || t == tShape || g.r.Intn(4) == 0 {
 		decl += ": " + typeNames[t]
 	}
 	if t == tOpt && g.r.Intn(4) == 0 {
 		x = expr{"nil", func(env) any { return (*int64)(nil) }}
+	}
+	if t == tOpt2 && g.r.Intn(4) == 0 {
+		x = expr{"nil", func(env) any { return opt2{} }}
 	}
 	if t == tShape && g.r.Intn(2) == 0 {
 		x = g.implicitShape()
@@ -618,7 +631,29 @@ func (g *generator) ifElse(depth int) stmt {
 	}}
 }
 
+// Opens one level of an int??, binding the int? inside.
+func (g *generator) ifLetNested(depth int) stmt {
+	o := g.expr(tOpt2)
+	b := g.name("u")
+	then := g.block(depth, 1+g.r.Intn(2), variable{b, tOpt, false})
+	els := g.block(depth, 1)
+	lines := append([]string{"if let " + b + " = " + o.code + " {"}, indent(then)...)
+	lines = append(lines, "} else {")
+	lines = append(append(lines, indent(els)...), "}")
+	return stmt{lines, func(e env, out *strings.Builder) {
+		if v := o.eval(e).(opt2); v.present {
+			e[b] = v.v
+			run(then, e, out)
+		} else {
+			run(els, e, out)
+		}
+	}}
+}
+
 func (g *generator) ifLet(depth int) stmt {
+	if g.r.Intn(3) == 0 {
+		return g.ifLetNested(depth)
+	}
 	o := g.expr(tOpt)
 	b := g.name("u")
 	then := g.block(depth, 1+g.r.Intn(2), variable{b, tInt, false})
@@ -734,6 +769,16 @@ func (g *generator) expr(t typ) expr {
 				return &v
 			}}
 		}
+		if g.r.Intn(3) == 0 {
+			// A default of int? opens one level of an int??.
+			o, d := g.expr(tOpt2), g.expr(tOpt)
+			return expr{"(" + o.code + " ?? " + d.code + ")", func(e env) any {
+				if v := o.eval(e).(opt2); v.present {
+					return v.v
+				}
+				return d.eval(e)
+			}}
+		}
 		x := g.expr(tInt)
 		return expr{"even(" + x.code + ")", func(e env) any {
 			v := x.eval(e).(int64)
@@ -742,6 +787,10 @@ func (g *generator) expr(t typ) expr {
 			}
 			return (*int64)(nil)
 		}}
+	case tOpt2:
+		x := g.expr(tOpt)
+		call := []string{"kept", "wrapped"}[g.r.Intn(2)]
+		return expr{call + "(" + x.code + ")", func(e env) any { return opt2{true, x.eval(e).(*int64)} }}
 	case tPoint:
 		a, s := g.expr(tInt), g.expr(tStr)
 		return expr{"Point(a: " + a.code + ", s: " + s.code + ")", func(e env) any {
@@ -879,6 +928,15 @@ func (g *generator) intExpr(leaf bool) expr {
 			return addC(v.a, int64(len(v.s)))
 		}}
 	case 7:
+		if g.r.Intn(3) == 0 {
+			o, d := g.expr(tOpt2), g.expr(tInt)
+			return expr{"(" + o.code + " ?? nil ?? " + d.code + ")", func(e env) any {
+				if v := o.eval(e).(opt2).v; v != nil {
+					return *v
+				}
+				return d.eval(e)
+			}}
+		}
 		o, d := g.expr(tOpt), g.expr(tInt)
 		return expr{"(" + o.code + " ?? " + d.code + ")", func(e env) any {
 			if v := o.eval(e).(*int64); v != nil {
@@ -982,6 +1040,10 @@ func (g *generator) boolExpr(leaf bool) expr {
 			}
 			return false
 		}}
+	}
+	if g.r.Intn(3) == 0 {
+		o := g.expr(tOpt2)
+		return expr{"(" + o.code + " == nil)", func(e env) any { return !o.eval(e).(opt2).present }}
 	}
 	o := g.expr(tOpt)
 	return expr{"(" + o.code + " == nil)", func(e env) any { return o.eval(e).(*int64) == nil }}
@@ -1121,6 +1183,8 @@ func repr(v any) string {
 			return "nil"
 		}
 		return strconv.FormatInt(*v, 10)
+	case opt2:
+		return repr(v.v)
 	case *point:
 		return fmt.Sprintf("Point(a: %d, s: %s)", v.a, strconv.Quote(v.s))
 	case shape:

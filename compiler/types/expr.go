@@ -23,6 +23,11 @@ func (c *checker) expr(e ast.Expr, want Type) Type {
 		default:
 			// Literals and closures take their type from the value inside.
 			hint = o.Elem
+			if _, call := e.(*ast.CallExpr); !call {
+				for inner, ok := hint.(*Optional); ok; inner, ok = hint.(*Optional) {
+					hint = inner.Elem
+				}
+			}
 		}
 	}
 	if call, ok := e.(*ast.CallExpr); ok && opt {
@@ -46,6 +51,13 @@ func (c *checker) fit(e ast.Expr, t, want, hint Type) Type {
 	_, gotOpt := t.(*Optional)
 	switch {
 	case hint == nil || t == Invalid:
+	// A value with fewer levels than wanted is present: an int? used as an
+	// int?? holds it, nil or not.
+	case opt && t != Void && optDepth(want) > optDepth(t) && (gotOpt || optDepth(want) > 1):
+		if elemConverts(want, t) {
+			c.info.Converts[e] = want
+			return want
+		}
 	case opt && gotOpt:
 		// A T? converts to a U? as a whole, so nil stays nil.
 		if convertible(want, t) {
@@ -465,7 +477,7 @@ func (c *checker) listLit(e *ast.ListLit, want Type) Type {
 				leadingNils = append(leadingNils, x)
 				continue
 			}
-			if _, ok := elem.(*Optional); !ok && elem != Invalid {
+			if _, ok := elem.(*Optional); elem != Invalid && (c.addsLevel(x, elem) || !ok) {
 				elem = c.makeOptional(e.Elems[:i], elem)
 			}
 		}
@@ -477,7 +489,7 @@ func (c *checker) listLit(e *ast.ListLit, want Type) Type {
 		if elem == nil || elem == Invalid {
 			elem = t
 			if len(leadingNils) > 0 && t != Invalid {
-				if _, ok := t.(*Optional); !ok {
+				if _, ok := t.(*Optional); c.addsLevel(x, t) || !ok {
 					elem = c.makeOptional(e.Elems[i:i+1], t)
 				}
 				for _, n := range leadingNils {
@@ -908,7 +920,11 @@ func (c *checker) index(e *ast.IndexExpr) Type {
 func (c *checker) indexOf(e *ast.IndexExpr, x Type) Type {
 	if _, ok := x.(*Optional); ok {
 		c.skipIndex(e.Index)
-		c.errorAt(e.X, "use ?[ ] to read it, or unwrap it first with if let", "can't index a %s: it may be nil", x)
+		hint := "use ?[ ] to read it, or unwrap it first with if let"
+		if e.Optional {
+			hint = fmt.Sprintf("?[ ] opens one level; use if let, or (%s ?? nil)?[...]", c.quoted(e.X))
+		}
+		c.errorAt(e.X, hint, "can't index a %s: it may be nil", x)
 		return Invalid
 	}
 	if m, ok := x.(*Map); ok {
@@ -1308,7 +1324,7 @@ func (c *checker) member(e *ast.MemberExpr) Type {
 	if x == String && (name == "length" || name == "size") {
 		hint = "use .len"
 	}
-	c.errorAt(e.Name, hint, "%s has no member '%s'", x, name)
+	c.errorAt(e.Name, c.chainHint(e, x, hint), "%s has no member '%s'", x, name)
 	return Invalid
 }
 

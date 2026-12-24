@@ -1,9 +1,8 @@
 // Lists that can't be used as the Iterable expected. The struct that
-// wraps a list isn't visible, and a list of optionals isn't Iterable,
-// since nil from next() ends the loop.
+// wraps a list isn't visible, and a list of optionals is an Iterable of
+// optionals only.
 fn total(xs: Iterable<int>) -> int => 0
 fn count<T: Iterable<int>>(xs: T) -> int => 0
-fn show<T: Iterable<U>, U>(xs: T) { for x in xs { println(x) } }
 
 fn main() {
     let names = ["a"]
@@ -12,15 +11,9 @@ fn main() {
     let maybe: [int?] = [1, nil]
     println(total(maybe))
     let hidden: ListIterator<int>? = nil
-    let withNil: Iterable<int?> = [1, nil, 3]
-    show(maybe)
-    show([1, nil, 3])
 }
 
-// error: 10:19: argument 'xs': expected Iterable<int>, found [string]
-// error: 11:13: count needs T to implement Iterable<int>, but [int] doesn't
-// error: 13:19: argument 'xs': expected Iterable<int>, found [int?]
-// error: 14:17: unknown type 'ListIterator'
-// error: 15:18: Iterable<int?> can't hold optionals, since nil from next marks the end
-// error: 16:5: show needs T to implement Iterable<U>, but [int?] doesn't
-// error: 17:5: show needs T to implement Iterable<U>, but [int?] doesn't
+// error: 9:19: argument 'xs': expected Iterable<int>, found [string]
+// error: 10:13: count needs T to implement Iterable<int>, but [int] doesn't
+// error: 12:19: argument 'xs': expected Iterable<int>, found [int?]
+// error: 13:17: unknown type 'ListIterator'

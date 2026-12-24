@@ -1,7 +1,6 @@
 package cc
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"os/exec"
@@ -11,6 +10,8 @@ import (
 
 // Gets each command the build runs, such as the C compiler and the
 // linker, as a `vex: <command>` line, when set, as `vex run -v` does.
+// It is one setting for the whole process, which is enough while vex runs
+// one command per process; builds at once in one process would share it.
 var Trace io.Writer
 
 var traceMu sync.Mutex
@@ -31,22 +32,21 @@ func traced(name string, args ...string) *exec.Cmd {
 	return exec.Command(name, args...)
 }
 
-// Returns the command that runs [name] with [args] until [ctx] ends,
-// after tracing it.
-func tracedContext(ctx context.Context, name string, args ...string) *exec.Cmd {
-	traceCommand(name, args)
-	return exec.CommandContext(ctx, name, args...)
-}
-
 func traceCommand(name string, args []string) {
 	if Trace == nil {
 		return
 	}
+	Tracef("%s", ShellLine(name, args))
+}
+
+// Returns [name] and [args] as one line a POSIX shell runs as that
+// command, each word quoted where it needs to be.
+func ShellLine(name string, args []string) string {
 	words := []string{shellWord(name)}
 	for _, a := range args {
 		words = append(words, shellWord(a))
 	}
-	Tracef("%s", strings.Join(words, " "))
+	return strings.Join(words, " ")
 }
 
 // Returns [s] quoted for a POSIX shell when it needs quoting, so a traced
