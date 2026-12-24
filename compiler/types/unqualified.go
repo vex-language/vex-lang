@@ -16,7 +16,7 @@ import (
 // always means the language's own declaration, never an imported one.
 func builtinName(name string) bool {
 	switch name {
-	case "hash", "Channel", "Set", "Future", "Pointer", "Bytes", "AnyHashable", "Range", "Type":
+	case "hash", "Channel", "Weak", "Set", "Future", "Pointer", "Bytes", "AnyHashable", "Range", "Type":
 		return true
 	}
 	return IsBuiltinName(name) || asyncBuiltins[name] || coreNames[name] || streamName(name) || cNumbers[name] != ""
@@ -25,7 +25,7 @@ func builtinName(name string) bool {
 // Names of built-in and core types that a type declared by a module
 // hides in that module.
 var hideableBuiltins = map[string]bool{
-	"Set": true, "Bytes": true, "Channel": true, "Future": true, "Pointer": true, "AnyHashable": true,
+	"Set": true, "Bytes": true, "Channel": true, "Weak": true, "Future": true, "Pointer": true, "AnyHashable": true,
 	"Range": true, "Type": true, "Stream": true, "StreamController": true, "Identity": true,
 }
 

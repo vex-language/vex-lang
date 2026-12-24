@@ -605,7 +605,7 @@ func (s *Set) isParam(d *Decl, ref string) bool {
 var builtinTypes = map[string]bool{
 	"int": true, "float": true, "bool": true, "string": true, "void": true, "Error": true,
 	"Range": true, "Future": true, "Bytes": true, "Set": true, "AnyHashable": true, "Type": true,
-	"Pointer": true, "Channel": true, "Stream": true, "Codable": true, "Comparable": true, "Equatable": true, "Hashable": true,
+	"Pointer": true, "Channel": true, "Weak": true, "Stream": true, "Codable": true, "Comparable": true, "Equatable": true, "Hashable": true,
 	"Identity": true, "Self": true,
 	"int8": true, "int16": true, "int32": true, "int64": true,
 	"uint8": true, "uint16": true, "uint32": true, "uint64": true, "float32": true, "float64": true,
@@ -841,6 +841,8 @@ func checkedType(t types.Type) *APIType {
 		return &APIType{Kind: "builtin", Name: "Future", Args: []*APIType{checkedType(t.Elem)}}
 	case *types.Channel:
 		return &APIType{Kind: "builtin", Name: "Channel", Args: []*APIType{checkedType(t.Elem)}}
+	case *types.Weak:
+		return &APIType{Kind: "builtin", Name: "Weak", Args: []*APIType{checkedType(t.Elem)}}
 	case *types.Stream:
 		return &APIType{Kind: "builtin", Name: "Stream", Args: []*APIType{checkedType(t.Elem)}}
 	case *types.Record:

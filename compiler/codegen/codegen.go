@@ -791,6 +791,8 @@ func ctype(t types.Type) string {
 		return "vx_future *"
 	case *types.Channel:
 		return "vx_chan *"
+	case *types.Weak:
+		return "vx_weak *"
 	case *types.Stream:
 		return "vx_stream *"
 	case *types.Record:
@@ -898,6 +900,8 @@ func mangle(t types.Type) string {
 		return "P_" + t.Name
 	case *types.Channel:
 		return "K_" + mangle(t.Elem)
+	case *types.Weak:
+		return "W_" + mangle(t.Elem)
 	case *types.Stream:
 		if t.Controller {
 			return "SC_" + mangle(t.Elem)
@@ -1329,7 +1333,7 @@ func repr(t types.Type, x string) string {
 		return "vx_handle_str(" + cQuote(t.CName) + ", " + x + ")"
 	case *types.Pointer:
 		return "vx_handle_str(" + cQuote(t.String()) + ", (void *)" + x + ")"
-	case *types.Future, *types.Channel, *types.Stream:
+	case *types.Future, *types.Channel, *types.Weak, *types.Stream:
 		return "VX_LIT(" + cQuote("<"+t.String()+">") + ")"
 	}
 	switch t {
@@ -3022,6 +3026,8 @@ func (g *gen) callCode(e *ast.CallExpr) string {
 			return g.reloadCall(e, c)
 		case "Channel":
 			return "vx_chan_new()"
+		case "Weak":
+			return "vx_weak_new((const void *)" + g.expr(c.Args[0]) + ")"
 		case "Set":
 			return g.newSetCall(e, c)
 		case "Pointer":
@@ -3287,6 +3293,9 @@ func (g *gen) memberBuiltinCode(e *ast.CallExpr, c *types.Call, line int) string
 	return g.ordered(append([]ast.Expr{c.Recv}, c.Args...), func(cs []string) string {
 		if ch, ok := recv.(*types.Channel); ok {
 			return g.channelCall(e, c, ch, cs, line)
+		}
+		if w, ok := recv.(*types.Weak); ok {
+			return g.weakGet(w, cs[0])
 		}
 		if s, ok := recv.(*types.Stream); ok {
 			if c.Builtin == "add" {
