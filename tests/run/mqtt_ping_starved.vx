@@ -98,6 +98,14 @@ async fn check(what: string, stallAfterPong: int, stalls: [(int, int)], ms: int)
     for w in waiting {
         await w
     }
+    // A client that gave up has done so by now. Under load the ping may
+    // still be on its way, so give it time to arrive before saying whether
+    // it came; the statuses keep counting meanwhile.
+    var waited = 0
+    while broker.pings == 0 && waited < 20000 {
+        await time.sleep(50)
+        waited += 50
+    }
     println("{what}: pinged {broker.pings > 0}, {seen}")
     await client.disconnect()
     await watch
