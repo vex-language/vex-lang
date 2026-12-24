@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 /** The extension that runs and debugs app projects on devices. */
-export const vexUiExtension = "vex-language.vex-ui";
+export const vexUiExtension = "vexlang.vex-ui";
 
 /**
  * Reports whether [project] is an app project: its package.toml has an
