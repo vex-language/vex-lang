@@ -1,0 +1,40 @@
+name: macos stall probe
+on:
+  push:
+    branches: [ci-throwaway/macos-stall]
+permissions:
+  contents: read
+jobs:
+  stall:
+    name: overlap x20 (vex from ${{ matrix.vex }}, ${{ matrix.load }})
+    strategy:
+      fail-fast: false
+      matrix:
+        vex: [pr461, main]
+        load: [idle, loaded]
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build vex
+        run: |
+          if [ "${{ matrix.vex }}" = main ]; then git worktree add -q "$RUNNER_TEMP/main" origin/main && (cd "$RUNNER_TEMP/main" && git log --oneline -1 && go build -o "$RUNNER_TEMP/vex" ./cmd/vex); else git log --oneline -1 && go build -o "$RUNNER_TEMP/vex" ./cmd/vex; fi
+          "$RUNNER_TEMP/vex" build stallprobe/overlap.vx -o overlap
+      - name: 20 runs
+        run: |
+          if [ "${{ matrix.load }}" = loaded ]; then for i in 1 2 3; do (yes > /dev/null &) ; done; fi
+          slow=0
+          for r in $(seq 1 20); do
+            out=$(./overlap 2>&1)
+            echo "== run $r"; echo "$out"
+            echo "$out" | grep -q 'slowest under 2 s: false' && slow=$((slow + 1))
+          done
+          echo "runs over 2 s: $slow of 20"
+          pkill yes || true
