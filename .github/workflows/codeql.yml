@@ -12,6 +12,12 @@ on:
   schedule:
     - cron: "27 4 * * 1"
   workflow_dispatch:
+    inputs:
+      suite:
+        description: Queries to run
+        type: choice
+        options: [default, security-extended]
+        default: default
 
 permissions:
   contents: read
@@ -46,6 +52,9 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
+          # The weekly run adds the wider security queries, as a manual run
+          # can; pull requests keep the default suite, quieter and faster.
+          queries: ${{ (github.event_name == 'schedule' || inputs.suite == 'security-extended') && 'security-extended' || '' }}
       - name: Build the runtime and the standard library's C
         if: matrix.build-mode == 'manual'
         run: |
