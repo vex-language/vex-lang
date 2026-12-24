@@ -498,6 +498,15 @@ typedef struct {
     size_t rem_card;           // and the card of it, so writes in one card record one entry
     size_t major_next;         // a major collection is due once gc_base passes this
     size_t minors;             // minor collections since the last major one
+    size_t major_alloc;        // bytes allocated in the stalled rule's window, since the last major or restart
+    size_t major_live;         // the old objects at the window's start: the heap the last major left, or more
+    size_t young_cap;          // the most young bytes a minor collection may find, 0 until measured
+    double young_rates[8];     // nanoseconds per surviving young byte of the last VX_YOUNG_WINDOW minor collections
+    double young_fixeds[8];    // nanoseconds of their other work: roots, remembered set, sweep
+    uint32_t young_rates_len, young_fixeds_len;
+    uint32_t young_rates_at, young_fixeds_at;  // the next sample each overwrites once full
+    uint32_t stall_factor;     // the stalled rule's multiple of the live heap, 0 for VX_STALLED_FACTOR
+    uint8_t major_why;         // what made the running collection major: 1 the doubling, 2 the stalled rule
     size_t demand;             // the most pages needed at a collection since the last major one
     char **chunks;             // the memory pages are cut from
     size_t chunks_len, chunks_cap;
@@ -2349,28 +2358,213 @@ VX_FN void vx_collect(void) {
     if (vx_gc_count != count) vx_pause_note(vx_time_ns() - start, bytes, vx_h.last_major);
 }
 
-// Returns whether collection number [count] is major.
+// The time a minor collection may take, and the bounds of the young
+// budget worked out from it (docs/design/gc.md, section 6).
+#define VX_MINOR_BUDGET_NS 2500000.0
+#define VX_YOUNG_MIN ((size_t)2 << 20)
+#define VX_YOUNG_MAX ((size_t)16 << 20)
+// The young budget follows the median of this many minor collections, so
+// one slow sample, as when the system preempts the thread, doesn't shrink
+// it; a slowdown that lasts does, within a few collections.
+#define VX_YOUNG_WINDOW 8
+
+// Returns the median of the [n] samples [xs].
+VX_FN double vx_median(const double *xs, uint32_t n) {
+    double v[VX_YOUNG_WINDOW];
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t j = i;
+        for (; j > 0 && v[j - 1] > xs[i]; j--) v[j] = v[j - 1];
+        v[j] = xs[i];
+    }
+    return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
+}
+
+// Learns from the minor collection timed by [phase], in which [survived]
+// young bytes survived, how long its young objects take, and sets the
+// young budget so that a minor collection in which every young byte
+// survives stays within [VX_MINOR_BUDGET_NS]. Freestanding heaps, a few
+// hundred KB, keep their fixed budget.
+VX_FN void vx_young_note(const int64_t *phase, size_t survived) {
+#ifndef VX_FREESTANDING
+    if (vx_gc_stress) return;
+    // Below this many survivors the trace time is mostly fixed costs. Each
+    // array keeps its own ring, since rates skip such collections.
+    if (survived >= ((size_t)256 << 10)) {
+        vx_h.young_rates[vx_h.young_rates_len < VX_YOUNG_WINDOW ? vx_h.young_rates_len++ : vx_h.young_rates_at++ % VX_YOUNG_WINDOW] = (double)(phase[2] - phase[1]) / (double)survived;
+    }
+    vx_h.young_fixeds[vx_h.young_fixeds_len < VX_YOUNG_WINDOW ? vx_h.young_fixeds_len++ : vx_h.young_fixeds_at++ % VX_YOUNG_WINDOW] = (double)(phase[1] - phase[0]) + (double)(phase[3] - phase[2]);
+    if (vx_h.young_rates_len == 0) return;
+    double rate = vx_median(vx_h.young_rates, vx_h.young_rates_len), fixed = vx_median(vx_h.young_fixeds, vx_h.young_fixeds_len);
+    if (rate <= 0) return;
+    double room = VX_MINOR_BUDGET_NS - fixed;
+    double cap = room > 0 ? room / rate : 0;
+    vx_h.young_cap = cap < (double)VX_YOUNG_MIN ? VX_YOUNG_MIN : cap > (double)VX_YOUNG_MAX ? VX_YOUNG_MAX : (size_t)cap;
+#else
+    (void)phase;
+    (void)survived;
+#endif
+}
+
+#ifdef VX_TEST_HOOKS
+// For tests only: notes a minor collection whose survivors took [trace_ns]
+// for [survived] bytes and whose other work took [fixed_ns], and returns
+// the young budget that leaves.
+__attribute__((visibility("default"))) int64_t vex_test_young_note(int64_t trace_ns, int64_t survived, int64_t fixed_ns) {
+    int64_t phase[4] = {0, 0, trace_ns, trace_ns + fixed_ns};
+    vx_young_note(phase, (size_t)survived);
+    return (int64_t)vx_h.young_cap;
+}
+#endif
+
+// The least growth of the old objects that starts a major collection,
+// besides their doubling: a small heap that keeps growing then doesn't
+// take a major at each doubling, which a small young budget would make
+// it reach one by one. Phones, with less memory, take a smaller step.
+// Stage (b)'s incremental majors replace this rule (docs/design/gc.md).
+#ifndef VX_MAJOR_STEP_BYTES
+#if defined(VX_IOS) || defined(__ANDROID__)
+#define VX_MAJOR_STEP_BYTES ((size_t)4 << 20)
+#elif defined(VX_FREESTANDING)
+#define VX_MAJOR_STEP_BYTES ((size_t)0)
+#else
+#define VX_MAJOR_STEP_BYTES ((size_t)8 << 20)
+#endif
+#endif
+
+// Returns the size the old objects must reach for the next major
+// collection, after one left [heap] bytes: twice that, or [heap] plus
+// VX_MAJOR_STEP_BYTES when more, and never less than VX_GC_MIN.
+VX_FN size_t vx_major_next_of(size_t heap) {
+    size_t next = heap * 2 > heap + VX_MAJOR_STEP_BYTES ? heap * 2 : heap + VX_MAJOR_STEP_BYTES;
+    return next > VX_GC_MIN ? next : VX_GC_MIN;
+}
+
+#ifdef VX_TEST_HOOKS
+// For tests only: the size of the old objects that starts the next major
+// collection after one that left [heap] bytes.
+__attribute__((visibility("default"))) int64_t vex_test_major_next(int64_t heap) { return (int64_t)vx_major_next_of((size_t)heap); }
+#endif
+
+// How many times the live heap must be allocated while the old objects
+// grow by less than a quarter before a major collection looks for those
+// that died. It can only free that quarter, so a rarer check holds at
+// most a quarter of the live heap longer. Each such major that frees
+// less than an eighth of the live heap doubles the multiple, up to
+// VX_STALLED_MAX, and any major that frees more sets it back, so a heap
+// whose old objects barely die isn't traced over and over. Stage (b)'s
+// incremental majors replace this rule (docs/design/gc.md).
+#ifndef VX_STALLED_FACTOR
+#define VX_STALLED_FACTOR 16
+#endif
+#define VX_STALLED_MAX 256
+
+// Returns the stalled rule's multiple of the live heap.
+VX_FN size_t vx_stall_factor(void) { return vx_h.stall_factor ? vx_h.stall_factor : VX_STALLED_FACTOR; }
+
+// Learns from a major collection that found [before] bytes of old objects
+// and left [after], and that the stalled rule started when [stalled]:
+// one that freed less than an eighth doubles the stalled rule's multiple,
+// and one that freed more sets it back.
+VX_FN void vx_stall_note(size_t before, size_t after, bool stalled) {
+    // [after] counts the young survivors too, so this understates what was
+    // freed and errs toward backing off.
+    size_t freed = before > after ? before - after : 0;
+    if (freed >= before / 8) {
+#ifndef VX_GC_PLANT_NO_RESET
+        vx_h.stall_factor = VX_STALLED_FACTOR;
+#endif
+    } else if (stalled) {
+#ifndef VX_GC_PLANT_NO_BACKOFF
+        size_t f = vx_stall_factor() * 2;
+        vx_h.stall_factor = (uint32_t)(f < VX_STALLED_MAX ? f : VX_STALLED_MAX);
+#endif
+    }
+}
+
+// Returns whether [alloc] bytes allocated since the last major, while the
+// old objects are [base] bytes, start a major by the stalled rule.
+VX_FN bool vx_stalled(size_t alloc, size_t base) {
+#ifdef VX_GC_PLANT_NO_STALL
+    (void)alloc;
+    (void)base;
+    return false;
+#else
+    size_t live = vx_h.major_live > VX_GC_MIN ? vx_h.major_live : VX_GC_MIN;
+#ifdef VX_GC_PLANT_MULTIPLY
+    return alloc >= vx_stall_factor() * live && base < live + live / 4;
+#else
+    // Divided rather than multiplied, so a 32-bit size_t can't wrap.
+    return alloc / vx_stall_factor() >= live && base < live + live / 4;
+#endif
+#endif
+}
+
+#ifdef VX_TEST_HOOKS
+// For tests only: notes a major collection as [vx_stall_note] does, after
+// one that left [live] bytes, and returns the stalled rule's multiple.
+__attribute__((visibility("default"))) int64_t vex_test_stall_note(int64_t live, int64_t before, int64_t after, int stalled) {
+    vx_h.major_live = (size_t)live;
+    vx_stall_note((size_t)before, (size_t)after, stalled != 0);
+    return (int64_t)vx_stall_factor();
+}
+
+// For tests only: whether [alloc] bytes allocated since the last major,
+// which left [live] bytes, with [base] bytes of old objects now, start a
+// major by the stalled rule.
+__attribute__((visibility("default"))) int vex_test_stalled(int64_t live, int64_t alloc, int64_t base) {
+    vx_h.major_live = (size_t)live;
+    return vx_stalled((size_t)alloc, (size_t)base);
+}
+#endif
+
+// Returns whether collection number [count] is major, and notes why.
 VX_FN bool vx_major_due(size_t count) {
-    bool stalled = vx_h.minors >= 16 && vx_h.gc_base < vx_h.major_next / 2 + vx_h.major_next / 8;
-    return vx_gc_stress ? count % 4 == 0 || vx_h.major_next == 0 : vx_h.gc_base >= vx_h.major_next || stalled;
+    if (vx_gc_stress) {
+        vx_h.major_why = count % 4 == 0 || vx_h.major_next == 0;
+        return vx_h.major_why != 0;
+    }
+    vx_h.major_why = vx_h.gc_base >= vx_h.major_next ? 1 : vx_stalled(vx_h.major_alloc, vx_h.gc_base) ? 2 : 0;
+#ifndef VX_GC_PLANT_NO_RESTART
+    // A window in which the old objects grew by a quarter or more starts
+    // again from their size now, so a figure from before the program built
+    // its live data doesn't keep the rule off.
+    size_t live = vx_h.major_live > VX_GC_MIN ? vx_h.major_live : VX_GC_MIN;
+    if (!vx_h.major_why && vx_h.major_alloc / vx_stall_factor() >= live) {
+#ifdef VX_GC_LOG
+        fprintf(stderr, "gc-log: restart %zu base_kb %zu live_kb %zu alloc_kb %zu\n", count, vx_h.gc_base >> 10, vx_h.major_live >> 10, vx_h.major_alloc >> 10);
+#endif
+        vx_h.major_live = vx_h.gc_base;
+        vx_h.major_alloc = 0;
+    }
+#endif
+    return vx_h.major_why != 0;
 }
 
 // Collects garbage. Objects that survive stay marked, which makes them old:
 // a minor collection marks only from the roots and the old objects written
 // since, so it doesn't trace the old objects again. A major collection
 // clears every mark first and traces everything, once the old objects
-// have doubled since the last one, or after 16 minor collections in a row
-// in which they grew by less than a quarter, so that old objects that died
-// are found even when the old objects stop growing.
+// have doubled since the last one and grown by at least
+// VX_MAJOR_STEP_BYTES ([vx_major_next_of]), or once 16 times the live heap after
+// it has been allocated while they grew by less than a quarter, so that
+// old objects that died are found even when the old objects stop growing.
+// The rule counts bytes, not minor collections, so a smaller young budget
+// doesn't make majors more frequent.
 __attribute__((noinline))
 VX_FN void vx_collect_now(void) {
     if (!vx_stack_base) return;
     vx_gc_count++;
+    size_t young = vx_heap_bytes > vx_h.gc_base ? vx_heap_bytes - vx_h.gc_base : 0;
+    size_t old = vx_h.gc_base;
     vx_gc_total += vx_heap_bytes - vx_h.gc_base;
     if (vx_heap_bytes > vx_gc_peak) vx_gc_peak = vx_heap_bytes;
     if (vx_larges_len > 1) qsort(vx_larges, vx_larges_len, sizeof(vx_large *), vx_large_cmp);
     bool major = vx_h.last_major = vx_major_due(vx_gc_count);
     vx_h.minors = major ? 0 : vx_h.minors + 1;
+#ifdef VX_GC_LOG
+    size_t since_major = vx_h.major_alloc;
+#endif
+    vx_h.major_alloc = major ? 0 : vx_h.major_alloc + young < vx_h.major_alloc ? SIZE_MAX : vx_h.major_alloc + young;
     vx_h.gc_majors += major;
     if (vx_gc_verify && !major) vx_verify_writes();
     int64_t phase[VX_PHASES + 1];
@@ -2433,11 +2627,29 @@ VX_FN void vx_collect_now(void) {
     }
     vx_larges_len = vx_h.larges_sorted = kept;
     vx_h.gc_base = vx_heap_bytes;
-    if (major) vx_h.major_next = vx_heap_bytes * 2 > VX_GC_MIN ? vx_heap_bytes * 2 : VX_GC_MIN;
-    // The young objects may grow as large as the old ones before a minor
-    // collection.
-    vx_gc_next = vx_heap_bytes + (vx_heap_bytes > VX_GC_MIN ? vx_heap_bytes : VX_GC_MIN);
+    if (major) {
+#ifdef VX_GC_LOG
+        size_t factor = vx_stall_factor();
+#endif
+        vx_stall_note(old, vx_heap_bytes, vx_h.major_why == 2);
+#ifdef VX_GC_LOG
+        fprintf(stderr, "gc-log: major %zu why %s old_kb %zu after_kb %zu freed_kb %zu live_kb %zu alloc_kb %zu threshold_kb %zu factor %zu next_factor %zu\n", vx_gc_count, vx_h.major_why == 2 ? "stalled" : "doubling", old >> 10, vx_heap_bytes >> 10, old > vx_heap_bytes ? (old - vx_heap_bytes) >> 10 : 0, vx_h.major_live >> 10, (since_major + young) >> 10, ((vx_h.major_live > VX_GC_MIN ? vx_h.major_live : VX_GC_MIN) >> 10) * factor, factor, vx_stall_factor());
+#endif
+        vx_h.major_live = vx_heap_bytes;
+        vx_h.major_next = vx_major_next_of(vx_heap_bytes);
+    }
     phase[3] = vx_time_ns();
+    // The bytes traced, the survivors and the old objects scanned for them,
+    // are what the trace time measures.
+    if (!major) vx_young_note(phase, vx_h.gc_scanned - scanned);
+#ifdef VX_GC_LOG
+    if (!major) fprintf(stderr, "gc-log: minor %zu promoted_kb %zu traced_kb %zu young_kb %zu cap_kb %zu us %lld\n", vx_gc_count, vx_heap_bytes > old ? (vx_heap_bytes - old) >> 10 : 0, (vx_h.gc_scanned - scanned) >> 10, young >> 10, vx_h.young_cap >> 10, (long long)((phase[3] - phase[0]) / 1000));
+#endif
+    // The young objects may grow as large as the old ones before a minor
+    // collection, but no larger than [young_cap].
+    size_t budget = vx_heap_bytes > VX_GC_MIN ? vx_heap_bytes : VX_GC_MIN;
+    if (vx_h.young_cap && budget > vx_h.young_cap) budget = vx_h.young_cap;
+    vx_gc_next = vx_heap_bytes + budget;
     vx_release_pages(major);
     phase[4] = vx_time_ns();
     for (int i = 0; i < VX_PHASES; i++) {
