@@ -343,16 +343,19 @@ jobs:
       - name: Test
         run: go test -count=1 -timeout "$TEST_TIMEOUT" ./...
       # A starved write turn holder needs the runner to itself, so it runs
-      # after the suite (docs/design/sqlite-turns.md). On arm64 macOS,
-      # background QoS keeps the starved process on the efficiency cores,
-      # where it barely runs and the step times out (run 51532802747), so
-      # there it is skipped with a note; macos-15-intel and Linux run it.
+      # after the suite (docs/design/sqlite-turns.md). On the 3-core arm64
+      # macOS VM, a background-QoS process gets almost no CPU while every
+      # core is busy, and the step times out (run 51532802747); with no load
+      # it passes (run 51561663619, burn0). There it is skipped with a
+      # notice. Linux runs it; macos-15-intel only when it stands in for
+      # macos-latest. Apple arm64 starvation is covered by the Mac soak and
+      # the phone (flake ledger row 62).
       - name: Test a starved write turn holder
         if: ${{ !cancelled() }}
         timeout-minutes: 8
         run: |
           if [ "$(uname -s)-$(uname -m)" = Darwin-arm64 ]; then
-            echo "skipped on arm64 macOS: a background-QoS process barely runs there (run 51532802747); macos-15-intel and Linux run this step"
+            echo "::notice::Skipped the starved holder on arm64 macOS: on the 3-core VM a background-QoS process gets almost no CPU while every core is busy (run 51532802747). Linux runs it; macos-15-intel only when it stands in for macos-latest."
             exit 0
           fi
           go test -count=1 -v -run '^TestTurnsStarvedHolder$' ./tests
@@ -433,16 +436,19 @@ jobs:
       - name: Test
         run: go test -count=1 -timeout "$TEST_TIMEOUT" ./...
       # A starved write turn holder needs the runner to itself, so it runs
-      # after the suite (docs/design/sqlite-turns.md). On arm64 macOS,
-      # background QoS keeps the starved process on the efficiency cores,
-      # where it barely runs and the step times out (run 51532802747), so
-      # there it is skipped with a note; macos-15-intel and Linux run it.
+      # after the suite (docs/design/sqlite-turns.md). On the 3-core arm64
+      # macOS VM, a background-QoS process gets almost no CPU while every
+      # core is busy, and the step times out (run 51532802747); with no load
+      # it passes (run 51561663619, burn0). There it is skipped with a
+      # notice. Linux runs it; macos-15-intel only when it stands in for
+      # macos-latest. Apple arm64 starvation is covered by the Mac soak and
+      # the phone (flake ledger row 62).
       - name: Test a starved write turn holder
         if: ${{ !cancelled() }}
         timeout-minutes: 8
         run: |
           if [ "$(uname -s)-$(uname -m)" = Darwin-arm64 ]; then
-            echo "skipped on arm64 macOS: a background-QoS process barely runs there (run 51532802747); macos-15-intel and Linux run this step"
+            echo "::notice::Skipped the starved holder on arm64 macOS: on the 3-core VM a background-QoS process gets almost no CPU while every core is busy (run 51532802747). Linux runs it; macos-15-intel only when it stands in for macos-latest."
             exit 0
           fi
           go test -count=1 -v -run '^TestTurnsStarvedHolder$' ./tests
