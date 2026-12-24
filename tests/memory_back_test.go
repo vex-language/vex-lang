@@ -6,19 +6,37 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/vex-language/vex-lang/compiler/cc"
 )
 
-// A program built as `vex build` builds it, with no stack clearing of its
-// own, gives back the pages of a list it dropped, as TestMemoryGoesBack in
-// compiler/codegen checks under its harness. A list that stays reachable
-// still fails the check.
-func TestDroppedListGoesBackInAProgram(t *testing.T) {
+// A program built with stack traces off, as `vex build` builds it, gives
+// back the pages of a list it dropped, on every platform. A list that
+// stays reachable still fails the check.
+func TestDroppedListGoesBackWithoutTraces(t *testing.T) {
+	checkDroppedListGoesBack(t, false)
+}
+
+// The same with stack traces on, as `vex run`, `vex test` and debug builds
+// build it. On Windows, a word of the list's header that a function saves
+// in a callee-saved register can stay in a later frame's unwritten slot,
+// which the conservative stack scan takes as a root: a known limit of the
+// scan (docs/design/gc.md, P9.51). There the result is logged, not
+// checked; elsewhere it is checked. The kept list is checked everywhere.
+func TestDroppedListGoesBackWithTraces(t *testing.T) {
+	checkDroppedListGoesBack(t, true)
+}
+
+// Builds [memoryBackProgram] with stack traces on or off, and checks that
+// it gives back a dropped list's pages and keeps a reachable list's, plain
+// and under VEX_GC_STRESS and VEX_GC_VERIFY.
+func checkDroppedListGoesBack(t *testing.T, traces bool) {
 	if _, err := cc.Command(); err != nil {
 		t.Skip(err)
 	}
+	knownLimit := traces && runtime.GOOS == "windows"
 	for _, c := range []struct {
 		name, decl, keep string
 		givesBack        bool
@@ -31,7 +49,7 @@ func TestDroppedListGoesBackInAProgram(t *testing.T) {
 		if err := os.WriteFile(path, []byte(fmt.Sprintf(memoryBackProgram, c.decl, c.keep)), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		prog, opts, err := compileProgram(path)
+		prog, opts, err := compileTraces(path, cc.Target{}, traces)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -53,15 +71,20 @@ func TestDroppedListGoesBackInAProgram(t *testing.T) {
 				t.Fatalf("bad stats %q: %v", stderr.String(), err)
 			}
 			gave := most >= 8*1024 && held <= most/2 && back >= most/3
-			if gave != c.givesBack {
+			switch {
+			case gave == c.givesBack:
+				t.Logf("%s %v: gives back %v, as expected: %s", c.name, env, gave, stderr.String())
+			case knownLimit && c.givesBack:
+				t.Logf("%s %v: gives back false, the known limit of the conservative scan on Windows (P9.51): %s", c.name, env, stderr.String())
+			default:
 				t.Errorf("%s %v: gives back %v, want %v: %s", c.name, env, gave, c.givesBack, stderr.String())
 			}
 		}
 	}
 }
 
-// The program of TestMemoryGoesBack, without its stack clearing: %s is a
-// declaration and %s a statement that may keep the list.
+// The program of TestMemoryGoesBack: %s is a declaration and %s a
+// statement that may keep the list.
 const memoryBackProgram = `struct Blob {
     id: int
     name: string

@@ -1349,11 +1349,7 @@ func memoryNotGivenBack(errOut string, share int) string {
 	return ""
 }
 
-const memoryGoesBackProgram = `/// Zeroes the dead stack below the caller, where a returned call's
-/// spills could still point at what it dropped.
-extern fn clearDeadStack() as "vx_clear_stack"
-
-struct Blob {
+const memoryGoesBackProgram = `struct Blob {
     id: int
     name: string
 }
@@ -1369,7 +1365,6 @@ fn fill() {
 fn main() {
     let steps = [fill]
     steps[0]()
-    clearDeadStack()
     var total = 0
     for i in 0..3000000 {
         total += "x{i}".repeat(10).len
@@ -1384,12 +1379,7 @@ fn main() {
 func TestMemoryGoesBack(t *testing.T) {
 	// The list is built and dropped in its own function, called through a
 	// list so that it can't be inlined into main, whose frame would then
-	// keep a pointer to it for the conservative stack scan. Its spills stay
-	// in the dead stack below main, where the frames of later calls can
-	// keep them in slots they never write, depending on the layout (on
-	// Windows, a slot of vx_alloc_block's frame), so main clears that stack
-	// first. TestDroppedListGoesBackInAProgram checks the same program
-	// without it, built as vex build builds it.
+	// keep a pointer to it for the conservative stack scan.
 	exe := build(t, fmt.Sprintf(memoryGoesBackProgram, "", ""))
 	for _, c := range []struct {
 		stress []string
