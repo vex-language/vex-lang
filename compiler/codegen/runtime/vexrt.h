@@ -4131,17 +4131,19 @@ VX_FN bool vx_is_atomic(void *p) {
 })
 
 // Like [VX_PUSH], for values that hold pointers: the list's elements are
-// then recorded by the write barrier.
+// then recorded by the write barrier. It stores, records and counts the
+// element in that order, with no pointer to the element kept: one taken
+// first kept more pointers into the list's header live in the caller's
+// frame, where a stale copy kept a dropped list alive under ASan.
 #define VX_PUSH_REF(T, l, v) ({ \
     vx_list *vx_ref_l = (l); \
     T vx_ref_v = (v); \
     if (__builtin_expect(vx_ref_l->len < vx_ref_l->cap, 1)) { \
-        T *vx_ref_s = &((T *)vx_ref_l->data)[vx_ref_l->len++]; \
         if (__builtin_expect(vx_slot_fast(), 1)) { \
-            *vx_ref_s = vx_ref_v; \
-            vx_remember_slot_fast(vx_ref_l->data, vx_ref_s); \
+            ((T *)vx_ref_l->data)[vx_ref_l->len] = vx_ref_v; \
+            vx_remember_slot_fast(vx_ref_l->data, &((T *)vx_ref_l->data)[vx_ref_l->len++]); \
         } else { \
-            vx_store_slot_slow(vx_ref_l->data, vx_ref_s, &vx_ref_v, sizeof vx_ref_v); \
+            vx_store_slot_slow(vx_ref_l->data, &((T *)vx_ref_l->data)[vx_ref_l->len++], &vx_ref_v, sizeof vx_ref_v); \
         } \
     } else { \
         vx_list_push(vx_ref_l, &vx_ref_v); \
