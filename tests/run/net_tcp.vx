@@ -100,15 +100,26 @@ async fn main() throws {
         println(e)
     }
     ends[1].close()
-
-    // Nothing listens on a closed listener's port.
-    let port = one.address.port
     one.close()
-    try await net.connect("127.0.0.1", port) catch e {
+
+    // Nothing listens on a closed listener's port. The listener is on the
+    // address the connect uses: "localhost" may be ::1, whose port number
+    // can equal that of a listener on 127.0.0.1, such as [l].
+    let closed = try await net.listen("127.0.0.1", 0)
+    let port = closed.address.port
+    closed.close()
+    let stray: net.Socket? = try await net.connect("127.0.0.1", port) catch e {
         match e {
             refused(a) => println("refused by {a == "127.0.0.1:{port}"}")
             _ => println("unexpected: {e}")
         }
+        nil
+    }
+    // Another program may take the port once it is free; say so, and close
+    // the connection so the program still ends.
+    if let c = stray {
+        println("unexpected: connected to {c.remoteAddress}")
+        c.close()
     }
 
     // Another listener can't take a port in use.
