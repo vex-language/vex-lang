@@ -141,12 +141,24 @@ func threadStacksWithin(pid int, total time.Duration) string {
 	return strings.Join(notes, "") + fmt.Sprintf("the sampler was killed on every try (%d); no stacks\n", len(notes))
 }
 
+// A command that tests run in place of the stack sampler, or nil for the
+// real one (sample on macOS, gdb on Linux).
+var testSampler []string
+
 // Takes the stacks of [pid] once, within [limit]. Reports whether the
 // sampler was killed at the limit.
 func sampleOnce(pid int, limit time.Duration) (string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	killed := func() bool { return errors.Is(ctx.Err(), context.DeadlineExceeded) }
+	if testSampler != nil {
+		cmd := exec.CommandContext(ctx, testSampler[0], testSampler[1:]...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Sprintf("%s: %v\n%s", cmd.Path, err, out), killed()
+		}
+		return string(out), false
+	}
 	if runtime.GOOS == "darwin" {
 		// sample keeps a copy of its report unless told where to write it.
 		f, err := os.CreateTemp("", "vex-sample-*.txt")
