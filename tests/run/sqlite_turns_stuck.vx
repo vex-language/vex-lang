@@ -237,7 +237,9 @@ async fn main() throws {
     await watch("stepping past the timeout", slow, nil, started)
 
     // A holder computing in a generator runs too: the generator's body
-    // runs for the task that holds the turn.
+    // runs for the task that holds the turn. Windows can't see another
+    // thread run (rule 4), so there these three holders count as stuck
+    // (sqlite_turns_stuck.windows.out, docs/design/sqlite-turns.md).
     let computing = dir + sep() + "computing.db"
     try create(computing)
     let computes = Channel<string>()
