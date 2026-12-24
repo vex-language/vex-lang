@@ -2,11 +2,12 @@ name: CI on main
 
 # A merge made with the workflow's token, as auto-merge turned on by the
 # autosubmit workflow makes it, starts no workflows on main, so CI's push
-# run, which a release needs green, would not follow. Every 15 minutes this
-# starts CI on main when main's head commit has no CI run and code changed
-# since the newest commit with one (tools/ci/post-merge.sh). It doesn't
-# depend on any merge event and needs no token beyond the workflow's.
-# Merges close together share one run, on the newest head.
+# run, which a release needs green, would not follow. About every 15
+# minutes (GitHub may run a schedule later) this starts CI on main when
+# main's head commit has no CI run and code changed since the newest
+# commit with one (tools/ci/post-merge.sh). It doesn't depend on any merge
+# event and needs no token beyond the workflow's. Merges close together
+# share one run, on the newest head.
 on:
   schedule:
     - cron: "*/15 * * * *"
