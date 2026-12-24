@@ -1,0 +1,42 @@
+name: Autosubmit
+
+# Turns auto-merge on for a pull request labelled `autosubmit` once it
+# also has `audit ok` and not `do not merge`, and off when that stops
+# being true; GitHub then merges it, with a merge commit, as soon as
+# ci-gate and the other required checks pass. See CONTRIBUTING.md.
+#
+# New commits after `audit ok` take the label away again: an audit covers
+# one head commit. pull_request_target runs with this repository's token
+# on any pull request, so this workflow never checks out or runs the pull
+# request's code: it runs tools/ci/autosubmit.sh from the base branch, and
+# that reads only the event.
+on:
+  pull_request_target:
+    types: [labeled, unlabeled, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  autosubmit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      # The base branch's copy of the script, never the pull request's.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/ci
+          persist-credentials: false
+      - name: Turn auto-merge on or off
+        env:
+          # A merge made with the workflow's own token starts no workflows
+          # on main, so CI's push run, which a release needs green, would
+          # not follow it. Auto-merge is turned on only with
+          # AUTOSUBMIT_TOKEN, a token scoped to this repository.
+          AUTOSUBMIT_TOKEN: ${{ secrets.AUTOSUBMIT_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: tools/ci/autosubmit.sh
