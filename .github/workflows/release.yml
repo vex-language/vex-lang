@@ -2,8 +2,9 @@ name: Release
 
 # Builds the SDK archives, adds each Linux SDK's sysroot to the other for
 # cross builds, signs and checksums them, tests each on a fresh machine,
-# and attaches them to the GitHub release of the tag. Each archive that
-# can run on its builder also runs tools/smoke.sh. Signing and publishing
+# and attaches them to the GitHub release of the tag. Every archive also
+# runs tools/smoke.sh: on its builder if it can run there, otherwise in the
+# test job, so nothing is published from a broken one. Signing and publishing
 # steps need their secrets: on a tag push the Homebrew and winget jobs fail
 # without them. A tag with a '-', such as v1.0.0-rc.1, is a prerelease: its
 # GitHub release is marked so, and it skips Homebrew and winget, which
@@ -135,9 +136,9 @@ jobs:
           VEX_SDK_SIGN: '1'
           VEX_SDK_ANDROID_OPENSSL: ${{ runner.temp }}/android-openssl
         run: tools/sdk/build.sh ${{ matrix.target }} dist
-      # Runs on the runner's own platform: not windows-x64 (built on Linux)
-      # and not macos-x64 (built on an Apple silicon runner). It fails the
-      # build, so nothing is published from a broken toolchain.
+      # Runs on the runner's own platform: windows-x64 (built on Linux) and
+      # macos-x64 (built on an Apple silicon runner) are smoke-tested by the
+      # test job.
       - name: Smoke-test the archive
         if: matrix.target != 'windows-x64' && matrix.target != 'macos-x64'
         run: tools/smoke.sh dist/vex-sdk-*-${{ matrix.target }}.tar.xz
@@ -219,7 +220,7 @@ jobs:
         run: apt-get update && apt-get install -y --no-install-recommends xz-utils ca-certificates
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: tools/sdk
+          sparse-checkout: tools
       - uses: actions/download-artifact@v4
         with:
           name: sdk-${{ matrix.target }}
@@ -228,6 +229,10 @@ jobs:
         run: |
           archive=$(ls dist/vex-sdk-*)
           tools/sdk/test.sh "$archive" "$RUNNER_TEMP/sdk test"
+      # The two archives the build job can't run.
+      - name: Smoke-test the archive
+        if: matrix.target == 'windows-x64' || matrix.target == 'macos-x64'
+        run: tools/smoke.sh dist/vex-sdk-*
 
   release:
     name: release
