@@ -82,7 +82,7 @@ func TestFatalHook(t *testing.T) {
 					t.Fatalf("missing expected output; run go test ./tests -run TestFatalHook -update")
 				}
 				if got != string(want) {
-					t.Errorf("traces %v: output differs from %s\n--- got\n%s--- want\n%s", traces, filepath.Base(file), got, want)
+					reportDiff(t, fmt.Sprintf("traces %v: output differs from %s", traces, filepath.Base(file)), []byte(got), want, nil)
 				}
 			}
 		})

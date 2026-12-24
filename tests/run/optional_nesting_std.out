@@ -1,0 +1,8 @@
+pick from an empty list: nothing
+pick a nil: nil kept
+seeded pick: nil kept
+missing key: nothing
+stored null: nil kept
+stored five: 5
+false true
+decoded null: nil kept

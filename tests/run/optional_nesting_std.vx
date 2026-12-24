@@ -1,0 +1,72 @@
+// The std functions that give a T? keep "nothing there" apart from a nil
+// kept there when T is optional.
+import "vex:fs"
+import "vex:json"
+import "vex:os"
+import "vex:random"
+import "vex:sqlite"
+import "vex:storage"
+import "vex:time"
+
+struct Note: Codable {
+    text: string?
+}
+
+// Returns a new, empty folder.
+fn tempDir() throws -> string {
+    if os.target == .windows {
+        let dir = (os.env("TEMP") ?? ".") + "\\vex-nesting-{time.nanos()}"
+        try fs.makeDir(dir)
+        return dir
+    }
+    return (try os.output("mktemp -d")).split("\n")[0]
+}
+
+fn show(label: string, x: int??) {
+    if let inner = x {
+        if let v = inner {
+            println("{label}: {v}")
+        } else {
+            println("{label}: nil kept")
+        }
+    } else {
+        println("{label}: nothing")
+    }
+}
+
+fn picked() {
+    let none: [int?] = []
+    let nils: [int?] = [nil]
+    show("pick from an empty list", random.pick(none))
+    show("pick a nil", random.pick(nils))
+    show("seeded pick", random.Random(seed: 1).pick(nils))
+}
+
+fn stored(dir: string) throws {
+    let prefs = try storage.Storage.open("nesting", directory: dir)
+    let nothing: int? = nil
+    try prefs.setValue("nil", nothing)
+    try prefs.setValue("five", 5)
+    show("missing key", try prefs.getValue<int?>("missing"))
+    show("stored null", try prefs.getValue<int?>("nil"))
+    show("stored five", try prefs.getValue<int?>("five"))
+    prefs.close()
+}
+
+fn queried() throws {
+    let db = try sqlite.Database.open(":memory:")
+    defer { db.close() }
+    try db.execute("CREATE TABLE notes (text TEXT)")
+    try db.execute("INSERT INTO notes VALUES (NULL)")
+    let found = try db.fetchOne<Note?>("SELECT text FROM notes")
+    let missing = try db.fetchOne<Note?>("SELECT text FROM notes WHERE text = 'x'")
+    println(found == nil, missing == nil)
+}
+
+fn main() throws {
+    picked()
+    let dir = try tempDir()
+    try stored(dir)
+    try queried()
+    show("decoded null", try json.decode<int?>("null"))
+}

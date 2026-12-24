@@ -1,0 +1,16 @@
+// A local struct that hides an imported generic one makes Box<int> fail.
+import "box"
+
+struct Box {
+    v: string
+}
+
+fn main() {
+    let g = Box<int>(v: 2)
+    println(g.v)
+}
+
+// error: 9:17: 'Box' is not generic, so it takes no type arguments
+// error: 9:25: argument 'v': expected string, found int
+// warning: 2:1: 'box' is imported but never used
+// warning: 4:8: struct Box hides Box from box in this module

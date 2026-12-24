@@ -1,0 +1,167 @@
+// An optional of an optional is T??, so "no value" and "a value that is
+// nil" stay apart: through generics, written types, typedefs, literals and
+// each optional operator, one level at a time.
+struct Holder<T> {
+    v: T
+}
+
+struct Box<T> {
+    v: T?
+}
+
+struct Pair {
+    a: int??
+    b: string??
+}
+
+typedef Maybe = int?
+
+fn wrap<T>(x: T) -> T? => x
+
+fn get<T>(h: Holder<T>?) -> T? => h?.v
+
+fn attempt<T>(x: T, fail: bool) throws -> T {
+    if fail {
+        throw Error("no")
+    }
+    return x
+}
+
+fn tried<T>(x: T, fail: bool) -> T? => try? attempt(x, fail: fail)
+
+// A nil beside a T is one level above it, also when T is optional.
+fn around<T>(x: T) -> [T?] {
+    let after = [x, nil]
+    let before = [nil, x]
+    return [...after, ...before]
+}
+
+fn outer(x: int?) -> int?? => x
+
+fn show(x: int??) {
+    if let inner = x {
+        if let v = inner {
+            println("value {v}")
+        } else {
+            println("present nil")
+        }
+    } else {
+        println("no value")
+    }
+}
+
+fn written() {
+    println("written")
+    let m: int? = nil
+    let five: int? = 5
+    let r: int?? = wrap(m)
+    show(r)
+    show(wrap(five))
+    show(nil)
+    let y: int?? = m
+    show(y)
+    let z: int?? = 7
+    show(z)
+    show(9)
+    show(outer(nil))
+    let mb: Maybe? = m
+    show(mb)
+    let mm: Maybe? = nil
+    show(mm)
+    let t: int?? = five
+    show(t)
+}
+
+fn operators() {
+    println("operators")
+    let m: int? = nil
+    let five: int? = 5
+    let r: int?? = m
+    let n: int?? = nil
+    let z: int?? = 7
+    println(r == nil, r != nil, n == nil)
+    println(r == r, r == n, z == 7, z == five)
+    println(r, n, z)
+    show(r ?? five)
+    let flat: int? = r ?? nil
+    let d: int = r ?? nil ?? 3
+    let e: int? = n ?? 4
+    println(flat, d, e)
+    guard let g = r else {
+        return
+    }
+    println(g)
+    var queue: [string?] = ["a", nil]
+    while let head = queue.last {
+        println("head {head ?? "-"}")
+        queue = []
+    }
+    let jumped = r ?? return
+    println(jumped)
+}
+
+fn generic() {
+    println("generic")
+    let m: int? = nil
+    show(get<int?>(nil))
+    show(get<int?>(Holder(v: m)))
+    show(get<int?>(Holder<int?>(v: 2)))
+    show(tried<int?>(m, fail: true))
+    show(tried<int?>(m, fail: false))
+    show(tried<int?>(3, fail: false))
+    println(tried(1, fail: true))
+    show(Box<int?>(v: nil).v)
+    show(Box<int?>(v: m).v)
+    let mixed: [int??] = around(m)
+    for v in mixed {
+        if let inner = v {
+            println("present {inner}")
+        } else {
+            println("absent")
+        }
+    }
+}
+
+fn containers() {
+    println("containers")
+    let m: int? = nil
+    let five: int? = 5
+    let xs: [int?] = [nil, 3]
+    show(xs.first)
+    let p = Pair(a: xs.first, b: nil)
+    show(p.a)
+    println(p)
+    let ys: [int??] = [m, 2, nil, five, ?m, ?five]
+    for v in ys {
+        show(v)
+    }
+    println(ys)
+    println(ys.contains(nil), ys.contains(m), ys == ys)
+    let skip: [int?] = [?m, ?five, 1, m]
+    println(skip)
+    let plain: [int?] = [1, 2]
+    let both: [int??] = [...plain, ...skip]
+    println(both)
+    let conv: [int??] = skip
+    println(conv)
+    for v in conv {
+        show(v)
+    }
+    let names: [string?] = ["a", nil]
+    let w: string?? = names.last
+    println("last is {w ?? "none"}")
+    let r: (int??, string??) = (five, "x")
+    println(r)
+    let f: fn() -> int?? = fn() => m
+    println(f() == nil)
+    var text: string?? = "kept {five ?? 0}"
+    text = names.first
+    println(text)
+}
+
+fn main() {
+    written()
+    operators()
+    generic()
+    containers()
+}

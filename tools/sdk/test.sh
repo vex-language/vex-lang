@@ -14,10 +14,7 @@ mkdir -p "$2"
 dir=$(cd "$2" && pwd)/"Vex SDK test"
 rm -rf "$dir"
 mkdir -p "$dir"
-case $archive in
-*.zip) unzip -q "$archive" -d "$dir" ;;
-*) tar -xJf "$archive" -C "$dir" ;;
-esac
+"$here/unpack.sh" "$archive" "$dir"
 sdk=$dir/vex-sdk
 cp -R "$here/smoke" "$dir/smoke"
 cd "$dir/smoke"

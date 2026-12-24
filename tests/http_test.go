@@ -218,7 +218,7 @@ func TestNetHttpGo(t *testing.T) {
 		got, err := output(cmd)
 		got = bytes.ReplaceAll(got, []byte("\r\n"), []byte("\n"))
 		if err != nil || !bytes.Equal(got, want) {
-			t.Errorf("stress %q: %v\n--- got\n%s--- want\n%s--- standard error\n%s", stress, err, got, want, stderr.Bytes())
+			reportDiff(t, fmt.Sprintf("stress %q: %v", stress, err), got, want, stderr.Bytes())
 		}
 	}
 }

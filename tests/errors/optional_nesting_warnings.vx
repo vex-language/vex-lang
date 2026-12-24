@@ -1,0 +1,175 @@
+// A test that sees only the outer optional of a T?? whose T was inferred
+// as an optional warns, unless a written type shows the nesting is meant.
+
+struct Box<T> {
+    v: T?
+}
+
+struct Holder<T> {
+    v: T?
+    n: T
+    fixed: int??
+}
+
+fn wrap<T>(x: T) -> T? => x
+
+fn same<T>(x: T) -> T => x
+
+fn inferred(m: int?) {
+    if wrap(m) == nil {
+        println(1)
+    }
+    if wrap(m) != nil {
+        println(2)
+    }
+    if let v = wrap(m) {
+        println(v)
+    }
+    while let v = wrap(m) {
+        println(v)
+        break
+    }
+    let r = wrap(m)
+    println(r == nil)
+    println(same(r) == nil)
+    let b = Box(v: [m].first)
+    println(b.v == nil)
+    println(wrap(m) ?? 5)
+    println(r ?? 5)
+    let (p, q) = (wrap(m), 1)
+    println(p == nil, q)
+    for x in [wrap(m)] {
+        println(x == nil)
+    }
+    guard let g = wrap(m) else {
+        return
+    }
+    println(g)
+}
+
+fn through(m: int?, xs: [int?]) {
+    let expression = fn(x: int?) => wrap(x)
+    let block = fn(x: int?) {
+        return wrap(x)
+    }
+    println(expression(m) == nil, block(m) == nil)
+    var later = wrap(m)
+    println(later != nil)
+    later = nil
+    let h = Holder(v: xs.first, n: m, fixed: wrap(m))
+    println(h.v == nil, h.fixed == nil)
+    if let x = h.v {
+        println(x)
+    }
+}
+
+fn literals(m: int?) {
+    let xs = [wrap(m)]
+    println(xs[0] == nil)
+    if let x = xs.first {
+        println(x)
+    }
+    println(xs.last == nil)
+    for x in xs {
+        println(x == nil)
+    }
+    let spread = [...xs]
+    println(spread[0] == nil)
+    let set = Set([wrap(m)])
+    for x in set {
+        println(x == nil)
+    }
+}
+
+fn records(m: int?) {
+    let y: int?? = m
+    let r = (a: wrap(m), b: y)
+    println(r.a == nil, r.b == nil)
+    let p = (wrap(m), 1)
+    println(p.$1 == nil)
+}
+
+fn jumps(m: int?) {
+    let v = wrap(m) ?? return
+    println(v)
+}
+
+fn meant(m: int?) {
+    println(wrap<int?>(m) == nil)
+    let r: int?? = wrap(m)
+    println(r == nil, r ?? 5)
+    if let v = r {
+        println(v)
+    }
+    let b = Box<int?>(v: m)
+    println(b.v == nil)
+    let typed = fn(x: int?) -> int?? => wrap(x)
+    println(typed(m) == nil)
+    let xs: [int??] = [wrap(m)]
+    println(xs[0] == nil)
+    let pair: (int??, int) = (wrap(m), 1)
+    println(pair.$1 == nil)
+    let set = Set<int??>([wrap(m)])
+    for x in set {
+        println(x == nil)
+    }
+    let five: int? = 5
+    println(wrap(5) == nil, [m].first == nil, same(m) == nil)
+    println(wrap(m) ?? five, wrap(m) ?? nil)
+    println(wrap(m) ?? nil == nil, wrap(m) ?? nil ?? 3)
+}
+
+fn listOf<T>(x: T) -> [T] => [x]
+
+// The second level is the list's own here, as it always was.
+fn lists(m: int?) {
+    let xs = listOf(m)
+    println(xs.first == nil, listOf(m).last == nil)
+    println(xs.find(fn(x) => true) == nil)
+    if let x = xs.pop() {
+        println(x)
+    }
+}
+
+fn triple(t: int???) {
+    println(t)
+}
+
+fn main() {
+    inferred(nil)
+    through(nil, [])
+    literals(nil)
+    records(nil)
+    jumps(nil)
+    meant(nil)
+    lists(nil)
+    triple(nil)
+}
+
+// warning: 19:8: this tests only the outer optional of int??; wrap(m) can be present, holding nil (T = int? here)
+// warning: 22:8: this tests only the outer optional of int??; wrap(m) can be present, holding nil (T = int? here)
+// warning: 25:16: this tests only the outer optional of int??; wrap(m) can be present, holding nil (T = int? here)
+// warning: 28:19: this tests only the outer optional of int??; wrap(m) can be present, holding nil (T = int? here)
+// warning: 33:13: this tests only the outer optional of int??; r can be present, holding nil (T = int? here)
+// warning: 34:13: this tests only the outer optional of int??; same(r) can be present, holding nil (T = int? here)
+// warning: 36:13: this tests only the outer optional of int??; b.v can be present, holding nil (T = int? here)
+// warning: 37:13: ?? gives its default only when wrap(m) has no value; a present nil stays nil (T = int? here)
+// warning: 38:13: ?? gives its default only when r has no value; a present nil stays nil (T = int? here)
+// warning: 40:13: this tests only the outer optional of int??; p can be present, holding nil (T = int? here)
+// warning: 42:17: this tests only the outer optional of int??; x can be present, holding nil (T = int? here)
+// warning: 44:19: this tests only the outer optional of int??; wrap(m) can be present, holding nil (T = int? here)
+// warning: 55:13: this tests only the outer optional of int??; expression(m) can be present, holding nil (T = int? here)
+// warning: 55:35: this tests only the outer optional of int??; block(m) can be present, holding nil (T = int? here)
+// warning: 57:13: this tests only the outer optional of int??; later can be present, holding nil (T = int? here)
+// warning: 60:13: this tests only the outer optional of int??; h.v can be present, holding nil (T = int? here)
+// warning: 61:16: this tests only the outer optional of int??; h.v can be present, holding nil (T = int? here)
+// warning: 68:13: this tests only the outer optional of int??; xs[0] can be present, holding nil (T = int? here)
+// warning: 69:16: this tests only the outer optional of int???; xs.first can be present, holding nil (T = int? here)
+// warning: 72:13: this tests only the outer optional of int???; xs.last can be present, holding nil (T = int? here)
+// warning: 74:17: this tests only the outer optional of int??; x can be present, holding nil (T = int? here)
+// warning: 77:13: this tests only the outer optional of int??; spread[0] can be present, holding nil (T = int? here)
+// warning: 80:17: this tests only the outer optional of int??; x can be present, holding nil (T = int? here)
+// warning: 87:13: this tests only the outer optional of int??; r.a can be present, holding nil (T = int? here)
+// warning: 89:13: this tests only the outer optional of int??; p.$1 can be present, holding nil (T = int? here)
+// warning: 93:13: ?? gives its default only when wrap(m) has no value; a present nil stays nil (T = int? here)
+// warning: 134:14: an optional of an optional of an optional
