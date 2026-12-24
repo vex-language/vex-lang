@@ -56,6 +56,15 @@ async fn main() throws {
     let replies = try await all([client(port, ca, 1), client(port, ca, 2), client(port, ca, 3)])
     println(replies.join(", "))
 
+    // Bytes the TLS session holds count as unread once the socket has none.
+    let part = try await net.connectTls("localhost", port, caFile: ca)
+    try await part.write(Bytes(count: 100))
+    let first = try await part.read(max: 10)
+    println("read {first.len}, unread: {part.hasUnread()}")
+    let rest = try await part.readExactly(90)
+    println("read {rest.len} more, unread: {part.hasUnread()}")
+    part.close()
+
     // An RSA certificate with its PKCS #1 key in the same file.
     let rsa = try await net.listenTls("localhost", 0, certificateFile: both)
     let accepting = rsa.accept()
