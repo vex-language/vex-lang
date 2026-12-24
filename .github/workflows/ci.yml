@@ -132,6 +132,8 @@ jobs:
         run: tools/ci/changes-test.sh && ruby tools/ci/gate_test.rb && tools/ci/autosubmit-test.sh && ruby tools/ci/autosubmit_if_test.rb
       # Every script stays executable in git: a .sh file or one that starts
       # with #! and is kept as 100644 fails where CI or a user runs it.
+      - name: Check the soak lane's starved-holder step
+        run: tools/soak/starved-holder-test.sh
       - name: Scripts are executable
         run: |
           bad=$(git ls-files -s | while read -r mode _ _ file; do
