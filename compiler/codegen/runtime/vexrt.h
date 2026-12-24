@@ -595,6 +595,7 @@ struct vx_task {
     int origin_line;
     bool gen;                 // a generator's body, run by the task that asks for values
     uint64_t id;              // unique in its isolate; the main task's is 0
+    uint64_t turn_id;         // unique in the process for its whole life, never reused; what vx_task_publish shows
     void *asan_fake;
     const void *asan_bottom;
     size_t asan_size;
@@ -602,6 +603,105 @@ struct vx_task {
 
 VX_DATA VX_TLS vx_task vx_main_task;
 VX_DATA VX_TLS vx_task *vx_cur;
+
+#if !defined(VX_FREESTANDING) && !defined(_WIN32)
+// What another thread can read about this one: which task runs on it, as
+// its id plus one, or 0 while none does (between tasks, in the scheduler,
+// while collecting), and whether the thread is still alive. vex:sqlite's
+// write turns read it to tell a holder that is running, or waiting for
+// the CPU, from one that waits for something else. Made on first use,
+// shared by reference count, and marked dead when the thread ends.
+typedef struct vx_task_slot {
+    uint64_t task;
+    int refs;
+    int alive;
+} vx_task_slot;
+__attribute__((visibility("hidden"))) vx_task_slot *vx_task_slot_take(void);
+__attribute__((visibility("hidden"))) void vx_task_slot_drop(vx_task_slot *s);
+__attribute__((visibility("hidden"))) uint64_t vx_task_slot_task(vx_task_slot *s);
+__attribute__((visibility("hidden"))) int vx_task_slot_alive(vx_task_slot *s);
+VX_DATA VX_TLS vx_task_slot *vx_my_slot;
+// The last turn id given out, counting across every thread and every
+// vex_start, and never reset, so an id never names two tasks (an
+// embedding host that stops and starts Vex keeps its thread).
+VX_DATA uint64_t vx_turn_ids;
+#define vx_turn_id_next() __atomic_add_fetch(&vx_turn_ids, 1, __ATOMIC_RELAXED)
+VX_DATA VX_TLS int vx_sched_depth;  // how deeply the scheduler runs on this thread
+
+// Whether any thread of the process has made a slot. Set once and never
+// cleared, so a program without write turns pays for one plain load per
+// task switch, not for a thread-local one.
+VX_DATA int vx_slots_made;
+
+// Publishes [t] as the running task, or no task when it is the main task
+// running the scheduler, or when [t] is NULL. A generator's body runs for
+// the task that asks it for values, so that task is shown in its place.
+VX_FN inline void vx_task_publish(vx_task *t) {
+    if (__builtin_expect(!vx_slots_made, 1)) return;
+    while (t != NULL && t->gen && t->caller != NULL) t = t->caller;
+    if (vx_my_slot != NULL) {
+        uint64_t v = t == NULL || (t == &vx_main_task && vx_sched_depth > 0) ? 0 : t->turn_id;
+        __atomic_store_n(&vx_my_slot->task, v, __ATOMIC_RELEASE);
+    }
+}
+#if VX_RT_BODY
+static pthread_key_t vx_slot_key;
+static pthread_once_t vx_slot_once = PTHREAD_ONCE_INIT;
+
+void vx_task_slot_drop(vx_task_slot *s) {
+    if (s && __atomic_sub_fetch(&s->refs, 1, __ATOMIC_ACQ_REL) == 0) free(s);
+}
+
+#ifdef VX_TEST_HOOKS
+// For tests of an embedding host only: the task the running thread shows
+// in its slot, made on first use.
+__attribute__((visibility("default"))) uint64_t vex_test_turn_id(void) {
+    vx_task_slot *s = vx_task_slot_take();
+    uint64_t id = s ? __atomic_load_n(&s->task, __ATOMIC_ACQUIRE) : 0;
+    vx_task_slot_drop(s);
+    return id;
+}
+#endif
+
+// Returns the task [s] shows running, read after the write that set it.
+uint64_t vx_task_slot_task(vx_task_slot *s) { return __atomic_load_n(&s->task, __ATOMIC_ACQUIRE); }
+
+// Returns whether the thread of [s] is still alive.
+int vx_task_slot_alive(vx_task_slot *s) { return __atomic_load_n(&s->alive, __ATOMIC_ACQUIRE); }
+
+// Runs when a thread with a slot ends, C threads included.
+static void vx_slot_end(void *p) {
+    vx_task_slot *s = p;
+    __atomic_store_n(&s->alive, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s->task, 0, __ATOMIC_RELEASE);
+    vx_my_slot = NULL;
+    vx_task_slot_drop(s);
+}
+
+static void vx_slot_init(void) { pthread_key_create(&vx_slot_key, vx_slot_end); }
+
+// Returns a new reference to the running thread's slot, made on first use
+// with the running task published, or NULL when memory runs out.
+vx_task_slot *vx_task_slot_take(void) {
+    if (!vx_my_slot) {
+        pthread_once(&vx_slot_once, vx_slot_init);
+        vx_task_slot *s = calloc(1, sizeof *s);
+        if (!s) return NULL;
+        s->refs = 1;
+        s->alive = 1;
+        vx_my_slot = s;
+        pthread_setspecific(vx_slot_key, s);
+        __atomic_store_n(&vx_slots_made, 1, __ATOMIC_RELAXED);
+        vx_task_publish(vx_cur);
+    }
+    __atomic_add_fetch(&vx_my_slot->refs, 1, __ATOMIC_ACQ_REL);
+    return vx_my_slot;
+}
+#endif
+#else
+#define vx_task_publish(t) ((void)0)
+#define vx_turn_id_next() ((uint64_t)0)
+#endif
 VX_DATA VX_TLS vx_task **vx_tasks;          // every task that has started and not finished
 VX_DATA VX_TLS size_t vx_tasks_len, vx_tasks_cap;
 
@@ -2209,8 +2309,17 @@ VX_FN bool vx_major_due(size_t count) {
 // in which they grew by less than a quarter, so that old objects that died
 // are found even when the old objects stop growing.
 __attribute__((noinline))
+VX_FN void vx_collect_now_in(void);
+
 VX_FN void vx_collect_now(void) {
     if (!vx_stack_base) return;
+    vx_task_publish(NULL);
+    vx_collect_now_in();
+    vx_task_publish(vx_cur);
+}
+
+__attribute__((noinline))
+VX_FN void vx_collect_now_in(void) {
     vx_gc_count++;
     vx_gc_total += vx_heap_bytes - vx_h.gc_base;
     if (vx_heap_bytes > vx_gc_peak) vx_gc_peak = vx_heap_bytes;
@@ -2796,7 +2905,9 @@ VX_FN void vx_gc_thread_init(void *base) {
 #endif
     vx_stack_base = base;
     vx_main_task.top = base;
+    vx_main_task.turn_id = vx_turn_id_next();
     vx_cur = &vx_main_task;
+    vx_task_publish(vx_cur);
     vx_gc_countdown = vx_gc_stress;
     vx_h.pre_slow = vx_gc_verify;
 }
@@ -8412,9 +8523,10 @@ VX_FN void vx_tstack_fatal(void) {
     _Exit(1);
 }
 
-// Switches from the running task to [to], which runs until it switches
-// back. [ending] is set when the running task has finished.
-VX_FN void vx_switch(vx_task *to, bool ending) {
+// Switches from the running task to [to] without publishing it, as a
+// generator's resume and yield do: its body runs for the task that asks
+// for values, which stays shown.
+static inline __attribute__((always_inline)) void vx_switch_quiet(vx_task *to, bool ending) {
     if (__builtin_expect(vx_tstack_cur != NULL, 0)) vx_tstack_fatal();
     vx_task *from = vx_cur;
 #ifdef VX_FREESTANDING
@@ -8439,6 +8551,13 @@ VX_FN void vx_switch(vx_task *to, bool ending) {
 #ifdef VX_ASAN
     __sanitizer_finish_switch_fiber(from->asan_fake, NULL, NULL);
 #endif
+}
+
+// Switches from the running task to [to], which runs until it switches
+// back. [ending] is set when the running task has finished.
+VX_FN void vx_switch(vx_task *to, bool ending) {
+    vx_task_publish(to);
+    vx_switch_quiet(to, ending);
 }
 
 // --- Thread-stack calls ---
@@ -8691,6 +8810,7 @@ VX_FN void vx_resume(vx_task *t) {
     t->caller = self;
     vx_switch(t, false);
     vx_cur = self;
+    vx_task_publish(self);
     vx_stack_base = self->top;
     if (t->done) vx_task_free(t);
 }
@@ -8699,6 +8819,16 @@ VX_FN void vx_resume(vx_task *t) {
 // resumed again.
 VX_FN void vx_suspend(void) {
     vx_switch(vx_cur->caller, false);
+}
+
+// Runs the body of generator task [t] until it yields or finishes.
+VX_FN void vx_gen_resume(vx_task *t) {
+    vx_task *self = vx_cur;
+    t->caller = self;
+    vx_switch_quiet(t, false);
+    vx_cur = self;
+    vx_stack_base = self->top;
+    if (t->done) vx_task_free(t);
 }
 
 __attribute__((noreturn)) VX_FN void vx_task_end(vx_task *t);
@@ -8727,6 +8857,7 @@ VX_FN vx_task *vx_task_make(void (*entry)(void *), void *arg) {
     vx_task *t = calloc(1, sizeof(vx_task));
     if (!t) vx_out_of_memory();
     t->id = ++vx_task_ids;
+    t->turn_id = vx_turn_id_next();
     t->size = VX_TASK_STACK;
     if (vx_spare_len > 0) {
         t->stack = vx_spare_stacks[--vx_spare_len];
@@ -9261,13 +9392,13 @@ VX_FN bool vx_gen_next(vx_gen *g, void *out) {
     }
     g->out = out;
     g->running = true;
-    vx_resume(g->task);
+    vx_gen_resume(g->task);
     g->running = false;
     return !g->done;
 }
 
 // Gives the generator's caller the value that its body stored in out.
-VX_FN void vx_gen_yield(void) { vx_suspend(); }
+VX_FN void vx_gen_yield(void) { vx_switch_quiet(vx_cur->caller, false); }
 
 // Ends the iterator [it], which a for loop leaves, if it is a generator
 // paused at a yield: its body unwinds from there, running its deferred
@@ -9279,7 +9410,7 @@ VX_FN void vx_gen_close(void *it) {
         if (g->running || g->done) return;
         g->closing = true;
         g->running = true;
-        vx_resume(g->task);
+        vx_gen_resume(g->task);
         g->running = false;
         return;
     }
@@ -9692,8 +9823,23 @@ VX_FN int64_t vx_clock_advance(int64_t ms) {
 // next wait. At least one task runs, so a deadline already past still
 // makes progress. Tasks it leaves stay in order. Returns 0 while tasks
 // are left ready, otherwise what vx_poll returns.
+VX_FN int64_t vx_poll_until_in(int64_t deadline);
+
 VX_FN int64_t vx_poll_until(int64_t deadline) {
     if (!vx_outside_tasks()) return 0;
+#if !defined(VX_FREESTANDING) && !defined(_WIN32)
+    vx_sched_depth++;
+    vx_task_publish(vx_cur);
+    int64_t r = vx_poll_until_in(deadline);
+    vx_sched_depth--;
+    vx_task_publish(vx_cur);
+    return r;
+#else
+    return vx_poll_until_in(deadline);
+#endif
+}
+
+VX_FN int64_t vx_poll_until_in(int64_t deadline) {
     bool bounded = deadline != INT64_MAX;
     // A backlog of ready tasks may outlast the deadline, so a bounded poll
     // takes the ready descriptors first, which keeps their waiters from
@@ -12466,6 +12612,7 @@ VX_PUB void vex_stop(void) {
     vx_is_library = false;
     vx_main_task = (vx_task){0};
     vx_cur = NULL;
+    vx_task_publish(NULL);
     vx_top = NULL;
     vx_ready_head = vx_ready_tail = NULL;
     vx_task_ids = vx_timer_seq = 0;

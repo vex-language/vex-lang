@@ -112,6 +112,142 @@ typedef pthread_t vxsql_thread;
 #define vxsql_same(a, b) pthread_equal(a, b)
 #endif
 
+#ifndef _WIN32
+// The runtime's view of a thread: the task running on it and whether it
+// lives (vexrt.h, vx_task_slot).
+typedef struct vx_task_slot vx_task_slot;
+__attribute__((visibility("hidden"))) vx_task_slot *vx_task_slot_take(void);
+__attribute__((visibility("hidden"))) void vx_task_slot_drop(vx_task_slot *s);
+__attribute__((visibility("hidden"))) uint64_t vx_task_slot_task(vx_task_slot *s);
+__attribute__((visibility("hidden"))) int vx_task_slot_alive(vx_task_slot *s);
+#endif
+#ifdef __APPLE__
+#include <mach/mach.h>
+#elif defined(__linux__)
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+
+// Who holds a turn, or waits for one, as far as a waiter can watch it for
+// progress (docs/design/sqlite-turns.md).
+typedef struct vxsql_who {
+#ifdef _WIN32
+    HANDLE thread;          // opened to tell whether it ended, or NULL
+#else
+    vx_task_slot *slot;     // its task and whether it lives, or NULL
+    uint64_t task;          // the task that holds the turn, as the slot shows it
+#ifdef __APPLE__
+    mach_port_t port;       // a send right to the thread, for its run state
+#elif defined(__linux__)
+    pid_t tid;
+#endif
+#endif
+} vxsql_who;
+
+// Returns who the running thread and task are.
+static vxsql_who vxsql_who_self(void) {
+    vxsql_who w = {0};
+#ifdef _WIN32
+    w.thread = OpenThread(SYNCHRONIZE, FALSE, GetCurrentThreadId());
+#else
+    w.slot = vx_task_slot_take();
+    w.task = w.slot ? vx_task_slot_task(w.slot) : 0;
+#ifdef __APPLE__
+    w.port = mach_thread_self();
+#elif defined(__linux__)
+    w.tid = (pid_t)syscall(SYS_gettid);
+#endif
+#endif
+    return w;
+}
+
+static void vxsql_who_free(vxsql_who *w) {
+#ifdef _WIN32
+    if (w->thread) CloseHandle(w->thread);
+#else
+    vx_task_slot_drop(w->slot);
+#ifdef __APPLE__
+    if (w->port) mach_port_deallocate(mach_task_self(), w->port);
+#endif
+#endif
+    memset(w, 0, sizeof *w);
+}
+
+// Reports whether the thread of [w] has ended.
+static bool vxsql_who_ended(const vxsql_who *w) {
+#ifdef _WIN32
+    return w->thread && WaitForSingleObject(w->thread, 0) == WAIT_OBJECT_0;
+#else
+    return w->slot && !vx_task_slot_alive(w->slot);
+#endif
+}
+
+// Returns 1 when the task of [w] runs, or waits for the CPU, on its live
+// thread; 0 when it doesn't; and -1 when that can't be told here, as on
+// Windows or without /proc.
+static int vxsql_who_running(const vxsql_who *w) {
+#if defined(_WIN32) || !(defined(__APPLE__) || defined(__linux__))
+    (void)w;
+    return -1;
+#else
+    if (!w->slot) return -1;
+    if (!vx_task_slot_alive(w->slot)) return 0;
+    uint64_t task = vx_task_slot_task(w->slot);
+#ifdef __APPLE__
+    thread_basic_info_data_t info;
+    mach_msg_type_number_t n = THREAD_BASIC_INFO_COUNT;
+    if (thread_info(w->port, THREAD_BASIC_INFO, (thread_info_t)&info, &n) != KERN_SUCCESS) return 0;
+    bool runnable = info.run_state == TH_STATE_RUNNING;
+#else
+    char path[64], buf[512];
+    snprintf(path, sizeof path, "/proc/self/task/%d/stat", (int)w->tid);
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    size_t len = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[len] = 0;
+    // The state follows the command name, which is in parentheses and may
+    // hold spaces or parentheses itself.
+    char *close = strrchr(buf, ')');
+    if (!close || close[1] != ' ') return -1;
+    bool runnable = close[2] == 'R';
+#endif
+    return runnable && task != 0 && task == __atomic_load_n(&w->task, __ATOMIC_ACQUIRE);
+#endif
+}
+
+// Returns a clock in nanoseconds that stops while the system sleeps, as
+// a suspended app's time does, for measuring a holder's lack of progress.
+static int64_t vxsql_uptime(void) {
+#ifdef _WIN32
+    ULONGLONG t;
+    QueryUnbiasedInterruptTime(&t);
+    return (int64_t)t * 100;
+#elif defined(__APPLE__)
+    return (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#else
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+#endif
+}
+
+// Returns the time of a waiter's check for the [vxsql_uptime] reading
+// [ns]: the reading itself, so no rounding brings a check forward.
+static int64_t vxsql_check_clock(int64_t ns) {
+#ifdef VXSQL_PLANT_MS_CHECKS
+    return ns / 1000000 * 1000000;
+#else
+    return ns;
+#endif
+}
+
+// Returns how many whole milliseconds to wait for the check due at
+// [due] from [up], rounded up so the wait never ends before it.
+static int64_t vxsql_check_wait_ms(int64_t due, int64_t up) {
+    return (due - up + 999999) / 1000000;
+}
+
 struct vxsql_conn;
 
 // The total wait for a turn is capped at the larger of this many busy
@@ -126,14 +262,29 @@ static int64_t vxsql_cap_ms(int64_t timeout, int64_t max_wait) {
     return by_factor > VXSQL_CAP_FLOOR_MS ? by_factor : VXSQL_CAP_FLOOR_MS;
 }
 
+// Why a check found progress, for the turn log: what [vxsql_progress_why]
+// returns.
+enum {
+    VXSQL_NO_PROGRESS,
+    VXSQL_MOVED,      // the turn changed hands
+    VXSQL_WAKING,     // rule 3: granted, not yet back from its wait
+    VXSQL_IN_GLUE,    // rule 3: waiting in this file for the queue's lock
+    VXSQL_STEPPED,    // rule 1
+    VXSQL_IN_STEP,    // rule 2
+    VXSQL_RUNNING,    // rule 4
+    VXSQL_REASONS
+};
+
 // A connection waiting for the turn.
 typedef struct vxsql_waiter {
     struct vxsql_waiter *next;
     vxsql_cond cond;
     vxsql_thread thread;
     struct vxsql_conn *conn;
+    vxsql_who who;          // its thread and task, handed to the queue with the turn
     int64_t slowest;        // the longest hold that ended while it waited
     int granted;
+    int why[VXSQL_REASONS], late; // its checks by what they found, and those skipped as late, for the turn log
 } vxsql_waiter;
 
 // The turn to write one file, by its canonical path.
@@ -146,7 +297,10 @@ typedef struct vxsql_queue {
     vxsql_thread holder;    // the thread holding the turn, while held
     struct vxsql_conn *owner; // the connection holding it, while held
     int64_t taken_at;       // when the holder got it, in steady milliseconds
+    int64_t taken_up;       // the same, in nanoseconds of [vxsql_uptime]
     int64_t grants;         // how many times the turn was taken
+    int woke;               // whether the holder has run since it got the turn
+    vxsql_who who;          // the holder's thread and task, while held
     // Totals over finished holds, for the turn log: milliseconds held,
     // spent waking the next holder, and spent in sqlite3_step.
     int64_t held_ms, wake_ms, step_ms, max_hold;
@@ -180,6 +334,7 @@ typedef struct vxsql_conn {
     char took_sql[160];     // the statement that took the turn
     int64_t hold_step;      // ms in sqlite3_step during the current hold
     int64_t max_wait;       // the cap on a whole wait for the turn, or 0
+    int64_t in_glue;        // 1 while it holds the turn and waits for the queue's lock to hand it on
                             // for the default
 } vxsql_conn;
 
@@ -195,7 +350,13 @@ static int64_t vxsql_now(void) {
 #else
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
-    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+    int64_t ms = (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+#ifdef VXSQL_PLANT_COARSE_NOW
+    // For tests: moves in 100 ms steps, coarser than GetTickCount64's
+    // 15.6 ms, so that a hold measured on it often falls short.
+    ms = ms / 100 * 100;
+#endif
+    return ms;
 #endif
 }
 
@@ -395,11 +556,12 @@ static void vxsql_log_wait(vxsql_queue *q, vxsql_waiter *w, int64_t asked, int a
                  (long long)vxsql_get(&h->steps), (long long)vxsql_get(&h->last_code),
                  vxsql_get(&h->open) ? "open" : "closed", h->took_sql);
     }
-    vxsql_log("%s: thread %llu connection %lld waited %lld ms on %s; %d waiting ahead when it asked, %d still ahead, %d behind; turn taken %lld times meanwhile, finished holds %lld ms, of which waking %lld ms and in sqlite3_step %lld ms; longest hold so far %lld ms by connection %lld for \"%s\"; holder: %s",
+    vxsql_log("%s: thread %llu connection %lld waited %lld ms on %s; %d waiting ahead when it asked, %d still ahead, %d behind; turn taken %lld times meanwhile, finished holds %lld ms, of which waking %lld ms and in sqlite3_step %lld ms; longest hold so far %lld ms by connection %lld for \"%s\"; checks: no progress %d, moved %d, waking %d, in glue %d, stepped %d, in step %d, running %d, late %d; holder: %s",
               w->granted ? "slow wait" : "wait ran out", vxsql_thread_id(w->thread), w->conn ? (long long)w->conn->id : -1LL,
               (long long)(now - asked), q->key, ahead, still_ahead, behind, (long long)(q->grants - grants),
               (long long)(q->held_ms - base[0]), (long long)(q->wake_ms - base[1]), (long long)(q->step_ms - base[2]),
-              (long long)q->max_hold, (long long)q->max_conn, q->max_sql, holder);
+              (long long)q->max_hold, (long long)q->max_conn, q->max_sql,
+              w->why[VXSQL_NO_PROGRESS], w->why[VXSQL_MOVED], w->why[VXSQL_WAKING], w->why[VXSQL_IN_GLUE], w->why[VXSQL_STEPPED], w->why[VXSQL_IN_STEP], w->why[VXSQL_RUNNING], w->late, holder);
 }
 
 // Hands the turn of [q] to the next waiter, or frees it.
@@ -431,21 +593,98 @@ static void vxsql_queue_give(vxsql_queue *q) {
         q->holder = w->thread;
         q->owner = w->conn;
         q->taken_at = vxsql_now();
+        q->taken_up = vxsql_uptime();
         q->grants++;
+        // Until it wakes, the new holder is in this file's own code.
+        q->woke = 0;
+        vxsql_who_free(&q->who);
+        q->who = w->who;
+        memset(&w->who, 0, sizeof w->who);
         vxsql_signal(&w->cond);
     } else {
         q->held = 0;
         q->owner = NULL;
+        vxsql_who_free(&q->who);
     }
     vxsql_unlock(&q->mu);
+}
+
+// Marks whether the holder [c] is in this file's own code, waiting for its
+// queue's lock, which waiters read as progress (rule 3).
+#define vxsql_in_glue(c, on) __atomic_store_n(&(c)->in_glue, (on), __ATOMIC_RELEASE)
+
+// Gives the turn [c] holds back. Every give goes through here, so a holder
+// waiting for the queue's lock never looks stuck to its waiters.
+static void vxsql_holder_give(vxsql_conn *c) {
+    vxsql_in_glue(c, 1);
+    vxsql_queue_give(c->queue);
+    vxsql_in_glue(c, 0);
 }
 
 // How a wait for a turn ran out.
 typedef struct vxsql_late {
     int capped;             // the total wait passed the cap, not one holder
+    int stalled;            // the holder made no progress for a whole busy timeout
+    int64_t held;           // how long the holder it gave up on has held the turn, in milliseconds
     int ahead;              // waiters ahead of this one when it gave up
     int64_t waited, slowest; // its total wait, and the longest hold it saw
 } vxsql_late;
+
+// What a waiter saw of a turn at its last check.
+typedef struct vxsql_seen {
+    int64_t grants, steps;
+} vxsql_seen;
+
+static vxsql_seen vxsql_seen_now(vxsql_queue *q) {
+    return (vxsql_seen){q->grants, q->owner ? vxsql_get(&q->owner->steps) : 0};
+}
+
+// A waiter's checks of a holder for progress: when it last checked, in
+// nanoseconds of [vxsql_check_clock], and how many valid checks in a row
+// found none.
+typedef struct vxsql_checks {
+    int64_t checked;
+    int stalls;
+} vxsql_checks;
+
+// Returns what the waiter's check at [up] is, for checks every [every]
+// nanoseconds under the busy timeout [timeout]: 0 not due yet, 1 valid,
+// 2 late (more than half a timeout late: the waiter itself didn't run).
+static int vxsql_check_kind(const vxsql_checks *k, int64_t up, int64_t every, int64_t timeout) {
+    int64_t due = k->checked + every;
+    if (up < due) return 0;
+    return up - due <= timeout / 2 ? 1 : 2;
+}
+
+// Records the check at [up] of kind [kind], which found [progress] when
+// valid, and reports whether the waiter gives up: two valid checks in a
+// row without progress. A late check counts for nothing either way.
+static bool vxsql_check_record(vxsql_checks *k, int64_t up, int kind, bool progress) {
+    if (kind == 1) k->stalls = progress ? 0 : k->stalls + 1;
+    k->checked = up;
+    return k->stalls >= 2;
+}
+
+// Reports whether the holder of [q] made progress since a waiter saw
+// [was], by the rules of docs/design/sqlite-turns.md, section 2. Runs
+// under q->mu.
+
+// Returns whether, and by which rule, the holder of [q] made progress
+// since a waiter saw [was] (docs/design/sqlite-turns.md, section 2). Runs
+// under q->mu.
+static int vxsql_progress_why(vxsql_queue *q, vxsql_seen was) {
+    if (!q->held || q->grants != was.grants) return VXSQL_MOVED;
+    if (vxsql_who_ended(&q->who)) return VXSQL_NO_PROGRESS;
+    if (!q->woke) return VXSQL_WAKING;
+    if (q->owner && __atomic_load_n(&q->owner->in_glue, __ATOMIC_ACQUIRE)) return VXSQL_IN_GLUE;
+    if (q->owner) {
+        if (vxsql_get(&q->owner->steps) != was.steps) return VXSQL_STEPPED;
+        if (vxsql_get(&q->owner->step_since) != 0) return VXSQL_IN_STEP;
+    }
+    return vxsql_who_running(&q->who) == 1 ? VXSQL_RUNNING : VXSQL_NO_PROGRESS;
+}
+
+static bool vxsql_progress(vxsql_queue *q, vxsql_seen was) { return vxsql_progress_why(q, was) != VXSQL_NO_PROGRESS; }
 
 // Waits for the turn of [q] until one holder has held it for [ms]
 // milliseconds, or the total wait passes the cap [vxsql_cap_ms].
@@ -464,7 +703,11 @@ static int vxsql_queue_take(vxsql_queue *q, int ms, struct vxsql_conn *c, const 
         q->holder = vxsql_self();
         q->owner = c;
         q->taken_at = vxsql_now();
+        q->taken_up = vxsql_uptime();
         q->grants++;
+        q->woke = 1;
+        vxsql_who_free(&q->who);
+        q->who = vxsql_who_self();
         vxsql_unlock(&q->mu);
         return 0;
     }
@@ -475,6 +718,7 @@ static int vxsql_queue_take(vxsql_queue *q, int ms, struct vxsql_conn *c, const 
     vxsql_waiter w = {0};
     w.thread = vxsql_self();
     w.conn = c;
+    w.who = vxsql_who_self();
     vxsql_cond_init(&w.cond);
     int ahead = 0;
     for (vxsql_waiter *p = q->head; p; p = p->next) ahead++;
@@ -483,25 +727,66 @@ static int vxsql_queue_take(vxsql_queue *q, int ms, struct vxsql_conn *c, const 
     q->tail = &w;
     int64_t asked = vxsql_now(), grants = q->grants;
     int64_t base[3] = {q->held_ms, q->wake_ms, q->step_ms};
-    // The busy timeout bounds each holder, so a long line that keeps moving
-    // doesn't run out, and each new holder restarts it; the cap bounds the
-    // whole wait.
+    // The busy timeout bounds how long the holder may make no progress,
+    // so a slow holder, or a long line that keeps moving, doesn't run out;
+    // the cap bounds the whole wait (docs/design/sqlite-turns.md). The
+    // waiter checks every half timeout, on a clock that stops while the
+    // system sleeps, and gives up after two valid checks in a row without
+    // progress. A check that comes more than half a timeout late, because
+    // the waiter itself didn't run, is skipped without undoing the checks
+    // before it.
     int64_t timeout = ms > 0 ? ms : 0, cap = asked + vxsql_cap_ms(timeout, c ? c->max_wait : 0);
-    int capped = 0;
+    int64_t timeout_ns = timeout * 1000000, every = timeout_ns / 2 > 0 ? timeout_ns / 2 : 1;
+    vxsql_checks checks = {vxsql_check_clock(vxsql_uptime()), 0};
+    vxsql_seen seen = vxsql_seen_now(q);
+    int capped = 0, stalled = 0;
+    // waited_on in tests/sqlite_glue_test.go copies this loop's schedule;
+    // keep the two in step.
     while (!w.granted) {
-        int64_t now = vxsql_now();
-        int64_t left = q->taken_at + timeout - now, to_cap = cap - now;
+        int64_t to_cap = cap - vxsql_now();
         if (to_cap <= 0) {
             capped = 1;
             break;
         }
-        if (left <= 0) break;
-        vxsql_wait(&w.cond, &q->mu, left < to_cap ? left : to_cap);
+        if (timeout == 0) {
+            stalled = 1;
+            break;
+        }
+        int64_t up = vxsql_check_clock(vxsql_uptime());
+        int kind = vxsql_check_kind(&checks, up, every, timeout_ns);
+        if (kind == 0) {
+            int64_t d = vxsql_check_wait_ms(checks.checked + every, up);
+            vxsql_wait(&w.cond, &q->mu, d < to_cap ? d : to_cap);
+            continue;
+        }
+        int why = kind == 1 ? vxsql_progress_why(q, seen) : VXSQL_NO_PROGRESS;
+        if (kind == 1) w.why[why]++;
+        else w.late++;
+        bool gave_up = vxsql_check_record(&checks, up, kind, why != VXSQL_NO_PROGRESS);
+        seen = vxsql_seen_now(q);
+        if (gave_up) {
+            stalled = 1;
+            break;
+        }
     }
+    // Granted while giving up still takes the turn, so no grant is lost.
     int got = w.granted;
+    if (got) q->woke = 1;
+    else vxsql_who_free(&w.who);
     if (!got && late) {
         int64_t held = vxsql_now() - q->taken_at;
         late->capped = capped;
+        late->stalled = stalled;
+        // A stalled holder's hold is measured on the clock the stall was,
+        // from the take, before the waiter asked: so it is never shorter
+        // than the busy timeout, however coarse the clocks (GetTickCount64
+        // moves in 15.6 ms steps).
+#ifdef VXSQL_PLANT_HELD_STEADY
+        // The negative control of the hold's clock: the steady one.
+        late->held = held;
+#else
+        late->held = stalled ? (vxsql_uptime() - q->taken_up) / 1000000 : held;
+#endif
         late->ahead = 0;
         for (vxsql_waiter *p = q->head; p && p != &w; p = p->next) late->ahead++;
         late->waited = vxsql_now() - asked;
@@ -527,7 +812,7 @@ static int vxsql_queue_take(vxsql_queue *q, int ms, struct vxsql_conn *c, const 
 
 static void vxsql_conn_free(void *p) {
     vxsql_conn *c = p;
-    if (c->depth > 0 && c->queue) vxsql_queue_give(c->queue);
+    if (c->depth > 0 && c->queue) vxsql_holder_give(c);
     if (c->queue) vxsql_queue_put(c->queue);
     free(c);
 }
@@ -568,7 +853,7 @@ static int vxsql_turn_take(sqlite3 *db, const char *sql) {
         if (late.capped) {
             snprintf(c->err, sizeof c->err, "waited %lld ms behind %d writers for the write turn on %s, past the cap on the whole wait (%lld ms); the slowest holder kept it %lld ms, busy timeout %d ms", (long long)late.waited, late.ahead, sqlite3_db_filename(db, "main"), (long long)vxsql_cap_ms(ms, c->max_wait), (long long)late.slowest, ms);
         } else {
-            snprintf(c->err, sizeof c->err, "another connection of this program has an open write transaction on %s; one holder kept the write turn for %lld ms, longer than the busy timeout (%d ms), with %d waiters ahead", sqlite3_db_filename(db, "main"), (long long)late.slowest, ms, late.ahead);
+            snprintf(c->err, sizeof c->err, "another connection of this program has an open write transaction on %s; its holder kept the write turn for %lld ms and made no progress for the last %d ms (the busy timeout), with %d waiters ahead", sqlite3_db_filename(db, "main"), (long long)late.held, ms, late.ahead);
         }
         return SQLITE_BUSY;
     default:
@@ -583,7 +868,7 @@ static void vxsql_turn_give(sqlite3 *db) {
     if (!c || !c->queue || c->depth == 0) return;
     c->depth = 0;
     c->stmt = NULL;
-    vxsql_queue_give(c->queue);
+    vxsql_holder_give(c);
 }
 
 // Gives back the turn the write [s] took, once it is reset or finalized,
@@ -651,6 +936,30 @@ int64_t vxsql_prepare(sqlite3 *db, const char *sql, int64_t offset, sqlite3_stmt
     return code;
 }
 
+// Records again which thread and task hold the turn of [c], which holds it
+// and is about to step, so a waiter watches the task that runs it now.
+// While [c] holds the turn, only its own thread changes who holds it, so
+// the common case takes no lock: a holder never waits behind a waiter
+// that the system stopped while it held the queue's lock.
+static void vxsql_who_refresh(vxsql_conn *c) {
+    vxsql_queue *q = c->queue;
+    if (vxsql_same(q->holder, vxsql_self())) {
+#ifndef _WIN32
+        if (q->who.slot) __atomic_store_n(&q->who.task, vx_task_slot_task(q->who.slot), __ATOMIC_RELEASE);
+#endif
+        return;
+    }
+    vxsql_in_glue(c, 1);
+    vxsql_lock(&q->mu);
+    if (q->held && q->owner == c) {
+        vxsql_who_free(&q->who);
+        q->who = vxsql_who_self();
+        q->holder = vxsql_self();
+    }
+    vxsql_unlock(&q->mu);
+    vxsql_in_glue(c, 0);
+}
+
 // Reports whether [s] starts a transaction: BEGIN, or SAVEPOINT outside
 // one, after any spaces and comments.
 static bool vxsql_begins(sqlite3_stmt *s) {
@@ -690,6 +999,7 @@ int64_t vxsql_step(sqlite3_stmt *s) {
         }
     }
     if (!c) c = sqlite3_get_clientdata(db, VXSQL_CONN);
+    if (c && c->queue && c->depth > 0) vxsql_who_refresh(c);
     int64_t start = vxsql_now();
     if (c) vxsql_set(&c->step_since, start);
     int code = sqlite3_step(s);

@@ -3,6 +3,7 @@ package tests
 import (
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,17 +52,44 @@ func TestSqliteGlue(t *testing.T) {
 	if out, err := exec.Command(command[0], cargs...).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, name := range []string{"fallback", "root", "finalize"} {
+	// Runs the check [name] of [exe] and returns whether it printed "ok",
+	// with what it printed.
+	check := func(exe, name string) (bool, string) {
+		var stderr bytes.Buffer
+		cmd := exec.Command(exe, name, t.TempDir())
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		return err == nil && strings.TrimSpace(string(out)) == "ok", fmt.Sprintf("%v\n%s%s", err, out, stderr.String())
+	}
+	for _, name := range []string{"fallback", "root", "finalize", "exited", "progress", "schedule", "clock"} {
 		t.Run(name, func(t *testing.T) {
-			var stderr bytes.Buffer
-			cmd := exec.Command(exe, name, t.TempDir())
-			cmd.Stderr = &stderr
-			out, err := cmd.Output()
-			if err != nil || strings.TrimSpace(string(out)) != "ok" {
-				t.Fatalf("%v\n%s%s", err, out, stderr.String())
+			if ok, out := check(exe, name); !ok {
+				t.Fatal(out)
 			}
 		})
 	}
+	// With a steady clock that moves in coarse steps, as Windows' does, a
+	// stalled holder's reported hold still covers the busy timeout; with
+	// the hold measured on that clock instead (VXSQL_PLANT_HELD_STEADY),
+	// some fall short.
+	t.Run("held", func(t *testing.T) {
+		for _, planted := range []bool{false, true} {
+			flags := []string{"-DVXSQL_PLANT_COARSE_NOW"}
+			if planted {
+				flags = append(flags, "-DVXSQL_PLANT_HELD_STEADY")
+			}
+			coarse := filepath.Join(dir, fmt.Sprintf("check-coarse-%v", planted))
+			args := append(cargs[:len(cargs)-4:len(cargs)-4], flags...)
+			args = append(args, "-o", coarse, file, "-lm")
+			if out, err := exec.Command(command[0], args...).CombinedOutput(); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			ok, out := check(coarse, "held")
+			if ok == planted {
+				t.Errorf("planted %v: ok %v\n%s", planted, ok, out)
+			}
+		}
+	})
 }
 
 // The C side of [TestSqliteGlue]: `check <name> <folder>` runs the check
@@ -70,6 +98,41 @@ const sqliteGlueCheck = `#include "sqlite/glue.c"
 #include <pthread.h>
 #include <unistd.h>
 ` + cCheckHeader + `
+// The runtime's thread slots, as vexrt.h keeps them, for the C threads
+// of these checks: each runs one task, 1, and its slot dies with it.
+struct vx_task_slot {
+    uint64_t task;
+    int refs;
+    int alive;
+};
+static pthread_key_t slot_key;
+static pthread_once_t slot_once = PTHREAD_ONCE_INIT;
+static __thread vx_task_slot *my_slot;
+
+void vx_task_slot_drop(vx_task_slot *s) {
+    if (s && __atomic_sub_fetch(&s->refs, 1, __ATOMIC_ACQ_REL) == 0) free(s);
+}
+static void slot_end(void *p) {
+    vx_task_slot *s = p;
+    __atomic_store_n(&s->alive, 0, __ATOMIC_RELEASE);
+    vx_task_slot_drop(s);
+}
+static void slot_init(void) { pthread_key_create(&slot_key, slot_end); }
+vx_task_slot *vx_task_slot_take(void) {
+    if (!my_slot) {
+        pthread_once(&slot_once, slot_init);
+        my_slot = calloc(1, sizeof *my_slot);
+        my_slot->refs = 1;
+        my_slot->alive = 1;
+        my_slot->task = 1;
+        pthread_setspecific(slot_key, my_slot);
+    }
+    __atomic_add_fetch(&my_slot->refs, 1, __ATOMIC_ACQ_REL);
+    return my_slot;
+}
+uint64_t vx_task_slot_task(vx_task_slot *s) { return __atomic_load_n(&s->task, __ATOMIC_ACQUIRE); }
+int vx_task_slot_alive(vx_task_slot *s) { return __atomic_load_n(&s->alive, __ATOMIC_ACQUIRE); }
+
 static sqlite3 *open_db(const char *path) {
     sqlite3 *db = NULL;
     EQ(vxsql_open(path, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, &db), SQLITE_OK);
@@ -185,6 +248,171 @@ static void check_finalize(void) {
     sqlite3_close_v2(db);
 }
 
+// Takes the turn of [path] with a BEGIN on its own connection and ends
+// the thread without giving it back, as a thread that dies holding it.
+static void *quitter(void *arg) {
+    (void)arg;
+    sqlite3 *db = open_db(path);
+    EQ(run(db, "BEGIN"), SQLITE_DONE);
+    EQ(run(db, "INSERT INTO t VALUES (1)"), SQLITE_DONE);
+    return NULL;
+}
+
+// A holder whose thread ended makes no progress, so a waiter gives up
+// within two busy timeouts, long before the cap.
+static void check_exited(void) {
+    sqlite3 *setup = open_db(path);
+    EQ(run(setup, "CREATE TABLE t (i INTEGER)"), SQLITE_DONE);
+    pthread_t t;
+    pthread_create(&t, NULL, quitter, NULL);
+    pthread_join(t, NULL);
+    sqlite3 *db = open_db(path);
+    sqlite3_busy_timeout(db, 300);
+    int64_t start = vxsql_now();
+    int64_t code = run(db, "INSERT INTO t VALUES (2)");
+    int64_t took = vxsql_now() - start;
+    EQ(code & 0xFF, SQLITE_BUSY);
+    CHECK(strstr(vxsql_errmsg(db), "made no progress") != NULL);
+    CHECK(took >= 300 && took < 900);
+    if (took >= 900) printf("took %lld ms\n", (long long)took);
+}
+
+// The rules of docs/design/sqlite-turns.md on a turn set up by hand.
+static void check_progress(void) {
+    vxsql_queue q = {0};
+    vxsql_conn c = {0};
+    q.held = 1;
+    q.owner = &c;
+    q.who = vxsql_who_self();
+    vxsql_seen was = vxsql_seen_now(&q);
+    // Rule 3: granted and not awake counts, while the thread lives.
+    q.woke = 0;
+    CHECK(vxsql_progress(&q, was));
+    // Rule 1: a step.
+    q.woke = 1;
+    vxsql_set(&c.steps, 1);
+    CHECK(vxsql_progress(&q, was));
+    was = vxsql_seen_now(&q);
+    // Rule 2: inside a step.
+    vxsql_set(&c.step_since, 5);
+    CHECK(vxsql_progress(&q, was));
+    vxsql_set(&c.step_since, 0);
+    // Rule 4: this thread runs its task, 1. Another task holding it
+    // doesn't run.
+    CHECK(vxsql_progress(&q, was));
+    q.who.task = 2;
+    CHECK(!vxsql_progress(&q, was));
+    q.who.task = 1;
+    // A thread that ended wins over rules 3 and 4.
+    __atomic_store_n(&q.who.slot->alive, 0, __ATOMIC_RELEASE);
+    CHECK(!vxsql_progress(&q, was));
+    q.woke = 0;
+    CHECK(!vxsql_progress(&q, was));
+    __atomic_store_n(&q.who.slot->alive, 1, __ATOMIC_RELEASE);
+    // A new grant is the line moving.
+    q.grants++;
+    q.who.task = 2;
+    CHECK(vxsql_progress(&q, was));
+    vxsql_who_free(&q.who);
+}
+
+#define MS 1000000LL
+
+// The waiter's check schedule, with checks every 150 ms under a busy
+// timeout of 300 ms: a late check is skipped without undoing the valid
+// ones before it, and two valid checks in a row without progress give up.
+static void check_schedule(void) {
+    vxsql_checks k = {0, 0};
+    EQ(vxsql_check_kind(&k, 100 * MS, 150 * MS, 300 * MS), 0);
+    EQ(vxsql_check_kind(&k, 150 * MS, 150 * MS, 300 * MS), 1);
+    EQ(vxsql_check_kind(&k, 300 * MS, 150 * MS, 300 * MS), 1);
+    EQ(vxsql_check_kind(&k, 301 * MS, 150 * MS, 300 * MS), 2);
+    // One valid check without progress.
+    CHECK(!vxsql_check_record(&k, 150 * MS, 1, false));
+    EQ(k.stalls, 1);
+    // A pause: the next check is 5 s late and is skipped; the stall stays.
+    EQ(vxsql_check_kind(&k, 5150 * MS, 150 * MS, 300 * MS), 2);
+    CHECK(!vxsql_check_record(&k, 5150 * MS, 2, false));
+    EQ(k.stalls, 1);
+    // The window starts again at the late check; the next valid check
+    // without progress gives up.
+    EQ(vxsql_check_kind(&k, 5300 * MS, 150 * MS, 300 * MS), 1);
+    CHECK(vxsql_check_record(&k, 5300 * MS, 1, false));
+    // Progress clears the run.
+    k = (vxsql_checks){0, 0};
+    CHECK(!vxsql_check_record(&k, 150 * MS, 1, false));
+    CHECK(!vxsql_check_record(&k, 300 * MS, 1, true));
+    EQ(k.stalls, 0);
+    CHECK(!vxsql_check_record(&k, 450 * MS, 1, false));
+}
+
+// Runs the waiter's loop of vxsql_queue_take on a fake clock against a
+// holder that makes no progress: it starts at [t0] nanoseconds, each
+// step costs [cost], and each wait ends exactly when asked, as Linux's
+// do. Returns how long the waiter waited before it gave up.
+static int64_t waited_on(int64_t t0, int64_t cost, int64_t timeout) {
+    int64_t every = timeout / 2, t = t0;
+    vxsql_checks k = {vxsql_check_clock(t), 0};
+    for (;;) {
+        t += cost;
+        int64_t up = vxsql_check_clock(t);
+        int kind = vxsql_check_kind(&k, up, every, timeout);
+        if (kind == 0) {
+            t += vxsql_check_wait_ms(k.checked + every, up) * MS;
+            continue;
+        }
+        if (vxsql_check_record(&k, up, kind, false)) return t - t0;
+    }
+}
+
+// A waiter never gives up before a whole busy timeout, wherever in a
+// millisecond its wait starts and however its steps cross millisecond
+// boundaries.
+static void check_clock(void) {
+    for (int64_t f = 0; f < MS; f += MS / 10) {
+        for (int64_t cost = 0; cost <= MS / 2; cost += MS / 20) {
+            int64_t t0 = 1 * MS + f, waited = waited_on(t0, cost, 500 * MS);
+            if (waited < 500 * MS) {
+                fprintf(stderr, "starting at %lld ns with steps of %lld ns, gave up after %lld ns\n", (long long)t0, (long long)cost, (long long)waited);
+                failures++;
+                return;
+            }
+        }
+    }
+    // Starting at 1.9 ms, it gives up within a few steps of the timeout.
+    CHECK(waited_on(1 * MS + 9 * MS / 10, MS * 15 / 100, 500 * MS) < 503 * MS);
+}
+
+// Under a steady clock that moves in 100 ms steps, each of 20 waits on a
+// holder that has just taken the turn and makes no progress reports a
+// hold of at least its busy timeout, as the stall it gave up on was.
+static void check_held(void) {
+    sqlite3 *setup = open_db(path);
+    EQ(run(setup, "CREATE TABLE t (i INTEGER)"), SQLITE_DONE);
+    sqlite3 *db = open_db(path);
+    sqlite3_busy_timeout(db, 50);
+    int short_holds = 0;
+    for (int i = 0; i < 20; i++) {
+        __atomic_store_n(&holding, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&release, 0, __ATOMIC_RELEASE);
+        pthread_t t;
+        pthread_create(&t, NULL, holder, NULL);
+        while (!__atomic_load_n(&holding, __ATOMIC_ACQUIRE)) usleep(100);
+        EQ(run(db, "INSERT INTO t VALUES (1)") & 0xFF, SQLITE_BUSY);
+        const char *msg = vxsql_errmsg(db), *at = strstr(msg, "kept the write turn for ");
+        long long held = at ? atoll(at + strlen("kept the write turn for ")) : -1;
+        if (held < 50) {
+            if (short_holds == 0) fprintf(stderr, "a hold of %lld ms under a 50 ms busy timeout: %s\n", held, msg);
+            short_holds++;
+        }
+        __atomic_store_n(&release, 1, __ATOMIC_RELEASE);
+        pthread_join(t, NULL);
+    }
+    CHECK(short_holds == 0);
+    sqlite3_close_v2(db);
+    sqlite3_close_v2(setup);
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
     char file[4096];
@@ -193,6 +421,11 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "fallback") == 0) check_fallback();
     else if (strcmp(argv[1], "root") == 0) check_root();
     else if (strcmp(argv[1], "finalize") == 0) check_finalize();
+    else if (strcmp(argv[1], "exited") == 0) check_exited();
+    else if (strcmp(argv[1], "progress") == 0) check_progress();
+    else if (strcmp(argv[1], "schedule") == 0) check_schedule();
+    else if (strcmp(argv[1], "clock") == 0) check_clock();
+    else if (strcmp(argv[1], "held") == 0) check_held();
     else return 2;
     if (failures == 0) printf("ok\n");
     return failures != 0;

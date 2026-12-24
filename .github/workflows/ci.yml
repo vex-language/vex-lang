@@ -157,6 +157,15 @@ jobs:
           # clang checks the type of calls through pointers here (UBSan's
           # function check), so the release thunk test must run.
           VEX_RELEASE_THUNK_REQUIRED: ${{ matrix.cc == 'clang' && matrix.os == 'ubuntu-24.04' && '1' || '' }}
+      # A starved write turn holder needs the runner to itself, so it runs
+      # after the suite (docs/design/sqlite-turns.md).
+      - name: Test a starved write turn holder
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: go test -count=1 -v -run '^TestTurnsStarvedHolder$' ./tests
+        env:
+          VEX_TURNS_STARVE: '1'
+          VEX_TURNS_STARVE_REQUIRED: '1'
       # Every diagnostic the compiler reports has a case in tests/errors.
       - name: Diagnostics coverage
         if: matrix.cc == 'clang'
@@ -331,17 +340,29 @@ jobs:
           xcrun --find xcodebuild
           xcrun --find swiftc
           xcrun --sdk iphonesimulator --show-sdk-path
-      # SQLITE_ALONE moves the SQLite examples out of the full run into a
-      # step of their own (flake ledger row 62), which runs even when the
-      # full run failed. Remove when row 62's root cause is fixed (lang).
       - name: Test
+        run: go test -count=1 -timeout "$TEST_TIMEOUT" ./...
+      # A starved write turn holder needs the runner to itself, so it runs
+      # after the suite (docs/design/sqlite-turns.md). On the 3-core arm64
+      # macOS VM, a background-QoS process gets almost no CPU while every
+      # core is busy, and the step times out (run 51532802747); with no load
+      # it passes (run 51561663619, burn0). There it is skipped with a
+      # notice. Linux runs it; macos-15-intel only when it stands in for
+      # macos-latest. Apple arm64 starvation isn't run in CI; it's to be
+      # covered by the Mac soak lane (tools/soak/mac-lane.sh, owner ui,
+      # before Jan 12, flake ledger row 62).
+      - name: Test a starved write turn holder
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
         run: |
-          skip=
-          [ "${SQLITE_ALONE:-}" = 1 ] && skip='-skip=^TestExamples$/^sqlite'
-          go test -count=1 -timeout "$TEST_TIMEOUT" $skip ./...
-      - name: Test the SQLite examples on their own
-        if: ${{ !cancelled() && env.SQLITE_ALONE == '1' }}
-        run: go test -count=1 -v -run '^TestExamples$/^sqlite' ./tests
+          if [ "$(uname -s)-$(uname -m)" = Darwin-arm64 ]; then
+            echo "::notice::Skipped the starved holder on arm64 macOS: on the 3-core VM a background-QoS process gets almost no CPU while every core is busy (run 51532802747). Linux runs it; macos-15-intel only when it stands in for macos-latest."
+            exit 0
+          fi
+          go test -count=1 -v -run '^TestTurnsStarvedHolder$' ./tests
+        env:
+          VEX_TURNS_STARVE: '1'
+          VEX_TURNS_STARVE_REQUIRED: '1'
       - name: Upload the output of failed tests
         if: failure()
         uses: actions/upload-artifact@v4
@@ -399,10 +420,6 @@ jobs:
     env:
       CC: clang
       TEST_TIMEOUT: 90m
-      # Under the full suite's load, write-turn holders in sqlite_turns and
-      # sqlite_concurrent kept the turn 38-51 s on Intel (run 51077048629);
-      # ten runs on their own passed (run 51098387464).
-      SQLITE_ALONE: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -417,17 +434,29 @@ jobs:
           xcrun --find xcodebuild
           xcrun --find swiftc
           xcrun --sdk iphonesimulator --show-sdk-path
-      # SQLITE_ALONE moves the SQLite examples out of the full run into a
-      # step of their own (flake ledger row 62), which runs even when the
-      # full run failed. Remove when row 62's root cause is fixed (lang).
       - name: Test
+        run: go test -count=1 -timeout "$TEST_TIMEOUT" ./...
+      # A starved write turn holder needs the runner to itself, so it runs
+      # after the suite (docs/design/sqlite-turns.md). On the 3-core arm64
+      # macOS VM, a background-QoS process gets almost no CPU while every
+      # core is busy, and the step times out (run 51532802747); with no load
+      # it passes (run 51561663619, burn0). There it is skipped with a
+      # notice. Linux runs it; macos-15-intel only when it stands in for
+      # macos-latest. Apple arm64 starvation isn't run in CI; it's to be
+      # covered by the Mac soak lane (tools/soak/mac-lane.sh, owner ui,
+      # before Jan 12, flake ledger row 62).
+      - name: Test a starved write turn holder
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
         run: |
-          skip=
-          [ "${SQLITE_ALONE:-}" = 1 ] && skip='-skip=^TestExamples$/^sqlite'
-          go test -count=1 -timeout "$TEST_TIMEOUT" $skip ./...
-      - name: Test the SQLite examples on their own
-        if: ${{ !cancelled() && env.SQLITE_ALONE == '1' }}
-        run: go test -count=1 -v -run '^TestExamples$/^sqlite' ./tests
+          if [ "$(uname -s)-$(uname -m)" = Darwin-arm64 ]; then
+            echo "::notice::Skipped the starved holder on arm64 macOS: on the 3-core VM a background-QoS process gets almost no CPU while every core is busy (run 51532802747). Linux runs it; macos-15-intel only when it stands in for macos-latest."
+            exit 0
+          fi
+          go test -count=1 -v -run '^TestTurnsStarvedHolder$' ./tests
+        env:
+          VEX_TURNS_STARVE: '1'
+          VEX_TURNS_STARVE_REQUIRED: '1'
       - name: Upload the output of failed tests
         if: failure()
         uses: actions/upload-artifact@v4
