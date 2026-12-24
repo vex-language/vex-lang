@@ -1493,11 +1493,11 @@ VX_FN inline bool vx_slot_fast(void) {
     return !vx_h.pre_slow && vx_h.rem_len != vx_h.rem_cap;
 }
 
-// Records the element at [slot] of [holder] once [vx_slot_fast] holds. It
-// calls nothing, so the code it is inlined into keeps no copy of [holder]
-// or [slot] across a call: on Win64 such a copy goes in a callee-saved
-// register, which a callee's prologue then pushes onto the stack, where it
-// keeps a dropped list alive for the conservative scan.
+// Records the element at [slot] of [holder], with room in the remembered
+// set. It calls nothing, so the code it is inlined into keeps no copy of
+// [holder] or [slot] across a call: on Win64 such a copy goes in a
+// callee-saved register, which a callee's prologue then pushes onto the
+// stack, where it keeps a dropped list alive for the conservative scan.
 __attribute__((always_inline))
 VX_FN inline void vx_remember_slot_fast(const void *holder, const void *slot) {
     vx_heap *h = &vx_h;
@@ -1509,17 +1509,15 @@ VX_FN inline void vx_remember_slot_fast(const void *holder, const void *slot) {
 }
 
 // The write barrier for an element at [slot] of the object [holder], as
-// [vx_remember] is for the object, when [vx_slot_fast] doesn't hold.
+// [vx_remember] is for the object, when [vx_slot_fast] doesn't hold. It
+// records through [vx_remember_slot_fast], so that VEX_GC_VERIFY, under
+// which every store comes here, checks the same code.
 __attribute__((noinline, cold))
 VX_FN void vx_remember_slot_slow(const void *holder, const void *slot) {
     vx_heap *h = &vx_h;
     if (h->pre_slow) vx_pair_check(slot);
-    size_t card = (size_t)((const char *)slot - (const char *)holder) / VX_CARD;
-    if (h->rem_holder == holder && h->rem_card == card && h->rem_len > 0) return;
-    h->rem_holder = holder;
-    h->rem_card = card;
     if (h->rem_len == h->rem_cap) vx_rem_full();
-    h->rem[h->rem_len++] = slot;
+    vx_remember_slot_fast(holder, slot);
 }
 
 // The write barrier for an element at [slot] of the object [holder], as
