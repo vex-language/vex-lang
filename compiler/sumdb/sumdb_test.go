@@ -410,3 +410,23 @@ func mustRead(t *testing.T, p string) []byte {
 	}
 	return data
 }
+
+// Every reply, a lookup with a name from the request included, is plain
+// text that browsers mustn't sniff as HTML.
+func TestServerRepliesArePlainText(t *testing.T) {
+	s, _ := keys(t, "sum.example.org")
+	log := startLog(t, s, nil, map[string]string{"example.com/a@1.0.0": h1})
+	for _, path := range []string{"/latest", "/lookup/example.com/a@1.0.0", "/lookup/example.com/%3Cscript%3E@1.0.0"} {
+		resp, err := http.Get(log.url + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := resp.Header.Get("Content-Type"); got != "text/plain; charset=utf-8" {
+			t.Errorf("%s: Content-Type %q", path, got)
+		}
+		if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("%s: X-Content-Type-Options %q, want nosniff", path, got)
+		}
+	}
+}
