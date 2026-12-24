@@ -210,6 +210,12 @@ func compileProgram(path string) (string, cc.Options, error) {
 // Like [compileProgram], for the system [t], or the host for the zero
 // value.
 func compileFor(path string, t cc.Target) (string, cc.Options, error) {
+	return compileTraces(path, t, true)
+}
+
+// Like [compileFor], with stack traces on as `vex run` and `vex test`
+// build, or off as `vex build` does without --traces.
+func compileTraces(path string, t cc.Target, traces bool) (string, cc.Options, error) {
 	prog, err := modules.LoadWith(path, modules.Options{Target: t})
 	if err != nil {
 		return "", cc.Options{}, err
@@ -218,7 +224,7 @@ func compileFor(path string, t cc.Target) (string, cc.Options, error) {
 	if err != nil {
 		return "", cc.Options{}, err
 	}
-	split := codegen.GenerateUnits(info, filepath.Base(path), codegen.Options{Traces: true})
+	split := codegen.GenerateUnits(info, filepath.Base(path), codegen.Options{Traces: traces})
 	opts := prog.CCOptions()
 	opts.Split = units(split)
 	return split.Join(""), opts, nil

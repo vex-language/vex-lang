@@ -1454,6 +1454,7 @@ fn main() {
 		return kb
 	}
 	small, large := scanned(50000), scanned(200000)
+	t.Logf("scanned %d KB with 50000 live objects and %d KB with 200000: %.2f times", small, large, float64(large)/float64(small))
 	// Four times the live objects is about four times the work; the square
 	// would be sixteen.
 	if large > 8*small {
