@@ -60,9 +60,15 @@ func TestThreadStacksReportsAKilledSampler(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cmd.Process.Kill()
-	// 200 ms in all: 100 for the first try and the rest for the second,
-	// both far less than the second of samples sample takes.
-	got := threadStacksWithin(cmd.Process.Pid, 200*time.Millisecond)
+	// 200 ms in all on macOS, 100 for each try, far less than the second
+	// of samples sample takes. gdb can finish a backtrace in less than
+	// that, so on Linux each try gets 1 ms, which sudo and an attach
+	// never fit in.
+	total := 200 * time.Millisecond
+	if runtime.GOOS == "linux" {
+		total = 2 * time.Millisecond
+	}
+	got := threadStacksWithin(cmd.Process.Pid, total)
 	for _, want := range []string{"try 1: the sampler was killed", "try 2: the sampler was killed", "killed on every try (2)"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
