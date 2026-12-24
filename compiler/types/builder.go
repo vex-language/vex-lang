@@ -130,18 +130,27 @@ func (c *checker) elemValue(x ast.Expr, want Type) Type {
 	if !ok {
 		return c.expr(x, want)
 	}
-	_, optWant := want.(*Optional)
+	// `?v` adds v only when it has a value, so in a list of optionals it
+	// keeps one level: a nil int? is skipped by [int?] rather than added.
+	// A v with a level more than the elements loses that one.
+	elem, depth := want, optDepth(want)
 	if want != nil && want != Invalid {
-		want = optionalOf(want)
+		for o, ok := want.(*Optional); ok; o, ok = want.(*Optional) {
+			want = o.Elem
+		}
+		want = &Optional{Elem: want}
 	}
 	c.expr(e.X, want)
 	t := c.info.Types[e.X]
 	c.info.Types[e] = t
 	if o, ok := t.(*Optional); ok {
-		if optWant {
+		switch {
+		case depth == 0 || optDepth(t) > depth:
+			return o.Elem
+		case optDepth(t) == depth:
 			return t
 		}
-		return o.Elem
+		return elem
 	}
 	if t != Invalid && t != Void {
 		name := "it"

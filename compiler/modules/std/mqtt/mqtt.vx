@@ -556,6 +556,9 @@ struct Signal {
 struct Outbound {
     let data: Bytes
     let written: Signal?
+    /// Whether the bytes are a ping, whose answer is due from when it is
+    /// written.
+    let ping: bool = false
 }
 
 /// One network connection to the broker, with the queue of what to write
@@ -566,8 +569,16 @@ struct Connection {
     let leftover: Bytes
     queue = StreamController<Outbound>()
     unwritten: [Signal] = []
-    /// When the unanswered ping was sent, in milliseconds, or 0.
+    /// When the unanswered ping was sent, on the clock of [awakeMillis], or
+    /// 0.
     pingSentAt = 0
+
+    fn ping() {
+        pingSentAt = awakeMillis()
+        if !queue.isClosed {
+            queue.add(Outbound(data: Packet.pingreq.encode(), written: nil, ping: true))
+        }
+    }
 
     fn send(data: Bytes) {
         if !queue.isClosed {
@@ -619,6 +630,12 @@ enum State { idle, connected, reconnecting, closed }
 
 /// Returns the milliseconds of the monotonic clock.
 fn millis() -> int => time.nanos() / 1000000
+
+extern fn cAwakeNanos() -> int as "vx_time_awake_ns"
+
+/// Returns the milliseconds of a clock that stops while the system is
+/// suspended, so an answer isn't late for time the program couldn't read it.
+fn awakeMillis() -> int => cAwakeNanos() / 1000000
 
 /// An MQTT client. Setting it up sends nothing; [connect] opens the
 /// connection.
@@ -916,6 +933,9 @@ pub struct Client {
                 return .network(error: e)
             }
             lastSent = millis()
+            if o.ping && c.pingSentAt > 0 {
+                c.pingSentAt = awakeMillis()
+            }
             if let s = o.written {
                 c.unwritten.remove(at: 0)
                 s.fire(0)
@@ -926,17 +946,31 @@ pub struct Client {
 
     async fn pingLoop(c: Connection) -> MqttError {
         let period = keepAlive * 1000
+        // The ping found late, and when to give up on it even with bytes
+        // still unread.
+        var latePing = 0
+        var giveUpAt = 0
         while true {
             let now = millis()
             if c.pingSentAt > 0 {
-                let due = c.pingSentAt + period / 2
-                if now >= due {
+                let left = c.pingSentAt + period / 2 - awakeMillis()
+                if left > 0 {
+                    await time.sleep(left)
+                    continue
+                }
+                if latePing != c.pingSentAt {
+                    latePing = c.pingSentAt
+                    giveUpAt = awakeMillis() + period / 2
+                }
+                // This task may run late, before the one that reads, so the
+                // answer may be here unread: let it be read first, but not
+                // for ever, as a peer may send without ever answering.
+                if awakeMillis() >= giveUpAt || !c.socket.hasUnread() {
                     return .connectionLost(reason: "no answer to a ping")
                 }
-                await time.sleep(due - now)
+                await time.sleep(1)
             } else if now >= lastSent + period {
-                c.pingSentAt = now
-                c.send(Packet.pingreq.encode())
+                c.ping()
             } else {
                 await time.sleep(lastSent + period - now)
             }

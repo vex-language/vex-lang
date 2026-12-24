@@ -14,7 +14,10 @@ func (c *checker) conds(list []*ast.Cond, keyword string) (vars []*Var, pushed i
 		switch {
 		case cd.Bind != nil:
 			elem := c.unwrapped(c.expr(cd.Value, nil), cd.Value, keyword+" let")
-			vars = append(vars, c.declare(cd.Bind, elem, false, LocalVar))
+			c.warnOuterTest(cd.Value, cd.Value, "if let v = %s")
+			v := c.declare(cd.Bind, elem, false, LocalVar)
+			v.inferred = c.inferredFrom(cd.Value)
+			vars = append(vars, v)
 		case cd.Case != nil:
 			t := c.expr(cd.Value, nil)
 			b := newBinder(PatternVar, false)

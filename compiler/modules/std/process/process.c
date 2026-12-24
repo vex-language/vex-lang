@@ -929,7 +929,13 @@ static wchar_t *vxh_environment(const char **env, bool clear, const wchar_t **pa
         for (size_t i = 0; i < m && keep; i++) keep = !vxh_same_name(e, mine[i]);
         if (keep) all[k++] = e;
     }
-    for (size_t i = 0; i < m; i++) all[k++] = mine[i];
+    // Windows compares names without case: of two entries that differ
+    // only in case, the later one is kept.
+    for (size_t i = 0; i < m; i++) {
+        bool later = false;
+        for (size_t j = i + 1; j < m && !later; j++) later = vxh_same_name(mine[i], mine[j]);
+        if (!later) all[k++] = mine[i];
+    }
     qsort(all, k, sizeof(wchar_t *), vxh_by_name);
     vxh_wbuf b = {0};
     for (size_t i = 0; i < k; i++) vxh_put(&b, all[i], wcslen(all[i]) + 1);
@@ -962,14 +968,17 @@ static bool vxh_is_file(const wchar_t *path) {
 
 // Returns the file [path] names, trying it with .exe added first when its
 // name has no extension, as a malloc'd string, or NULL.
-static wchar_t *vxh_try(const wchar_t *path) {
+static wchar_t *vxh_try(const wchar_t *path, bool *oom) {
     size_t n = wcslen(path);
     const wchar_t *base = path;
     for (const wchar_t *c = path; *c; c++) {
         if (*c == L'\\' || *c == L'/') base = c + 1;
     }
     wchar_t *full = malloc((n + 5) * sizeof(wchar_t));
-    if (!full) return NULL;
+    if (!full) {
+        *oom = true;
+        return NULL;
+    }
     memcpy(full, path, (n + 1) * sizeof(wchar_t));
     if (!wcschr(base, L'.')) {
         memcpy(full + n, L".exe", 5 * sizeof(wchar_t));
@@ -986,25 +995,37 @@ static bool vxh_is_path(const wchar_t *name) {
     return wcschr(name, L'/') || wcschr(name, L'\\') || (name[0] && name[1] == L':');
 }
 
+// Reports and returns true when [s], the [what] of a program to start,
+// isn't valid UTF-8, which Windows can't be given.
+static bool vxh_bad_text(const char *s, const char *what) {
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, NULL, 0) > 0) return false;
+    char msg[200];
+    snprintf(msg, sizeof msg, "can't start the program: its %s isn't valid UTF-8", what);
+    vxh_fail(VXH_P_OTHER, msg);
+    return true;
+}
+
 // Returns the program file [name] runs from, as a malloc'd string, or
 // NULL with the reason set. A path is taken from the folder [dir] when it
 // is relative and [dir] is given, as the child would see it; a name is
 // looked up in the folders of [path].
 static wchar_t *vxh_look_up(const char *utf8, const wchar_t *name, const wchar_t *path, const wchar_t *dir) {
     char msg[300];
+    bool oom = false;
     if (vxh_is_path(name)) {
         wchar_t *joined = NULL;
         bool absolute = name[0] == L'\\' || name[0] == L'/' || (name[0] && name[1] == L':');
         if (dir && !absolute) {
             size_t dl = wcslen(dir), nl = wcslen(name);
-            if (!(joined = malloc((dl + nl + 2) * sizeof(wchar_t)))) return NULL;
+            if (!(joined = malloc((dl + nl + 2) * sizeof(wchar_t)))) goto oom;
             memcpy(joined, dir, dl * sizeof(wchar_t));
             joined[dl] = L'\\';
             memcpy(joined + dl + 1, name, (nl + 1) * sizeof(wchar_t));
         }
-        wchar_t *found = vxh_try(joined ? joined : name);
+        wchar_t *found = vxh_try(joined ? joined : name, &oom);
         free(joined);
         if (found) return found;
+        if (oom) goto oom;
         snprintf(msg, sizeof msg, "can't run %s: %s", utf8, strerror(ENOENT));
         vxh_fail(VXH_P_NOT_FOUND, msg);
         return NULL;
@@ -1027,20 +1048,24 @@ static wchar_t *vxh_look_up(const char *utf8, const wchar_t *name, const wchar_t
         }
         if (dlen > 0) {
             wchar_t *full = malloc((dlen + nlen + 2) * sizeof(wchar_t));
-            if (!full) return NULL;
+            if (!full) goto oom;
             memcpy(full, d, dlen * sizeof(wchar_t));
             size_t at = dlen;
             if (full[at - 1] != L'\\' && full[at - 1] != L'/') full[at++] = L'\\';
             memcpy(full + at, name, (nlen + 1) * sizeof(wchar_t));
-            wchar_t *found = vxh_try(full);
+            wchar_t *found = vxh_try(full, &oom);
             free(full);
             if (found) return found;
+            if (oom) goto oom;
         }
         if (!end) break;
         p = end + 1;
     }
     snprintf(msg, sizeof msg, "%s isn't on the PATH", utf8);
     vxh_fail(VXH_P_NOT_FOUND, msg);
+    return NULL;
+oom:
+    vxh_fail(VXH_P_OTHER, "out of memory");
     return NULL;
 }
 
@@ -1130,15 +1155,57 @@ static bool vxh_thread(LPTHREAD_START_ROUTINE fn, void *arg) {
     return true;
 }
 
-// Waits for the child of [arg] to exit and records how it ended.
+// Returns the Linux number of the signal that stops a program on Linux
+// for the fault Windows ended one with, as its exit code [code], or 0 when
+// the code is an ordinary exit.
+static int vxh_crash_signal(DWORD code) {
+    switch (code) {
+    case 0xC0000005: // access violation
+    case 0xC00000FD: // stack overflow
+        return 11;   // SIGSEGV
+    case 0xC0000006: // in-page error: a mapped file couldn't be read
+        return 7;    // SIGBUS
+    case 0xC000001D: // illegal instruction
+    case 0xC0000096: // privileged instruction
+        return 4;    // SIGILL
+    case 0xC000008C: // array bounds exceeded
+    case 0xC000008D: // float denormal operand
+    case 0xC000008E: // float divide by zero
+    case 0xC000008F: // float inexact result
+    case 0xC0000090: // float invalid operation
+    case 0xC0000091: // float overflow
+    case 0xC0000092: // float stack check
+    case 0xC0000093: // float underflow
+    case 0xC0000094: // integer divide by zero
+    case 0xC0000095: // integer overflow
+        return 8;    // SIGFPE
+    case 0xC0000409: // fail fast, as abort() ends a program
+        return 6;    // SIGABRT
+    case 0x80000003: // breakpoint
+        return 5;    // SIGTRAP
+    case 0xC000013A: // ended by Ctrl-C
+        return 2;    // SIGINT
+    }
+    return 0;
+}
+
+// Waits for the child of [arg] to exit and records how it ended. A child
+// killed through [vxh_proc_kill] reads as stopped by the signal sent, and
+// one that crashed as stopped by the signal of its fault, with code 128
+// plus that signal's number, as on Linux.
 static DWORD WINAPI vxh_waiter(void *arg) {
     vxh_proc *p = arg;
     WaitForSingleObject(p->proc, INFINITE);
     DWORD code = 0;
-    if (!GetExitCodeProcess(p->proc, &code)) code = (DWORD)-1;
+    bool known = GetExitCodeProcess(p->proc, &code);
     AcquireSRWLockExclusive(&p->mu);
-    p->code = code;
-    if (p->sent && p->code == 128 + p->sent) p->signal = p->sent;
+    p->code = known ? (int64_t)code : -1;
+    if (p->sent && p->code == 128 + p->sent) {
+        p->signal = p->sent;
+    } else if (known && vxh_crash_signal(code)) {
+        p->signal = vxh_crash_signal(code);
+        p->code = 128 + p->signal;
+    }
     p->done = true;
     ReleaseSRWLockExclusive(&p->mu);
     vxh_abort(&p->exit_w);
@@ -1311,6 +1378,13 @@ vxh_proc *vxh_proc_start(const char **argv, const char **env, bool clear, const 
     LPPROC_THREAD_ATTRIBUTE_LIST attrs = NULL;
     PROCESS_INFORMATION pi = {0};
     bool started = false;
+    if (dir && vxh_bad_text(dir, "folder")) goto fail;
+    for (size_t i = 0; argv[i]; i++) {
+        if (vxh_bad_text(argv[i], "argument list")) goto fail;
+    }
+    for (size_t i = 0; env[i]; i++) {
+        if (vxh_bad_text(env[i], "environment")) goto fail;
+    }
     if (dir) {
         if (!(wdir = vxh_wide(dir))) goto oom;
         DWORD a = GetFileAttributesW(wdir);

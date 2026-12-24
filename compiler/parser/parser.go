@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -1859,17 +1860,31 @@ func (p *parser) typeExpr() ast.TypeExpr {
 	start := p.tok().Pos
 	te := p.baseType()
 	// After a space, ?? is the operator, as in `v as? Text ?? fallback`.
-	if p.at(lexer.QuestionQuestion) && p.tok().Pos.Offset == p.lastEnd {
-		p.fail(p.tok(), "one ? is enough", "a type can only be optional once")
-	}
-	for p.at(lexer.Question) {
+	for p.at(lexer.Question) || p.at(lexer.QuestionQuestion) && p.tok().Pos.Offset == p.lastEnd {
 		q := p.next()
-		if _, ok := te.(*ast.OptionalType); ok {
-			p.fail(q, "one ? is enough", "a type can only be optional once")
+		if q.Kind == lexer.QuestionQuestion {
+			inner := p.span(start)
+			inner.End--
+			te = &ast.OptionalType{Span: inner, Elem: te}
+			p.endLineAfter(q)
 		}
 		te = &ast.OptionalType{Span: p.span(start), Elem: te}
 	}
 	return te
+}
+
+// Ends the statement when the line ends after [q], a `??` that closed a
+// type. The lexer doesn't, since a line ending in the operator continues.
+func (p *parser) endLineAfter(q lexer.Token) {
+	next := p.tok()
+	switch next.Kind {
+	case lexer.Semi, lexer.Dot, lexer.QuestionQuestion:
+		return
+	}
+	if next.Pos.Line > q.Pos.Line {
+		semi := lexer.Token{Kind: lexer.Semi, Text: "\n", Pos: q.Pos, End: q.End}
+		p.toks = slices.Insert(p.toks, p.p, semi)
+	}
 }
 
 func (p *parser) baseType() ast.TypeExpr {
@@ -2104,7 +2119,7 @@ func (p *parser) typeArgsAhead() bool {
 				}
 				return false
 			}
-		case lexer.Ident, lexer.LBracket, lexer.RBracket, lexer.Colon, lexer.Comma, lexer.Question,
+		case lexer.Ident, lexer.LBracket, lexer.RBracket, lexer.Colon, lexer.Comma, lexer.Question, lexer.QuestionQuestion,
 			lexer.Fn, lexer.Async, lexer.LParen, lexer.RParen, lexer.Arrow, lexer.Throws, lexer.Dot:
 		default:
 			return false
@@ -2857,10 +2872,32 @@ func (p *parser) binaryRest(x ast.Expr, min int) ast.Expr {
 			next = prec
 		}
 		y := p.binary(next)
+		if k == lexer.QuestionQuestion {
+			x, y = flattenFirst(x, y)
+		}
 		if next, _ := p.operator(); (prec == 3 || prec == 4) && precedence(next) == prec {
 			p.fail(p.tok(), "use a < b && b < c", "comparisons can't be chained")
 		}
 		x = &ast.BinaryExpr{Span: ast.Span{Start: x.Pos(), End: y.EndOffset()}, Op: k, X: x, Y: y}
+	}
+}
+
+// Regroups `x ?? nil ?? d` as `(x ?? nil) ?? d`, which gives a default
+// to a T??. `nil ?? d` on its own means nothing.
+func flattenFirst(x, y ast.Expr) (ast.Expr, ast.Expr) {
+	for {
+		b, ok := y.(*ast.BinaryExpr)
+		if !ok || b.Op != lexer.QuestionQuestion {
+			return x, y
+		}
+		if _, nilX := x.(*ast.NilLit); nilX {
+			return x, y
+		}
+		if _, nilY := b.X.(*ast.NilLit); !nilY {
+			return x, y
+		}
+		x = &ast.BinaryExpr{Span: ast.Span{Start: x.Pos(), End: b.X.EndOffset()}, Op: b.Op, X: x, Y: b.X}
+		y = b.Y
 	}
 }
 

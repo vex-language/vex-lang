@@ -94,7 +94,7 @@ The Outline view, breadcrumbs and **Go to Symbol in Editor** list structs, enums
 
 **Run target.** The status bar shows where Run starts the program: **This computer**, or a board. **Vex: Select Run Target...** lists this computer, the board the `[deploy]` section of `package.toml` names, and the boards you added. With a board picked, Run builds for the board's system, copies the program there over SSH and runs it with `vex deploy`, showing its output in the terminal.
 
-**App projects.** A project whose `package.toml` has an `[app]` section, or with `ios` or `android` folders beside it, is an app. When the **Vex UI** extension (`vex-language.vex-ui`) is installed, it picks the device and runs and debugs the app, so for such a project this extension hides its run target and the Run and Debug links above `fn main`. Test links, the Testing view and everything else stay.
+**App projects.** A project whose `package.toml` has an `[app]` section, or with `ios` or `android` folders beside it, is an app. When the **Vex UI** extension (`vexlang.vex-ui`) is installed, it picks the device and runs and debugs the app, so for such a project this extension hides its run target and the Run and Debug links above `fn main`. Test links, the Testing view and everything else stay.
 
 A file inside a project (a folder with `package.toml`) runs and builds the project; a lone `.vx` file runs by itself. Compiler errors land in the **Problems** view through the `$vex` problem matcher.
 
@@ -379,7 +379,7 @@ When reporting a problem, include the output of **Vex: Show Version**, `vex doct
 `activate` returns an API that other extensions, such as Vex UI, use to share this extension's `vex` and language server instead of starting their own:
 
 ```ts
-const vex = vscode.extensions.getExtension("vex-language.vex");
+const vex = vscode.extensions.getExtension("vexlang.vexlang");
 const api = await vex?.activate();
 api.activeProject(); // the project folder of the active editor, or of the first workspace folder, or undefined
 api.vexPath();       // the vex executable the extension runs, after vex.path and the install folders

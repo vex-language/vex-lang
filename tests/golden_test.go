@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -84,52 +85,105 @@ func output(cmd *exec.Cmd) ([]byte, error) {
 // How long a program that ran too long gets to print its stacks.
 const dumpWait = 5 * time.Second
 
+// How long taking a process's stacks may run in all, both tries
+// together. sample reads every library's symbols, which on a loaded runner
+// took more than a minute (flake ledger row 64); the total stays far
+// inside go test's limit for the package even when a program hangs.
+const stacksTotal = 3 * time.Minute
+
 // Returns the stack of every thread of the running process [pid], or
 // why they couldn't be taken.
 func threadStacks(pid int) string {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	return threadStacksWithin(pid, stacksTotal)
+}
+
+// Returns how long try [try] (1 or 2) of taking stacks may run, out of
+// [total] for both, when [spent] of it is gone: half of it for the first
+// try, the rest for the second, so the two never add up to more.
+func tryLimit(total time.Duration, try int, spent time.Duration) time.Duration {
+	if try == 1 {
+		return total / 2
+	}
+	if spent >= total {
+		return 0
+	}
+	return total - spent
+}
+
+// Like [threadStacks], with both tries together limited to [total]. A
+// sampler killed at its limit is tried once more, and what happened to
+// both tries is said, so a cut-off sample is never mistaken for an empty
+// one.
+func threadStacksWithin(pid int, total time.Duration) string {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		return "no stack sampler on " + runtime.GOOS + "\n"
+	}
+	if p, err := os.FindProcess(pid); err != nil || p.Signal(syscall.Signal(0)) != nil {
+		return fmt.Sprintf("process %d had already exited, so it has no stacks\n", pid)
+	}
+	began := time.Now()
+	var notes []string
+	for try := 1; try <= 2; try++ {
+		limit := tryLimit(total, try, time.Since(began))
+		if limit <= 0 {
+			break
+		}
+		start := time.Now()
+		out, killed := sampleOnce(pid, limit)
+		if !killed {
+			if len(notes) > 0 {
+				return strings.Join(notes, "") + out
+			}
+			return out
+		}
+		notes = append(notes, fmt.Sprintf("try %d: the sampler was killed after %v, at its limit of %v\n%s", try, time.Since(start).Round(time.Millisecond), limit, out))
+	}
+	return strings.Join(notes, "") + fmt.Sprintf("the sampler was killed on every try (%d); no stacks\n", len(notes))
+}
+
+// Takes the stacks of [pid] once, within [limit]. Reports whether the
+// sampler was killed at the limit.
+func sampleOnce(pid int, limit time.Duration) (string, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
+	killed := func() bool { return errors.Is(ctx.Err(), context.DeadlineExceeded) }
+	if runtime.GOOS == "darwin" {
 		// sample keeps a copy of its report unless told where to write it.
 		f, err := os.CreateTemp("", "vex-sample-*.txt")
 		if err != nil {
-			return err.Error() + "\n"
+			return err.Error() + "\n", false
 		}
 		f.Close()
 		defer os.Remove(f.Name())
-		sample := exec.CommandContext(ctx, "sample", strconv.Itoa(pid), "1", "-file", f.Name())
+		// One second of samples; -mayDie reads the symbols at once.
+		sample := exec.CommandContext(ctx, "sample", strconv.Itoa(pid), "1", "-mayDie", "-file", f.Name())
 		sample.WaitDelay = 5 * time.Second
 		if out, err := sample.CombinedOutput(); err != nil {
-			return fmt.Sprintf("sample: %v\n%s", err, out)
+			return fmt.Sprintf("sample: %v\n%s", err, out), killed()
 		}
 		report, err := os.ReadFile(f.Name())
 		if err != nil {
-			return err.Error() + "\n"
+			return err.Error() + "\n", false
 		}
-		return string(report)
-	case "linux":
-		// Attaching to a process that isn't gdb's child needs root where
-		// ptrace is restricted, as on CI runners.
-		args := []string{"gdb", "-p", strconv.Itoa(pid), "-batch", "-nx", "-ex", "thread apply all bt"}
-		if os.Geteuid() != 0 {
-			if _, err := exec.LookPath("sudo"); err == nil {
-				args = append([]string{"sudo", "-n"}, args...)
-			}
-		}
-		cmd = exec.CommandContext(ctx, args[0], args[1:]...)
-		// When the context ends only sudo is killed; gdb may keep the
-		// output pipe open, so stop waiting for it.
-		cmd.WaitDelay = 5 * time.Second
-	default:
-		return "no stack sampler on " + runtime.GOOS + "\n"
+		return string(report), false
 	}
+	// Attaching to a process that isn't gdb's child needs root where
+	// ptrace is restricted, as on CI runners.
+	args := []string{"gdb", "-p", strconv.Itoa(pid), "-batch", "-nx", "-ex", "thread apply all bt"}
+	if os.Geteuid() != 0 {
+		if _, err := exec.LookPath("sudo"); err == nil {
+			args = append([]string{"sudo", "-n"}, args...)
+		}
+	}
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	// When the context ends only sudo is killed; gdb may keep the output
+	// pipe open, so stop waiting for it.
+	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Sprintf("%s: %v\n%s", cmd.Path, err, out)
+		return fmt.Sprintf("%s: %v\n%s", cmd.Path, err, out), killed()
 	}
-	return string(out)
+	return string(out), false
 }
 
 // Returns the last [n] lines of [s].
@@ -335,12 +389,12 @@ func TestExamples(t *testing.T) {
 				t.Fatalf("missing expected output; run go test ./tests -update")
 			}
 			if !bytes.Equal(got, want) {
-				t.Errorf("output differs from %s\n--- got\n%s--- want\n%s", filepath.Base(out), got, want)
+				reportDiff(t, fmt.Sprintf("output differs from %s", filepath.Base(out)), got, want, nil)
 			}
 			// NAME.err, when present, holds what the program writes to
 			// standard error.
 			if wantErr, err := os.ReadFile(base + ".err"); err == nil && !bytes.Equal(stderr, wantErr) {
-				t.Errorf("standard error differs from %s.err\n--- got\n%s--- want\n%s", name, stderr, wantErr)
+				reportDiff(t, fmt.Sprintf("standard error differs from %s.err", name), stderr, wantErr, nil)
 			}
 
 			// NAME.stress.out, when present, holds the output under
@@ -353,7 +407,7 @@ func TestExamples(t *testing.T) {
 			}
 			got, stressErr, err := runProgram(exe, in, stressEnv)
 			if err != nil || !bytes.Equal(got, stressWant) {
-				t.Errorf("under VEX_GC_STRESS, output differs from %s: %v\n--- got\n%s--- want\n%s--- standard error\n%s", filepath.Base(stressOut), err, got, stressWant, stressErr)
+				reportDiff(t, fmt.Sprintf("under VEX_GC_STRESS, output differs from %s: %v", filepath.Base(stressOut), err), got, stressWant, stressErr)
 			}
 		})
 	}

@@ -1,0 +1,40 @@
+# Labels a pull request by the paths it changes (.github/workflows/labeler.yml).
+# area: gc stays a label people add: the collector's parts of vexrt.h can't
+# be told apart by path.
+
+"area: compiler":
+  - changed-files:
+      - any-glob-to-any-file: ["compiler/types/**", "compiler/parser/**", "compiler/lexer/**"]
+      - all-globs-to-any-file: ["compiler/codegen/**", "!compiler/codegen/runtime/**"]
+
+"area: runtime":
+  - changed-files:
+      - any-glob-to-any-file: ["compiler/codegen/runtime/**"]
+
+"area: stdlib":
+  - changed-files:
+      - any-glob-to-any-file: ["compiler/modules/std/**"]
+
+"area: editors":
+  - changed-files:
+      - any-glob-to-any-file: ["editors/**", "compiler/lsp/**", "compiler/dap/**"]
+
+"area: ci":
+  - changed-files:
+      - any-glob-to-any-file: [".github/**", "tools/ci/**", "tools/soak/**"]
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file: ["docs/**"]
+
+"platform: windows":
+  - changed-files:
+      - any-glob-to-any-file: ["**/*_windows.go", "**/*_windows_test.go", "**/*.ps1", "tools/sdk/windows-toolchain.sh"]
+
+"platform: android":
+  - changed-files:
+      - any-glob-to-any-file: ["**/*android*", "compiler/adb/**"]
+
+"platform: ios":
+  - changed-files:
+      - any-glob-to-any-file: ["**/*_ios.go", "**/*_ios_test.go", "**/ios_test.go", "**/*ios-*", "docs/design/*ios*"]

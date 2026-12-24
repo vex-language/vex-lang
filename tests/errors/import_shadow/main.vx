@@ -1,0 +1,34 @@
+// Types of a module's own that hide imported ones, generic or not, get a warning and win.
+import "box"
+
+struct Box {
+    v: string
+}
+
+struct Tag {
+    label: string
+}
+
+enum Slot {
+    none
+}
+
+enum Mode { up, down }
+
+interface Shape {
+    fn sides() -> int
+}
+
+struct make {}
+
+fn main() {
+    let b = Box<int>(v: "2")
+    println(b.v, Box(v: "local").v, Note(), Tag(label: "t").label, Slot.none, Mode.up, box.make())
+}
+
+// error: 25:17: 'Box' is not generic, so it takes no type arguments
+// warning: 4:8: struct Box hides Box from box in this module
+// warning: 8:8: struct Tag hides Tag from box in this module
+// warning: 12:6: enum Slot hides Slot from box in this module
+// warning: 16:6: enum Mode hides Mode from box in this module
+// warning: 18:11: interface Shape hides Shape from box in this module

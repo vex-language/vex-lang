@@ -5,10 +5,13 @@ name: CI
 # Before each apt-get update they drop every package list that points at
 # packages.microsoft.com, which apt rejects when its signing lapses.
 
-# Runs on every pull request and main push except those touching only docs,
-# Markdown, demos, QA notes, assets or benchmarks; new folders are covered
-# by default. Tests read docs/SYNTAX.md, docs/design/*.json, examples/ and
-# editors/, so those stay in. A release needs a green full run, started by hand.
+# Runs on every pull request, and on main pushes except those touching only
+# docs, Markdown, demos, QA notes, assets or benchmarks; new folders are
+# covered by default. Tests read docs/SYNTAX.md, docs/design/*.json,
+# examples/ and editors/, so those stay in. On a pull request the changes
+# job makes the same choice, so that ci-gate, the one check branch
+# protection requires, always reports. A release needs a green full run,
+# started by hand.
 on:
   push:
     branches: [main]
@@ -24,25 +27,47 @@ on:
       - "!assets/**"
       - "!bench/**"
   pull_request:
-    paths:
-      - "**"
-      - "!docs/**"
-      - "docs/design/*.json"
-      - "!**/*.md"
-      - ".github/**"
-      - "docs/SYNTAX.md"
-      - "!demo/**"
-      - "!qa/**"
-      - "!assets/**"
-      - "!bench/**"
   workflow_dispatch:
 
 # Jobs that need more than read access grant it in their own block.
 permissions:
   contents: read
 
+# Golden tests write the output of each failure here, escaped in the log
+# and as it is in files, and a failing job uploads the folder (P9.41).
+env:
+  VEX_TEST_ARTIFACTS: ${{ github.workspace }}/test-artifacts
+
 jobs:
+  # Whether the diff needs the full run (tools/ci/changes.sh): a pull
+  # request of docs only skips every other job, and ci-gate still passes.
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Classify the diff
+        id: classify
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git diff --name-only "$BASE...$HEAD" | tee changed.txt
+            code=$(tools/ci/changes.sh < changed.txt)
+          else
+            code=true
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: test (${{ matrix.os }}, ${{ matrix.cc }})
     strategy:
       fail-fast: false
@@ -103,6 +128,8 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: Check the macOS fallback job matches the macos job
         run: ruby tools/ci/fallback-in-sync.rb
+      - name: Check the diff classifier, ci-gate and autosubmit
+        run: tools/ci/changes-test.sh && ruby tools/ci/gate_test.rb && tools/ci/autosubmit-test.sh
       # Every script stays executable in git: a .sh file or one that starts
       # with #! and is kept as 100644 fails where CI or a user runs it.
       - name: Scripts are executable
@@ -124,12 +151,24 @@ jobs:
         env:
           VEX_DAP_REQUIRED: ${{ matrix.cc == 'clang' && '1' || '' }}
           VEX_C_LIBS_REQUIRED: '1'
+          # The sanitized isolate runs (TestIsolateDeepValues) fail rather
+          # than skip where ASan must work.
+          VEX_ASAN_REQUIRED: ${{ matrix.cc == 'clang' && '1' || '' }}
       # Every diagnostic the compiler reports has a case in tests/errors.
       - name: Diagnostics coverage
         if: matrix.cc == 'clang'
         run: tools/diagnostics-coverage.sh
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   armv7:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: run programs (linux-armv7, qemu)
     runs-on: ubuntu-24.04
     # The job's cap (P9.19): 987 s with two programs at a time.
@@ -155,8 +194,17 @@ jobs:
         env:
           VEX_CFLAGS: -mthumb
         run: go test -count=1 ./tests -run 'TestExamples|TestQuitPrintsStacks' -target linux-armv7 -runner qemu-arm -parallel 2
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   windows:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: test (windows-latest, clang)
     runs-on: windows-latest
     timeout-minutes: 30
@@ -217,8 +265,17 @@ jobs:
         run: go test -count=1 -v ./tests -run 'TestProcessEverywhere|TestStartWhileReadingInput|TestExamples/process'
       - name: Run 100 random map programs against a model
         run: go test -count=1 ./tests -run TestMapOperations -maps 100
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   sanitizers:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: sanitizers (ubuntu, clang)
     runs-on: ubuntu-24.04
     env:
@@ -240,8 +297,17 @@ jobs:
         env:
           VEX_CFLAGS: -fsanitize=thread -g
         run: go test -count=1 -run 'TestExamples/(async|isolates|net_|mqtt_|http_|sqlite|storage)|TestNet' ./tests
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   macos:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: test (macos-latest, clang)
     runs-on: macos-latest
     timeout-minutes: 60
@@ -273,6 +339,13 @@ jobs:
       - name: Test the SQLite examples on their own
         if: ${{ !cancelled() && env.SQLITE_ALONE == '1' }}
         run: go test -count=1 -v -run '^TestExamples$/^sqlite' ./tests
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   # Decides whether the macOS job runs again on the Intel macOS pool: only
   # when the macos-latest job never got a runner (cancelled with no steps
@@ -283,8 +356,8 @@ jobs:
   # the jobs API decides instead.
   macos-gate:
     name: macOS fallback check
-    needs: macos
-    if: ${{ always() }}
+    needs: [changes, macos]
+    if: ${{ always() && needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -352,8 +425,17 @@ jobs:
       - name: Test the SQLite examples on their own
         if: ${{ !cancelled() && env.SQLITE_ALONE == '1' }}
         run: go test -count=1 -v -run '^TestExamples$/^sqlite' ./tests
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   microcontroller:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: microcontroller (qemu, renode)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -428,8 +510,17 @@ jobs:
           grep -qx '> temp' "$RUNNER_TEMP/console.txt"
           grep -qx '2[0-9]\.[0-9] C' "$RUNNER_TEMP/console.txt"
           grep -qx '[1-6]' "$RUNNER_TEMP/console.txt"
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   devices:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: devices (ubuntu, simulated)
     runs-on: ubuntu-24.04
     env:
@@ -443,8 +534,17 @@ jobs:
         run: sudo tools/devsim.sh >> "$GITHUB_ENV"
       - name: Test the device modules against them
         run: go test -count=1 -v -run 'TestDevices|Encoding' ./tests
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   fuzz:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: fuzz
     runs-on: ubuntu-24.04
     env:
@@ -479,6 +579,8 @@ jobs:
           path: tests/testdata/fuzz/**
 
   generated:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: generated programs
     runs-on: ubuntu-24.04
     env:
@@ -492,8 +594,17 @@ jobs:
         run: go test ./tests -run TestGeneratedPrograms -programs 200
       - name: Run 100 random map programs against a model
         run: go test ./tests -run TestMapOperations -maps 100
+      - name: Upload the output of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/test-artifacts
+          if-no-files-found: ignore
 
   vscode:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: VS Code extension
     runs-on: ubuntu-24.04
     defaults:
@@ -522,6 +633,8 @@ jobs:
           path: editors/vscode/*.vsix
 
   jetbrains:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: JetBrains plugin
     runs-on: ubuntu-24.04
     defaults:
@@ -548,3 +661,22 @@ jobs:
         with:
           name: vex-jetbrains
           path: editors/jetbrains/build/distributions/*.zip
+
+  # The one check branch protection requires. It passes only when every
+  # job above passed, or was skipped for a diff of docs only, or, for the
+  # macOS job, when it never got a runner and the Intel fallback passed
+  # (tools/ci/gate.rb).
+  ci-gate:
+    name: ci-gate
+    needs: [changes, test, armv7, windows, sanitizers, macos, macos-gate, macos-fallback, microcontroller, devices, fuzz, generated, vscode, jetbrains]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/ci
+      - name: Judge the run
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: ruby tools/ci/gate.rb

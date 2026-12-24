@@ -51,6 +51,24 @@ and the pull request shows the table before and after. See [bench/README.md](ben
 
 A change to the runtime, code generation or the collector also passes its tests under the sanitizers and under `VEX_GC_STRESS=1 VEX_GC_VERIFY=1`, as the sanitizers job in [.github/workflows/ci.yml](.github/workflows/ci.yml) does. A bug found by fuzzing or review gets its regression test in the same pull request: a minimized seed in `tests/testdata/fuzz/` or a case in `tests/run` or `tests/errors`.
 
+## How a pull request merges
+
+1. CI runs on every pull request. One check sums it up, `ci-gate`, and it is the check `main` requires. A pull request of docs only skips the heavy jobs and still gets a `ci-gate`.
+2. A pull request that needs review gets `needs audit`. The reviewer answers with `audit ok` or `changes requested`. `audit ok` applies to one head commit: new commits take it away again, put back `needs audit` and turn auto-merge off.
+3. Add `autosubmit` when it should merge. Once it has `audit ok` and not `do not merge`, auto-merge turns on, and GitHub merges it, with a merge commit, as soon as `ci-gate` passes. Removing `autosubmit`, or adding `do not merge`, turns auto-merge off again.
+4. A red from a test that is known to be flaky is never rerun until it turns green. The issue tracking that test is labelled `flaky`. A pull request held back only by it can be merged by a maintainer, by hand, with `ledger exempt` and a comment linking that issue.
+
+Other labels sort pull requests and issues: `area: runtime`, `area: gc`, `area: compiler`, `area: ci`, `area: editors`, `platform: windows`, `platform: android`, `platform: ios`, and `P0` or `P1` for the most urgent bugs.
+
+## Bots
+
+- **Labeler**: labels each pull request by the paths it changes (`.github/labeler.yml`), and adds `needs audit` when it is opened. `area: gc` is added by hand.
+- **Dependabot**: weekly updates of GitHub Actions, Go modules, the VS Code extension's npm packages and the JetBrains plugin's Gradle build, labelled `dependencies`: one pull request per ecosystem with all its updates, major ones included. Security updates come on their own.
+- **CodeQL**: analyzes the Go code and the C runtime and standard library every week and on each pull request; results are in the Security tab.
+- **Welcome**: a short note on a contributor's first issue and first pull request.
+- GitHub runs `pull_request_target` workflows only when the repository's Actions policy 39311 lists them (labeler, welcome, autosubmit and post-merge-ci). A new one is added to that policy by an admin, after audit.
+- Security: secret scanning blocks pushes that contain secrets, and vulnerabilities can be reported privately from the Security tab.
+
 ## Code style
 
 - Go code is formatted with `gofmt`, Vex code with `vex fmt`.
