@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,6 +43,35 @@ type lldb struct {
 	// The last lines lldb wrote that weren't replies, for error messages.
 	tailMu sync.Mutex
 	tail   []string
+
+	// The debuginfod servers taken out of lldb's environment, which the
+	// debugged program gets back; "" when none were.
+	debuginfod string
+}
+
+// The variable that names the debuginfod servers debuggers download
+// debug information from.
+const debuginfodVar = "DEBUGINFOD_URLS"
+
+// Returns [environ] without [debuginfodVar], and the value it had, unless
+// [keep] is set. lldb asks those servers about every library a program
+// loads, which adds seconds to each launch and more when one is slow;
+// Ubuntu sets the variable in every login shell.
+func lldbEnv(environ []string, keep bool) (env []string, removed string) {
+	if keep {
+		return environ, ""
+	}
+	for _, kv := range environ {
+		name, value, _ := strings.Cut(kv, "=")
+		if name == debuginfodVar || runtime.GOOS == "windows" && strings.EqualFold(name, debuginfodVar) {
+			if value != "" {
+				removed = value
+			}
+			continue
+		}
+		env = append(env, kv)
+	}
+	return env, removed
 }
 
 // The result of one command.
@@ -75,6 +105,9 @@ func startLLDB(path, dir string, trace *tracer) (*lldb, error) {
 	}
 	cmd := exec.Command(path, "--no-lldbinit", "--no-use-colors")
 	cmd.Dir = dir
+	keep := os.Getenv("VEX_DAP_DEBUGINFOD") == "1"
+	env, removed := lldbEnv(os.Environ(), keep)
+	cmd.Env = env
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -88,7 +121,15 @@ func startLLDB(path, dir string, trace *tracer) (*lldb, error) {
 		return nil, fmt.Errorf("can't start lldb: %v", err)
 	}
 	trace.log("vex", fmt.Sprintf("started %s, process %d", path, cmd.Process.Pid))
-	l := &lldb{cmd: cmd, stdin: stdin, trace: trace, pending: map[int]chan reply{}, done: make(chan struct{})}
+	switch {
+	case keep:
+		trace.log("vex", "debuginfod: on (VEX_DAP_DEBUGINFOD=1), "+debuginfodVar+"="+os.Getenv(debuginfodVar))
+	case removed != "":
+		trace.log("vex", "debuginfod: off for lldb, "+debuginfodVar+" left out (VEX_DAP_DEBUGINFOD=1 keeps it); the program still gets it")
+	default:
+		trace.log("vex", "debuginfod: off, "+debuginfodVar+" isn't set")
+	}
+	l := &lldb{cmd: cmd, stdin: stdin, trace: trace, pending: map[int]chan reply{}, done: make(chan struct{}), debuginfod: removed}
 	go l.readReplies(stdout)
 	fmt.Fprintf(stdin, "command script import %s\n", strconv.Quote(filepath.ToSlash(script)))
 	if _, err := l.callTimeout(30*time.Second, map[string]any{"cmd": "ping"}); err != nil {

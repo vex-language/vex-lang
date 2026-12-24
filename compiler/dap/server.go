@@ -374,6 +374,11 @@ func (s *session) handleConfigurationDone(m *message) {
 		}
 	}
 	req := map[string]any{"cmd": "launch", "args": args, "cwd": s.launch.Cwd, "env": env, "stdout": stdout, "stderr": stderr, "stopAtMain": s.launch.StopOnEntry}
+	if s.db.debuginfod != "" {
+		// lldb runs without it; the program gets it back where it gets
+		// lldb's environment.
+		req["inherited"] = map[string]string{debuginfodVar: s.db.debuginfod}
+	}
 	var st status
 	if err := s.db.call(req, &st); err != nil {
 		s.w.respond(m, nil, "can't start the program: "+err.Error())

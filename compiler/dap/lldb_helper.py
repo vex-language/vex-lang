@@ -90,7 +90,14 @@ def breakpoints_cmd(req):
 def launch_cmd(req):
     t = state["target"]
     info = lldb.SBLaunchInfo(req.get("args") or [])
-    env = ["%s=%s" % kv for kv in sorted((req.get("env") or {}).items())]
+    given = dict(req.get("env") or {})
+    # Variables taken out of lldb's own environment go back to the program
+    # where it inherits that environment, unless the launch sets them.
+    inherits = hasattr(info, "GetEnvironment") and info.GetEnvironment().GetNumValues() > 0
+    if inherits:
+        for k, v in (req.get("inherited") or {}).items():
+            given.setdefault(k, v)
+    env = ["%s=%s" % kv for kv in sorted(given.items())]
     if env:
         info.SetEnvironmentEntries(env, True)
     if req.get("cwd"):

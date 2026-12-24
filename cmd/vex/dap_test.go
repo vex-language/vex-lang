@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -434,4 +435,68 @@ func TestDAPPause(t *testing.T) {
 	c.ok("terminate", nil)
 	c.event("terminated")
 	c.ok("disconnect", nil)
+}
+
+// Checks that lldb runs without DEBUGINFOD_URLS unless
+// VEX_DAP_DEBUGINFOD=1 keeps it, and that the program's environment
+// doesn't change.
+func TestDAPDebuginfod(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the lldb wrapper is a shell script")
+	}
+	real, err := exec.LookPath("lldb")
+	if err != nil {
+		dapSkip(t, "no lldb to debug with")
+	}
+	// A closed port, so a debuginfod lookup fails at once.
+	const urls = "http://127.0.0.1:9"
+	path := writeFile(t, "import \"vex:os\"\n\nfn main() {\n    println(\"urls={os.env(\"DEBUGINFOD_URLS\") ?? \"-\"} probe={os.env(\"VEX_PROBE\") ?? \"-\"}\")\n}\n")
+	for _, keep := range []bool{false, true} {
+		t.Run(fmt.Sprintf("keep=%v", keep), func(t *testing.T) {
+			dir := t.TempDir()
+			envFile := filepath.Join(dir, "lldb-env")
+			wrapper := filepath.Join(dir, "lldb")
+			script := fmt.Sprintf("#!/bin/sh\nenv > %s\nexec %s \"$@\"\n", strconv.Quote(envFile), strconv.Quote(real))
+			if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("VEX_LLDB", wrapper)
+			t.Setenv("DEBUGINFOD_URLS", urls)
+			t.Setenv("VEX_PROBE", "inherited")
+			if keep {
+				t.Setenv("VEX_DAP_DEBUGINFOD", "1")
+			} else {
+				t.Setenv("VEX_DAP_DEBUGINFOD", "")
+			}
+			c := newDAPClient(t)
+			c.ok("initialize", map[string]any{"adapterID": "vex"})
+			if r := c.request("launch", map[string]any{"program": path}); r["success"] != true {
+				dapSkip(t, "lldb can't debug here: %v", r["message"])
+			}
+			c.event("initialized")
+			if r := c.request("configurationDone", nil); r["success"] != true {
+				dapSkip(t, "lldb can't run the program here: %v", r["message"])
+			}
+			c.event("terminated")
+			c.ok("disconnect", nil)
+
+			data, err := os.ReadFile(envFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			has := strings.Contains("\n"+string(data), "\nDEBUGINFOD_URLS="+urls+"\n")
+			if has != keep {
+				t.Errorf("lldb's environment has DEBUGINFOD_URLS: %v, want %v", has, keep)
+			}
+			c.mu.Lock()
+			out := c.output.String()
+			c.mu.Unlock()
+			// The program's environment is as it was without the change:
+			// DEBUGINFOD_URLS where it inherits lldb's variables at all.
+			inherits := strings.Contains(out, "probe=inherited")
+			if gets := strings.Contains(out, "urls="+urls); gets != inherits {
+				t.Errorf("the program got DEBUGINFOD_URLS: %v, other variables: %v (output %q)", gets, inherits, out)
+			}
+		})
+	}
 }
