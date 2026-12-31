@@ -1,0 +1,7 @@
+// An imported module's generic extension types and Codable methods are
+// checked like the root's.
+import "shapes"
+
+fn main() {
+    println(shapes.Box(item: 1).item)
+}

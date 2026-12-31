@@ -1,0 +1,15 @@
+import "vex:json"
+
+pub extension type Ord<T>(value: T): Comparable {}
+
+pub extension type Loop<T>(all: Loop<T>) {}
+
+pub struct Box<T: Codable>: Codable {
+    pub item: T
+    fn encode() -> int => 1
+}
+
+// error: 3:34: 'value' is T, which can't be ordered, so Ord can't be Comparable
+// error: 5:33: struct 'Loop<T>' contains itself through field 'all', so it could never be created
+// error: 5:33: extension type 'Loop' wraps itself, so it could never be created
+// error: 9:8: encode must take no parameters and return json.Json, so JSON can use it
