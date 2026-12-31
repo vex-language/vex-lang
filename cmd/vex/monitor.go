@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/vex-language/vex-lang/compiler/panics"
 )
 
 // More about `vex monitor`, for `vex help monitor`.
@@ -141,8 +143,11 @@ func monitorPort(p serialPort, in io.Reader, out io.Writer, stop <-chan os.Signa
 	quit := make(chan error, 2)
 	done := make(chan struct{})
 	reading := make(chan struct{})
-	go func() {
+	crash := make(chan *panics.Worker, 2)
+	report := func(w *panics.Worker) { crash <- w }
+	panics.Go(report, func() {
 		defer close(reading)
+		panics.Plant("monitor-read")
 		buf := make([]byte, 4096)
 		for {
 			select {
@@ -159,8 +164,9 @@ func monitorPort(p serialPort, in io.Reader, out io.Writer, stop <-chan os.Signa
 				return
 			}
 		}
-	}()
-	go func() {
+	})
+	panics.Go(report, func() {
+		panics.Plant("monitor-write")
 		buf := make([]byte, 256)
 		for {
 			n, err := in.Read(buf)
@@ -183,14 +189,23 @@ func monitorPort(p serialPort, in io.Reader, out io.Writer, stop <-chan os.Signa
 				return
 			}
 		}
-	}()
+	})
 	var err error
+	var crashed *panics.Worker
 	select {
 	case err = <-quit:
 	case <-stop:
+	case crashed = <-crash:
 	}
 	close(done)
 	<-reading
+	if crashed == nil {
+		select {
+		case crashed = <-crash:
+		default:
+		}
+	}
+	panics.Rethrow([]*panics.Worker{crashed})
 	return err
 }
 

@@ -178,9 +178,14 @@ func (c *checker) rawLiteral(v ast.Expr, t Type) any {
 	var val any
 	switch x := v.(type) {
 	case *ast.IntLit:
-		val = c.fold(x, Int)
+		if val = c.fold(x, Int); val == nil && t == Int {
+			c.expr(x, Int) // reports the number as too big
+			return nil
+		}
 	case *ast.UnaryExpr:
-		if _, ok := x.X.(*ast.IntLit); ok && x.Op == lexer.Minus {
+		if IsMinInt(x) {
+			val = int64(math.MinInt64)
+		} else if _, ok := x.X.(*ast.IntLit); ok && x.Op == lexer.Minus {
 			if n, ok := c.fold(x.X, Int).(int64); ok {
 				val = -n
 			}
@@ -370,16 +375,21 @@ func (c *checker) caseCall(e *ast.CallExpr, en *Enum, name *ast.Ident, written s
 }
 
 // Returns the struct or enum the context expects for `.name`: [want], or
-// the type inside it when [want] is optional. Reports an error if there is
+// the type inside it when [want] is optional. A generic interface is
+// resolved by [checker.implicitConformer]. Reports an error if there is
 // none.
 func (c *checker) implicitOwner(im *ast.ImplicitMember, want Type) Type {
 	t := want
 	if o, ok := t.(*Optional); ok {
 		t = o.Elem
 	}
-	switch t.(type) {
+	switch t := t.(type) {
 	case *Enum, *Struct:
 		return t
+	case *Interface:
+		if t.generic != nil {
+			return c.implicitConformer(im, t)
+		}
 	}
 	if want != nil && want != Invalid {
 		c.errorAt(im, "", "'.%s' needs an enum or struct here, but %s is expected", im.Name.Name, want)

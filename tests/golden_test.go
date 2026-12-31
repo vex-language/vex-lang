@@ -125,6 +125,9 @@ func threadStacksWithin(pid int, total time.Duration) string {
 	var notes []string
 	for try := 1; try <= 2; try++ {
 		limit := tryLimit(total, try, time.Since(began))
+		if testTryLimits != nil {
+			limit = testTryLimits[try-1]
+		}
 		if limit <= 0 {
 			break
 		}
@@ -141,12 +144,29 @@ func threadStacksWithin(pid int, total time.Duration) string {
 	return strings.Join(notes, "") + fmt.Sprintf("the sampler was killed on every try (%d); no stacks\n", len(notes))
 }
 
+// A command that tests run in place of the stack sampler, or nil for the
+// real one (sample on macOS, gdb on Linux).
+var testSampler []string
+
+// Fixed limits that tests give each try in place of [tryLimit]'s share of
+// the total, or nil, so how many tries run doesn't depend on how long a
+// slow runner takes to kill the first.
+var testTryLimits []time.Duration
+
 // Takes the stacks of [pid] once, within [limit]. Reports whether the
 // sampler was killed at the limit.
 func sampleOnce(pid int, limit time.Duration) (string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	killed := func() bool { return errors.Is(ctx.Err(), context.DeadlineExceeded) }
+	if testSampler != nil {
+		cmd := exec.CommandContext(ctx, testSampler[0], testSampler[1:]...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Sprintf("%s: %v\n%s", cmd.Path, err, out), killed()
+		}
+		return string(out), false
+	}
 	if runtime.GOOS == "darwin" {
 		// sample keeps a copy of its report unless told where to write it.
 		f, err := os.CreateTemp("", "vex-sample-*.txt")
@@ -210,6 +230,12 @@ func compileProgram(path string) (string, cc.Options, error) {
 // Like [compileProgram], for the system [t], or the host for the zero
 // value.
 func compileFor(path string, t cc.Target) (string, cc.Options, error) {
+	return compileTraces(path, t, true)
+}
+
+// Like [compileFor], with stack traces on as `vex run` and `vex test`
+// build, or off as `vex build` does without --traces.
+func compileTraces(path string, t cc.Target, traces bool) (string, cc.Options, error) {
 	prog, err := modules.LoadWith(path, modules.Options{Target: t})
 	if err != nil {
 		return "", cc.Options{}, err
@@ -218,7 +244,7 @@ func compileFor(path string, t cc.Target) (string, cc.Options, error) {
 	if err != nil {
 		return "", cc.Options{}, err
 	}
-	split := codegen.GenerateUnits(info, filepath.Base(path), codegen.Options{Traces: true})
+	split := codegen.GenerateUnits(info, filepath.Base(path), codegen.Options{Traces: traces})
 	opts := prog.CCOptions()
 	opts.Split = units(split)
 	return split.Join(""), opts, nil
@@ -246,18 +272,11 @@ func projects(glob string) []string {
 
 var stressComment = regexp.MustCompile(`(?m)^// stress: (\d+)$`)
 
-// Marks a program whose plain run measures the collector's own timing or
-// counts, which a VEX_GC_STRESS set for the whole suite would change: that
-// run clears VEX_GC_STRESS and VEX_GC_VERIFY, and the stress run follows.
-var unstressedComment = regexp.MustCompile(`(?m)^// unstressed$`)
-
-// Returns the environment of the plain run of the program at [path].
-func plainEnv(path string) []string {
-	src, _ := os.ReadFile(path)
-	if unstressedComment.Match(src) {
-		return []string{"VEX_GC_STRESS=0", "VEX_GC_VERIFY=0"}
-	}
-	return nil
+// Returns the environment of a run that isn't about the collector. A
+// VEX_GC_STRESS or VEX_GC_VERIFY set for the whole suite would otherwise
+// slow it past its time limit or change what it prints.
+func plainEnv() []string {
+	return []string{"VEX_GC_STRESS=0", "VEX_GC_VERIFY=0"}
 }
 
 // Returns how often the program at [path] collects under GC stress: on
@@ -362,7 +381,7 @@ func TestExamples(t *testing.T) {
 				t.Fatal(err)
 			}
 			in, _ := os.ReadFile(base + ".in")
-			got, stderr, err := runProgram(exe, in, plainEnv(path))
+			got, stderr, err := runProgram(exe, in, plainEnv())
 			if err != nil {
 				t.Fatalf("%v\n%s", err, stderr)
 			}
@@ -389,7 +408,7 @@ func TestExamples(t *testing.T) {
 				t.Fatalf("missing expected output; run go test ./tests -update")
 			}
 			if !bytes.Equal(got, want) {
-				reportDiff(t, fmt.Sprintf("output differs from %s", filepath.Base(out)), got, want, nil)
+				reportDiff(t, fmt.Sprintf("output differs from %s", filepath.Base(out)), got, want, stderr)
 			}
 			// NAME.err, when present, holds what the program writes to
 			// standard error.

@@ -6,16 +6,17 @@ package lsp
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime/debug"
 	"sort"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/diag"
+	"github.com/vex-language/vex-lang/compiler/panics"
 )
 
 // Choices for a [Server].
@@ -78,8 +79,16 @@ func Serve(in io.Reader, out io.Writer, opts Options) error {
 func (s *server) run() error {
 	msgs := make(chan *message, 64)
 	errc := make(chan error, 1)
-	go func() {
+	panics.Go(func(w *panics.Worker) {
+		msg := w.Report(s.opts.Version)
+		for _, method := range []string{"window/showMessage", "window/logMessage"} {
+			s.out.notify(method, map[string]any{"type": 1, "message": msg})
+		}
+		errc <- errors.New(msg)
+		close(msgs)
+	}, func() {
 		for {
+			panics.Plant("lsp-reader")
 			m, err := s.in.read()
 			if err != nil {
 				if _, ok := err.(*rpcError); ok {
@@ -92,7 +101,7 @@ func (s *server) run() error {
 			}
 			msgs <- m
 		}
-	}()
+	})
 	for m := range msgs {
 		if m.Method == "exit" {
 			if s.shutdown {
@@ -123,7 +132,7 @@ func (s *server) run() error {
 func (s *server) refreshSafely() {
 	defer func() {
 		if r := recover(); r != nil {
-			s.out.notify("window/logMessage", map[string]any{"type": 1, "message": fmt.Sprintf("internal error: %v\n%s", r, debug.Stack())})
+			s.out.notify("window/logMessage", map[string]any{"type": 1, "message": panics.From(r).Report(s.opts.Version)})
 		}
 	}()
 	s.refreshAll()
@@ -134,7 +143,7 @@ func (s *server) refreshSafely() {
 func (s *server) handle(m *message) {
 	defer func() {
 		if r := recover(); r != nil {
-			msg := fmt.Sprintf("internal error: %v\n%s", r, debug.Stack())
+			msg := panics.From(r).Report(s.opts.Version)
 			if m.ID != nil {
 				s.out.respond(m.ID, nil, &rpcError{Code: codeInternalError, Message: msg})
 			} else {

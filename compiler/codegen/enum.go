@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
@@ -290,6 +291,9 @@ func rawLit(v any) string {
 	if s, ok := v.(string); ok {
 		return "VX_LIT(" + cQuote(s) + ")"
 	}
+	if v == int64(math.MinInt64) {
+		return "INT64_MIN" // its digits alone overflow a C literal
+	}
 	return fmt.Sprintf("INT64_C(%d)", v)
 }
 
@@ -316,7 +320,12 @@ func (g *gen) rawValueFunc(e *types.Enum) string {
 		for _, cs := range e.Cases {
 			fmt.Fprintf(&b, "case %d: return %s; ", cs.Index, rawLit(cs.Raw))
 		}
-		fmt.Fprintf(&b, "} return %s;", rawLit(e.Cases[0].Raw))
+		// An enum with no cases has no values, so no raw value to fall back on.
+		if len(e.Cases) == 0 {
+			b.WriteString("} " + zeroReturn(e.Raw))
+		} else {
+			fmt.Fprintf(&b, "} return %s;", rawLit(e.Cases[0].Raw))
+		}
 		return b.String()
 	})
 }

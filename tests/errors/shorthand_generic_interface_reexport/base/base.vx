@@ -1,0 +1,7 @@
+/// A value that may change with a control's state.
+pub interface StateValue<T> {}
+
+/// A color.
+pub enum Color: StateValue<Color> {
+    blue
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/vex-language/vex-lang/compiler/cc"
 	"github.com/vex-language/vex-lang/compiler/diag"
 	"github.com/vex-language/vex-lang/compiler/modules"
+	"github.com/vex-language/vex-lang/compiler/panics"
 )
 
 // More about `vex deploy`, for `vex help deploy`.
@@ -326,15 +327,25 @@ func runRemote(cmd *exec.Cmd, stop <-chan os.Signal, kill func(os.Signal) *exec.
 		return exitError
 	}
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	crash := make(chan *panics.Worker, 2)
+	report := func(w *panics.Worker) { crash <- w }
+	panics.Go(report, func() {
+		panics.Plant("deploy-wait")
+		done <- cmd.Wait()
+	})
 	var caught os.Signal
 	var killed chan struct{}
 	for {
 		select {
+		case w := <-crash:
+			cmd.Process.Kill()
+			panic(w)
 		case err := <-done:
 			if killed != nil {
 				select {
 				case <-killed:
+				case w := <-crash:
+					panic(w)
 				case <-time.After(10 * time.Second):
 				}
 			}
@@ -359,12 +370,14 @@ func runRemote(cmd *exec.Cmd, stop <-chan os.Signal, kill func(os.Signal) *exec.
 			}
 			caught = sig
 			killed = make(chan struct{})
-			go func() {
-				defer close(killed)
+			over := killed
+			panics.Go(report, func() {
+				panics.Plant("deploy-kill")
 				k := kill(sig)
 				k.Stdout, k.Stderr = io.Discard, io.Discard
 				k.Run()
-			}()
+				close(over)
+			})
 		}
 	}
 }

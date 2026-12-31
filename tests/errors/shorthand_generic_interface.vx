@@ -1,0 +1,40 @@
+// Mistakes with `.name` where a generic interface is expected.
+interface StateValue<T> {}
+
+enum Color: StateValue<Color> {
+    blue
+    navy
+}
+
+enum Theme: StateValue<Color> {
+    blue
+    dim
+}
+
+enum Left: Pair<Left, Right> { on }
+
+enum Right: Pair<Left, Right> { on }
+
+interface Pair<A, B> {}
+
+fn background(color: StateValue<Color>) {}
+
+fn number(value: StateValue<int>) {}
+
+fn pair(value: Pair<Left, Right>) {}
+
+fn main() {
+    background(color: .blue)
+    background(color: .dim)
+    background(color: .gren)
+    number(value: .blue)
+    pair(value: .on)
+    pair(value: .off)
+}
+
+// error: 27:23: '.blue' is ambiguous here: Color and Theme implement StateValue<Color> and each has it
+// error: 28:23: '.dim' isn't found through StateValue<Color>, which only looks in its type arguments
+// error: 29:24: Color has no case or static member 'gren'
+// error: 30:19: '.blue' needs an enum or struct here, but StateValue<int> is expected
+// error: 31:17: '.on' is ambiguous here: Left and Right implement Pair<Left, Right> and each has it
+// error: 32:17: can't tell which type '.off' belongs to in Pair<Left, Right>

@@ -1,0 +1,7 @@
+pub struct Keyed {
+    pub n: int
+}
+
+pub struct Hashed: Hashable {
+    pub n: int
+}

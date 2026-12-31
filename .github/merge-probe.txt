@@ -1,0 +1,1 @@
+The live proof of post-merge-ci.yml (P2.21): this file arrives in a merge made with the workflow token.

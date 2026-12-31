@@ -46,7 +46,7 @@ var (
 )
 
 // Returns the folder of the Android NDK: `$ANDROID_NDK_HOME`, else
-// `$ANDROID_NDK_ROOT`, else the newest version in the ndk folder of the
+// `$ANDROID_NDK_ROOT`, else the [PreferredNDK] in the ndk folder of the
 // Android SDK named by `$ANDROID_HOME` or `$ANDROID_SDK_ROOT`, or of the
 // one Android Studio installs. Returns "" when there is none.
 func FindNDK() string {
@@ -57,7 +57,7 @@ func FindNDK() string {
 	}
 	sdks := AndroidSDKs()
 	for _, sdk := range sdks {
-		if dir := NewestNDK(sdk); dir != "" {
+		if dir := sdkNDK(sdk); dir != "" {
 			return dir
 		}
 	}
@@ -97,26 +97,61 @@ func defaultAndroidSDK() string {
 	return filepath.Join(home, "Android", "Sdk")
 }
 
-// Returns the newest NDK in the Android SDK folder [sdk], such as
-// <sdk>/ndk/30.0.16248370, or "" when it has none.
-func NewestNDK(sdk string) string {
-	entries, _ := os.ReadDir(filepath.Join(sdk, "ndk"))
-	newest := ""
+// Returns the folder of the [PreferredNDK] in the Android SDK folder [sdk],
+// such as <sdk>/ndk/30.0.16248370, or "" when it has none.
+func sdkNDK(sdk string) string {
+	dir := filepath.Join(sdk, "ndk")
+	entries, _ := os.ReadDir(dir)
+	var names []string
 	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() && name[0] >= '0' && name[0] <= '9' && (newest == "" || compareDotted(name, newest) > 0) {
-			newest = name
+		if e.IsDir() {
+			names = append(names, e.Name())
 		}
 	}
-	if newest == "" {
+	name := PreferredNDK(names, func(name string) string {
+		text, _ := os.ReadFile(filepath.Join(dir, name, "source.properties"))
+		return PackageRevision(text)
+	})
+	if name == "" {
 		return ""
 	}
-	return filepath.Join(sdk, "ndk", newest)
+	return filepath.Join(dir, name)
+}
+
+// Returns which of [names], the folders of an SDK's ndk folder, to build
+// with: the newest stable version, else the newest pre-release, or "" when
+// none is a version. [revision] returns the Pkg.Revision of a folder, which
+// marks a pre-release with a suffix such as -beta1.
+func PreferredNDK(names []string, revision func(name string) string) string {
+	best, bestStable := "", false
+	for _, name := range names {
+		if name == "" || name[0] < '0' || name[0] > '9' {
+			continue
+		}
+		stable := !strings.Contains(name, "-") && !strings.Contains(revision(name), "-")
+		if best == "" || stable && !bestStable || stable == bestStable && compareDotted(name, best) > 0 {
+			best, bestStable = name, stable
+		}
+	}
+	return best
+}
+
+// Returns the Pkg.Revision in [properties], the source.properties of an
+// Android SDK package, or "".
+func PackageRevision(properties []byte) string {
+	for _, line := range strings.Split(string(properties), "\n") {
+		if key, v, ok := strings.Cut(line, "="); ok && strings.TrimSpace(key) == "Pkg.Revision" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 // Compares dotted version numbers such as 27.2.12479018 and 30.0.1,
-// returning -1, 0 or 1.
+// ignoring a suffix such as -beta1, and returns -1, 0 or 1.
 func compareDotted(a, b string) int {
+	a, _, _ = strings.Cut(a, "-")
+	b, _, _ = strings.Cut(b, "-")
 	x, y := strings.Split(a, "."), strings.Split(b, ".")
 	for i := 0; i < max(len(x), len(y)); i++ {
 		var m, n int
@@ -162,13 +197,22 @@ func NDKClang(ndk string) string {
 // Returns the clang of the Android NDK, or an error naming where it was
 // looked for.
 func androidCompiler(t Target) (string, error) {
+	for _, key := range []string{"ANDROID_NDK_HOME", "ANDROID_NDK_ROOT"} {
+		dir := getenv(key)
+		if isDir(dir) {
+			break
+		}
+		if dir != "" {
+			fmt.Fprintf(os.Stderr, "vex: warning: $%s is %s, which doesn't exist\n", key, dir)
+		}
+	}
 	ndk := FindNDK()
 	if ndk == "" {
 		return "", fmt.Errorf("building for %s needs the Android NDK; install it in Android Studio (SDK Manager > SDK Tools > NDK (Side by side)), or name its folder with $ANDROID_NDK_HOME or $ANDROID_NDK_ROOT (vex also looks in $ANDROID_HOME/ndk and %s)", t, filepath.Join(defaultAndroidSDKLabel(), "ndk"))
 	}
 	clang := NDKClang(ndk)
 	if clang == "" {
-		return "", fmt.Errorf("the Android NDK at %s has no clang in toolchains/llvm/prebuilt; install a newer NDK", ndk)
+		return "", fmt.Errorf("the Android NDK at %s is incomplete: it has no clang in toolchains/llvm/prebuilt; reinstall that version (SDK Manager > SDK Tools > NDK (Side by side)), or name a complete NDK with $ANDROID_NDK_HOME", ndk)
 	}
 	return clang, nil
 }

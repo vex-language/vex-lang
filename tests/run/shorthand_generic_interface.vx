@@ -1,0 +1,112 @@
+interface StateValue<T> {
+    fn resolve(pressed: bool) -> T
+}
+
+enum Color: StateValue<Color> {
+    blue
+    navy
+    red
+
+    static let accent = Color.red
+    static fn warm(deep: bool = false) -> Color => if deep { .red } else { .blue }
+
+    fn resolve(pressed: bool) -> Color => self
+}
+
+struct Tint: StateValue<Tint> {
+    alpha: int
+
+    static let soft = Tint(alpha: 40)
+    static fn of(a: int) -> Tint => Tint(alpha: a)
+
+    fn resolve(pressed: bool) -> Tint => self
+}
+
+struct ByState<T>: StateValue<T> {
+    normal: T
+    pressed: T? = nil
+
+    fn resolve(pressed: bool) -> T {
+        if pressed {
+            return self.pressed ?? normal
+        }
+        return normal
+    }
+}
+
+interface Themed<T>: StateValue<T> {}
+
+struct Fixed<T>: Themed<T> {
+    value: T
+
+    static fn of(value: T) -> Fixed<T> => Fixed(value)
+
+    fn resolve(pressed: bool) -> T => value
+}
+
+enum Choice<T>: StateValue<T> {
+    one(value: T)
+
+    fn resolve(pressed: bool) -> T => match self {
+        one(v) => v
+    }
+}
+
+struct Size: StateValue<Size> {
+    points = 0
+
+    static let large = Size(points: 20)
+
+    fn resolve(pressed: bool) -> Size => self
+}
+
+fn wrap<T>(value: T) -> ByState<T> => ByState(value)
+
+fn size(value: StateValue<Size>) {
+    println(value.resolve(pressed: false).points)
+}
+
+struct Box {
+    fill: StateValue<Color>
+    edge: StateValue<Color>? = nil
+}
+
+fn background(color: StateValue<Color>) {
+    println(color.resolve(pressed: false), color.resolve(pressed: true))
+}
+
+fn tint(value: StateValue<Tint>) {
+    println(value.resolve(pressed: false).alpha, value.resolve(pressed: true).alpha)
+}
+
+fn pick() -> StateValue<Color> => .navy
+
+fn main() {
+    background(color: .blue)
+    background(color: .accent)
+    background(color: .warm(deep: true))
+    background(color: ByState(.blue, pressed: .navy))
+    background(color: ByState(.accent))
+    tint(value: .soft)
+    tint(value: ByState(.of(a: 1), pressed: .soft))
+
+    let typed: StateValue<Color> = ByState(.navy, pressed: .warm())
+    println(typed.resolve(pressed: false), typed.resolve(pressed: true))
+
+    let box = Box(fill: .red, edge: ByState(.navy, pressed: .blue))
+    println(box.fill.resolve(pressed: false), box.edge?.resolve(pressed: true))
+
+    let all: [StateValue<Color>] = [.blue, ByState(.navy)]
+    for value in all {
+        println(value.resolve(pressed: false))
+    }
+    println(pick().resolve(pressed: false))
+
+    background(color: Fixed(.navy))
+    background(color: Fixed.of(.warm()))
+    background(color: Choice.one(value: .accent))
+    background(color: wrap(.navy))
+    background(color: if box.edge == nil { .red } else { ByState(.blue, pressed: .red) })
+    size(value: .large)
+    size(value: ByState(.large))
+}

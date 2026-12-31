@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -394,6 +395,15 @@ func TestLedgerOpensOnceThenComments(t *testing.T) {
 	out, _ = Keep(GroupRecords([]Record{crash("macos-arm64")}), nil, is)
 	if len(is.list) != 1 || out[0].Action != "reopened, commented" || !is.list[0].open || len(is.list[0].comments) != 1 {
 		t.Fatalf("out %+v issues %+v", out, is.list)
+	}
+}
+
+// A run whose lanes were all skipped uploads nothing, so the folder of
+// downloaded records is never made.
+func TestLedgerAcceptsNoRecordsFolder(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "records")
+	if err := ledgerCmd([]string{"-dry", "-records", missing, "-known", "known.txt"}); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("enum Result<A>{fn A()-> [A]=>0 fn A(A:A,A:A)->[A]=>[]}fn A0(A:A)->A00000<A00>{0[Result<A>]}")

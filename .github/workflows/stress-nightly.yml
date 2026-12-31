@@ -22,16 +22,22 @@ env:
 
 jobs:
   asan:
-    name: ASan and UBSan (ubuntu-24.04, clang)
-    runs-on: ubuntu-24.04
+    name: ASan and UBSan (${{ matrix.os }}, clang)
+    strategy:
+      fail-fast: false
+      matrix:
+        # arm64 too (P9.45): a memory bug in GC stress and verify can show
+        # on one processor only, and no other lane runs ASan on arm64.
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 240
     env:
       CC: clang
       VEX_CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
       ASAN_OPTIONS: detect_stack_use_after_return=0:detect_leaks=0
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - name: Install OpenSSL headers for vex:crypto
@@ -45,16 +51,16 @@ jobs:
       - name: Record the duration
         if: always()
         run: |
-          echo "asan test step: $(( $(date +%s) - STARTED )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "asan test step on ${{ matrix.os }}: $(( $(date +%s) - STARTED )) s" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload the log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: asan-log
+          name: asan-log-${{ matrix.os }}
           path: stress.log
       - name: Upload the output of failed tests
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: test-output-${{ github.job }}-${{ strategy.job-index }}
           path: ${{ github.workspace }}/test-artifacts
@@ -69,8 +75,8 @@ jobs:
       VEX_CFLAGS: -fsanitize=thread -g
       ASAN_OPTIONS: detect_stack_use_after_return=0:detect_leaks=0
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - name: Install OpenSSL headers for vex:crypto
@@ -87,13 +93,13 @@ jobs:
           echo "tsan test step: $(( $(date +%s) - STARTED )) s" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload the log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: tsan-log
           path: stress.log
       - name: Upload the output of failed tests
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: test-output-${{ github.job }}-${{ strategy.job-index }}
           path: ${{ github.workspace }}/test-artifacts
@@ -112,8 +118,8 @@ jobs:
       VEX_GC_STRESS: "1"
       VEX_GC_VERIFY: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - name: Install OpenSSL headers for vex:crypto, and SQLite and libcurl for examples/c, and Mosquitto for vex:mqtt
@@ -130,13 +136,13 @@ jobs:
           echo "gc-stress test step on ${{ matrix.os }}: $(( $(date +%s) - STARTED )) s" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload the log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: gc-stress-log-${{ matrix.os }}
           path: stress.log
       - name: Upload the output of failed tests
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: test-output-${{ github.job }}-${{ strategy.job-index }}
           path: ${{ github.workspace }}/test-artifacts

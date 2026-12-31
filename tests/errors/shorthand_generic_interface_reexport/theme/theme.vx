@@ -1,0 +1,6 @@
+import "../base"
+
+/// A theme's colors.
+pub enum Theme: base.StateValue<base.Color> {
+    blue
+}

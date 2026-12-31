@@ -2,8 +2,6 @@ package types
 
 import (
 	"fmt"
-	"maps"
-	"slices"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
 )
@@ -58,9 +56,11 @@ func decodeMethod(ms []*Func, self Type) *Func {
 // the generated ones.
 func (c *checker) checkCodableMethods(self Type, methods []*Func) {
 	if m := memberOf(methods, "encode", ast.Method); m != nil && encodeMethod(methods) == nil {
+		defer c.enter(m.Decl)()
 		c.errorAt(m.Decl.Name, "write fn encode() -> json.Json", "encode must take no parameters and return json.Json, so JSON can use it")
 	}
 	if m := memberOf(methods, "decode", ast.Method); m != nil && decodeMethod(methods, self) == nil {
+		defer c.enter(m.Decl)()
 		c.errorAt(m.Decl.Name, fmt.Sprintf("write static fn decode(value: json.Json) throws(json.JsonError) -> %s", self),
 			"decode must be static, take a json.Json and throw json.JsonError, so JSON can use it")
 	}
@@ -112,26 +112,17 @@ func codableHint(t Type) string {
 // Checks the structs and enums that list `Codable`: their fields must be
 // Codable too. Generic types are checked on their templates.
 func (c *checker) checkCodable() {
-	structs := c.info.Structs
-	for _, name := range slices.Sorted(maps.Keys(c.genStructs)) {
-		if t := c.genStructs[name].tmpl; t != nil {
-			structs = append(structs, t)
-		}
-	}
+	structs, enums := c.withTemplates()
 	for _, s := range structs {
 		if s == c.info.Error || s.generic != nil && !s.abstract || !s.Codable() {
 			continue
 		}
+		back := c.enter(s.Decl)
 		c.checkCodableFields(s.Decl.Name.Name, s.Fields, s.EncodeMethod() != nil && s.DecodeMethod() != nil)
 		if s.generic == nil {
 			c.checkCodableMethods(s, s.Methods)
 		}
-	}
-	enums := c.info.Enums
-	for _, name := range slices.Sorted(maps.Keys(c.genEnums)) {
-		if t := c.genEnums[name].tmpl; t != nil {
-			enums = append(enums, t)
-		}
+		back()
 	}
 	for _, e := range enums {
 		if e.generic != nil && !e.abstract || !e.Codable() {
@@ -141,10 +132,12 @@ func (c *checker) checkCodable() {
 		for _, cs := range e.Cases {
 			fields = append(fields, cs.Fields...)
 		}
+		back := c.enter(e.Decl)
 		c.checkCodableFields(e.Decl.Name.Name, fields, e.EncodeMethod() != nil && e.DecodeMethod() != nil)
 		if e.generic == nil {
 			c.checkCodableMethods(e, e.Methods)
 		}
+		back()
 	}
 }
 

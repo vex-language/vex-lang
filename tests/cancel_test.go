@@ -31,14 +31,14 @@ func TestCancelManyIsFast(t *testing.T) {
 	}
 	start := time.Now()
 	cmd := exec.Command(exe)
-	cmd.Env = append(os.Environ(), "COUNT=100000")
+	cmd.Env = append(append(os.Environ(), plainEnv()...), "COUNT=100000")
 	out, err := output(cmd)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	want := "100000 timers cancelled\n10000 tasks\n10000 tasks cancelled 0 left\n"
 	if string(out) != want {
-		t.Errorf("got\n%s\nwant\n%s", out, want)
+		reportDiff(t, "output differs", out, []byte(want), nil)
 	}
 	if took := time.Since(start); took > 30*time.Second {
 		t.Errorf("took %v", took)

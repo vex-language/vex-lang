@@ -1,6 +1,7 @@
 package cc
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -61,6 +62,17 @@ func TestFindNDK(t *testing.T) {
 	_, err := androidCompiler(Target{OS: "android", Arch: "arm64"})
 	if err == nil || !strings.Contains(err.Error(), "needs the Android NDK") || !strings.Contains(err.Error(), "$ANDROID_NDK_HOME") || !strings.Contains(err.Error(), "$ANDROID_HOME/ndk") {
 		t.Errorf("no NDK: error %v", err)
+	}
+}
+
+func TestCompareDotted(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want int
+	}{{"27.0.1", "9.1", 1}, {"26.1", "26.1.0", 0}, {"25.2.9519653", "26.1.10909125", -1}, {"29.0.1-rc1", "29.0.0", 1}} {
+		if got := compareDotted(c.a, c.b); got != c.want {
+			t.Errorf("compareDotted(%q, %q) = %d, want %d", c.a, c.b, got, c.want)
+		}
 	}
 }
 
@@ -192,5 +204,76 @@ func TestLogcatTag(t *testing.T) {
 	}
 	if got := (Options{Target: android, Output: Archive}).HostLinkArgs(); !slices.Contains(got, "-llog") {
 		t.Errorf("HostLinkArgs() = %v, want -llog", got)
+	}
+}
+
+// Makes an NDK folder [name] under [sdk]/ndk with the revision [revision],
+// and with a clang when [clang] is set.
+func fakeNDK(t *testing.T, sdk, name, revision string, clang bool) string {
+	t.Helper()
+	ndk := filepath.Join(sdk, "ndk", name)
+	mkdirs(t, ndk, "toolchains/llvm/prebuilt/darwin-x86_64/bin")
+	if err := os.WriteFile(filepath.Join(ndk, "source.properties"), []byte("Pkg.Desc = Android NDK\nPkg.Revision = "+revision+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if clang {
+		if err := os.WriteFile(filepath.Join(ndk, "toolchains", "llvm", "prebuilt", "darwin-x86_64", "bin", "clang"), nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ndk
+}
+
+// A stable NDK wins over a newer beta, which is used only when alone, and
+// $ANDROID_NDK_HOME wins over both.
+func TestFindNDKPrefersStable(t *testing.T) {
+	sdk := t.TempDir()
+	fakeAndroidEnv(t, map[string]string{"ANDROID_HOME": sdk}, t.TempDir())
+	beta := fakeNDK(t, sdk, "29.0.13113456", "29.0.13113456-beta1", true)
+	if got := FindNDK(); got != beta {
+		t.Errorf("only a beta: got %q, want %q", got, beta)
+	}
+	stable := fakeNDK(t, sdk, "27.2.12479018", "27.2.12479018", true)
+	fakeNDK(t, sdk, "26.1.10909125", "26.1.10909125", true)
+	if got := FindNDK(); got != stable {
+		t.Errorf("stable and beta: got %q, want %q", got, stable)
+	}
+	fakeAndroidEnv(t, map[string]string{"ANDROID_HOME": sdk, "ANDROID_NDK_HOME": beta}, t.TempDir())
+	if got := FindNDK(); got != beta {
+		t.Errorf("pinned: got %q, want %q", got, beta)
+	}
+}
+
+func TestAndroidCompilerIncompleteNDK(t *testing.T) {
+	sdk := t.TempDir()
+	fakeAndroidEnv(t, map[string]string{"ANDROID_HOME": sdk}, t.TempDir())
+	ndk := fakeNDK(t, sdk, "28.0.13004108", "28.0.13004108", false)
+	_, err := androidCompiler(Target{OS: "android", Arch: "arm64"})
+	want := "the Android NDK at " + ndk + " is incomplete: it has no clang in toolchains/llvm/prebuilt; reinstall that version"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("error %v, want %q", err, want)
+	}
+}
+
+// A pinned NDK folder that doesn't exist is warned about, not passed over in
+// silence.
+func TestAndroidCompilerMissingPin(t *testing.T) {
+	sdk := t.TempDir()
+	missing := filepath.Join(sdk, "gone")
+	fakeAndroidEnv(t, map[string]string{"ANDROID_HOME": sdk, "ANDROID_NDK_HOME": missing}, t.TempDir())
+	fakeNDK(t, sdk, "27.2.12479018", "27.2.12479018", true)
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = write
+	_, err = androidCompiler(Target{OS: "android", Arch: "arm64"})
+	os.Stderr = old
+	write.Close()
+	out, _ := io.ReadAll(read)
+	want := "vex: warning: $ANDROID_NDK_HOME is " + missing + ", which doesn't exist\n"
+	if err != nil || string(out) != want {
+		t.Errorf("error %v, warning %q, want %q", err, out, want)
 	}
 }

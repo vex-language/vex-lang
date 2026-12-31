@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -99,6 +100,80 @@ func TestCheckTopLevelPermissions(t *testing.T) {
 	for _, c := range cases {
 		if got := checkTopLevelPermissions(c.src) == ""; got != c.ok {
 			t.Errorf("checkTopLevelPermissions(%q) ok = %v, want %v", c.src, got, c.ok)
+		}
+	}
+}
+
+var usesLine = regexp.MustCompile(`^\s*(?:-\s*)?uses:\s*(\S+)`)
+var pinnedAction = regexp.MustCompile(`^[^@\s]+@[0-9a-f]{40}$`)
+
+// Checks that every action a workflow uses is pinned to a commit, with
+// its tag in a comment, so a moved tag can't change what CI runs (P9.19d).
+// Local actions (./path) and docker:// images are left alone.
+func TestWorkflowActionsPinned(t *testing.T) {
+	var files []string
+	for _, pattern := range []string{"*.yml", "*.yaml"} {
+		matches, err := filepath.Glob(filepath.Join("..", ".github", "workflows", pattern))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, matches...)
+	}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, msg := range unpinnedActions(string(data)) {
+			t.Errorf("%s: %s", filepath.Base(f), msg)
+		}
+	}
+}
+
+// Returns a line for each `uses:` of [src] that names an action by
+// anything but a 40-character commit with a tag comment.
+func unpinnedActions(src string) []string {
+	var bad []string
+	for i, line := range strings.Split(src, "\n") {
+		m := usesLine.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		ref := strings.Trim(m[1], `"'`)
+		if strings.HasPrefix(ref, "./") || strings.HasPrefix(ref, "docker://") {
+			continue
+		}
+		if !pinnedAction.MatchString(ref) {
+			bad = append(bad, "line "+strconv.Itoa(i+1)+": "+ref+" isn't pinned to a commit")
+			continue
+		}
+		if !strings.Contains(line, "# v") {
+			bad = append(bad, "line "+strconv.Itoa(i+1)+": "+ref+" has no `# v...` tag comment")
+		}
+	}
+	return bad
+}
+
+// Checks the pin check itself on lines it must accept and reject.
+func TestUnpinnedActions(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	cases := []struct {
+		line string
+		ok   bool
+	}{
+		{"      - uses: actions/checkout@" + sha + " # v4.2.2", true},
+		{"        uses: actions/cache/save@" + sha + " # v4.2.0", true},
+		{"      - uses: ./.github/actions/local", true},
+		{"      - uses: docker://alpine:3.20", true},
+		{"      - uses: actions/checkout@v4", false},
+		{"      - uses: actions/checkout@main", false},
+		{"      - uses: actions/checkout@" + sha, false},
+		{"      - uses: actions/checkout@" + sha[:39] + " # v4", false},
+		{"      - uses: actions/checkout@" + strings.Repeat("A", 40) + " # v4", false},
+	}
+	for _, c := range cases {
+		if got := len(unpinnedActions(c.line)) == 0; got != c.ok {
+			t.Errorf("unpinnedActions(%q) ok = %v, want %v", c.line, got, c.ok)
 		}
 	}
 }

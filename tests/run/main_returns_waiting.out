@@ -1,0 +1,4 @@
+main returns
+timer fired after main
+channel gave 7 after main
+socket read 7 bytes after main

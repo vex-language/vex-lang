@@ -624,33 +624,31 @@ func (d *doctor) androidTools(s *section, sdk string) {
 }
 
 // Checks the Android NDK that builds Vex code for Android: the one
-// `$ANDROID_NDK_HOME` or `$ANDROID_NDK_ROOT` names, else the newest in the
-// SDK at [sdk], and that it has a clang for this system.
+// `$ANDROID_NDK_HOME` or `$ANDROID_NDK_ROOT` names, else the preferred one
+// in the SDK at [sdk], and that it has a clang for this system.
 func (d *doctor) androidNDK(s *section, sdk string) {
-	ndk, newest, from := "", "", ""
+	ndk, version, from := "", "", ""
 	for _, key := range []string{"ANDROID_NDK_HOME", "ANDROID_NDK_ROOT"} {
 		dir := d.sys.getenv(key)
 		if dir == "" {
 			continue
 		}
 		if d.sys.exists(dir) {
-			ndk, newest, from = dir, d.revision(dir), " (from $"+key+")"
+			ndk, version, from = dir, d.revision(dir), " (from $"+key+")"
 			break
 		}
 		s.warn(fmt.Sprintf("$%s is %s, which doesn't exist", key, dir), "Set $"+key+" to the NDK folder, or unset it")
 	}
 	if ndk == "" && sdk != "" {
 		names, _ := d.sys.readDir(filepath.Join(sdk, "ndk"))
-		for _, name := range names {
-			if name != "" && name[0] >= '0' && name[0] <= '9' && (newest == "" || compareVersions(name, newest) > 0) {
-				newest = name
-			}
-		}
-		if newest != "" {
-			ndk = filepath.Join(sdk, "ndk", newest)
+		version = cc.PreferredNDK(names, func(name string) string {
+			return d.revision(filepath.Join(sdk, "ndk", name))
+		})
+		if version != "" {
+			ndk = filepath.Join(sdk, "ndk", version)
 		} else if d.sys.exists(filepath.Join(sdk, "ndk-bundle")) {
 			ndk = filepath.Join(sdk, "ndk-bundle")
-			newest = d.revision(ndk)
+			version = d.revision(ndk)
 		}
 	}
 	if ndk == "" {
@@ -659,11 +657,11 @@ func (d *doctor) androidNDK(s *section, sdk string) {
 		}
 		return
 	}
-	if newest == "" {
-		newest = "(unknown version)"
+	if version == "" {
+		version = "(unknown version)"
 	}
 	if s.summary == "" {
-		s.summary = "NDK " + newest
+		s.summary = "NDK " + version
 	}
 	goos := d.sys.goos()
 	clang := filepath.Join(ndk, "toolchains", "llvm", "prebuilt", goos+"-x86_64", "bin", "clang")
@@ -671,21 +669,16 @@ func (d *doctor) androidNDK(s *section, sdk string) {
 		clang += ".exe"
 	}
 	if !d.sys.exists(clang) {
-		s.warn(fmt.Sprintf("NDK %s at %s has no clang for this system", newest, ndk), "Install a current NDK (Side by side) in "+sdkTools)
+		s.warn(fmt.Sprintf("NDK %s at %s is incomplete: it has no clang for this system", version, ndk), "Reinstall that version in "+sdkTools+", or set $ANDROID_NDK_HOME to a complete NDK")
 		return
 	}
-	s.ok("NDK %s at %s%s, for API level %s and later by default", newest, ndk, from, cc.DefaultAndroidMinOS)
+	s.ok("NDK %s at %s%s, for API level %s and later by default", version, ndk, from, cc.DefaultAndroidMinOS)
 }
 
 // Returns the Pkg.Revision of the SDK package in [dir], or "".
 func (d *doctor) revision(dir string) string {
 	text, _ := d.sys.readFile(filepath.Join(dir, "source.properties"))
-	for _, line := range strings.Split(string(text), "\n") {
-		if key, v, ok := strings.Cut(line, "="); ok && strings.TrimSpace(key) == "Pkg.Revision" {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
+	return cc.PackageRevision(text)
 }
 
 // Checks for a JDK of version 17 or newer, preferring $JAVA_HOME, which
@@ -769,26 +762,4 @@ func javaVersion(out string) (string, int) {
 		major, _ = strconv.Atoi(parts[0])
 	}
 	return m[1], major
-}
-
-// Compares dotted version numbers such as "26.1.10909125", returning -1,
-// 0 or 1.
-func compareVersions(a, b string) int {
-	x, y := strings.Split(a, "."), strings.Split(b, ".")
-	for i := 0; i < max(len(x), len(y)); i++ {
-		var p, q int
-		if i < len(x) {
-			p, _ = strconv.Atoi(x[i])
-		}
-		if i < len(y) {
-			q, _ = strconv.Atoi(y[i])
-		}
-		if p != q {
-			if p < q {
-				return -1
-			}
-			return 1
-		}
-	}
-	return 0
 }

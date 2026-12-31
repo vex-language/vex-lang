@@ -1,0 +1,7 @@
+// An imported module's generic types are checked like the root's.
+import "shapes"
+
+fn main() {
+    let a = shapes.Same(item: shapes.Plain(n: 1))
+    println(a == a)
+}

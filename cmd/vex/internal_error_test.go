@@ -17,7 +17,10 @@ import (
 // with where to report it and exits with exitInternal; the Go stack goes
 // to a file the message names, never to the terminal.
 func TestPanicIsInternalError(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
+	tmp := t.TempDir()
+	for _, v := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(v, tmp)
+	}
 	saved := commands
 	t.Cleanup(func() { commands = saved })
 	var nilMap map[string]*struct{ n int }

@@ -272,6 +272,11 @@ VX_FN inline void vx_leave(vx_frame *f) { vx_top = f->prev; }
     vx_frame vx_fr __attribute__((cleanup(vx_leave))) = {vx_top, (name), 0}; \
     vx_top = &vx_fr
 
+// Comes before a loop, which may never end. Without it the C compiler may
+// drop the writes that fill in the frames, since no code after such a loop
+// reads them, and leave [vx_top] pointing at garbage for the SIGQUIT dump.
+#define VX_KEEP_FRAMES() __atomic_signal_fence(__ATOMIC_SEQ_CST)
+
 // The calls that led to a runtime error or a throw, innermost first. A
 // call repeated by recursion is kept once, with a count.
 #define VX_TRACE_MAX 64
@@ -428,7 +433,17 @@ typedef struct {
     uint32_t mark;
     uint64_t mask;    // the layout of its words, repeating every esz bytes
     size_t esz;
+    // One byte for each [VX_CARD] bytes, set for a part written since the
+    // last collection while old, so a minor collection scans only those
+    // parts; NULL until first needed.
+    uint8_t *cards;
+    size_t pad;
 } vx_large;
+
+// The bytes of a large object that one card covers.
+#define VX_CARD 512
+// A large object's mark flag while its cards are being scanned.
+#define VX_CARDED 4
 
 // An object marked but not yet scanned. [info] is the page of an object
 // with a mixed layout, or the size shifted left by 2 and tagged with
@@ -475,6 +490,7 @@ typedef struct {
     size_t page_table_cap;
     vx_large **larges;         // every large object; sorted during a collection
     size_t larges_len, larges_cap;
+    size_t larges_sorted;      // the first of them, sorted by address at the last collection and so all old
     vx_span *gray;             // objects marked but not yet scanned
     size_t gray_len, gray_cap;
     vx_mixed *mixed;           // VX_MIXED kinds with mixed layouts, by vx_kind_slot
@@ -483,8 +499,19 @@ typedef struct {
     const void **rem;          // addresses written since the last collection
     size_t rem_len, rem_cap;
     size_t rem_done;           // entries before this one name distinct objects
+    const void *rem_holder;    // the object of the last element [vx_remember_slot] recorded, or NULL
+    size_t rem_card;           // and the card of it, so writes in one card record one entry
     size_t major_next;         // a major collection is due once gc_base passes this
     size_t minors;             // minor collections since the last major one
+    size_t major_alloc;        // bytes allocated in the stalled rule's window, since the last major or restart
+    size_t major_live;         // the old objects at the window's start: the heap the last major left, or more
+    size_t young_cap;          // the most young bytes a minor collection may find, 0 until measured
+    double young_rates[8];     // nanoseconds per surviving young byte of the last VX_YOUNG_WINDOW minor collections
+    double young_fixeds[8];    // nanoseconds of their other work: roots, remembered set, sweep
+    uint32_t young_rates_len, young_fixeds_len;
+    uint32_t young_rates_at, young_fixeds_at;  // the next sample each overwrites once full
+    uint32_t stall_factor;     // the stalled rule's multiple of the live heap, 0 for VX_STALLED_FACTOR
+    uint8_t major_why;         // what made the running collection major: 1 the doubling, 2 the stalled rule
     size_t demand;             // the most pages needed at a collection since the last major one
     char **chunks;             // the memory pages are cut from
     size_t chunks_len, chunks_cap;
@@ -1408,8 +1435,10 @@ VX_FN int vx_large_cmp(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
-VX_FN vx_large *vx_large_of(uintptr_t p) {
-    size_t lo = 0, hi = vx_larges_len;
+// Returns the large object holding [p] among the first [n], which are in
+// address order, or NULL.
+VX_FN vx_large *vx_large_of_in(uintptr_t p, size_t n) {
+    size_t lo = 0, hi = n;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
         if ((uintptr_t)(vx_larges[mid] + 1) <= p) lo = mid + 1;
@@ -1419,6 +1448,8 @@ VX_FN vx_large *vx_large_of(uintptr_t p) {
     vx_large *l = vx_larges[lo - 1];
     return p < (uintptr_t)(l + 1) + l->size ? l : NULL;
 }
+
+VX_FN vx_large *vx_large_of(uintptr_t p) { return vx_large_of_in(p, vx_larges_len); }
 
 VX_FN int vx_uintptr_cmp(const void *a, const void *b) {
     uintptr_t x = *(const uintptr_t *)a, y = *(const uintptr_t *)b;
@@ -1448,6 +1479,25 @@ VX_FN void vx_rem_compact(void) {
                 pg->marks[j] |= VX_REMEMBERED;
                 h->rem[k++] = pg->start + j * pg->size;
                 continue;
+            }
+        }
+        // An address inside an old large object stands for its card, so
+        // the set holds at most one entry per card however many elements
+        // are written. Card 0's is one byte past the start, which alone
+        // stands for the whole object.
+        vx_large *l = h->larges_sorted ? vx_large_of_in(p, h->larges_sorted) : NULL;
+        if (l && !l->atomic && p != (uintptr_t)(l + 1)) {
+            size_t card = (p - (uintptr_t)(l + 1)) / VX_CARD;
+            p = (uintptr_t)(l + 1) + card * VX_CARD + (card == 0);
+        } else if (!l) {
+            // One allocated since the last collection is young, which a
+            // minor collection doesn't rescan, so its start stands for it.
+            for (size_t i = h->larges_sorted; i < h->larges_len; i++) {
+                vx_large *y = h->larges[i];
+                if (p >= (uintptr_t)(y + 1) && p < (uintptr_t)(y + 1) + y->size) {
+                    p = (uintptr_t)(y + 1);
+                    break;
+                }
             }
         }
         h->rem[k++] = (const void *)p;
@@ -1552,6 +1602,60 @@ VX_FN inline void vx_remember(const void *p) {
     h->rem[h->rem_len++] = p;
 }
 
+// Returns whether a list element store can take the barrier's inline
+// path: no barrier check is on and the remembered set has room.
+__attribute__((always_inline))
+VX_FN inline bool vx_slot_fast(void) {
+    return !vx_h.pre_slow && vx_h.rem_len != vx_h.rem_cap;
+}
+
+// Records the element at [slot] of [holder], with room in the remembered
+// set. It calls nothing, so the code it is inlined into keeps no copy of
+// [holder] or [slot] across a call: on Win64 such a copy goes in a
+// callee-saved register, which a callee's prologue then pushes onto the
+// stack, where it keeps a dropped list alive for the conservative scan.
+__attribute__((always_inline))
+VX_FN inline void vx_remember_slot_fast(const void *holder, const void *slot) {
+    vx_heap *h = &vx_h;
+    size_t card = (size_t)((const char *)slot - (const char *)holder) / VX_CARD;
+    if (h->rem_holder == holder && h->rem_card == card && h->rem_len > 0) return;
+    h->rem_holder = holder;
+    h->rem_card = card;
+    h->rem[h->rem_len++] = slot;
+}
+
+// The write barrier for an element at [slot] of the object [holder], as
+// [vx_remember] is for the object, when [vx_slot_fast] doesn't hold. It
+// records through [vx_remember_slot_fast], so that VEX_GC_VERIFY, under
+// which every store comes here, checks the same code.
+__attribute__((noinline, cold))
+VX_FN void vx_remember_slot_slow(const void *holder, const void *slot) {
+    vx_heap *h = &vx_h;
+    if (h->pre_slow) vx_pair_check(slot);
+    if (h->rem_len == h->rem_cap) vx_rem_full();
+    vx_remember_slot_fast(holder, slot);
+}
+
+// The write barrier for an element at [slot] of the object [holder], as
+// [vx_remember] is for the object: it records the element's address, so a
+// minor collection scans only the card of a large object that holds it,
+// and once for many writes into one card in a row. Its calls are out of
+// line and last, so nothing needs [holder] or [slot] after one.
+__attribute__((always_inline))
+VX_FN inline void vx_remember_slot(const void *holder, const void *slot) {
+    if (__builtin_expect(vx_slot_fast(), 1)) vx_remember_slot_fast(holder, slot);
+    else vx_remember_slot_slow(holder, slot);
+}
+
+// Stores the [size] bytes at [v] into the element at [slot] of [holder]
+// between the barriers, for a store [vx_slot_fast] can't take inline.
+__attribute__((noinline, cold))
+VX_FN void vx_store_slot_slow(const void *holder, void *slot, const void *v, size_t size) {
+    vx_pre_write(slot);
+    memcpy(slot, v, size);
+    vx_remember_slot_slow(holder, slot);
+}
+
 // Stores the value after [lvalue], a word of the heap object [holder],
 // between the barriers. Generated code stores pointers into objects that
 // may be old only through this. The value is worked out first, so nothing
@@ -1568,7 +1672,7 @@ VX_FN inline void vx_remember(const void *p) {
 // their pre-write, which VEX_GC_VERIFY must catch.
 #define VX_STORE_ELEM(holder, lvalue, ...) do { \
     (lvalue) = (__VA_ARGS__); \
-    vx_remember(holder); \
+    vx_remember_slot((holder), &(lvalue)); \
 } while (0)
 #elif defined(VX_GC_PLANT_MISSING_REMEMBER)
 // The negative control of the write check: list element stores lose
@@ -1580,8 +1684,19 @@ VX_FN inline void vx_remember(const void *p) {
     (lvalue) = vx_sv_; \
 } while (0)
 #else
-// Like [VX_STORE], for an element of a list.
-#define VX_STORE_ELEM VX_STORE
+// Like [VX_STORE], for an element of a list. It records the element's own
+// address, so that in a large list a minor collection scans only the card
+// holding it. The inline path calls nothing; every call is in
+// [vx_store_slot_slow].
+#define VX_STORE_ELEM(holder, lvalue, ...) do { \
+    __typeof__(lvalue) vx_sv_ = (__VA_ARGS__); \
+    if (__builtin_expect(vx_slot_fast(), 1)) { \
+        (lvalue) = vx_sv_; \
+        vx_remember_slot_fast((holder), &(lvalue)); \
+    } else { \
+        vx_store_slot_slow((holder), &(lvalue), &vx_sv_, sizeof vx_sv_); \
+    } \
+} while (0)
 #endif
 
 VX_FN void vx_gray_push(char *ptr, uintptr_t info) {
@@ -1840,19 +1955,65 @@ VX_FN bool vx_object_at(uintptr_t p, char **start, size_t *size, bool *marked, b
     return true;
 }
 
+// The old large objects with dirty cards in the minor collection running.
+VX_DATA VX_TLS vx_large **vx_carded;
+VX_DATA VX_TLS size_t vx_carded_len, vx_carded_cap;
+
+// Scans the dirty cards of the old large object [l], unless it is being
+// scanned whole, and cleans them.
+__attribute__((no_sanitize_address))
+VX_FN void vx_scan_cards(vx_large *l) {
+    size_t cards = (l->size + VX_CARD - 1) / VX_CARD;
+    bool whole = (l->mark & VX_REMEMBERED) != 0;
+    char *obj = (char *)(l + 1);
+    vx_marker m = vx_marker_of(&vx_h);
+    for (size_t c = 0; c < cards; c++) {
+        if (!l->cards[c]) continue;
+        l->cards[c] = 0;
+        if (whole) continue;
+#ifdef VX_GC_PLANT_WRONG_CARD
+        // The negative control of the card test: the card after the one
+        // written is scanned instead.
+        size_t lo = (c + 1) * VX_CARD / 8, hi = (c + 2) * VX_CARD / 8;
+#else
+        size_t lo = c * VX_CARD / 8, hi = (c + 1) * VX_CARD / 8;
+#endif
+        if (hi > l->size / 8) hi = l->size / 8;
+        for (size_t w = lo; w < hi; w++) {
+            if (vx_large_word(l, w)) vx_mark_slot(&m, obj + w * 8);
+        }
+    }
+}
+
 // Empties the remembered set, clearing its flags. Unless [major], the
 // marked objects in it are scanned again, once each however often they
 // were written, so what they now point to is marked too.
 VX_FN void vx_mark_remembered(bool major) {
+    vx_carded_len = 0;
     for (size_t i = 0; i < vx_h.rem_len; i++) {
         char *start;
         size_t size;
         bool marked, atomic;
-        if (!vx_object_at((uintptr_t)vx_h.rem[i], &start, &size, &marked, &atomic)) {
+        const char *at = vx_h.rem[i];
+        if (!vx_object_at((uintptr_t)at, &start, &size, &marked, &atomic)) {
             vx_h.rem[i] = NULL;
             continue;
         }
         vx_h.rem[i] = start;
+        // A write inside an old large object, not at its start, dirties
+        // the card holding it; its entry is then done with.
+        vx_large *l = vx_page_of((uintptr_t)start) ? NULL : (vx_large *)start - 1;
+        if (!major && l && at != start && (l->mark & 1) && !l->atomic) {
+            if (!l->cards && !(l->cards = calloc((l->size + VX_CARD - 1) / VX_CARD, 1))) vx_out_of_memory();
+            l->cards[(size_t)(at - start) / VX_CARD] = 1;
+            if (!(l->mark & VX_CARDED)) {
+                l->mark |= VX_CARDED;
+                if (vx_carded_len == vx_carded_cap) vx_carded = vx_grow(vx_carded, &vx_carded_cap, sizeof(vx_large *));
+                vx_carded[vx_carded_len++] = l;
+            }
+            vx_h.rem[i] = NULL;
+            continue;
+        }
         vx_page *pg = vx_page_of((uintptr_t)start);
         if (pg) pg->marks[(size_t)(start - pg->start) / pg->size] &= 1;
     }
@@ -1871,10 +2032,15 @@ VX_FN void vx_mark_remembered(bool major) {
                 vx_gray_push(start, vx_page_info(pg));
             } else {
                 vx_large *l = (vx_large *)start - 1;
-                if (l->mark != 1 || l->atomic) continue;
+                if ((l->mark & ~(uint32_t)VX_CARDED) != 1 || l->atomic) continue;
                 l->mark |= VX_REMEMBERED;
                 vx_gray_push(start, vx_large_info(l));
             }
+        }
+        // The cards of an object pushed whole are cleaned without a scan.
+        for (size_t i = 0; i < vx_carded_len; i++) {
+            vx_scan_cards(vx_carded[i]);
+            vx_carded[i]->mark &= ~(uint32_t)VX_CARDED;
         }
         for (size_t i = first; i < vx_gray_len; i++) {
             char *start = vx_gray[i].ptr;
@@ -1884,6 +2050,7 @@ VX_FN void vx_mark_remembered(bool major) {
         }
     }
     vx_h.rem_len = vx_h.rem_done = 0;
+    vx_h.rem_holder = NULL;
 }
 
 // While set, the bytes from [vx_only_lo] to [vx_only_hi] are a
@@ -2085,6 +2252,7 @@ VX_FN void vx_verify_free(void) {
 #define VX_LARGE_OS ((size_t)1 << 20)
 
 VX_FN void vx_large_free(vx_large *l) {
+    free(l->cards);
     size_t total = sizeof(vx_large) + l->size;
     vx_committed(0, total);
     if (total >= VX_LARGE_OS) vx_os_free((char *)l, total);
@@ -2174,6 +2342,9 @@ VX_FN void vx_release_pages(bool major) {
     for (size_t p = 0; p < vx_pages_len; p++) used += vx_pages[p]->size != 0;
     size_t demand = used + (vx_gc_next - vx_heap_bytes) / VX_PAGE_SIZE + 1;
     if (demand > vx_h.demand) vx_h.demand = demand;
+#ifdef VX_GC_PLANT_NO_RELEASE
+    major = false;
+#endif
     if (!major) return;
     size_t keep = vx_h.demand - used, released = 0;
     vx_h.demand = demand;
@@ -2297,19 +2468,204 @@ VX_FN void vx_collect(void) {
     if (vx_gc_count != count) vx_pause_note(vx_time_ns() - start, bytes, vx_h.last_major);
 }
 
-// Returns whether collection number [count] is major.
+// The time a minor collection may take, and the bounds of the young
+// budget worked out from it (docs/design/gc.md, section 6).
+#define VX_MINOR_BUDGET_NS 2500000.0
+#define VX_YOUNG_MIN ((size_t)2 << 20)
+#define VX_YOUNG_MAX ((size_t)16 << 20)
+// The young budget follows the median of this many minor collections, so
+// one slow sample, as when the system preempts the thread, doesn't shrink
+// it; a slowdown that lasts does, within a few collections.
+#define VX_YOUNG_WINDOW 8
+
+// Returns the median of the [n] samples [xs].
+VX_FN double vx_median(const double *xs, uint32_t n) {
+    double v[VX_YOUNG_WINDOW];
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t j = i;
+        for (; j > 0 && v[j - 1] > xs[i]; j--) v[j] = v[j - 1];
+        v[j] = xs[i];
+    }
+    return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
+}
+
+// Learns from the minor collection timed by [phase], in which [survived]
+// young bytes survived, how long its young objects take, and sets the
+// young budget so that a minor collection in which every young byte
+// survives stays within [VX_MINOR_BUDGET_NS]. Freestanding heaps, a few
+// hundred KB, keep their fixed budget.
+VX_FN void vx_young_note(const int64_t *phase, size_t survived) {
+#ifdef VX_TEST_YOUNG_CAP
+    // For tests of the major rules, which shouldn't depend on how fast the
+    // machine traces: a fixed budget.
+    (void)phase;
+    (void)survived;
+    vx_h.young_cap = (size_t)(VX_TEST_YOUNG_CAP);
+#elif !defined(VX_FREESTANDING)
+    if (vx_gc_stress) return;
+    // Below this many survivors the trace time is mostly fixed costs. Each
+    // array keeps its own ring, since rates skip such collections.
+    if (survived >= ((size_t)256 << 10)) {
+        vx_h.young_rates[vx_h.young_rates_len < VX_YOUNG_WINDOW ? vx_h.young_rates_len++ : vx_h.young_rates_at++ % VX_YOUNG_WINDOW] = (double)(phase[2] - phase[1]) / (double)survived;
+    }
+    vx_h.young_fixeds[vx_h.young_fixeds_len < VX_YOUNG_WINDOW ? vx_h.young_fixeds_len++ : vx_h.young_fixeds_at++ % VX_YOUNG_WINDOW] = (double)(phase[1] - phase[0]) + (double)(phase[3] - phase[2]);
+    if (vx_h.young_rates_len == 0) return;
+    double rate = vx_median(vx_h.young_rates, vx_h.young_rates_len), fixed = vx_median(vx_h.young_fixeds, vx_h.young_fixeds_len);
+    if (rate <= 0) return;
+    double room = VX_MINOR_BUDGET_NS - fixed;
+    double cap = room > 0 ? room / rate : 0;
+    vx_h.young_cap = cap < (double)VX_YOUNG_MIN ? VX_YOUNG_MIN : cap > (double)VX_YOUNG_MAX ? VX_YOUNG_MAX : (size_t)cap;
+#else
+    (void)phase;
+    (void)survived;
+#endif
+}
+
+#ifdef VX_TEST_HOOKS
+// For tests only: notes a minor collection whose survivors took [trace_ns]
+// for [survived] bytes and whose other work took [fixed_ns], and returns
+// the young budget that leaves.
+__attribute__((visibility("default"))) int64_t vex_test_young_note(int64_t trace_ns, int64_t survived, int64_t fixed_ns) {
+    int64_t phase[4] = {0, 0, trace_ns, trace_ns + fixed_ns};
+    vx_young_note(phase, (size_t)survived);
+    return (int64_t)vx_h.young_cap;
+}
+#endif
+
+// The least growth of the old objects that starts a major collection,
+// besides their doubling: a small heap that keeps growing then doesn't
+// take a major at each doubling, which a small young budget would make
+// it reach one by one. Phones, with less memory, take a smaller step.
+// Stage (b)'s incremental majors replace this rule (docs/design/gc.md).
+#ifndef VX_MAJOR_STEP_BYTES
+#if defined(VX_IOS) || defined(__ANDROID__)
+#define VX_MAJOR_STEP_BYTES ((size_t)4 << 20)
+#elif defined(VX_FREESTANDING)
+#define VX_MAJOR_STEP_BYTES ((size_t)0)
+#else
+#define VX_MAJOR_STEP_BYTES ((size_t)8 << 20)
+#endif
+#endif
+
+// Returns the size the old objects must reach for the next major
+// collection, after one left [heap] bytes: twice that, or [heap] plus
+// VX_MAJOR_STEP_BYTES when more, and never less than VX_GC_MIN.
+VX_FN size_t vx_major_next_of(size_t heap) {
+    size_t next = heap * 2 > heap + VX_MAJOR_STEP_BYTES ? heap * 2 : heap + VX_MAJOR_STEP_BYTES;
+    return next > VX_GC_MIN ? next : VX_GC_MIN;
+}
+
+#ifdef VX_TEST_HOOKS
+// For tests only: the size of the old objects that starts the next major
+// collection after one that left [heap] bytes.
+__attribute__((visibility("default"))) int64_t vex_test_major_next(int64_t heap) { return (int64_t)vx_major_next_of((size_t)heap); }
+#endif
+
+// How many times the live heap must be allocated while the old objects
+// grow by less than a quarter before a major collection looks for those
+// that died. It can only free that quarter, so a rarer check holds at
+// most a quarter of the live heap longer. Each such major that frees
+// less than an eighth of the live heap doubles the multiple, up to
+// VX_STALLED_MAX, and any major that frees more sets it back, so a heap
+// whose old objects barely die isn't traced over and over. Stage (b)'s
+// incremental majors replace this rule (docs/design/gc.md).
+#ifndef VX_STALLED_FACTOR
+#define VX_STALLED_FACTOR 16
+#endif
+#define VX_STALLED_MAX 256
+
+// Returns the stalled rule's multiple of the live heap.
+VX_FN size_t vx_stall_factor(void) { return vx_h.stall_factor ? vx_h.stall_factor : VX_STALLED_FACTOR; }
+
+// Learns from a major collection that found [before] bytes of old objects
+// and left [after], and that the stalled rule started when [stalled]:
+// one that freed less than an eighth doubles the stalled rule's multiple,
+// and one that freed more sets it back.
+VX_FN void vx_stall_note(size_t before, size_t after, bool stalled) {
+    // [after] counts the young survivors too, so this understates what was
+    // freed and errs toward backing off.
+    size_t freed = before > after ? before - after : 0;
+    if (freed >= before / 8) {
+#ifndef VX_GC_PLANT_NO_RESET
+        vx_h.stall_factor = VX_STALLED_FACTOR;
+#endif
+    } else if (stalled) {
+#ifndef VX_GC_PLANT_NO_BACKOFF
+        size_t f = vx_stall_factor() * 2;
+        vx_h.stall_factor = (uint32_t)(f < VX_STALLED_MAX ? f : VX_STALLED_MAX);
+#endif
+    }
+}
+
+// Returns whether [alloc] bytes allocated since the last major, while the
+// old objects are [base] bytes, start a major by the stalled rule.
+VX_FN bool vx_stalled(size_t alloc, size_t base) {
+#ifdef VX_GC_PLANT_NO_STALL
+    (void)alloc;
+    (void)base;
+    return false;
+#else
+    size_t live = vx_h.major_live > VX_GC_MIN ? vx_h.major_live : VX_GC_MIN;
+#ifdef VX_GC_PLANT_MULTIPLY
+    return alloc >= vx_stall_factor() * live && base < live + live / 4;
+#else
+    // Divided rather than multiplied, so a 32-bit size_t can't wrap.
+    return alloc / vx_stall_factor() >= live && base < live + live / 4;
+#endif
+#endif
+}
+
+#ifdef VX_TEST_HOOKS
+// For tests only: notes a major collection as [vx_stall_note] does, after
+// one that left [live] bytes, and returns the stalled rule's multiple.
+__attribute__((visibility("default"))) int64_t vex_test_stall_note(int64_t live, int64_t before, int64_t after, int stalled) {
+    vx_h.major_live = (size_t)live;
+    vx_stall_note((size_t)before, (size_t)after, stalled != 0);
+    return (int64_t)vx_stall_factor();
+}
+
+// For tests only: whether [alloc] bytes allocated since the last major,
+// which left [live] bytes, with [base] bytes of old objects now, start a
+// major by the stalled rule.
+__attribute__((visibility("default"))) int vex_test_stalled(int64_t live, int64_t alloc, int64_t base) {
+    vx_h.major_live = (size_t)live;
+    return vx_stalled((size_t)alloc, (size_t)base);
+}
+#endif
+
+// Returns whether collection number [count] is major, and notes why.
 VX_FN bool vx_major_due(size_t count) {
-    bool stalled = vx_h.minors >= 16 && vx_h.gc_base < vx_h.major_next / 2 + vx_h.major_next / 8;
-    return vx_gc_stress ? count % 4 == 0 || vx_h.major_next == 0 : vx_h.gc_base >= vx_h.major_next || stalled;
+    if (vx_gc_stress) {
+        vx_h.major_why = count % 4 == 0 || vx_h.major_next == 0;
+        return vx_h.major_why != 0;
+    }
+    vx_h.major_why = vx_h.gc_base >= vx_h.major_next ? 1 : vx_stalled(vx_h.major_alloc, vx_h.gc_base) ? 2 : 0;
+#ifndef VX_GC_PLANT_NO_RESTART
+    // A window in which the old objects grew by a quarter or more starts
+    // again from their size now, so a figure from before the program built
+    // its live data doesn't keep the rule off.
+    size_t live = vx_h.major_live > VX_GC_MIN ? vx_h.major_live : VX_GC_MIN;
+    if (!vx_h.major_why && vx_h.major_alloc / vx_stall_factor() >= live) {
+#ifdef VX_GC_LOG
+        fprintf(stderr, "gc-log: restart %zu base_kb %zu live_kb %zu alloc_kb %zu\n", count, vx_h.gc_base >> 10, vx_h.major_live >> 10, vx_h.major_alloc >> 10);
+#endif
+        vx_h.major_live = vx_h.gc_base;
+        vx_h.major_alloc = 0;
+    }
+#endif
+    return vx_h.major_why != 0;
 }
 
 // Collects garbage. Objects that survive stay marked, which makes them old:
 // a minor collection marks only from the roots and the old objects written
 // since, so it doesn't trace the old objects again. A major collection
 // clears every mark first and traces everything, once the old objects
-// have doubled since the last one, or after 16 minor collections in a row
-// in which they grew by less than a quarter, so that old objects that died
-// are found even when the old objects stop growing.
+// have doubled since the last one and grown by at least
+// VX_MAJOR_STEP_BYTES ([vx_major_next_of]), or once 16 times the live heap after
+// it has been allocated while they grew by less than a quarter, so that
+// old objects that died are found even when the old objects stop growing.
+// The rule counts bytes, not minor collections, so a smaller young budget
+// doesn't make majors more frequent.
 __attribute__((noinline))
 VX_FN void vx_collect_now_in(void);
 
@@ -2323,11 +2679,17 @@ VX_FN void vx_collect_now(void) {
 __attribute__((noinline))
 VX_FN void vx_collect_now_in(void) {
     vx_gc_count++;
+    size_t young = vx_heap_bytes > vx_h.gc_base ? vx_heap_bytes - vx_h.gc_base : 0;
+    size_t old = vx_h.gc_base;
     vx_gc_total += vx_heap_bytes - vx_h.gc_base;
     if (vx_heap_bytes > vx_gc_peak) vx_gc_peak = vx_heap_bytes;
     if (vx_larges_len > 1) qsort(vx_larges, vx_larges_len, sizeof(vx_large *), vx_large_cmp);
     bool major = vx_h.last_major = vx_major_due(vx_gc_count);
     vx_h.minors = major ? 0 : vx_h.minors + 1;
+#ifdef VX_GC_LOG
+    size_t since_major = vx_h.major_alloc;
+#endif
+    vx_h.major_alloc = major ? 0 : vx_h.major_alloc + young < vx_h.major_alloc ? SIZE_MAX : vx_h.major_alloc + young;
     vx_h.gc_majors += major;
     if (vx_gc_verify && !major) vx_verify_writes();
     int64_t phase[VX_PHASES + 1];
@@ -2388,13 +2750,31 @@ VX_FN void vx_collect_now_in(void) {
             vx_large_free(l);
         }
     }
-    vx_larges_len = kept;
+    vx_larges_len = vx_h.larges_sorted = kept;
     vx_h.gc_base = vx_heap_bytes;
-    if (major) vx_h.major_next = vx_heap_bytes * 2 > VX_GC_MIN ? vx_heap_bytes * 2 : VX_GC_MIN;
-    // The young objects may grow as large as the old ones before a minor
-    // collection.
-    vx_gc_next = vx_heap_bytes + (vx_heap_bytes > VX_GC_MIN ? vx_heap_bytes : VX_GC_MIN);
+    if (major) {
+#ifdef VX_GC_LOG
+        size_t factor = vx_stall_factor();
+#endif
+        vx_stall_note(old, vx_heap_bytes, vx_h.major_why == 2);
+#ifdef VX_GC_LOG
+        fprintf(stderr, "gc-log: major %zu why %s old_kb %zu after_kb %zu freed_kb %zu live_kb %zu alloc_kb %zu threshold_kb %zu factor %zu next_factor %zu\n", vx_gc_count, vx_h.major_why == 2 ? "stalled" : "doubling", old >> 10, vx_heap_bytes >> 10, old > vx_heap_bytes ? (old - vx_heap_bytes) >> 10 : 0, vx_h.major_live >> 10, (since_major + young) >> 10, ((vx_h.major_live > VX_GC_MIN ? vx_h.major_live : VX_GC_MIN) >> 10) * factor, factor, vx_stall_factor());
+#endif
+        vx_h.major_live = vx_heap_bytes;
+        vx_h.major_next = vx_major_next_of(vx_heap_bytes);
+    }
     phase[3] = vx_time_ns();
+    // The bytes traced, the survivors and the old objects scanned for them,
+    // are what the trace time measures.
+    if (!major) vx_young_note(phase, vx_h.gc_scanned - scanned);
+#ifdef VX_GC_LOG
+    if (!major) fprintf(stderr, "gc-log: minor %zu promoted_kb %zu traced_kb %zu young_kb %zu cap_kb %zu us %lld\n", vx_gc_count, vx_heap_bytes > old ? (vx_heap_bytes - old) >> 10 : 0, (vx_h.gc_scanned - scanned) >> 10, young >> 10, vx_h.young_cap >> 10, (long long)((phase[3] - phase[0]) / 1000));
+#endif
+    // The young objects may grow as large as the old ones before a minor
+    // collection, but no larger than [young_cap].
+    size_t budget = vx_heap_bytes > VX_GC_MIN ? vx_heap_bytes : VX_GC_MIN;
+    if (vx_h.young_cap && budget > vx_h.young_cap) budget = vx_h.young_cap;
+    vx_gc_next = vx_heap_bytes + budget;
     vx_release_pages(major);
     phase[4] = vx_time_ns();
     for (int i = 0; i < VX_PHASES; i++) {
@@ -3407,19 +3787,54 @@ VX_FN void vx_quit_write(const char *s, int len) {
     }
 }
 
-// Prints the calls from the frame [f] out, innermost first.
+// Copies [len] bytes at [from] to [to] through the pipe [probe], and
+// returns false when they can't be read: the kernel reports a bad address
+// where reading it here would crash.
+VX_FN bool vx_quit_read(const int probe[2], void *to, const void *from, size_t len) {
+    ssize_t n = write(probe[1], from, len);
+    return n > 0 && read(probe[0], to, (size_t)n) == n && (size_t)n == len;
+}
+
+// Copies the string [s] into the [size] bytes of [to], cut to fit, or "?"
+// when it can't be read.
+VX_FN void vx_quit_string(const int probe[2], char *to, size_t size, const char *s) {
+    size_t i = 0;
+    while (i + 1 < size && s && vx_quit_read(probe, to + i, s + i, 1)) {
+        if (!to[i]) return;
+        i++;
+    }
+    if (i == 0) to[i++] = '?';
+    to[i] = '\0';
+}
+
+// Prints the calls from the frame [f] out, innermost first. A damaged chain
+// of frames ends the list instead of crashing the dump.
 VX_FN void vx_quit_frames(vx_frame *f) {
-    char buf[512];
-    for (int depth = 0; f && depth < 200; f = f->prev, depth++) {
-        int line = f->line;
-        const char *file = vx_files ? vx_files[line >> 20] : "?";
+    char buf[512], name[256], file[200];
+    int probe[2];
+    if (!f || pipe(probe) != 0) return;
+    for (int depth = 0; f && depth < 200; depth++) {
+        vx_frame frame;
+        if (!vx_quit_read(probe, &frame, f, sizeof frame)) {
+            vx_quit_write("      at ?\n", 11);
+            f = NULL;
+            break;
+        }
+        int line = frame.line;
+        const char *path = NULL;
+        if (vx_files && !vx_quit_read(probe, &path, vx_files + (line >> 20), sizeof path)) path = NULL;
+        vx_quit_string(probe, name, sizeof name, frame.name);
+        vx_quit_string(probe, file, sizeof file, path);
         // The innermost call's line is set only once it calls another.
         int len = (line & 0xFFFFF)
-            ? snprintf(buf, sizeof buf, "      at %s (%s:%d)\n", f->name ? f->name : "?", file, line & 0xFFFFF)
-            : snprintf(buf, sizeof buf, "      at %s (%s)\n", f->name ? f->name : "?", file);
+            ? snprintf(buf, sizeof buf, "      at %s (%s:%d)\n", name, file, line & 0xFFFFF)
+            : snprintf(buf, sizeof buf, "      at %s (%s)\n", name, file);
         if (len > 0) vx_quit_write(buf, len < (int)sizeof buf ? len : (int)sizeof buf - 1);
+        f = frame.prev;
     }
     if (f) vx_quit_write("      ... and more calls\n", 26);
+    close(probe[0]);
+    close(probe[1]);
 }
 
 // Prints the tasks of the running thread: the one running, with the calls
@@ -4108,14 +4523,20 @@ VX_FN bool vx_is_atomic(void *p) {
 })
 
 // Like [VX_PUSH], for values that hold pointers: the list's elements are
-// then recorded by the write barrier.
+// then recorded by the write barrier. It stores, records and counts the
+// element in that order, with no pointer to the element kept: one taken
+// first kept more pointers into the list's header live in the caller's
+// frame, where a stale copy kept a dropped list alive under ASan.
 #define VX_PUSH_REF(T, l, v) ({ \
     vx_list *vx_ref_l = (l); \
     T vx_ref_v = (v); \
     if (__builtin_expect(vx_ref_l->len < vx_ref_l->cap, 1)) { \
-        vx_pre_write(vx_ref_l->data); \
-        ((T *)vx_ref_l->data)[vx_ref_l->len++] = vx_ref_v; \
-        vx_remember(vx_ref_l->data); \
+        if (__builtin_expect(vx_slot_fast(), 1)) { \
+            ((T *)vx_ref_l->data)[vx_ref_l->len] = vx_ref_v; \
+            vx_remember_slot_fast(vx_ref_l->data, &((T *)vx_ref_l->data)[vx_ref_l->len++]); \
+        } else { \
+            vx_store_slot_slow(vx_ref_l->data, &((T *)vx_ref_l->data)[vx_ref_l->len++], &vx_ref_v, sizeof vx_ref_v); \
+        } \
     } else { \
         vx_list_push(vx_ref_l, &vx_ref_v); \
     } \
@@ -4197,7 +4618,15 @@ VX_FN void vx_list_push(vx_list *l, const void *item) {
     vx_pre_write_range(l->data, (size_t)(l->len * l->esz), (size_t)((l->len + 1) * l->esz));
     memcpy(l->data + l->len * l->esz, item, (size_t)l->esz);
     l->len++;
+#ifdef VX_GC_PLANT_PUSH_REMEMBERS_SLOT
+    // The negative control of the mover test: the push records only the
+    // element it wrote, so insert, which shifts every element after a push,
+    // records none of the moves.
+    vx_remember(l->data + (l->len - 1) * l->esz + (l->len == 1));
+#else
+    // The whole list: insert shifts every element after a push.
     vx_remember(l->data);
+#endif
 }
 
 // Marks [l] as frozen, as the lists of constants are: changing it is then
@@ -7328,6 +7757,166 @@ VX_FN const char *vx_os_output(const char *cmd) {
     close(fds[0]);
     int status = vx_os_reap(pid);
     vx_os_last_status = status == -1 ? -1 : vx_os_status(status);
+    return buf;
+}
+#elif defined(_WIN32)
+// Sets vx_errno from a Windows error that stopped a start.
+VX_FN void vx_os_win_fail(DWORD e) {
+    vx_errno = e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? ENOENT
+               : e == ERROR_ACCESS_DENIED                          ? EACCES
+               : e == ERROR_NOT_ENOUGH_MEMORY || e == ERROR_OUTOFMEMORY ? ENOMEM
+                                                                    : EIO;
+}
+
+// Returns an inheritable copy of this program's standard handle [which],
+// or of the null device when it has none.
+VX_FN HANDLE vx_os_win_std(DWORD which) {
+    HANDLE self = GetCurrentProcess(), h = NULL, std = GetStdHandle(which);
+    if (std && std != INVALID_HANDLE_VALUE && DuplicateHandle(self, std, self, &h, 0, TRUE, DUPLICATE_SAME_ACCESS)) return h;
+    SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
+    h = CreateFileW(L"NUL", which == STD_INPUT_HANDLE ? GENERIC_READ : GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    return h == INVALID_HANDLE_VALUE ? NULL : h;
+}
+
+// Starts [cmd] with the command interpreter, as system() does, with this
+// program's stdin and stderr and its stdout sent to [out], or this
+// program's when [out] is NULL, and returns the process, or NULL with
+// vx_errno set. The child inherits only those three handles, never one
+// that vex:process is handing to a program it starts on another isolate:
+// system() and popen() pass every inheritable handle on, which kept a
+// pipe of another child open after that child ended.
+VX_FN HANDLE vx_os_win_start(const char *cmd, HANDLE out) {
+    wchar_t *wcmd = vx_utf16_of(cmd);
+    wchar_t shell[MAX_PATH];
+    // CreateProcessW doesn't look an application name up on PATH, so the
+    // fallback is the full path of the system's cmd.exe; if even that
+    // isn't known, no application name, and the command line names it.
+    wchar_t *app = shell;
+    DWORD n = GetEnvironmentVariableW(L"ComSpec", shell, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) {
+        UINT s = GetSystemDirectoryW(shell, MAX_PATH - 8);
+        if (s == 0 || s >= MAX_PATH - 8) {
+            wcscpy(shell, L"cmd.exe");
+            app = NULL;
+        } else {
+            wcscat(shell, L"\\cmd.exe");
+        }
+    }
+    size_t len = wcslen(shell) + wcslen(wcmd) + 8;
+    wchar_t *line = malloc(len * sizeof(wchar_t));
+    HANDLE child[3] = {vx_os_win_std(STD_INPUT_HANDLE), NULL, vx_os_win_std(STD_ERROR_HANDLE)};
+    HANDLE self = GetCurrentProcess(), proc = NULL;
+    if (out) {
+        if (!DuplicateHandle(self, out, self, &child[1], 0, TRUE, DUPLICATE_SAME_ACCESS)) child[1] = NULL;
+    } else {
+        child[1] = vx_os_win_std(STD_OUTPUT_HANDLE);
+    }
+    LPPROC_THREAD_ATTRIBUTE_LIST attrs = NULL;
+    DWORD e = ERROR_NOT_ENOUGH_MEMORY;
+    if (!line || !child[0] || !child[1] || !child[2]) {
+        if (line) e = GetLastError();
+        goto done;
+    }
+    wcscpy(line, L"\"");
+    wcscat(line, shell);
+    wcscat(line, L"\" /c ");
+    wcscat(line, wcmd);
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &size);
+    if (!(attrs = malloc(size))) goto done;
+    if (!InitializeProcThreadAttributeList(attrs, 1, 0, &size)) {
+        e = GetLastError();
+        free(attrs);
+        attrs = NULL;
+        goto done;
+    }
+    if (!UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, child, sizeof child, NULL, NULL)) {
+        e = GetLastError();
+        goto done;
+    }
+    STARTUPINFOEXW si;
+    memset(&si, 0, sizeof si); // gc: atomic: stack
+    si.StartupInfo.cb = sizeof si;
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = child[0];
+    si.StartupInfo.hStdOutput = child[1];
+    si.StartupInfo.hStdError = child[2];
+    si.lpAttributeList = attrs;
+    PROCESS_INFORMATION pi;
+    if (CreateProcessW(app, line, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL, &si.StartupInfo, &pi)) {
+        CloseHandle(pi.hThread);
+        proc = pi.hProcess;
+    } else {
+        e = GetLastError();
+    }
+done:
+    if (attrs) {
+        DeleteProcThreadAttributeList(attrs);
+        free(attrs);
+    }
+    for (int i = 0; i < 3; i++) {
+        if (child[i]) CloseHandle(child[i]);
+    }
+    free(line);
+    free(wcmd);
+    if (!proc) vx_os_win_fail(e);
+    return proc;
+}
+
+// Waits for [proc], closes it and returns its exit status, or -1.
+VX_FN int64_t vx_os_win_reap(HANDLE proc) {
+    DWORD code = 0;
+    bool ok = WaitForSingleObject(proc, INFINITE) == WAIT_OBJECT_0 && GetExitCodeProcess(proc, &code);
+    CloseHandle(proc);
+    return ok ? (int64_t)code : -1;
+}
+
+// Runs [cmd] with the shell; returns its exit status, or -1 if it couldn't
+// start.
+VX_FN int64_t vx_os_run(const char *cmd) {
+    fflush(stdout);
+    HANDLE proc = vx_os_win_start(cmd, NULL);
+    if (!proc) return -1;
+    int64_t status = vx_os_win_reap(proc);
+    if (status == -1) vx_errno = EIO;
+    return status;
+}
+
+// Runs [cmd] with the shell and returns what it printed, with each \r\n
+// read as \n as from popen(); its exit status is left in
+// vx_os_last_status.
+VX_FN const char *vx_os_output(const char *cmd) {
+    fflush(stdout);
+    HANDLE rd, wr;
+    if (!CreatePipe(&rd, &wr, NULL, 0)) {
+        vx_os_win_fail(GetLastError());
+        return NULL;
+    }
+    HANDLE proc = vx_os_win_start(cmd, wr);
+    CloseHandle(wr);
+    if (!proc) {
+        CloseHandle(rd);
+        return NULL;
+    }
+    size_t cap = 4096, len = 0;
+    char *buf = vx_alloc_atomic(cap);
+    for (;;) {
+        DWORD n = 0;
+        if (!ReadFile(rd, buf + len, (DWORD)(cap - len - 1), &n, NULL) || n == 0) break;
+        len += n;
+        if (cap - len < 2) {
+            buf = vx_realloc(buf, cap * 2, 1); // gc: atomic: text
+            cap *= 2;
+        }
+    }
+    CloseHandle(rd);
+    size_t j = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (buf[i] == '\r' && i + 1 < len && buf[i + 1] == '\n') continue;
+        buf[j++] = buf[i];
+    }
+    buf[j] = 0;
+    vx_os_last_status = vx_os_win_reap(proc);
     return buf;
 }
 #else
@@ -11714,7 +12303,7 @@ VX_FN void vx_moved_take(vx_moved *mv) {
     vx_larges = NULL;
     vx_h.chunks = NULL;
     vx_h.chunk = vx_h.chunk_end = NULL;
-    vx_pages_len = vx_pages_cap = vx_page_table_cap = vx_larges_len = vx_larges_cap = 0;
+    vx_pages_len = vx_pages_cap = vx_page_table_cap = vx_larges_len = vx_larges_cap = vx_h.larges_sorted = 0;
     vx_h.chunks_len = vx_h.chunks_cap = 0;
     for (size_t c = 0; c < VX_CLASSES; c++) {
         for (int a = 0; a < 2; a++) vx_h.kinds[a][c] = (vx_kind){NULL, NULL, NULL};
@@ -11724,6 +12313,7 @@ VX_FN void vx_moved_take(vx_moved *mv) {
     }
     vx_heap_bytes = vx_h.gc_base = vx_h.page_scan = 0;
     vx_h.rem_len = vx_h.rem_done = 0;
+    vx_h.rem_holder = NULL;
     vx_lo = UINTPTR_MAX;
     vx_hi = 0;
     // The copies are of the heap just given away; the buffers stay.
@@ -12691,7 +13281,7 @@ VX_FN int64_t vx_test_child(int i, HANDLE marked, int64_t secs) {
 #else
 // Waits for the test in child process [pid] to end, storing how in
 // [status], and returns false when it runs longer than [secs] seconds and
-// is stopped.
+// is stopped, after it has had a chance to print its stacks.
 VX_FN bool vx_test_wait(pid_t pid, int *status, int64_t secs) {
     int64_t deadline = vx_time_ns() + secs * 1000000000;
     long nap = 1000000;
@@ -12699,6 +13289,17 @@ VX_FN bool vx_test_wait(pid_t pid, int *status, int64_t secs) {
         pid_t done = waitpid(pid, status, WNOHANG);
         if (done == pid || (done < 0 && errno != EINTR)) return true;
         if (vx_time_ns() >= deadline) {
+#ifdef SIGQUIT
+            // The test prints its stacks on SIGQUIT and ends; one that
+            // can't is killed two seconds later.
+            kill(pid, SIGQUIT);
+            int64_t grace = vx_time_ns() + 2000000000;
+            while (vx_time_ns() < grace) {
+                if (waitpid(pid, status, WNOHANG) == pid) return false;
+                struct timespec poll = {0, 10000000};
+                nanosleep(&poll, NULL);
+            }
+#endif
             kill(pid, SIGKILL);
             while (waitpid(pid, status, 0) < 0 && errno == EINTR) {}
             return false;

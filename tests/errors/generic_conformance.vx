@@ -1,0 +1,19 @@
+// A generic enum needs its type parameters to have what it lists, as a
+// generic struct does.
+enum Same<T>: Equatable {
+    box(item: T)
+}
+
+enum Key<T>: Hashable {
+    box(item: T)
+}
+
+enum Saved<T>: Codable {
+    box(item: T)
+}
+
+fn main() {}
+
+// error: 4:15: field 'item' is T, which has no ==, so Same can't be Equatable
+// error: 8:15: field 'item' is T, which has no ==, so Key can't be Equatable
+// error: 12:15: field 'item' is T, which isn't Codable, so Saved can't be Codable

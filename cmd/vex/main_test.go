@@ -540,16 +540,28 @@ test "fails in debug" {
 func TestTestTimeout(t *testing.T) {
 	needCC(t)
 	path := writeFile(t, `test "first" { expect(true) }
+fn spin() -> int {
+    var x = 0
+    while true { x += 1 }
+}
 test "spins" {
     print("partial")
-    while true {}
+    let _ = spin()
 }
 test "last" { expect(true) }
 `)
-	code, out, _ := runCLI("test", path, "-timeout", "1")
+	code, out, errOut := runCLI("test", path, "-timeout", "1")
 	want := "\u2713 first\n\u2717 spins\n  timed out after 1 second\n\u2713 last\n\n3 tests: 2 passed, 1 failed\n"
 	if code != exitError || out != want {
 		t.Errorf("code %d, stdout %q", code, out)
+	}
+	// Windows has no signal to ask for the stacks.
+	if runtime.GOOS != "windows" {
+		for _, want := range []string{"SIGQUIT: the stacks of every task", "at spin (", "at test \"spins\""} {
+			if !strings.Contains(errOut, want) {
+				t.Errorf("stderr lacks %q:\n%s", want, errOut)
+			}
+		}
 	}
 	if code, _, _ := runCLI("test", path, "-timeout", "0"); code != exitUsage {
 		t.Errorf("-timeout 0: code %d", code)

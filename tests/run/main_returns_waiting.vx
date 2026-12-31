@@ -1,0 +1,39 @@
+// Tasks still waiting when an async main returns keep the program alive
+// until they finish, on every system: one on a timer, one on a channel
+// the first feeds, and one on a socket the second writes to.
+// stress: 20
+import "vex:net"
+import "vex:time"
+
+async fn feed(c: Channel<int>) {
+    await time.sleep(50)
+    println("timer fired after main")
+    c.send(7)
+}
+
+async fn relay(c: Channel<int>, s: net.Socket) {
+    let n = await c.receive() ?? -1
+    println("channel gave {n} after main")
+    try await s.writeString("x".repeat(n)) catch e {
+        println("write: {e}")
+    }
+}
+
+async fn readOnce(s: net.Socket) {
+    let data = try await s.read() catch e {
+        println("read: {e}")
+        return
+    }
+    println("socket read {data.len} bytes after main")
+}
+
+async fn main() throws {
+    let l = try await net.listen("127.0.0.1", 0)
+    let ends = try await all([l.accept(), net.connect("127.0.0.1", l.address.port)])
+    l.close()
+    let c = Channel<int>()
+    readOnce(ends[0])
+    relay(c, ends[1])
+    feed(c)
+    println("main returns")
+}

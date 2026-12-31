@@ -1,0 +1,40 @@
+pub struct Plain {
+    pub n: int
+}
+
+pub struct Outer: Equatable {
+    pub inner: Plain
+}
+
+pub enum Wrap: Equatable {
+    box(inner: Plain)
+}
+
+pub struct Doc: Codable {
+    pub f: fn()
+}
+
+pub struct Own: Hashable {
+    pub n: int
+    operator ==(other: Own) -> bool => n == other.n
+}
+
+pub struct Id: Identity {
+    pub n: int
+    operator ==(other: Id) -> bool => n == other.n
+}
+
+pub enum Tag: Identity { one }
+
+pub struct Saved: Codable {
+    pub n: int
+    fn encode() -> int => n
+}
+
+// error: 6:16: field 'inner' is shapes.Plain, which has no ==, so Outer can't be Equatable
+// error: 10:16: field 'inner' is shapes.Plain, which has no ==, so Wrap can't be Equatable
+// error: 14:12: field 'f' is fn(), which isn't Codable, so Doc can't be Codable
+// error: 17:12: Own writes its own ==, so it needs a matching fn hash() -> int to be Hashable
+// error: 24:14: Id compares by identity, since it lists Identity, so it can't define operator ==
+// error: 27:15: enum Tag can't be Identity: an enum is a value, compared by its case and the values it carries
+// error: 31:8: encode must take no parameters and return json.Json, so JSON can use it

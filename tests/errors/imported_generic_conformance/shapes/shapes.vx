@@ -1,0 +1,29 @@
+pub struct Plain {
+    pub n: int
+}
+
+pub struct Same<T>: Equatable {
+    pub item: T
+}
+
+pub struct Key<T: Equatable>: Hashable {
+    pub item: T
+}
+
+pub struct Saved<T>: Codable {
+    pub item: T
+}
+
+pub enum Either<T>: Equatable {
+    box(item: T)
+}
+
+pub enum Stored<T>: Codable {
+    box(item: T)
+}
+
+// error: 6:15: field 'item' is T, which has no ==, so Same can't be Equatable
+// error: 10:15: field 'item' is T, which can't be hashed, so Key can't be Hashable
+// error: 14:15: field 'item' is T, which isn't Codable, so Saved can't be Codable
+// error: 18:15: field 'item' is T, which has no ==, so Either can't be Equatable
+// error: 22:15: field 'item' is T, which isn't Codable, so Stored can't be Codable

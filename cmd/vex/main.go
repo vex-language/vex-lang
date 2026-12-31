@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,7 +34,7 @@ const (
 )
 
 // Where bugs in vex are reported.
-const issuesURL = "https://github.com/vex-language/vex-lang/issues"
+const issuesURL = panics.IssuesURL
 
 // A subcommand such as `vex version`.
 type command struct {
@@ -183,8 +182,8 @@ package.toml follow --target.
   android-arm64     Android phones and tablets (arm64-v8a), older 32-bit
   android-armv7     ones (armeabi-v7a) and the x86-64 emulator (x86_64),
   android-x64       built by the clang of the Android NDK, found through
-                    ANDROID_NDK_HOME, ANDROID_NDK_ROOT, the newest in
-                    $ANDROID_HOME/ndk, or Android Studio's SDK. --min-os is
+                    ANDROID_NDK_HOME, ANDROID_NDK_ROOT, the newest stable
+                    one in $ANDROID_HOME/ndk or Android Studio's SDK. --min-os is
                     the API level (default: android-min of the app's
                     [platforms], else 26). --shared builds lib<name>.so for
                     System.loadLibrary, with 16 KB pages; its stdout and
@@ -354,11 +353,8 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) (code int) {
 	defer func() {
 		if r := recover(); r != nil {
-			if w, ok := r.(*panics.Worker); ok {
-				code = internalError(w.Value, w.Stack, stderr)
-				return
-			}
-			code = internalError(r, debug.Stack(), stderr)
+			w := panics.From(r)
+			code = internalError(w.Value, w.Stack, stderr)
 		}
 	}()
 	// -v traces one command; vex called again in the same process, as
@@ -391,10 +387,9 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 // beside the report, and returns the exit code for it.
 func internalError(r any, stack []byte, stderr io.Writer) int {
 	fmt.Fprintf(stderr, "vex: internal error: %v\nThis is a bug in vex %s. Please report it at %s with the command you ran", r, modules.Version(), issuesURL)
-	if f, err := os.CreateTemp("", "vex-crash-*.txt"); err == nil {
-		fmt.Fprintf(f, "vex %s\nargs: %q\npanic: %v\n\n%s", modules.Version(), os.Args, r, stack)
-		f.Close()
-		fmt.Fprintf(stderr, " and the file %s", f.Name())
+	w := &panics.Worker{Value: r, Stack: stack}
+	if path := w.Save(modules.Version()); path != "" {
+		fmt.Fprintf(stderr, " and the file %s", path)
 	}
 	fmt.Fprintln(stderr, ".")
 	return exitInternal
