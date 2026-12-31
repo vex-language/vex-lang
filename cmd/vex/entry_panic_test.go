@@ -13,7 +13,10 @@ import (
 // A panic inside the compiler, under each command that runs it, prints an
 // internal error with where to report it and never a Go stack dump.
 func TestCompilerPanicIsInternalError(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
+	tmp := t.TempDir()
+	for _, v := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(v, tmp)
+	}
 	dir := t.TempDir()
 	t.Setenv("VEX_BUILD_CACHE", filepath.Join(dir, "cache"))
 	file := filepath.Join(dir, "main_test.vx")

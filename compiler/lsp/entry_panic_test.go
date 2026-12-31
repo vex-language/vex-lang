@@ -12,6 +12,10 @@ import (
 // with where to report it and never a Go stack dump, both while checking
 // and while answering a request.
 func TestCompilerPanicIsInternalError(t *testing.T) {
+	tmp := t.TempDir()
+	for _, v := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(v, tmp)
+	}
 	defer panics.SetPlanted(func(name string) {
 		if name == "parse" {
 			panic("planted")

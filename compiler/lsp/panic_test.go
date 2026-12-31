@@ -13,6 +13,10 @@ import (
 // A panic while reading from the editor, which is a bug in vex, is shown
 // in the editor and saved in a crash report, and ends the server.
 func TestReaderPanic(t *testing.T) {
+	tmp := t.TempDir()
+	for _, v := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(v, tmp)
+	}
 	defer panics.SetPlanted(func(name string) {
 		if name == "lsp-reader" {
 			panic("planted")

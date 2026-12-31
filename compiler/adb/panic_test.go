@@ -3,6 +3,7 @@ package adb_test
 import (
 	"os"
 	"testing"
+	"time"
 
 	"github.com/vex-language/vex-lang/compiler/adb"
 	"github.com/vex-language/vex-lang/compiler/adb/adbtest"
@@ -10,12 +11,15 @@ import (
 )
 
 // A panic on a goroutine of a run reaches the goroutine that runs it.
+// That leaves the program on the device running, so it is a short one,
+// waited out before the fake device's folder is removed.
 func TestRunGoroutinePanics(t *testing.T) {
 	for _, name := range []string{"adb-wait", "adb-kill"} {
 		t.Run(name, func(t *testing.T) {
 			f := adbtest.Install(t, adbtest.Config{})
 			s := open(t, f)
-			script(t, s, "p", "exec sleep 30")
+			t.Cleanup(func() { time.Sleep(2 * time.Second) })
+			script(t, s, "p", "exec sleep 1")
 			defer panics.SetPlanted(func(n string) {
 				if n == name {
 					panic("planted")
