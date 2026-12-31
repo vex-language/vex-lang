@@ -408,7 +408,7 @@ func TestExamples(t *testing.T) {
 				t.Fatalf("missing expected output; run go test ./tests -update")
 			}
 			if !bytes.Equal(got, want) {
-				reportDiff(t, fmt.Sprintf("output differs from %s", filepath.Base(out)), got, want, nil)
+				reportDiff(t, fmt.Sprintf("output differs from %s", filepath.Base(out)), got, want, stderr)
 			}
 			// NAME.err, when present, holds what the program writes to
 			// standard error.
