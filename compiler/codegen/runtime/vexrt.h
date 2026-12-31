@@ -1819,6 +1819,10 @@ VX_FN void vx_mark_gray(void) {
 VX_DATA bool vx_gc_verify;           // VEX_GC_VERIFY=1: check every minor collection
 VX_DATA bool vx_move_off;            // VEX_ISOLATE_COPY=1: copy isolate.run results rather than move them
 
+// Where [vx_collect] took its register snapshot, which the stack scan
+// starts from, or NULL outside a collection (docs/design/gc.md).
+VX_DATA VX_TLS const char *vx_scan_lo;
+
 __attribute__((noinline, no_sanitize_address))
 VX_FN void vx_mark_stack(void) {
     // Spill callee-saved registers onto the stack so they are scanned too.
@@ -1850,6 +1854,8 @@ VX_FN void vx_mark_stack(void) {
 #endif
     char here;
     const char *lo = (const char *)&regs < &here ? (const char *)&regs : &here;
+    // From the collection's entry, when it is on this stack.
+    if (vx_scan_lo && vx_scan_lo > lo && vx_scan_lo < vx_stack_base) lo = vx_scan_lo;
     vx_mark_range(lo, vx_stack_base);
 }
 
@@ -2368,11 +2374,27 @@ VX_FN int64_t vx_pause_p99(void) {
     return vx_h.pause_max;
 }
 
+#if !defined(VX_FREESTANDING) && !defined(__arm__) && !defined(VX_SCAN_COLLECTOR_FRAMES)
+#define VX_SCAN_FROM_ENTRY 1
+#endif
+
 // Collects garbage, on a stack cleared of stale pointers below this frame,
 // then releases the C pointers of the values found unreachable.
+//
+// The stack scan starts at this frame's register snapshot, not in the
+// collector's own frames: their pointers are its own working values, such
+// as large objects it looked up, and taken as roots they kept a dropped
+// object alive. The program's callee-saved registers are in the snapshot,
+// or in this frame's saved registers above it, and its frames above that.
 __attribute__((noinline))
 VX_FN void vx_collect(void) {
     if (vx_gc_held) return;
+#ifdef VX_SCAN_FROM_ENTRY
+    jmp_buf regs;
+    setjmp(regs);
+    const char *outer = vx_scan_lo;
+    vx_scan_lo = (const char *)&regs;
+#endif
     int64_t start = vx_time_ns();
     size_t bytes = vx_heap_bytes, count = vx_gc_count;
 #ifdef VX_FREESTANDING
@@ -2391,6 +2413,9 @@ VX_FN void vx_collect(void) {
     vx_collecting = false;
 #else
     vx_collect_now();
+#endif
+#ifdef VX_SCAN_FROM_ENTRY
+    vx_scan_lo = outer;
 #endif
     vx_res_run();
     if (vx_gc_count != count) vx_pause_note(vx_time_ns() - start, bytes, vx_h.last_major);
