@@ -54,16 +54,17 @@ func TestPlumbingPanics(t *testing.T) {
 			monitorPort(p, strings.NewReader(""), io.Discard, nil)
 		}},
 		{"deploy-wait", func(*testing.T) { runRemote(exec.Command(goTool, "version"), nil, nil, io.Discard) }},
-		{"deploy-kill", func(t *testing.T) {
-			if runtime.GOOS == "windows" {
-				t.Skip("needs sleep")
-			}
+		{"deploy-kill", func(*testing.T) {
 			stop := make(chan os.Signal, 1)
 			stop <- os.Interrupt
 			runRemote(exec.Command("sleep", "30"), stop, nil, io.Discard)
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			// Skips before the recover below, which a skip would fail.
+			if c.name == "deploy-kill" && runtime.GOOS == "windows" {
+				t.Skip("needs sleep")
+			}
 			defer panics.SetPlanted(func(name string) {
 				if name == c.name {
 					panic("planted")
