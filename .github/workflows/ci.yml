@@ -87,8 +87,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Install OpenSSL headers for vex:crypto, and SQLite and libcurl for examples/c, and Mosquitto for vex:mqtt
-        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y libssl-dev libsqlite3-dev libcurl4-openssl-dev mosquitto ${{ matrix.cc }}
+      - name: Install OpenSSL headers for vex:crypto, SQLite and libcurl for examples/c, Mosquitto for vex:mqtt, and gdb for the threads of a program that hangs
+        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y libssl-dev libsqlite3-dev libcurl4-openssl-dev mosquitto gdb ${{ matrix.cc }}
       - name: Set up the linux-arm64 and linux-armv7 cross builds
         if: matrix.cc == 'clang' && runner.arch == 'X64'
         run: |
@@ -183,9 +183,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      # gdb gives the threads of a program that hangs (of qemu, here).
       - name: Set up the linux-armv7 cross build
         run: |
-          grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update -q && sudo apt-get install -y lld qemu-user
+          grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update -q && sudo apt-get install -y lld qemu-user gdb
           tools/sysroot.sh linux-armv7 "$RUNNER_TEMP/sysroot-linux-armv7"
           echo "VEX_SYSROOT_LINUX_ARMV7=$RUNNER_TEMP/sysroot-linux-armv7" >> "$GITHUB_ENV"
       # Two programs at a time: four emulated programs under VEX_GC_STRESS,
@@ -290,8 +291,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Install OpenSSL headers for vex:crypto
-        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y libssl-dev
+      - name: Install OpenSSL headers for vex:crypto, and gdb for the threads of a program that hangs
+        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y libssl-dev gdb
       # Under the sanitizers ./tests takes about 10 minutes, go test's
       # default limit.
       - name: Test generated programs under ASan and UBSan
