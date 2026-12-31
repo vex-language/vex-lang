@@ -1,0 +1,45 @@
+name: Merge probe
+
+# One-off, for proving the CI on main workflow live: merges a throwaway
+# pull request with the workflow's token, a merge that starts no workflows
+# on main, so the CI on main workflow must start CI there. It merges only
+# an open pull request to main from ci-throwaway/merge-probe whose only
+# change is .github/merge-probe.txt (under .github/, so it counts as code
+# and CI on main must act), never anything that needs an audit. Delete
+# this file once the proof is done.
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Number of the ci-throwaway/merge-probe pull request"
+        required: true
+
+permissions: {}
+
+jobs:
+  merge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Merge the probe pull request with the workflow's token
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ inputs.pr }}
+        run: |
+          set -eu
+          case $PR in *[!0-9]* | "") echo "::error::pr must be a number"; exit 1 ;; esac
+          head=$(gh pr view "$PR" --repo "$REPO" --json headRefName,baseRefName,state -q '.headRefName + " " + .baseRefName + " " + .state')
+          echo "#$PR: $head"
+          [ "$head" = "ci-throwaway/merge-probe main OPEN" ] || { echo "::error::#$PR isn't an open ci-throwaway/merge-probe pull request to main"; exit 1; }
+          # The files and the commit come from one read, and the merge is tied
+          # to that commit, so a push after the check makes the merge fail.
+          read -r only sha <<EOF2
+          $(gh pr view "$PR" --repo "$REPO" --json files,headRefOid -q '"\([.files[].path] == [".github/merge-probe.txt"]) \(.headRefOid)"')
+          EOF2
+          [ "$only" = true ] || { echo "::error::#$PR changes more than .github/merge-probe.txt"; exit 1; }
+          gh pr merge "$PR" --repo "$REPO" --merge --match-head-commit "$sha"
+          gh pr view "$PR" --repo "$REPO" --json state,mergeCommit -q '.state + " " + .mergeCommit.oid'
