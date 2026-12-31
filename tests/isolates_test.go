@@ -80,7 +80,7 @@ func TestIsolateDeepValues(t *testing.T) {
 		return
 	}
 	if got := run(sanitized, "VEX_GC_STRESS=400000", "VEX_GC_VERIFY=1"); got != string(want) {
-		t.Errorf("sanitized build under VEX_GC_STRESS and VEX_GC_VERIFY\n--- got\n%s--- want\n%s", got, want)
+		reportDiff(t, "sanitized build under VEX_GC_STRESS and VEX_GC_VERIFY", []byte(got), want, nil)
 	} else {
 		t.Logf("the sanitized build ran under VEX_GC_STRESS and VEX_GC_VERIFY")
 	}

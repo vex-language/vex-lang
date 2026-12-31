@@ -38,7 +38,7 @@ func TestCancelManyIsFast(t *testing.T) {
 	}
 	want := "100000 timers cancelled\n10000 tasks\n10000 tasks cancelled 0 left\n"
 	if string(out) != want {
-		t.Errorf("got\n%s\nwant\n%s", out, want)
+		reportDiff(t, "output differs", out, []byte(want), nil)
 	}
 	if took := time.Since(start); took > 30*time.Second {
 		t.Errorf("took %v", took)

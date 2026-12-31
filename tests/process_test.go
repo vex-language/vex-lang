@@ -103,7 +103,7 @@ async fn main() throws {
 	}
 	want := "output\npiped\ninherited\nexit code 0\n" + run + "0\n"
 	if out.String() != want {
-		t.Errorf("got\n%s--- want\n%s", out.String(), want)
+		reportDiff(t, "output differs", []byte(out.String()), []byte(want), nil)
 	}
 }
 
@@ -154,7 +154,7 @@ async fn main() throws {
 	bus := int(syscall.SIGBUS)
 	want := fmt.Sprintf("killed by signal 11, code 139, signal 11\nkilled by signal %d, code %d, signal %d\nexit code 3, code 3, signal -1\n", bus, 128+bus, bus)
 	if string(out) != want {
-		t.Errorf("got\n%s--- want\n%s--- stderr\n%s", out, want, stderr.String())
+		reportDiff(t, "output differs", out, []byte(want), stderr.Bytes())
 	}
 }
 
@@ -227,7 +227,7 @@ func TestProcessEverywhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(got, want) {
-		t.Errorf("got\n%s--- want\n%s--- stderr\n%s", got, want, stderr.String())
+		reportDiff(t, "output differs from process/portable.out", got, want, stderr.Bytes())
 	}
 }
 
@@ -307,7 +307,7 @@ async fn main() throws {
 	}
 	want := "47\n" + inherited + "\n3 hi\nError(message: \"'echo hi; exit 4' failed with exit status 4\")\n130\n0\n"
 	if string(out) != want {
-		t.Errorf("got\n%s--- want\n%s", out, want)
+		reportDiff(t, "output differs", out, []byte(want), nil)
 	}
 }
 
