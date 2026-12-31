@@ -32,7 +32,7 @@ func TestIsolateDeepValues(t *testing.T) {
 	run := func(exe string, env ...string) string {
 		t.Helper()
 		cmd := exec.Command(exe)
-		cmd.Env = append(os.Environ(), env...)
+		cmd.Env = append(append(os.Environ(), plainEnv()...), env...)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		got, err := output(cmd)

@@ -9,7 +9,7 @@ import "vex:os"
 import "vex:runtime"
 
 /// How many fonts the lists hold.
-let size = if os.env("VEX_GC_STRESS") != nil { 200 } else { 2000 }
+let size = if (os.env("VEX_GC_STRESS") ?? "0") != "0" { 200 } else { 2000 }
 
 struct Font: Equatable {
     let family: string = "System"

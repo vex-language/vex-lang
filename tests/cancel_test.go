@@ -31,7 +31,7 @@ func TestCancelManyIsFast(t *testing.T) {
 	}
 	start := time.Now()
 	cmd := exec.Command(exe)
-	cmd.Env = append(os.Environ(), "COUNT=100000")
+	cmd.Env = append(append(os.Environ(), plainEnv()...), "COUNT=100000")
 	out, err := output(cmd)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)

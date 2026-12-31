@@ -21,7 +21,7 @@ fn sep() -> string => if os.target == .windows { "\\" } else { "/" }
 
 /// How many times each writer writes: fewer under VEX_GC_STRESS, which
 /// collects on every allocation; that output is sqlite_turns.stress.out.
-let rounds = if os.env("VEX_GC_STRESS") != nil { 20 } else { 100 }
+let rounds = if (os.env("VEX_GC_STRESS") ?? "0") != "0" { 20 } else { 100 }
 
 // Reads and writes its own keys [count] times on its own connection.
 fn writer(dir: string, name: string, count: int, done: Channel<string>) {

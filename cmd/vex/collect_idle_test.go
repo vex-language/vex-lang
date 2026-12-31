@@ -82,6 +82,8 @@ int main(void) {
 // deadline has passed or is too close.
 func TestLibraryCollectIdle(t *testing.T) {
 	needCC(t)
+	// Stands for a suite run under stress, which each run below overrides.
+	t.Setenv("VEX_GC_STRESS", "1")
 	if runtime.GOOS == "windows" {
 		t.Skip("static libraries aren't built for Windows")
 	}
@@ -91,7 +93,7 @@ func TestLibraryCollectIdle(t *testing.T) {
 	want := "idle yes, counted yes, triggered 0\nlate 0, too close 0, idle still yes\nchain yes\n"
 	// Stress collections come every 5000 allocations, more than a frame
 	// makes, and an idle collection restarts their countdown.
-	for _, env := range [][]string{nil, {"VEX_GC_STRESS=5000", "VEX_GC_VERIFY=1"}} {
+	for _, env := range [][]string{{"VEX_GC_STRESS=0", "VEX_GC_VERIFY=0"}, {"VEX_GC_STRESS=5000", "VEX_GC_VERIFY=1"}} {
 		var out, errOut bytes.Buffer
 		cmd := exec.Command(exe)
 		cmd.Env = append(cmd.Environ(), env...)
