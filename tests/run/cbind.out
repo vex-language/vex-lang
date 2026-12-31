@@ -24,4 +24,6 @@ step 0 GeomKind.circle
 step 1 GeomKind.rect
 step 2 GeomKind.circle
 5 4
+true false true true false
+true true true
 later -7
