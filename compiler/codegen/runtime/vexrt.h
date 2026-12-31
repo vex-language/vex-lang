@@ -12751,7 +12751,7 @@ VX_FN int64_t vx_test_child(int i, HANDLE marked, int64_t secs) {
 #else
 // Waits for the test in child process [pid] to end, storing how in
 // [status], and returns false when it runs longer than [secs] seconds and
-// is stopped.
+// is stopped, after it has had a chance to print its stacks.
 VX_FN bool vx_test_wait(pid_t pid, int *status, int64_t secs) {
     int64_t deadline = vx_time_ns() + secs * 1000000000;
     long nap = 1000000;
@@ -12759,6 +12759,17 @@ VX_FN bool vx_test_wait(pid_t pid, int *status, int64_t secs) {
         pid_t done = waitpid(pid, status, WNOHANG);
         if (done == pid || (done < 0 && errno != EINTR)) return true;
         if (vx_time_ns() >= deadline) {
+#ifdef SIGQUIT
+            // The test prints its stacks on SIGQUIT and ends; one that
+            // can't is killed two seconds later.
+            kill(pid, SIGQUIT);
+            int64_t grace = vx_time_ns() + 2000000000;
+            while (vx_time_ns() < grace) {
+                if (waitpid(pid, status, WNOHANG) == pid) return false;
+                struct timespec poll = {0, 10000000};
+                nanosleep(&poll, NULL);
+            }
+#endif
             kill(pid, SIGKILL);
             while (waitpid(pid, status, 0) < 0 && errno == EINTR) {}
             return false;
