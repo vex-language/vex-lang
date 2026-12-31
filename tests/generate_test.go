@@ -75,7 +75,8 @@ func shardSpec(t *testing.T) (shard, shards int) {
 
 // Compiles and runs random valid programs whose output is known in advance.
 // Each program mixes ints, strings, lists, optionals and optionals of them, structs, enums,
-// closures, loops and match, and must print exactly what the generator
+// closures, loops, match and stores through setters, didSet, globals and
+// captured vars, and must print exactly what the generator
 // computed, both normally and while the collector runs on every allocation.
 //
 // Reproduce a failure with: go test ./tests -run TestGeneratedPrograms -seed N
@@ -336,12 +337,16 @@ func generateProgram(seed int64) (src string, want string, overflows bool) {
 func tryProgram(r *rand.Rand) (src string, want string, overflows bool, ok bool) {
 	g := &generator{r: r}
 	var stmts []stmt
-	for i := 0; i < 120; i++ {
+	for i := 0; i < 100; i++ {
 		stmts = append(stmts, g.stmt(0))
 	}
+	stmts = append(stmts, readStores())
 	var b strings.Builder
-	b.WriteString(prelude)
+	b.WriteString(prelude + storePrelude)
 	b.WriteString("fn main() {\n")
+	for _, l := range storeSetup {
+		b.WriteString("    " + l + "\n")
+	}
 	for _, s := range stmts {
 		for _, l := range s.lines {
 			b.WriteString("    " + l + "\n")
@@ -361,6 +366,7 @@ func tryProgram(r *rand.Rand) (src string, want string, overflows bool, ok bool)
 		}
 	}()
 	e := env{}
+	setupStores(e)
 	src = b.String()
 	for _, s := range stmts {
 		s.exec(e, &out)
@@ -391,7 +397,7 @@ func ref(name string) func(env) any { return func(e env) any { return e[name] } 
 
 func (g *generator) stmt(depth int) stmt {
 	for {
-		switch g.r.Intn(14) {
+		switch g.r.Intn(16) {
 		case 0, 1, 2:
 			return g.let()
 		case 3, 4:
@@ -437,6 +443,8 @@ func (g *generator) stmt(depth int) stmt {
 				g.scope = append(g.scope, variable{name, tPoint, false})
 				return stmt{[]string{"let " + name + " = " + v.name}, func(e env, _ *strings.Builder) { e[name] = e[v.name] }}
 			}
+		case 14, 15:
+			return g.store()
 		}
 	}
 }
