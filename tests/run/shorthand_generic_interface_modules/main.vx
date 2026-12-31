@@ -1,0 +1,12 @@
+// `.name` through a generic interface of another module. Types that can't
+// be named here don't make it ambiguous.
+import "base"
+import "paint"
+
+fn main() {
+    paint.background(color: .blue)
+    paint.background(color: paint.ByState(.navy, pressed: .blue))
+    let color: base.StateValue<base.Color> = .navy
+    println(color.resolve(pressed: false))
+    paint.others()
+}

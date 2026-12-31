@@ -1,0 +1,12 @@
+/// A value that may change with a control's state.
+pub interface StateValue<T> {
+    fn resolve(pressed: bool) -> T
+}
+
+/// A color.
+pub enum Color: StateValue<Color> {
+    blue
+    navy
+
+    pub fn resolve(pressed: bool) -> Color => self
+}

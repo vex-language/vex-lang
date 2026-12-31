@@ -952,13 +952,13 @@ func (c *checker) inferBound(e *ast.CallExpr, b *binding, slots []slot, result, 
 			// The expected type wins where the arguments fit it, so
 			// `let b: Box<Shape> = Box(v: Circle())` gives a Box<Shape>.
 			w := &binding{params: params, types: map[*TypeParam]Type{}}
-			w.unify(result, want)
+			w.unifyResult(result, want)
 			for p, t := range w.types {
 				if got := b.types[p]; got != nil && !Identical(got, t) && assignableType(t, got) {
 					b.types[p] = t
 				}
 			}
-			b.unify(result, want)
+			b.unifyResult(result, want)
 		}
 	}
 	for _, p := range params {
@@ -1052,7 +1052,7 @@ func (c *checker) inferSeeded(e *ast.CallExpr, b *binding, slots []slot, result,
 	}
 	if want != nil && want != Invalid && want != Void {
 		w := &binding{params: b.params, types: map[*TypeParam]Type{}}
-		w.unify(result, want)
+		w.unifyResult(result, want)
 		s := &binding{params: b.params, types: map[*TypeParam]Type{}}
 		seeded := false
 		for _, p := range b.params {
@@ -1275,6 +1275,40 @@ func (b *binding) unify(p, a Type) {
 				}
 				return
 			}
+		}
+	}
+}
+
+// Like [binding.unify], matching the [result] of a call with the type
+// [want] expected of it. A struct or enum result expected as a generic
+// interface it implements learns its type parameters from the interface's
+// arguments, so `ByState(.blue)` expected as a StateValue<Color> makes a
+// ByState<Color>.
+func (b *binding) unifyResult(result, want Type) {
+	b.unify(result, want)
+	if o, ok := want.(*Optional); ok {
+		want = o.Elem
+	}
+	i, ok := want.(*Interface)
+	if !ok || i.generic == nil {
+		return
+	}
+	if o, ok := result.(*Optional); ok {
+		result = o.Elem
+	}
+	var ifaces []*Interface
+	switch r := result.(type) {
+	case *Struct:
+		ifaces = r.Interfaces
+	case *Enum:
+		ifaces = r.Interfaces
+	}
+	for _, j := range ifaces {
+		if j.generic == i.generic {
+			for n := range j.Args {
+				b.unify(j.Args[n], i.Args[n])
+			}
+			return
 		}
 	}
 }

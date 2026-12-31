@@ -1,0 +1,9 @@
+import "../base"
+
+/// A theme's colors, which the program doesn't import.
+pub enum Theme: base.StateValue<base.Color> {
+    blue
+    navy
+
+    pub fn resolve(pressed: bool) -> base.Color => .blue
+}
