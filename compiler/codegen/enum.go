@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
@@ -289,6 +290,9 @@ func (g *gen) enumHelper(kind string, e *types.Enum, sig string, body func() str
 func rawLit(v any) string {
 	if s, ok := v.(string); ok {
 		return "VX_LIT(" + cQuote(s) + ")"
+	}
+	if v == int64(math.MinInt64) {
+		return "INT64_MIN" // its digits alone overflow a C literal
 	}
 	return fmt.Sprintf("INT64_C(%d)", v)
 }

@@ -178,9 +178,14 @@ func (c *checker) rawLiteral(v ast.Expr, t Type) any {
 	var val any
 	switch x := v.(type) {
 	case *ast.IntLit:
-		val = c.fold(x, Int)
+		if val = c.fold(x, Int); val == nil && t == Int {
+			c.expr(x, Int) // reports the number as too big
+			return nil
+		}
 	case *ast.UnaryExpr:
-		if _, ok := x.X.(*ast.IntLit); ok && x.Op == lexer.Minus {
+		if IsMinInt(x) {
+			val = int64(math.MinInt64)
+		} else if _, ok := x.X.(*ast.IntLit); ok && x.Op == lexer.Minus {
 			if n, ok := c.fold(x.X, Int).(int64); ok {
 				val = -n
 			}

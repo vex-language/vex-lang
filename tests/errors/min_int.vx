@@ -1,0 +1,13 @@
+// Only a minus sign makes 9223372036854775808 fit in an int.
+enum Edge: int { high = 9223372036854775808 }
+
+fn main() {
+    let n = 1
+    match n {
+        0..-9223372036854775808 => println("no")
+        _ => println(9223372036854775808)
+    }
+}
+// error: 2:25: number 9223372036854775808 is too big for int
+// error: 7:9: the range 0..-9223372036854775808 matches nothing
+// error: 8:22: number 9223372036854775808 is too big for int

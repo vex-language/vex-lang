@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -181,6 +182,9 @@ func literalNumber(e ast.Expr) (float64, bool) {
 		v, err := strconv.ParseFloat(e.Value, 64)
 		return v, err == nil
 	case *ast.UnaryExpr:
+		if IsMinInt(e) {
+			return math.MinInt64, true
+		}
 		v, ok := literalNumber(e.X)
 		return -v, ok
 	}
