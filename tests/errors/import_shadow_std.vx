@@ -1,0 +1,22 @@
+// A type of this module that hides one from a vex: module gets a warning and wins.
+import "vex:http"
+import "vex:sqlite"
+
+struct Request {
+    url: string
+}
+
+enum Value {
+    none
+}
+
+fn main() {
+    println(Request(url: "/").url, Value.none)
+    println(Request(method: "GET"))
+}
+
+// error: 15:21: Request has no parameter 'method'
+// warning: 2:1: 'vex:http' is imported but never used
+// warning: 3:1: 'vex:sqlite' is imported but never used
+// warning: 5:8: struct Request hides Request from vex:http in this module
+// warning: 9:6: enum Value hides Value from vex:sqlite in this module
