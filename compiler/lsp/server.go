@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime/debug"
 	"sort"
 	"strings"
 
@@ -133,7 +132,7 @@ func (s *server) run() error {
 func (s *server) refreshSafely() {
 	defer func() {
 		if r := recover(); r != nil {
-			s.out.notify("window/logMessage", map[string]any{"type": 1, "message": fmt.Sprintf("internal error: %v\n%s", r, debug.Stack())})
+			s.out.notify("window/logMessage", map[string]any{"type": 1, "message": panics.From(r).Report(s.opts.Version)})
 		}
 	}()
 	s.refreshAll()
@@ -144,7 +143,7 @@ func (s *server) refreshSafely() {
 func (s *server) handle(m *message) {
 	defer func() {
 		if r := recover(); r != nil {
-			msg := fmt.Sprintf("internal error: %v\n%s", r, debug.Stack())
+			msg := panics.From(r).Report(s.opts.Version)
 			if m.ID != nil {
 				s.out.respond(m.ID, nil, &rpcError{Code: codeInternalError, Message: msg})
 			} else {

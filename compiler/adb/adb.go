@@ -500,6 +500,7 @@ func (s *Session) Run(c Cmd) (Result, error) {
 	for {
 		select {
 		case w := <-crash:
+			// The program on the device is left running.
 			cmd.Process.Kill()
 			panic(w)
 		case err := <-done:
