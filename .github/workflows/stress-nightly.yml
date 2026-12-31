@@ -22,8 +22,14 @@ env:
 
 jobs:
   asan:
-    name: ASan and UBSan (ubuntu-24.04, clang)
-    runs-on: ubuntu-24.04
+    name: ASan and UBSan (${{ matrix.os }}, clang)
+    strategy:
+      fail-fast: false
+      matrix:
+        # arm64 too (P9.45): a memory bug in GC stress and verify can show
+        # on one processor only, and no other lane runs ASan on arm64.
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 240
     env:
       CC: clang
@@ -45,12 +51,12 @@ jobs:
       - name: Record the duration
         if: always()
         run: |
-          echo "asan test step: $(( $(date +%s) - STARTED )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "asan test step on ${{ matrix.os }}: $(( $(date +%s) - STARTED )) s" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload the log
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: asan-log
+          name: asan-log-${{ matrix.os }}
           path: stress.log
       - name: Upload the output of failed tests
         if: failure()
