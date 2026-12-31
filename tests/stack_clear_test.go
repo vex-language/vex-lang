@@ -12,6 +12,17 @@ import (
 	"github.com/vex-language/vex-lang/compiler/cc"
 )
 
+// A pointer that a returned call left in the dead stack doesn't keep a
+// dropped list alive once allocations in a shallower frame have run: the
+// allocator zeroes the stack below at each page's end. The program plants
+// a pointer to the list's buffer 1.5 KB below drop's caller, allocates
+// objects in main, then collects from a frame whose 3 KB over the planted
+// word it never writes. With the clearing switched off
+// (VX_NO_DEAD_STACK_CLEAR), the list stays alive.
+func TestDeadStackIsCleared(t *testing.T) {
+	checkDroppedListFreed(t, deadStackProgram, "-DVX_NO_DEAD_STACK_CLEAR")
+}
+
 // The collector's own frames aren't roots: a list dropped by a call that
 // just returned is freed by the next collection, though the collector's
 // working values point at it. With the stack scanned from the collector's
@@ -64,6 +75,38 @@ func checkDroppedListFreed(t *testing.T, src, control string) {
 		}
 	}
 }
+
+const deadStackProgram = `import "vex:runtime"
+
+extern fn plantLargest() as "vx_test_plant_largest"
+extern fn collectInUnwritten() as "vx_test_collect_in_unwritten"
+
+struct Blob {
+    id: int
+}
+
+fn drop() -> int {
+    let before = runtime.stats().liveBytes
+    var big: [Blob] = []
+    for i in 0..300000 {
+        big.push(Blob(id: i))
+    }
+    plantLargest()
+    return (runtime.stats().liveBytes - before) / 1048576
+}
+
+fn main() {
+    let steps = [drop]
+    let made = steps[0]()
+    var n = 0
+    for i in 0..20000 {
+        let b = Blob(id: i)
+        n += b.id
+    }
+    collectInUnwritten()
+    println("made {made} MB live {runtime.stats().liveBytes / 1048576 + n % 1} MB")
+}
+`
 
 const collectorFramesProgram = `import "vex:runtime"
 

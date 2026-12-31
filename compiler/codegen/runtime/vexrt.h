@@ -2909,6 +2909,15 @@ VX_FN void *vx_alloc_block(size_t n, uint64_t mask, size_t esz) {
         n = vx_class_size[cls];
         uint32_t period = vx_period(mask, esz);
         vx_kind *k = vx_kind_get(h, cls, &mask, &period);
+#ifndef VX_NO_DEAD_STACK_CLEAR
+        // At each page's end, zero the stack below: allocations happen at
+        // many depths, so one in a shallow frame wipes pointers that
+        // deeper calls left in the dead stack, before later frames are
+        // built over them in slots they never write, where the stack scan
+        // would take them as live. It narrows that window; it can't close
+        // it (docs/design/gc.md).
+        if (!k->free && k->bump == k->bump_end) vx_clear_stack();
+#endif
         if (k->free || (k->bump == k->bump_end && vx_kind_refill(k))) {
             p = k->free;
             k->free = *(void **)p;
@@ -3285,6 +3294,33 @@ VX_FN void vx_rt_collect(void) {
     vx_clear_stack();
     vx_collect_full();
 }
+
+#ifdef VX_TEST_STACK_RESIDUE
+// For tests of the dead-stack clearing: writes a pointer to the largest
+// large object into the dead stack, 1.5 KB below the caller of
+// [vx_test_plant_largest], as a returned call's spills would be.
+__attribute__((noinline)) static void vx_test_plant_at(void *p) {
+    void *volatile pad[64];
+    for (int i = 0; i < 64; i++) pad[i] = p;
+}
+__attribute__((noinline)) void vx_test_plant_largest(void) {
+    char skip[1536];
+    __asm__ volatile("" : : "r"(skip) : "memory");
+    vx_large *big = NULL;
+    for (size_t i = 0; i < vx_larges_len; i++) {
+        if (!big || vx_larges[i]->size > big->size) big = vx_larges[i];
+    }
+    vx_test_plant_at(big ? (void *)(big + 1) : NULL);
+}
+
+// Collects in full from a frame with 3 KB it never writes, where pointers
+// left in the dead stack stay for the stack scan.
+__attribute__((noinline)) void vx_test_collect_in_unwritten(void) {
+    char unwritten[3072];
+    __asm__ volatile("" : : "r"(unwritten) : "memory");
+    vx_collect_full();
+}
+#endif
 
 // An idle collection runs once the bytes allocated since the last
 // collection reach this share of the bytes that start the next one.
