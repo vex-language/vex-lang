@@ -1,0 +1,5 @@
+extension Hashed {
+    fn hash() -> string => ""
+}
+
+// error: 2:8: hash must take no parameters and return int, so maps can use it
