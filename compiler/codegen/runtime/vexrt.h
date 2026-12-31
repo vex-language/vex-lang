@@ -12009,10 +12009,10 @@ VX_FN void vx_moved_take(vx_moved *mv) {
     vx_pages_len = vx_pages_cap = vx_page_table_cap = vx_larges_len = vx_larges_cap = vx_h.larges_sorted = 0;
     vx_h.chunks_len = vx_h.chunks_cap = 0;
     for (size_t c = 0; c < VX_CLASSES; c++) {
-        for (int a = 0; a < 2; a++) vx_h.kinds[a][c] = (vx_kind){NULL, NULL, NULL};
+        for (int a = 0; a < 2; a++) vx_h.kinds[a][c] = (vx_kind){NULL, NULL, NULL, NULL};
     }
     if (vx_h.mixed_len > 0) {
-        for (size_t i = 0; i < VX_MIXED; i++) vx_h.mixed[i].kind = (vx_kind){NULL, NULL, NULL};
+        for (size_t i = 0; i < VX_MIXED; i++) vx_h.mixed[i].kind = (vx_kind){NULL, NULL, NULL, NULL};
     }
     vx_heap_bytes = vx_h.gc_base = vx_h.page_scan = 0;
     vx_h.rem_len = vx_h.rem_done = 0;
