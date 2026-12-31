@@ -3660,7 +3660,7 @@ background(color: ByState(.blue, pressed: .navy)) // ByState<Color>
 ```
 
 - Only the interface's type arguments are looked in. A type that implements `StateValue<Color>` without being `Color` is written by name.
-- It is an error when another type that implements the interface also has `name`: one that isn't generic and can be named in the file, or a second type argument.
+- It is an error when another type that implements the interface also has `name`: a second type argument, or a type that isn't generic and can be named in the file, including one an imported module exports again.
 - Enums define operators the way [structs do](#structs), except `[]=`, since their values never change.
 
 **Raw values.** An enum whose cases carry no values can give each case a fixed `int` or `string`, as in Swift. The raw type comes right after the name, before any interfaces:

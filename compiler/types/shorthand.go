@@ -20,16 +20,22 @@ func (c *checker) implicitConformer(im *ast.ImplicitMember, want *Interface) Typ
 		if o, ok := a.(*Optional); ok {
 			a = o.Elem
 		}
-		if s, ok := a.(*Struct); ok && s.conformLater {
-			c.inferFields(s)
+		switch t := a.(type) {
+		case *Struct:
+			if !c.structImplements(t, want) {
+				continue
+			}
+		case *Enum:
+			if !implements(t, want) {
+				continue
+			}
+		default:
+			continue
 		}
-		switch a.(type) {
-		case *Struct, *Enum:
-			if implements(a, want) && !slices.Contains(args, a) {
-				args = append(args, a)
-				if slices.Contains(staticNames(a), name) {
-					supply = append(supply, a)
-				}
+		if !slices.Contains(args, a) {
+			args = append(args, a)
+			if slices.Contains(staticNames(a), name) {
+				supply = append(supply, a)
 			}
 		}
 	}
@@ -43,6 +49,7 @@ func (c *checker) implicitConformer(im *ast.ImplicitMember, want *Interface) Typ
 		c.errorAt(im, fmt.Sprintf("write the type name, e.g. %s.%s", names[0], name),
 			"'.%s' is ambiguous here: %s implement %s and each has it", name, strings.Join(names, " and "), want)
 	case len(supply) == 1:
+		c.conformNow(supply[0])
 		return supply[0]
 	case len(others) > 0:
 		c.errorAt(im, fmt.Sprintf("write the type name: %s.%s", others[0], name),
@@ -63,39 +70,78 @@ func (c *checker) implicitConformer(im *ast.ImplicitMember, want *Interface) Typ
 // left out: their instances depend on what the program has used so far.
 func (c *checker) otherConformers(want *Interface, args []Type, name string) []Type {
 	var out []Type
-	add := func(t Type, m *Module, pub, internal bool) {
-		if !slices.Contains(args, t) && c.visible(m, pub, internal) && slices.Contains(staticNames(t), name) {
-			out = append(out, t)
-		}
+	usable := func(t Type, base string, m *Module) bool {
+		return !slices.Contains(args, t) && c.nameable(t, base, m) && slices.Contains(staticNames(t), name)
 	}
 	for _, s := range c.info.Structs {
-		if s.conformLater {
-			c.inferFields(s)
-		}
-		if s.generic == nil && s.Decl != nil && implements(s, want) {
-			add(s, s.Module, s.Decl.Pub, s.Decl.Internal)
+		if s.generic == nil && s.Decl != nil && usable(s, s.Name, s.Module) && c.structImplements(s, want) {
+			out = append(out, s)
 		}
 	}
 	for _, e := range c.info.Enums {
-		if e.generic == nil && e.Decl != nil && implements(e, want) {
-			add(e, e.Module, e.Decl.Pub, e.Decl.Internal)
+		if e.generic == nil && e.Decl != nil && usable(e, e.Name, e.Module) && implements(e, want) {
+			out = append(out, e)
 		}
 	}
 	return out
 }
 
-// Reports whether a type of module [m] can be named from the current file.
-func (c *checker) visible(m *Module, pub, internal bool) bool {
-	if m == nil || m == c.mod {
+// Reports whether [s] implements [want]. A struct with fields declared
+// without a type gets its interfaces only once those are worked out, so its
+// declaration is read instead: working them out here could need the very
+// value being checked.
+func (c *checker) structImplements(s *Struct, want *Interface) bool {
+	if !s.conformLater {
+		return implements(s, want)
+	}
+	defer c.enter(s.Decl)()
+	found := false
+	c.withEnv(nil, func() {
+		for _, te := range s.Decl.Interfaces {
+			if isMarker(te) && c.interfaces[te.Name] == nil {
+				continue
+			}
+			if i := c.ifaceRef(te, true, "an interface"); i != nil {
+				c.ifaceMembers(i)
+				found = found || i.Extends(want)
+			}
+		}
+	})
+	return found
+}
+
+// Gives [t], the type `.name` was found on, its interfaces, so its value
+// converts to the one expected. A struct already being worked out is left
+// alone, since its value depends on itself.
+func (c *checker) conformNow(t Type) {
+	if s, ok := t.(*Struct); ok && s.conformLater && s.inference != inferring {
+		c.inferFields(s)
+	}
+}
+
+// Reports whether [t], declared as [base] in module [m], can be named from
+// the current file: declared here or in a module it imports, or exported by
+// one of them.
+func (c *checker) nameable(t Type, base string, m *Module) bool {
+	if m == nil || m == c.mod || c.lookupName(base) == any(t) {
 		return true
 	}
-	if !pub || internal && !samePackage(m, c.mod) {
-		return false
-	}
 	for _, imported := range c.imports {
-		if imported == m {
+		if x := imported.lookupName(base); x == any(t) && c.reachable(t, m) {
 			return true
 		}
 	}
 	return false
+}
+
+// Reports whether [t] of module [m] is visible outside it from here.
+func (c *checker) reachable(t Type, m *Module) bool {
+	var pub, internal bool
+	switch t := t.(type) {
+	case *Struct:
+		pub, internal = t.Decl.Pub, t.Decl.Internal
+	case *Enum:
+		pub, internal = t.Decl.Pub, t.Decl.Internal
+	}
+	return pub && (!internal || samePackage(m, c.mod))
 }

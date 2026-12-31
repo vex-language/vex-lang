@@ -1,6 +1,8 @@
 import "../base"
 import "../theme"
 
+export "../theme" hide Theme
+
 /// A color private to this module.
 enum Shade: base.StateValue<base.Color> {
     blue

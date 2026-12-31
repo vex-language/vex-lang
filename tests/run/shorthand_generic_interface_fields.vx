@@ -1,0 +1,47 @@
+// `.name` through a generic interface in the defaults of fields declared
+// without a type, including the struct that has the name.
+interface StateValue<T> {}
+
+struct Holder {
+    n = pick(.blue)
+    style = Style(background: .blue)
+    tint = tinted(.soft)
+    boxed = Style(background: ByState(.blue))
+}
+
+enum Color: StateValue<Color> {
+    blue
+}
+
+struct Style {
+    background: StateValue<Color>
+}
+
+struct ByState<T>: StateValue<T> {
+    normal: T
+}
+
+// Its own conformance is known only once its field is worked out.
+struct Tint: StateValue<Tint> {
+    alpha = 40
+
+    static let soft = Tint()
+}
+
+// Has no `blue`, so it is never worked out for `.blue` above, and its own
+// default is fine.
+struct Unrelated {
+    n = pick(.blue)
+
+    static let other = 1
+}
+
+fn pick(v: StateValue<Color>) -> int => 1
+
+fn tinted(v: StateValue<Tint>) -> int => 2
+
+fn main() {
+    let holder = Holder()
+    println(holder.n, pick(.blue), holder.tint, Unrelated().n)
+    println(holder.style.background, holder.boxed.background is ByState<Color>)
+}
