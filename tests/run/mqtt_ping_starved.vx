@@ -106,6 +106,9 @@ async fn check(what: string, stallAfterPong: int, stalls: [(int, int)], ms: int)
         await time.sleep(50)
         waited += 50
     }
+    // On standard error, which the expected output leaves out, so a
+    // failure's report shows how long the ping took.
+    eprintln("{what}: waited {waited} ms for the ping")
     println("{what}: pinged {broker.pings > 0}, {seen}")
     await client.disconnect()
     await watch
