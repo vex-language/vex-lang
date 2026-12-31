@@ -119,9 +119,7 @@ func (c *checker) checkCodable() {
 		}
 		back := c.enter(s.Decl)
 		c.checkCodableFields(s.Decl.Name.Name, s.Fields, s.EncodeMethod() != nil && s.DecodeMethod() != nil)
-		if s.generic == nil {
-			c.checkCodableMethods(s, s.Methods)
-		}
+		c.checkCodableMethods(s, s.Methods)
 		back()
 	}
 	for _, e := range enums {
@@ -134,9 +132,7 @@ func (c *checker) checkCodable() {
 		}
 		back := c.enter(e.Decl)
 		c.checkCodableFields(e.Decl.Name.Name, fields, e.EncodeMethod() != nil && e.DecodeMethod() != nil)
-		if e.generic == nil {
-			c.checkCodableMethods(e, e.Methods)
-		}
+		c.checkCodableMethods(e, e.Methods)
 		back()
 	}
 }

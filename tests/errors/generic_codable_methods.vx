@@ -1,0 +1,19 @@
+// A generic type's own encode and decode need the signatures JSON calls,
+// as any other type's do.
+import "vex:json"
+
+struct Box<T: Codable>: Codable {
+    item: T
+    fn encode() -> int => 1
+}
+
+enum Slot<T: Codable>: Codable {
+    full(item: T)
+
+    static fn decode(value: json.Json) -> int => 1
+}
+
+fn main() {}
+
+// error: 7:8: encode must take no parameters and return json.Json, so JSON can use it
+// error: 13:15: decode must be static, take a json.Json and throw json.JsonError, so JSON can use it

@@ -2,8 +2,6 @@ package types
 
 import (
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
@@ -65,12 +63,7 @@ func (c *checker) extensionMarkers(s *Struct) {
 // Checks every extension type: it can't wrap itself, and a `Comparable`
 // one must wrap a value that can be ordered.
 func (c *checker) checkExtensionTypes() {
-	structs := c.info.Structs
-	for _, name := range slices.Sorted(maps.Keys(c.genStructs)) {
-		if t := c.genStructs[name].tmpl; t != nil {
-			structs = append(structs, t)
-		}
-	}
+	structs, _ := c.withTemplates()
 	for _, s := range structs {
 		u := s.Underlying()
 		if u == nil || s.generic != nil && !s.abstract || u == Invalid {

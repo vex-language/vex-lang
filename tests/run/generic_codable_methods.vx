@@ -1,0 +1,23 @@
+// A generic type writes its own encode and decode, naming itself.
+import "vex:json"
+
+struct Bag<T: Codable>: Codable {
+    items: [T]
+    fn encode() -> json.Json => json.Json.text(value: "{items.len} items")
+    static fn decode(value: json.Json) throws(json.JsonError) -> Bag<T> => Bag<T>(items: [])
+}
+
+enum Slot<T: Codable>: Codable {
+    full(item: T)
+
+    fn encode() -> json.Json => json.Json.text(value: "full")
+    static fn decode(value: json.Json) throws(json.JsonError) -> Slot<T> {
+        throw json.JsonError.mismatch(path: "", reason: "a slot can't be read")
+    }
+}
+
+fn main() {
+    println(json.encode(Bag(items: [1, 2])), json.encode(Slot.full(item: 1)))
+    println(try? json.decode<Bag<int>>("\"x\""))
+    println(try? json.decode<Slot<int>>("\"x\""))
+}
