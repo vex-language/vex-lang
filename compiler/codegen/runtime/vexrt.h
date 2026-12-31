@@ -2235,6 +2235,9 @@ VX_FN void vx_release_pages(bool major) {
     for (size_t p = 0; p < vx_pages_len; p++) used += vx_pages[p]->size != 0;
     size_t demand = used + (vx_gc_next - vx_heap_bytes) / VX_PAGE_SIZE + 1;
     if (demand > vx_h.demand) vx_h.demand = demand;
+#ifdef VX_GC_PLANT_NO_RELEASE
+    major = false;
+#endif
     if (!major) return;
     size_t keep = vx_h.demand - used, released = 0;
     vx_h.demand = demand;
@@ -2385,7 +2388,13 @@ VX_FN double vx_median(const double *xs, uint32_t n) {
 // survives stays within [VX_MINOR_BUDGET_NS]. Freestanding heaps, a few
 // hundred KB, keep their fixed budget.
 VX_FN void vx_young_note(const int64_t *phase, size_t survived) {
-#ifndef VX_FREESTANDING
+#ifdef VX_TEST_YOUNG_CAP
+    // For tests of the major rules, which shouldn't depend on how fast the
+    // machine traces: a fixed budget.
+    (void)phase;
+    (void)survived;
+    vx_h.young_cap = (size_t)(VX_TEST_YOUNG_CAP);
+#elif !defined(VX_FREESTANDING)
     if (vx_gc_stress) return;
     // Below this many survivors the trace time is mostly fixed costs. Each
     // array keeps its own ring, since rates skip such collections.
