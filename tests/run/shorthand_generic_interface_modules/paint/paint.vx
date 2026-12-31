@@ -1,0 +1,38 @@
+import "../base"
+import "../theme"
+
+export "../theme" hide Theme
+
+/// A color private to this module.
+enum Shade: base.StateValue<base.Color> {
+    blue
+    navy
+
+    fn resolve(pressed: bool) -> base.Color => .blue
+}
+
+/// A value for each state.
+pub struct ByState<T>: base.StateValue<T> {
+    pub normal: T
+    pub pressed: T? = nil
+
+    pub fn resolve(pressed: bool) -> T {
+        if pressed {
+            return self.pressed ?? normal
+        }
+        return normal
+    }
+}
+
+/// Prints [color] at rest and pressed.
+pub fn background(color: base.StateValue<base.Color>) {
+    println(color.resolve(pressed: false), color.resolve(pressed: true))
+}
+
+/// Prints the colors of the other two sources.
+pub fn others() {
+    let shade: base.StateValue<base.Color> = Shade.navy
+    background(shade)
+    let ink: base.StateValue<base.Color> = theme.Theme.navy
+    background(ink)
+}

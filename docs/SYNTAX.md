@@ -3624,12 +3624,43 @@ let f: Font = .title                       // Font.title
 ```
 
 - A static method is always called: `.gentle()`, not `.gentle`. Instance methods and static members of other types aren't found.
+- Where a generic interface is expected, `.name` belongs to the interface's type argument that implements it, as below.
 - Patterns still name only cases.
 - The values a case carries are read with `match`, not with `.`.
 - Enum values never change after they are created.
 - Each case that carries no values is one read-only object made when compiling, outside the heap, so the collector never scans or frees it and `.fill`, `Size.fill`, `Size(rawValue:)`, `allCases`, JSON decoding and isolate messages give it without allocating. Every use of such a case is the same object: in an enum whose other cases carry values, `Size.fill === Size.fill` is `true`, while two `.fixed(value: 1)` made separately are `==` but not `===`.
 - `==` and `!=` work on enums whose cases carry no values, like `Light`, and on enums that list `Equatable` or `Hashable`, which compare the case and then its values. As with structs, an enum whose cases carry values gets `==` only by listing `Equatable` or defining `operator ==`.
 - `.name` is the name of a value's case as a string, on every enum: `a.name` is `"circle"`. An enum's own `name` member takes its place.
+
+**`.name` through a generic interface.** Where `StateValue<Color>` is expected and `Color` implements it, `.name` is looked up on `Color`. A generic type that implements the interface learns its type arguments from what is expected, so the shorthand works inside it too:
+
+```swift
+interface StateValue<T> {
+    fn resolve(pressed: bool) -> T
+}
+
+enum Color: StateValue<Color> {
+    blue
+    navy
+
+    fn resolve(pressed: bool) -> Color => self
+}
+
+struct ByState<T>: StateValue<T> {
+    normal: T
+    pressed: T
+
+    fn resolve(pressed: bool) -> T => if pressed { self.pressed } else { normal }
+}
+
+fn background(color: StateValue<Color>) { ... }
+
+background(color: .blue)                          // Color.blue
+background(color: ByState(.blue, pressed: .navy)) // ByState<Color>
+```
+
+- Only the interface's type arguments are looked in. A type that implements `StateValue<Color>` without being `Color` is written by name.
+- It is an error when another type that implements the interface also has `name`: a second type argument, or a type that isn't generic and can be named in the file, including one an imported module exports again.
 - Enums define operators the way [structs do](#structs), except `[]=`, since their values never change.
 
 **Raw values.** An enum whose cases carry no values can give each case a fixed `int` or `string`, as in Swift. The raw type comes right after the name, before any interfaces:

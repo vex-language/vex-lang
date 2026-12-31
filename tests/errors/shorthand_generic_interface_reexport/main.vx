@@ -1,0 +1,12 @@
+// A type another module exports again counts against `.name`.
+import "base"
+import "kit"
+
+fn background(color: base.StateValue<base.Color>) {}
+
+fn main() {
+    background(color: .blue)
+    background(color: kit.Theme.blue)
+}
+
+// error: 8:23: '.blue' is ambiguous here: base.Color and theme.Theme implement base.StateValue<base.Color> and each has it
