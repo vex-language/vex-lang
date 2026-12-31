@@ -1450,8 +1450,11 @@ func controlSummary(name, why string) {
 // square: an old list written many times between collections is scanned
 // once, and a long linked chain is traced without rescans.
 func TestCollectionScalesWithLiveHeap(t *testing.T) {
+	if _, err := cc.Command(); err != nil {
+		t.Skip(err)
+	}
 	scanned := func(n int) int {
-		exe := build(t, fmt.Sprintf(`struct Node {
+		src := fmt.Sprintf(`struct Node {
     id: int
     label: string
     kids: [Node] = []
@@ -1473,7 +1476,14 @@ fn main() {
         sum += x.id %% 3
     }
     println(keep.len, sum)
-}`, n))
+}`, n)
+		// A fixed young budget: measured, it follows the runner's speed,
+		// and so does the number of majors, which scan the whole heap
+		// (9.6 times the work at 4 times the objects on windows-latest).
+		exe := filepath.Join(t.TempDir(), "main")
+		if err := cc.CompileWith(generate(t, src), exe, cc.Options{Flags: []string{"-DVX_TEST_YOUNG_CAP=((size_t)8 << 20)"}}); err != nil {
+			t.Fatal(err)
+		}
 		out, errOut, code := execute(t, exe, "", "VEX_GC_STATS=1")
 		if code != 0 || out != fmt.Sprintf("%d 300000\n", n) {
 			t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)

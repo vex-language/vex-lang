@@ -3014,15 +3014,20 @@ __attribute__((noinline)) static void vx_test_fm_minor(uintptr_t d) {
 __attribute__((noinline)) static const char *vx_test_fm_run(vx_test_node **dropped, vx_test_node *volatile *keep) {
     *keep = vx_test_fm_build(dropped);
     vx_collect_full();
-    // A dropped object on a page that waits in its kind's queue, untouched,
-    // and isn't the next one to allocate from.
+    // A dropped object, unmarked and on its page's free list, on a page
+    // that waits in its kind's queue, untouched, and isn't the next one to
+    // allocate from. A stale word may have kept some dropped ones alive.
     vx_test_node *d = NULL;
     vx_page *pg = NULL;
     for (size_t i = 0; i < VX_TEST_NODES / 2 && !d; i++) {
         vx_page *p = vx_page_of((uintptr_t)dropped[i]);
-        if (p && p->queued && !p->touched && p != p->kind->pages) {
-            d = dropped[i];
-            pg = p;
+        if (!p || !p->queued || p->touched || p == p->kind->pages) continue;
+        if (p->marks[(size_t)((char *)dropped[i] - p->start) / p->size] & 1) continue;
+        for (void **q = p->free; q && !d; q = *q) {
+            if ((void *)q == (void *)dropped[i]) {
+                d = dropped[i];
+                pg = p;
+            }
         }
     }
     if (!d) return "setup: no dropped object on a queued page";
