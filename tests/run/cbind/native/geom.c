@@ -172,3 +172,9 @@ void geom_later(void (*cb)(void *ctx, int32_t n), void *ctx) {
 void geom_bounds(const geom_shape *s, geom_rect *out) { *out = s->rect; }
 
 long double geom_precise(void) { return 1.0L; }
+
+bool geom_mask_is_all(enum geom_mask m) { return m == GEOM_MASK_ALL && (uint64_t)m == UINT64_MAX; }
+
+bool geom_mask_top_nibble(enum geom_mask m) { return ((uint64_t)m >> 60) == 0xF; }
+
+enum geom_mask geom_mask_echo(enum geom_mask m) { return m; }

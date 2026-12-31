@@ -66,6 +66,12 @@ void geom_steps(int32_t steps, void (*step)(void *ctx, int32_t i, geom_kind kind
 void geom_data(void (*cb)(void *ctx, const uint8_t *data, int64_t len), void *ctx);
 void geom_later(void (*cb)(void *ctx, int32_t n), void *ctx);
 
+/* Values above the largest int64, which bind as the same 64 bits. */
+enum geom_mask { GEOM_MASK_NONE = 0, GEOM_MASK_HIGH = 0xF000000000000000ull, GEOM_MASK_ALL = UINT64_MAX };
+bool geom_mask_is_all(enum geom_mask m);
+bool geom_mask_top_nibble(enum geom_mask m);
+enum geom_mask geom_mask_echo(enum geom_mask m);
+
 void geom_bounds(const geom_shape *s, geom_rect *out);
 long double geom_precise(void);
 static inline int32_t geom_twice(int32_t x) { return 2 * x; }

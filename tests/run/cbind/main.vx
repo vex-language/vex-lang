@@ -67,4 +67,8 @@ fn main() {
     geom_steps(3, fn(i: int, kind: GeomKind) { println("step", i, kind) })
     geom_data(fn(data: Bytes) { println(data.len, data[2]) })
     geom_later(fn(n: int) { println("later", n) })
+
+    // Enum values above the largest int64 keep their 64 bits through C.
+    println(geom_mask_is_all(.all), geom_mask_is_all(.high), geom_mask_top_nibble(.high), geom_mask_top_nibble(.all), geom_mask_top_nibble(.none))
+    println(geom_mask_echo(.all) == .all, geom_mask_echo(.high) == .high, geom_mask_echo(.none) == .none)
 }
