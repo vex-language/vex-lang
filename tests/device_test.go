@@ -254,7 +254,7 @@ func (d *device) attempt(exe string, stdin []byte, env []string) (_, _ []byte, d
 	case err != nil:
 		return stdout.Bytes(), stderr.Bytes(), true, err
 	case res.TimedOut:
-		return stdout.Bytes(), stderr.Bytes(), false, fmt.Errorf("%s still running after %v, killed", exe, programTimeout)
+		return stdout.Bytes(), stderr.Bytes(), false, fmt.Errorf("%s still running after %v (the limit, from %s), killed", exe, programTimeout, programTimeoutFrom)
 	case res.Code != 0:
 		err = fmt.Errorf("exit status %d", res.Code)
 		if msg := adb.Crash(res.Code); msg != "" {

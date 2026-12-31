@@ -39,8 +39,29 @@ var (
 	serial = flag.String("serial", "", "the Android device to run the examples on with -target android-*, when several are connected (default: $ANDROID_SERIAL)")
 )
 
-// How long a test program may run before [output] kills it.
-const programTimeout = 3 * time.Minute
+// How long a test program may run before [output] kills it: 3 minutes,
+// or $VEX_PROGRAM_TIMEOUT, which CI raises on runners that are slow
+// rather than programs that are. An invalid value stops the run.
+var programTimeout, programTimeoutFrom = func() (time.Duration, string) {
+	d, from, err := parseProgramTimeout(os.Getenv("VEX_PROGRAM_TIMEOUT"))
+	if err != nil {
+		panic(err)
+	}
+	return d, from
+}()
+
+// Returns the program limit that [value] of $VEX_PROGRAM_TIMEOUT sets,
+// with where it came from; empty means the default.
+func parseProgramTimeout(value string) (time.Duration, string, error) {
+	if value == "" {
+		return 3 * time.Minute, "the default", nil
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil || d <= 0 {
+		return 0, "", fmt.Errorf("VEX_PROGRAM_TIMEOUT=%q: want a positive duration such as 8m", value)
+	}
+	return d, "VEX_PROGRAM_TIMEOUT", nil
+}
 
 // Runs [cmd] and returns its standard output, like [exec.Cmd.Output],
 // killing it if it runs longer than [programTimeout] so a hung program
@@ -77,7 +98,7 @@ func output(cmd *exec.Cmd) ([]byte, error) {
 	if !timer.Stop() {
 		<-sampled
 		log, _ := os.ReadFile(turnLog.Name())
-		return stdout.Bytes(), fmt.Errorf("%s still running after %v, killed after asking for its task stacks (in its standard error)\n--- thread stacks\n%s--- SQLite turn log (end)\n%s", cmd.Path, programTimeout, stacks, lastLines(string(log), 40))
+		return stdout.Bytes(), fmt.Errorf("%s still running after %v (the limit, from %s), killed after asking for its task stacks (in its standard error)\n--- thread stacks\n%s--- SQLite turn log (end)\n%s", cmd.Path, programTimeout, programTimeoutFrom, stacks, lastLines(string(log), 40))
 	}
 	return stdout.Bytes(), err
 }
