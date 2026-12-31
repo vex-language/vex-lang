@@ -20,6 +20,7 @@ func fakeXcrun(t *testing.T) (log string) {
 	log = filepath.Join(dir, "log")
 	script := `#!/bin/sh
 echo "$@" >> '` + log + `'
+[ "$2" = "$FAKE_XCRUN_FAIL" ] && exit 1
 case "$*" in
 "simctl list devices --json") echo '{"devices":{"iOS-18-4":[{"name":"mine","udid":"U1","state":"Shutdown"}]}}' ;;
 "simctl list runtimes --json") echo '{"runtimes":[{"identifier":"com.apple.CoreSimulator.SimRuntime.iOS-18-4","platform":"iOS","isAvailable":true}]}' ;;
@@ -62,6 +63,27 @@ func TestNamedSimulatorIsUsed(t *testing.T) {
 	calls, _ := os.ReadFile(log)
 	if want := "simctl list devices --json\nsimctl bootstatus U1 -b\n"; string(calls) != want {
 		t.Errorf("xcrun calls:\n%s\nwant:\n%s", calls, want)
+	}
+}
+
+// A simulator the run was given must work: failing to list or boot it fails
+// the test, in a copy of this test binary, rather than skipping it.
+func TestNamedSimulatorFailures(t *testing.T) {
+	if os.Getenv("FAKE_XCRUN_FAIL") != "" {
+		bootedSimulator(t)
+		return
+	}
+	fakeXcrun(t)
+	for _, c := range []struct{ call, want string }{
+		{"list", "simctl can't list simulators"},
+		{"bootstatus", "booting simulator mine"},
+	} {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestNamedSimulatorFailures$", "-test.v")
+		cmd.Env = append(os.Environ(), "VEX_TEST_SIMULATOR=mine", "FAKE_XCRUN_FAIL="+c.call)
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "--- FAIL") || !strings.Contains(string(out), c.want) {
+			t.Errorf("%s fails: %v\n%s", c.call, err, out)
+		}
 	}
 }
 

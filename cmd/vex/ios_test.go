@@ -125,8 +125,9 @@ fn main() {
 const simulatorEnv = "VEX_TEST_SIMULATOR"
 
 // Returns the identifier of the booted simulator [simulatorEnv] names,
-// booting it when needed. Skips the test when the variable is unset. Tests
-// never create simulators.
+// booting it when needed. Skips the test when the variable is unset, and
+// fails it when the named simulator can't be used. Tests never create
+// simulators.
 func bootedSimulator(t *testing.T) string {
 	t.Helper()
 	want := os.Getenv(simulatorEnv)
@@ -135,7 +136,7 @@ func bootedSimulator(t *testing.T) string {
 	}
 	out, err := exec.Command("xcrun", "simctl", "list", "devices", "--json").Output()
 	if err != nil {
-		t.Skip("simctl can't list simulators")
+		t.Fatalf("simctl can't list simulators: %v", err)
 	}
 	udid, booted, err := chooseSimulator(want, out)
 	if err != nil {
@@ -143,7 +144,7 @@ func bootedSimulator(t *testing.T) string {
 	}
 	if !booted {
 		if out, err := exec.Command("xcrun", "simctl", "bootstatus", udid, "-b").CombinedOutput(); err != nil {
-			t.Skipf("booting simulator %s: %v\n%s", want, err, out)
+			t.Fatalf("booting simulator %s: %v\n%s", want, err, out)
 		}
 	}
 	return udid
@@ -235,8 +236,7 @@ int main(void) {
 `
 
 // Builds [app] as a static library for the simulator, links it into the
-// C host [host] with Xcode's clang and runs it on the simulator [udid]
-// [udid] with [env], returning what it printed to stdout.
+// C host [host] with Xcode's clang and runs it on the simulator [udid] with [env], returning what it printed to stdout.
 func runOnSimulator(t *testing.T, udid, app, host string, env ...string) string {
 	t.Helper()
 	target := cc.Target{OS: "ios", Arch: cc.Host().Arch, Simulator: true}
