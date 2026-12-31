@@ -409,6 +409,11 @@ jobs:
     env:
       CC: clang
       TEST_TIMEOUT: 90m
+      # Each test program's limit (default 3m). Under the full suite's
+      # load, isolates_deep under GC stress ran up to 384 s here (v1.0.0-rc.1,
+      # job 157795067545), and cmd/vex took 3972 s (job 159575644314): the
+      # runner is slow, not the programs (flake ledger rows 61 and 74).
+      VEX_PROGRAM_TIMEOUT: 8m
       # Under the full suite's load, write-turn holders in sqlite_turns and
       # sqlite_concurrent kept the turn 38-51 s on Intel (run 51077048629);
       # ten runs on their own passed (run 51098387464).
