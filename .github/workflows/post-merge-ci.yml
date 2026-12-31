@@ -1,14 +1,24 @@
 name: CI on main
 
 # A merge made with the workflow's token, as auto-merge turned on by the
-# autosubmit workflow makes it, starts no workflows on main, so CI's push
-# run, which a release needs green, would not follow. About every 15
-# minutes (GitHub may run a schedule later) this starts CI on main when
-# main's head commit has no CI run and code changed since the newest
-# commit with one (tools/ci/post-merge.sh). It doesn't depend on any merge
-# event and needs no token beyond the workflow's. Merges close together
-# share one run, on the newest head.
+# autosubmit workflow makes it, starts no workflows on main, not even a
+# pull_request_target one, so CI's push run, which a release needs green,
+# would not follow. Two ways start it instead:
+# - When a pull request's CI run completes (workflow_run, which a person's
+#   push started, so it does fire), tools/ci/after-merge.sh waits a few
+#   minutes at most for an auto-merge, then runs tools/ci/post-merge.sh.
+# - About every 15 minutes (GitHub may run a schedule hours late, or drop
+#   it, when busy: flake ledger row 78) post-merge.sh runs on its own, as
+#   the backstop.
+# post-merge.sh starts CI on main when main's head has no CI run and code
+# changed since the newest commit with one. Merges close together share
+# one run, on the newest head. Neither path checks out or runs a pull
+# request's code: they run the base branch's tools/ci and read the API,
+# and the pull request's values reach them only through env.
 on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
@@ -17,17 +27,35 @@ permissions: {}
 
 jobs:
   dispatch:
+    # A workflow_run for a pull request's CI; any schedule or dispatch.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # One check per finished head commit; a scheduled run shares a group
+    # with the other scheduled and dispatched runs.
+    concurrency:
+      group: ci-on-main-${{ github.event.workflow_run.head_sha || 'schedule' }}
+      cancel-in-progress: false
     permissions:
       actions: write
       contents: read
+      pull-requests: read
     steps:
+      # The base branch's copy of the scripts, never the pull request's;
+      # never add a ref pointing at the pull request's head here.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           sparse-checkout: tools/ci
           persist-credentials: false
+      - name: After a pull request's CI, wait for its auto-merge and start CI on main
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: tools/ci/after-merge.sh
       - name: Start CI on main if its head has none
+        if: github.event_name != 'workflow_run'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
