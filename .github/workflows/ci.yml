@@ -293,10 +293,12 @@ jobs:
           go-version-file: go.mod
       - name: Install OpenSSL headers for vex:crypto, and gdb for the threads of a program that hangs
         run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f; sudo apt-get update && sudo apt-get install -y libssl-dev gdb
-      # Under the sanitizers ./tests takes about 10 minutes, go test's
-      # default limit.
+      # Under the sanitizers ./tests takes 10 to 20 minutes, depending on
+      # the runner: 626-850 s on fast ones, 978-1165 s on slow ones, which
+      # sat within 35 s of the old 20 minute limit (jobs 163048410708,
+      # 163859505608).
       - name: Test generated programs under ASan and UBSan
-        run: go test -count=1 -timeout 20m ./compiler/codegen ./tests
+        run: go test -count=1 -timeout 30m ./compiler/codegen ./tests
       - name: Test async, isolates, sockets, MQTT, HTTP, SQLite and storage under TSan
         env:
           VEX_CFLAGS: -fsanitize=thread -g
