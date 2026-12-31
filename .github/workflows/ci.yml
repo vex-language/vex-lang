@@ -372,13 +372,14 @@ jobs:
   # when the macos-latest job never got a runner (cancelled with no steps
   # and a "not acquired" annotation). A job that started and then timed
   # out or was cancelled is not retried, since that would hide a hung
-  # test. It runs after every macos-latest job, whatever its result: a
-  # check on needs.macos.result skipped it when no runner was acquired, so
-  # the jobs API decides instead.
+  # test. It runs after every macos-latest job, whatever its result, unless
+  # the whole run was cancelled (cancelled() is about the run, not a job):
+  # a check on needs.macos.result skipped it when no runner was acquired,
+  # so the jobs API decides instead.
   macos-gate:
     name: macOS fallback check
     needs: [changes, macos]
-    if: ${{ always() && needs.changes.outputs.code == 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -407,7 +408,7 @@ jobs:
   macos-fallback:
     name: test (macos-15-intel fallback, clang)
     needs: macos-gate
-    if: ${{ always() && needs.macos-gate.outputs.run == 'true' }}
+    if: ${{ !cancelled() && needs.macos-gate.outputs.run == 'true' }}
     runs-on: macos-15-intel
     # Intel runners are slower: cmd/vex alone took more than 45 minutes
     # there (run 51058366289).
