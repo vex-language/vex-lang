@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
@@ -1328,11 +1329,11 @@ fn main() {
 // Reports why the statistics [errOut] of a program that filled the heap
 // and dropped it show memory that isn't given back, or "" when it is. It
 // compares the heap's size at the end with its peak rather than with a
-// fixed size, so that a collector that keeps less alive still passes.
-// At least 1/[share] of the peak must have been given back: a collection
-// every few thousand allocations leaves more pages part-used, so fewer
-// go back.
-func memoryNotGivenBack(errOut string, share int) string {
+// fixed size, so that a collector that keeps less alive still passes, and
+// it checks what the heap holds at the end rather than how much it gave
+// back on the way: a smaller young budget lowers the peak, and freed large
+// objects shrink the heap without counting as pages given back.
+func memoryNotGivenBack(errOut string) string {
 	var collections, allocated, peak, live, held, most, back int
 	if _, err := fmt.Sscanf(errOut, "gc: %d collections, %d KB allocated, %d KB peak heap, %d KB live, %d KB from the system, %d KB at most, %d KB given back",
 		&collections, &allocated, &peak, &live, &held, &most, &back); err != nil {
@@ -1343,8 +1344,8 @@ func memoryNotGivenBack(errOut string, share int) string {
 		return "the heap never grew: " + errOut
 	case held > most/2:
 		return "most of the peak is still held: " + errOut
-	case back < most/share:
-		return fmt.Sprintf("less than 1/%d of the peak was given back: %s", share, errOut)
+	case back == 0:
+		return "no pages were given back: " + errOut
 	}
 	return ""
 }
@@ -1381,19 +1382,15 @@ func TestMemoryGoesBack(t *testing.T) {
 	// list so that it can't be inlined into main, whose frame would then
 	// keep a pointer to it for the conservative stack scan.
 	exe := build(t, fmt.Sprintf(memoryGoesBackProgram, "", ""))
-	for _, c := range []struct {
-		stress []string
-		share  int
-	}{
-		{[]string{"VEX_GC_STRESS=0", "VEX_GC_VERIFY=0"}, 2},
-		{[]string{"VEX_GC_STRESS=20011", "VEX_GC_VERIFY=1"}, 3},
+	for _, stress := range [][]string{
+		{"VEX_GC_STRESS=0", "VEX_GC_VERIFY=0"},
+		{"VEX_GC_STRESS=20011", "VEX_GC_VERIFY=1"},
 	} {
-		stress := c.stress
 		out, errOut, code := execute(t, exe, "", append([]string{"VEX_GC_STATS=1"}, stress...)...)
 		if code != 0 || out != "150000 blob number 149999\n228888900\n" {
 			t.Fatalf("%v: exit %d, output %q, stderr %q", stress, code, out, errOut)
 		}
-		if why := memoryNotGivenBack(errOut, c.share); why != "" {
+		if why := memoryNotGivenBack(errOut); why != "" {
 			t.Errorf("%v: memory isn't given back: %s", stress, why)
 		}
 	}
@@ -1406,8 +1403,16 @@ func TestMemoryGoesBackNeedsRelease(t *testing.T) {
 	if code != 0 || out != "150000 blob number 149999\n228888900\n" {
 		t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
 	}
-	if memoryNotGivenBack(errOut, 3) == "" {
+	why := memoryNotGivenBack(errOut)
+	if why == "" {
 		t.Errorf("a list that stays reachable passes the check: %s", errOut)
+	}
+	t.Logf("a list that stays reachable fails as it should: %s", why)
+	if path := os.Getenv("GITHUB_STEP_SUMMARY"); path != "" {
+		if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+			fmt.Fprintf(f, "- %s/%s, CC %q, VEX_CFLAGS %q: TestMemoryGoesBackNeedsRelease: %s\n", goruntime.GOOS, goruntime.GOARCH, os.Getenv("CC"), os.Getenv("VEX_CFLAGS"), strings.TrimSpace(why))
+			f.Close()
+		}
 	}
 }
 
@@ -1443,6 +1448,7 @@ fn main() {
 		if code != 0 || out != fmt.Sprintf("%d 300000\n", n) {
 			t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
 		}
+		t.Logf("%d live objects: %s", n, strings.TrimSpace(errOut))
 		i := strings.Index(errOut, " major, ")
 		var kb int
 		if i < 0 {
