@@ -125,6 +125,9 @@ func threadStacksWithin(pid int, total time.Duration) string {
 	var notes []string
 	for try := 1; try <= 2; try++ {
 		limit := tryLimit(total, try, time.Since(began))
+		if testTryLimits != nil {
+			limit = testTryLimits[try-1]
+		}
 		if limit <= 0 {
 			break
 		}
@@ -144,6 +147,11 @@ func threadStacksWithin(pid int, total time.Duration) string {
 // A command that tests run in place of the stack sampler, or nil for the
 // real one (sample on macOS, gdb on Linux).
 var testSampler []string
+
+// Fixed limits that tests give each try in place of [tryLimit]'s share of
+// the total, or nil, so how many tries run doesn't depend on how long a
+// slow runner takes to kill the first.
+var testTryLimits []time.Duration
 
 // Takes the stacks of [pid] once, within [limit]. Reports whether the
 // sampler was killed at the limit.

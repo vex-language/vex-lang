@@ -49,13 +49,18 @@ func TestThreadStacksReportsAKilledSampler(t *testing.T) {
 		t.Skip("no stack sampler on " + runtime.GOOS)
 	}
 	testSampler = []string{"sleep", "30"}
-	defer func() { testSampler = nil }()
+	// 100 ms for each try whatever the first one's kill took: on a slow
+	// runner it once took 499 ms, which left nothing of the total for a
+	// second try (flake ledger row 64). TestStackTriesStayWithinTheTotal
+	// covers how tryLimit shares the total.
+	testTryLimits = []time.Duration{100 * time.Millisecond, 100 * time.Millisecond}
+	defer func() { testSampler, testTryLimits = nil, nil }()
 	cmd := exec.Command("sleep", "60")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer cmd.Process.Kill()
-	// 200 ms in all: 100 for the first try and the rest for the second.
+	// The total no longer decides the tries; each gets its fixed limit.
 	got := threadStacksWithin(cmd.Process.Pid, 200*time.Millisecond)
 	for _, want := range []string{"try 1: the sampler was killed", "try 2: the sampler was killed", "killed on every try (2)"} {
 		if !strings.Contains(got, want) {
