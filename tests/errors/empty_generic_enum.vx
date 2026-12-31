@@ -1,0 +1,10 @@
+// A generic enum with no cases used as a value has no case to suggest.
+// error: 8:13: 'Nothing' is a type, not a value
+// error: 9:13: can't index a value of type int
+// error: 9:15: 'Nothing' is a type, not a value
+enum Nothing<T> {}
+
+fn main() {
+    let a = Nothing<int>
+    let b = 0[Nothing<int>]
+}
