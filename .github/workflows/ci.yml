@@ -29,6 +29,14 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A push to a pull request cancels that pull request's run still going,
+# which a newer head makes moot. Every other run (main pushes, dispatches)
+# is a group of its own, keyed by its unique run id, and never cancels or
+# waits on another: the green streak and post-merge checks count them all.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # Jobs that need more than read access grant it in their own block.
 permissions:
   contents: read
