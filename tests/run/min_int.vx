@@ -1,0 +1,21 @@
+/// Writes the smallest int everywhere an int literal is allowed.
+const smallest = -9223372036854775808
+const hex = -0x8000000000000000
+const grouped = -9_223_372_036_854_775_808
+
+enum Edge: int { low = -9223372036854775808, next, five = 5 }
+
+fn orSmallest(x: int = -9223372036854775808) -> int => x
+
+fn describe(v: int) -> string => match v {
+    -9223372036854775808 => "smallest"
+    -9223372036854775808..0 => "negative"
+    _ => "other"
+}
+
+fn main() {
+    println(smallest, hex, grouped, orSmallest(), [-9223372036854775808])
+    println(describe(smallest), describe(-1), describe(0))
+    println(Edge.low.rawValue, Edge.next.rawValue, Edge.low)
+    println(Edge(rawValue: smallest), Edge(rawValue: 0))
+}
