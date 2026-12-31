@@ -169,3 +169,25 @@ func TestSaveArtifacts(t *testing.T) {
 		t.Errorf("1.stderr written without a standard error")
 	}
 }
+
+// Every got and want report of a program's output goes through
+// [reportDiff], which keeps the output when a log is cut. The compiler's
+// own diagnostics are the exception.
+func TestReportsKeepOutput(t *testing.T) {
+	byHand := regexp.MustCompile(`t\.(Errorf|Fatalf)\(".*--- want`)
+	files, err := filepath.Glob("*_test.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no test files: %v", err)
+	}
+	for _, file := range files {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(src), "\n") {
+			if byHand.MatchString(line) && !strings.Contains(line, `"errors differ`) && !strings.Contains(line, `"warnings differ`) {
+				t.Errorf("%s:%d: use reportDiff", file, i+1)
+			}
+		}
+	}
+}
