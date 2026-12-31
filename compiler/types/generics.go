@@ -1490,7 +1490,11 @@ func (c *checker) typeArgsValue(e *ast.TypeArgsExpr, want Type) Type {
 	}
 	if g == nil {
 		if eg := c.genEnumRef(e.X); eg != nil {
-			c.errorAt(e, fmt.Sprintf("use one of its cases, e.g. %s<...>.%s", eg.decl.Name.Name, eg.decl.Cases[0].Name.Name), "'%s' is a type, not a value", eg.decl.Name.Name)
+			hint := ""
+			if len(eg.decl.Cases) > 0 {
+				hint = fmt.Sprintf("use one of its cases, e.g. %s<...>.%s", eg.decl.Name.Name, eg.decl.Cases[0].Name.Name)
+			}
+			c.errorAt(e, hint, "'%s' is a type, not a value", eg.decl.Name.Name)
 		} else if ok && id.Module == "" && c.genIfaces[id.Name] != nil && c.lookupVar(id.Name) == nil {
 			c.errorAt(e, "", "'%s' is a type, not a value", id.Name)
 		} else {

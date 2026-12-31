@@ -316,7 +316,12 @@ func (g *gen) rawValueFunc(e *types.Enum) string {
 		for _, cs := range e.Cases {
 			fmt.Fprintf(&b, "case %d: return %s; ", cs.Index, rawLit(cs.Raw))
 		}
-		fmt.Fprintf(&b, "} return %s;", rawLit(e.Cases[0].Raw))
+		// An enum with no cases has no values, so no raw value to fall back on.
+		if len(e.Cases) == 0 {
+			b.WriteString("} " + zeroReturn(e.Raw))
+		} else {
+			fmt.Fprintf(&b, "} return %s;", rawLit(e.Cases[0].Raw))
+		}
 		return b.String()
 	})
 }
