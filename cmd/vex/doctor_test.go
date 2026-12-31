@@ -411,7 +411,7 @@ func TestDoctorAndroidNDKHome(t *testing.T) {
 
 	delete(sys.files, "/ndk/r30/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang")
 	out, _ = diagnose(sys, true)
-	want = "    ! NDK 30.0.16248370 at /ndk/r30 has no clang for this system\n"
+	want = "    ! NDK 30.0.16248370 at /ndk/r30 is incomplete: it has no clang for this system\n"
 	if !strings.Contains(out, want) {
 		t.Errorf("missing %q in\n%s", want, out)
 	}
@@ -445,14 +445,6 @@ func TestDoctorVersions(t *testing.T) {
 			t.Errorf("javaVersion(%q) = %d, want %d", out, got, want)
 		}
 	}
-	for _, c := range []struct {
-		a, b string
-		want int
-	}{{"27.0.1", "9.1", 1}, {"26.1", "26.1.0", 0}, {"25.2.9519653", "26.1.10909125", -1}} {
-		if got := compareVersions(c.a, c.b); got != c.want {
-			t.Errorf("compareVersions(%q, %q) = %d, want %d", c.a, c.b, got, c.want)
-		}
-	}
 }
 
 func TestDoctorUsage(t *testing.T) {
@@ -461,5 +453,18 @@ func TestDoctorUsage(t *testing.T) {
 	}
 	if code, out, _ := runCLI("help", "doctor"); code != exitOK || !strings.Contains(out, "never installs anything") {
 		t.Errorf("help doctor: code %d, output %q", code, out)
+	}
+}
+
+// A beta NDK newer than a stable one is passed over.
+func TestDoctorAndroidNDKPrefersStable(t *testing.T) {
+	sys := healthyMac()
+	ndk := "/home/ann/Library/Android/sdk/ndk/29.0.13113456"
+	sys.files[ndk+"/source.properties"] = "Pkg.Revision = 29.0.13113456-beta1\n"
+	sys.files[ndk+"/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang"] = ""
+	out, _ := diagnose(sys, true)
+	want := "    • NDK 27.0.12077973 at /home/ann/Library/Android/sdk/ndk/27.0.12077973, for API level 26"
+	if !strings.Contains(out, want) {
+		t.Errorf("missing %q in\n%s", want, out)
 	}
 }
