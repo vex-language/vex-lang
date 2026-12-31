@@ -332,6 +332,9 @@ jobs:
           xcrun --find xcodebuild
           xcrun --find swiftc
           xcrun --sdk iphonesimulator --show-sdk-path
+          # Tests only use a simulator they are given; this runner is discarded.
+          sim=$(xcrun simctl create vex-ci 'iPhone 16') && [ -n "$sim" ] || { echo "::error::can't create the CI simulator"; exit 1; }
+          echo "VEX_TEST_SIMULATOR=$sim" >> "$GITHUB_ENV"
       # SQLITE_ALONE moves the SQLite examples out of the full run into a
       # step of their own (flake ledger row 62), which runs even when the
       # full run failed. Remove when row 62's root cause is fixed (lang).
@@ -343,6 +346,10 @@ jobs:
       - name: Test the SQLite examples on their own
         if: ${{ !cancelled() && env.SQLITE_ALONE == '1' }}
         run: go test -count=1 -v -run '^TestExamples$/^sqlite' ./tests
+      # Shows that the simulator tests ran rather than skipped.
+      - name: Test on the iOS Simulator
+        if: ${{ !cancelled() }}
+        run: go test -count=1 -timeout "$TEST_TIMEOUT" -v -run 'Simulator|TestTestArchiveSimulator|TestIOS|TestXcodeApp' ./cmd/vex
       - name: Upload the output of failed tests
         if: failure()
         uses: actions/upload-artifact@v7
@@ -418,6 +425,9 @@ jobs:
           xcrun --find xcodebuild
           xcrun --find swiftc
           xcrun --sdk iphonesimulator --show-sdk-path
+          # Tests only use a simulator they are given; this runner is discarded.
+          sim=$(xcrun simctl create vex-ci 'iPhone 16') && [ -n "$sim" ] || { echo "::error::can't create the CI simulator"; exit 1; }
+          echo "VEX_TEST_SIMULATOR=$sim" >> "$GITHUB_ENV"
       # SQLITE_ALONE moves the SQLite examples out of the full run into a
       # step of their own (flake ledger row 62), which runs even when the
       # full run failed. Remove when row 62's root cause is fixed (lang).
@@ -429,6 +439,10 @@ jobs:
       - name: Test the SQLite examples on their own
         if: ${{ !cancelled() && env.SQLITE_ALONE == '1' }}
         run: go test -count=1 -v -run '^TestExamples$/^sqlite' ./tests
+      # Shows that the simulator tests ran rather than skipped.
+      - name: Test on the iOS Simulator
+        if: ${{ !cancelled() }}
+        run: go test -count=1 -timeout "$TEST_TIMEOUT" -v -run 'Simulator|TestTestArchiveSimulator|TestIOS|TestXcodeApp' ./cmd/vex
       - name: Upload the output of failed tests
         if: failure()
         uses: actions/upload-artifact@v7
