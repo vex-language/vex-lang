@@ -1,0 +1,14 @@
+// A connection belongs to the isolate that opened it: it can't travel on
+// a channel or in a closure an isolate runs, so a write turn is always
+// held on its own isolate's thread.
+import "vex:isolate"
+import "vex:sqlite"
+
+fn main() throws {
+    let db = try sqlite.Database.open(":memory:")
+    let ch = Channel<sqlite.Database>()
+    isolate.spawn(fn() { println(db.inTransaction) })
+}
+
+// error: 9:22: a channel can't carry sqlite.Database: it holds sqlite.Handle, which can't be copied to another isolate
+// error: 10:19: the closure uses 'db', a sqlite.Database: it holds sqlite.Handle, which can't be copied to another isolate

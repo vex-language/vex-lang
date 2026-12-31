@@ -1,0 +1,8 @@
+abandoned with a busy sibling: busy, no progress true, cap false, at least the timeout true, long before 30 s true
+blocked on a channel: busy, no progress true, cap false, at least the timeout true, long before 30 s true
+stepping past the timeout: ok, waited past the timeout true
+computing in a generator: ok, waited past the timeout true
+a generator starting a task: ok, waited past the timeout true
+a generator in a generator starting a task: ok, waited past the timeout true
+a task a generator started, waiting: busy, no progress true, cap false, at least the timeout true, long before 30 s true
+stepping past the cap: busy, no progress false, cap true, at least the timeout true, long before 30 s true
