@@ -29,6 +29,14 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A push to a pull request cancels that pull request's run still going,
+# which a newer head makes moot. Every other run (main pushes, dispatches)
+# is a group of its own, keyed by its unique run id, and never cancels or
+# waits on another: the green streak and post-merge checks count them all.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # Jobs that need more than read access grant it in their own block.
 permissions:
   contents: read
@@ -129,7 +137,7 @@ jobs:
       - name: Check the macOS fallback job matches the macos job
         run: ruby tools/ci/fallback-in-sync.rb
       - name: Check the diff classifier, ci-gate and autosubmit
-        run: tools/ci/changes-test.sh && ruby tools/ci/gate_test.rb && tools/ci/autosubmit-test.sh && ruby tools/ci/autosubmit_if_test.rb && tools/ci/post-merge-test.sh && tools/ci/after-merge-test.sh
+        run: tools/ci/changes-test.sh && tools/ci/superseded-test.sh && ruby tools/ci/gate_test.rb && tools/ci/autosubmit-test.sh && ruby tools/ci/autosubmit_if_test.rb && tools/ci/post-merge-test.sh && tools/ci/after-merge-test.sh
       # Every script stays executable in git: a .sh file or one that starts
       # with #! and is kept as 100644 fails where CI or a user runs it.
       - name: Scripts are executable
@@ -377,6 +385,7 @@ jobs:
       actions: read
       checks: read
       contents: read
+      pull-requests: read
     outputs:
       run: ${{ steps.check.outputs.run }}
     steps:
@@ -386,8 +395,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MACOS_RESULT: ${{ needs.macos.result }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN_HEAD: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
         run: |
           echo "needs.macos.result: $MACOS_RESULT"
+          # A run that a newer head superseded, which always() keeps going
+          # after a cancel, gets no fallback.
+          if tools/ci/superseded.sh; then
+            exit 0
+          fi
           name="test (macos-latest, clang)"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
           id=$(jq -r --arg name "$name" '[.jobs[] | select(.name == $name)] | last | .id' "$RUNNER_TEMP/jobs.json")
@@ -406,6 +424,7 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
+      pull-requests: read
     env:
       CC: clang
       TEST_TIMEOUT: 90m
@@ -414,6 +433,26 @@ jobs:
       # ten runs on their own passed (run 51098387464).
       SQLITE_ALONE: '1'
     steps:
+      # Not in the macos job (tools/ci/fallback-in-sync.rb skips these two):
+      # a fallback whose pull request has a newer head stops before its
+      # tests. One that passed this check runs to the end even if the head
+      # moves on later, since always() keeps it going through a cancel.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: tools/ci
+          persist-credentials: false
+      - name: Stop if the pull request has a newer head
+        id: superseded
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN_HEAD: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          if tools/ci/superseded.sh; then
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
