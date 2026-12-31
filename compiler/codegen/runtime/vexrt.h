@@ -272,6 +272,11 @@ VX_FN inline void vx_leave(vx_frame *f) { vx_top = f->prev; }
     vx_frame vx_fr __attribute__((cleanup(vx_leave))) = {vx_top, (name), 0}; \
     vx_top = &vx_fr
 
+// Comes before a loop, which may never end. Without it the C compiler may
+// drop the writes that fill in the frames, since no code after such a loop
+// reads them, and leave [vx_top] pointing at garbage for the SIGQUIT dump.
+#define VX_KEEP_FRAMES() __atomic_signal_fence(__ATOMIC_SEQ_CST)
+
 // The calls that led to a runtime error or a throw, innermost first. A
 // call repeated by recursion is kept once, with a count.
 #define VX_TRACE_MAX 64
@@ -3448,19 +3453,54 @@ VX_FN void vx_quit_write(const char *s, int len) {
     }
 }
 
-// Prints the calls from the frame [f] out, innermost first.
+// Copies [len] bytes at [from] to [to] through the pipe [probe], and
+// returns false when they can't be read: the kernel reports a bad address
+// where reading it here would crash.
+VX_FN bool vx_quit_read(const int probe[2], void *to, const void *from, size_t len) {
+    ssize_t n = write(probe[1], from, len);
+    return n > 0 && read(probe[0], to, (size_t)n) == n && (size_t)n == len;
+}
+
+// Copies the string [s] into the [size] bytes of [to], cut to fit, or "?"
+// when it can't be read.
+VX_FN void vx_quit_string(const int probe[2], char *to, size_t size, const char *s) {
+    size_t i = 0;
+    while (i + 1 < size && s && vx_quit_read(probe, to + i, s + i, 1)) {
+        if (!to[i]) return;
+        i++;
+    }
+    if (i == 0) to[i++] = '?';
+    to[i] = '\0';
+}
+
+// Prints the calls from the frame [f] out, innermost first. A damaged chain
+// of frames ends the list instead of crashing the dump.
 VX_FN void vx_quit_frames(vx_frame *f) {
-    char buf[512];
-    for (int depth = 0; f && depth < 200; f = f->prev, depth++) {
-        int line = f->line;
-        const char *file = vx_files ? vx_files[line >> 20] : "?";
+    char buf[512], name[256], file[200];
+    int probe[2];
+    if (!f || pipe(probe) != 0) return;
+    for (int depth = 0; f && depth < 200; depth++) {
+        vx_frame frame;
+        if (!vx_quit_read(probe, &frame, f, sizeof frame)) {
+            vx_quit_write("      at ?\n", 11);
+            f = NULL;
+            break;
+        }
+        int line = frame.line;
+        const char *path = NULL;
+        if (vx_files && !vx_quit_read(probe, &path, vx_files + (line >> 20), sizeof path)) path = NULL;
+        vx_quit_string(probe, name, sizeof name, frame.name);
+        vx_quit_string(probe, file, sizeof file, path);
         // The innermost call's line is set only once it calls another.
         int len = (line & 0xFFFFF)
-            ? snprintf(buf, sizeof buf, "      at %s (%s:%d)\n", f->name ? f->name : "?", file, line & 0xFFFFF)
-            : snprintf(buf, sizeof buf, "      at %s (%s)\n", f->name ? f->name : "?", file);
+            ? snprintf(buf, sizeof buf, "      at %s (%s:%d)\n", name, file, line & 0xFFFFF)
+            : snprintf(buf, sizeof buf, "      at %s (%s)\n", name, file);
         if (len > 0) vx_quit_write(buf, len < (int)sizeof buf ? len : (int)sizeof buf - 1);
+        f = frame.prev;
     }
     if (f) vx_quit_write("      ... and more calls\n", 26);
+    close(probe[0]);
+    close(probe[1]);
 }
 
 // Prints the tasks of the running thread: the one running, with the calls
