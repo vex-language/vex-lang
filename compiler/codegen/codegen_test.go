@@ -1408,11 +1408,41 @@ func TestMemoryGoesBackNeedsRelease(t *testing.T) {
 		t.Errorf("a list that stays reachable passes the check: %s", errOut)
 	}
 	t.Logf("a list that stays reachable fails as it should: %s", why)
-	if path := os.Getenv("GITHUB_STEP_SUMMARY"); path != "" {
-		if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
-			fmt.Fprintf(f, "- %s/%s, CC %q, VEX_CFLAGS %q: TestMemoryGoesBackNeedsRelease: %s\n", goruntime.GOOS, goruntime.GOARCH, os.Getenv("CC"), os.Getenv("VEX_CFLAGS"), strings.TrimSpace(why))
-			f.Close()
-		}
+	controlSummary("TestMemoryGoesBackNeedsRelease", why)
+}
+
+// The check in [TestMemoryGoesBack] fails when the collector frees the list
+// but keeps its empty pages: built with VX_GC_PLANT_NO_RELEASE.
+func TestMemoryGoesBackNeedsPageRelease(t *testing.T) {
+	if _, err := cc.Command(); err != nil {
+		t.Skip(err)
+	}
+	exe := filepath.Join(t.TempDir(), "main")
+	if err := cc.CompileWith(generate(t, fmt.Sprintf(memoryGoesBackProgram, "", "")), exe, cc.Options{Flags: []string{"-DVX_GC_PLANT_NO_RELEASE"}}); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut, code := execute(t, exe, "", "VEX_GC_STATS=1", "VEX_GC_STRESS=0", "VEX_GC_VERIFY=0")
+	if code != 0 || out != "150000 blob number 149999\n228888900\n" {
+		t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
+	}
+	why := memoryNotGivenBack(errOut)
+	if why == "" {
+		t.Errorf("a heap that keeps its empty pages passes the check: %s", errOut)
+	}
+	t.Logf("a heap that keeps its empty pages fails as it should: %s", why)
+	controlSummary("TestMemoryGoesBackNeedsPageRelease", why)
+}
+
+// Adds what the planted control [name] did, [why], with the platform and C
+// flags, to the job summary when the tests run on GitHub Actions.
+func controlSummary(name, why string) {
+	path := os.Getenv("GITHUB_STEP_SUMMARY")
+	if path == "" {
+		return
+	}
+	if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+		fmt.Fprintf(f, "- %s/%s, CC %q, VEX_CFLAGS %q: %s: %s\n", goruntime.GOOS, goruntime.GOARCH, os.Getenv("CC"), os.Getenv("VEX_CFLAGS"), name, strings.TrimSpace(why))
+		f.Close()
 	}
 }
 
@@ -1420,8 +1450,11 @@ func TestMemoryGoesBackNeedsRelease(t *testing.T) {
 // square: an old list written many times between collections is scanned
 // once, and a long linked chain is traced without rescans.
 func TestCollectionScalesWithLiveHeap(t *testing.T) {
+	if _, err := cc.Command(); err != nil {
+		t.Skip(err)
+	}
 	scanned := func(n int) int {
-		exe := build(t, fmt.Sprintf(`struct Node {
+		src := fmt.Sprintf(`struct Node {
     id: int
     label: string
     kids: [Node] = []
@@ -1443,7 +1476,14 @@ fn main() {
         sum += x.id %% 3
     }
     println(keep.len, sum)
-}`, n))
+}`, n)
+		// A fixed young budget: measured, it follows the runner's speed,
+		// and so does the number of majors, which scan the whole heap
+		// (9.6 times the work at 4 times the objects on windows-latest).
+		exe := filepath.Join(t.TempDir(), "main")
+		if err := cc.CompileWith(generate(t, src), exe, cc.Options{Flags: []string{"-DVX_TEST_YOUNG_CAP=((size_t)8 << 20)"}}); err != nil {
+			t.Fatal(err)
+		}
 		out, errOut, code := execute(t, exe, "", "VEX_GC_STATS=1")
 		if code != 0 || out != fmt.Sprintf("%d 300000\n", n) {
 			t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)

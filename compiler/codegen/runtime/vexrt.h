@@ -392,9 +392,12 @@ VX_DATA uint8_t vx_class_of[VX_SMALL_MAX / 16 + 1];
 // The objects of one size class and one layout, and the pages they come
 // from. A page holds objects of a single kind, so its layout is stored
 // once, in the page, and allocating sets nothing but the object.
+struct vx_page;
+
 typedef struct {
-    void *free;           // free objects
+    void *free;           // free objects of the page allocated from now
     char *bump, *bump_end; // the unused end of the page allocated from in order
+    struct vx_page *pages; // other pages of the kind with free objects, each holding its own list
 } vx_kind;
 
 // A kind whose objects mix pointers with other words.
@@ -408,7 +411,7 @@ typedef struct {
 // The mixed kinds of a heap that has none yet.
 VX_DATA const vx_mixed vx_no_mixed[VX_MIXED];
 
-typedef struct {
+typedef struct vx_page {
     char *start;
     uint32_t size;    // object size; 0 while the page is unused
     uint32_t count;   // objects that fit
@@ -423,6 +426,16 @@ typedef struct {
     // exact since size * VX_PAGE_SIZE < 2^32.
     uint32_t recip;
     bool released;      // its memory went back to the system
+    // Its free objects while it waits in its kind's [pages], and the next
+    // page there. A page that allocated since the last collection is
+    // [touched]: only those get swept by a minor collection, since the
+    // others can't have changed.
+    // A mark set by a collection also touches the page: a stale word can
+    // mark a free object, which must then leave the free list.
+    void *free;
+    struct vx_page *next_free;
+    bool queued, touched;
+    bool seen; // for [vx_queues_check]
     uint8_t marks[VX_PAGE_SIZE / 16];
 } vx_page;
 
@@ -1160,8 +1173,27 @@ VX_FN void vx_page_format(vx_page *pg, vx_kind *k, size_t cls, uint64_t mask, ui
     pg->mask = mask;
     pg->period = period;
     pg->kind = k;
+    pg->free = NULL;
+    pg->queued = false;
+    pg->touched = true;
     k->bump = pg->start;
     k->bump_end = pg->start + (size_t)pg->count * pg->size;
+}
+
+// Makes the next page of kind [k] that has free objects the one it
+// allocates from, and returns false when it has none.
+VX_FN bool vx_kind_refill(vx_kind *k) {
+    while (k->pages) {
+        vx_page *pg = k->pages;
+        k->pages = pg->next_free;
+        pg->next_free = NULL;
+        pg->queued = false;
+        pg->touched = true;
+        k->free = pg->free;
+        pg->free = NULL;
+        if (k->free) return true;
+    }
+    return false;
 }
 
 // --- Memory from the system ---
@@ -1668,6 +1700,9 @@ VX_FN inline void vx_mark_word(vx_marker *m, uintptr_t p) {
 #endif
         pg->marks[i] = 1;
         pg->live++;
+#ifndef VX_GC_PLANT_NO_MARK_TOUCH
+        pg->touched = true;
+#endif
         if (!pg->atomic) {
             if (h->gray_len == h->gray_cap) h->gray = vx_grow(h->gray, &h->gray_cap, sizeof(vx_span));
             h->gray[h->gray_len++] = (vx_span){pg->start + i * pg->size, vx_page_info(pg)};
@@ -2564,6 +2599,46 @@ VX_FN bool vx_major_due(size_t count) {
 // old objects that died are found even when the old objects stop growing.
 // The rule counts bytes, not minor collections, so a smaller young budget
 // doesn't make majors more frequent.
+// Under VEX_GC_VERIFY, checks every kind's queue of pages: each page in it
+// once, of that kind, queued, with a free object and no marked one on its
+// list; and every queued page in its kind's queue. Returns what's wrong,
+// or NULL.
+VX_FN const char *vx_queue_check(vx_kind *k) {
+    for (vx_page *pg = k->pages; pg; pg = pg->next_free) {
+        if (pg->seen) return "a page is in its kind's queue twice";
+        if (pg->kind != k || !pg->queued || pg->size == 0) return "a page in a kind's queue isn't queued there";
+        if (!pg->free) return "a queued page has no free objects";
+        for (void **q = pg->free; q; q = *q) {
+            size_t i = (size_t)(((uint64_t)((uintptr_t)q - (uintptr_t)pg->start) * pg->recip) >> 32);
+            if (pg->marks[i] & 1) return "a marked object is on a free list";
+        }
+        pg->seen = true;
+    }
+    return NULL;
+}
+
+VX_FN const char *vx_queues_check_why(void) {
+    const char *why = NULL;
+    for (size_t c = 0; c < VX_CLASSES && !why; c++) {
+        for (int a = 0; a < 2 && !why; a++) why = vx_queue_check(&vx_h.kinds[a][c]);
+    }
+    for (size_t i = 0; i < VX_MIXED && vx_h.mixed_len > 0 && !why; i++) why = vx_queue_check(&vx_h.mixed[i].kind);
+    for (size_t p = 0; p < vx_pages_len; p++) {
+        vx_page *pg = vx_pages[p];
+        if (!why && pg->size && pg->queued && !pg->seen) why = "a queued page is in no queue";
+        pg->seen = false;
+    }
+    return why;
+}
+
+VX_FN void vx_queues_check(void) {
+    const char *why = vx_queues_check_why();
+    if (why) {
+        fprintf(stderr, "VEX_GC_VERIFY: after collection %zu: %s\n", vx_gc_count, why);
+        abort();
+    }
+}
+
 __attribute__((noinline))
 VX_FN void vx_collect_now(void) {
     if (!vx_stack_base) return;
@@ -2602,32 +2677,68 @@ VX_FN void vx_collect_now(void) {
     vx_res_sweep();
 
     // Sweep: rebuild the free lists from the unmarked objects, keeping the
-    // marks. A page with nothing live is empty again, and a full one has
-    // nothing to add.
+    // marks, each page its own, and queue the pages that have any on their
+    // kind. A minor collection sweeps only the pages that allocated or got
+    // a mark since the last collection: the others hold old objects and
+    // the free ones their lists already have, and go back in the queues
+    // as they are. A major one sweeps every page. A page with nothing live
+    // is empty again, and a full one has nothing to add. The queues are
+    // rebuilt either way, since a touched page may still be in one.
     for (size_t c = 0; c < VX_CLASSES; c++) {
-        for (int a = 0; a < 2; a++) vx_h.kinds[a][c].free = vx_h.kinds[a][c].bump = vx_h.kinds[a][c].bump_end = NULL;
+        for (int a = 0; a < 2; a++) {
+            vx_kind *k = &vx_h.kinds[a][c];
+            k->free = k->bump = k->bump_end = NULL;
+#ifdef VX_GC_PLANT_NO_QUEUE_RESET
+            if (major)
+#endif
+            k->pages = NULL;
+        }
     }
     if (vx_h.mixed_len > 0) {
-        for (size_t i = 0; i < VX_MIXED; i++) vx_h.mixed[i].kind = (vx_kind){NULL, NULL, NULL};
+        for (size_t i = 0; i < VX_MIXED; i++) {
+            vx_kind *k = &vx_h.mixed[i].kind;
+            k->free = k->bump = k->bump_end = NULL;
+#ifdef VX_GC_PLANT_NO_QUEUE_RESET
+            if (major)
+#endif
+            k->pages = NULL;
+        }
     }
     vx_h.page_scan = 0;
     vx_heap_bytes = 0;
     for (size_t p = 0; p < vx_pages_len; p++) {
         vx_page *pg = vx_pages[p];
         if (pg->size == 0) continue;
+        if (!major && !pg->touched) {
+            vx_heap_bytes += (size_t)pg->live * pg->size;
+#ifndef VX_GC_PLANT_NO_QUEUE_RESET
+            if (pg->queued) {
+                pg->next_free = pg->kind->pages;
+                pg->kind->pages = pg;
+            }
+#endif
+            continue;
+        }
+        pg->touched = false;
+        pg->free = NULL;
+        pg->queued = false;
+        pg->next_free = NULL;
         if (pg->live == 0) {
             pg->size = 0;
             continue;
         }
         vx_heap_bytes += (size_t)pg->live * pg->size;
         if (pg->live == pg->count) continue;
-        void **list = &pg->kind->free;
+        void **list = (void **)&pg->free;
         for (uint32_t i = pg->count; i-- > 0;) {
             if (pg->marks[i]) continue;
             void **obj = (void **)(pg->start + (size_t)i * pg->size);
             *obj = *list;
             *list = obj;
         }
+        pg->next_free = pg->kind->pages;
+        pg->kind->pages = pg;
+        pg->queued = true;
     }
     size_t kept = 0;
     for (size_t i = 0; i < vx_larges_len; i++) {
@@ -2671,7 +2782,10 @@ VX_FN void vx_collect_now(void) {
         if (vx_h.phase_last[i] > vx_h.phase_max[i]) vx_h.phase_max[i] = vx_h.phase_last[i];
     }
     if (vx_h.gc_scanned - scanned > vx_h.scan_max) vx_h.scan_max = vx_h.gc_scanned - scanned;
-    if (vx_gc_verify) vx_verify_copy();
+    if (vx_gc_verify) {
+        vx_verify_copy();
+        vx_queues_check();
+    }
 }
 
 VX_FN void *vx_alloc_large(size_t n, uint64_t mask, size_t esz) {
@@ -2775,7 +2889,7 @@ VX_FN void *vx_alloc_block(size_t n, uint64_t mask, size_t esz) {
         n = vx_class_size[cls];
         uint32_t period = vx_period(mask, esz);
         vx_kind *k = vx_kind_get(h, cls, &mask, &period);
-        if (k->free) {
+        if (k->free || (k->bump == k->bump_end && vx_kind_refill(k))) {
             p = k->free;
             k->free = *(void **)p;
         } else {
@@ -2867,6 +2981,86 @@ VX_FN inline void *vx_alloc_obj(size_t n, uint64_t mask) {
 
 // Allocates [n] bytes that never hold pointers, such as string text.
 VX_FN inline void *vx_alloc_atomic(size_t n) { return vx_alloc_t(n, 0, 1); }
+
+#ifdef VX_TEST_FREE_MARK
+// For tests: a free object that a stale word marks in a minor collection,
+// on a page that didn't allocate since the last one, leaves its page's
+// free list, so the allocator never hands it out marked, as an old object
+// whose young children a minor wouldn't trace. Prints "ok" or what failed.
+typedef struct vx_test_node {
+    struct vx_test_node *next;
+    int64_t n;
+} vx_test_node;
+
+#define VX_TEST_NODES 12000
+
+__attribute__((noinline)) static vx_test_node *vx_test_fm_build(vx_test_node **dropped) {
+    vx_test_node *head = NULL;
+    for (int64_t i = 0; i < VX_TEST_NODES; i++) {
+        vx_test_node *o = vx_alloc_obj(sizeof(vx_test_node), VX_LAYOUT(vx_test_node, VX_FIELD(vx_test_node, next, 1)));
+        o->n = i;
+        if (i % 2) {
+            o->next = head;
+            head = o;
+        } else {
+            dropped[i / 2] = o;
+        }
+    }
+    return head;
+}
+
+// Collects with [d] in a word of a live frame, as a stale pointer.
+__attribute__((noinline)) static void vx_test_fm_minor(uintptr_t d) {
+    volatile uintptr_t stale = d;
+    vx_collect_now();
+    stale = 0;
+}
+
+__attribute__((noinline)) static const char *vx_test_fm_run(vx_test_node **dropped, vx_test_node *volatile *keep) {
+    *keep = vx_test_fm_build(dropped);
+    vx_collect_full();
+    // A dropped object, unmarked and on its page's free list, on a page
+    // that waits in its kind's queue, untouched, and isn't the next one to
+    // allocate from. A stale word may have kept some dropped ones alive.
+    vx_test_node *d = NULL;
+    vx_page *pg = NULL;
+    for (size_t i = 0; i < VX_TEST_NODES / 2 && !d; i++) {
+        vx_page *p = vx_page_of((uintptr_t)dropped[i]);
+        if (!p || !p->queued || p->touched || p == p->kind->pages) continue;
+        if (p->marks[(size_t)((char *)dropped[i] - p->start) / p->size] & 1) continue;
+        for (void **q = p->free; q && !d; q = *q) {
+            if ((void *)q == (void *)dropped[i]) {
+                d = dropped[i];
+                pg = p;
+            }
+        }
+    }
+    if (!d) return "setup: no dropped object on a queued page";
+    size_t di = (size_t)((char *)d - pg->start) / pg->size;
+    vx_kind *k = pg->kind;
+    memset(dropped, 0, sizeof(vx_test_node *) * (VX_TEST_NODES / 2)); // gc: atomic: malloc table
+    vx_test_fm_minor((uintptr_t)d);
+    if (vx_h.last_major) return "setup: the collection was major";
+    if (!(pg->marks[di] & 1)) return "setup: the stale word didn't mark the free object";
+    const char *why = vx_queues_check_why();
+    if (why) return why;
+    size_t count = vx_gc_count;
+    for (size_t n = 0; n < (size_t)VX_TEST_NODES * 8 && vx_gc_count == count; n++) {
+        bool next = k->free == (void *)d || (!k->free && k->bump == k->bump_end && k->pages == pg && pg->free == (void *)d);
+        vx_test_node *o = vx_alloc_obj(sizeof(vx_test_node), VX_LAYOUT(vx_test_node, VX_FIELD(vx_test_node, next, 1)));
+        if (next && o == d && (pg->marks[di] & 1)) return "a marked free object was handed out";
+    }
+    return "ok";
+}
+
+VX_FN void vx_test_free_mark(void) {
+    vx_test_node **dropped = calloc(VX_TEST_NODES / 2, sizeof(vx_test_node *));
+    vx_test_node *volatile keep = NULL;
+    printf("%s\n", vx_test_fm_run(dropped, &keep));
+    keep = NULL;
+    free(dropped);
+}
+#endif
 
 // Allocates [n] bytes of text, a count worked out with ints, stopping with
 // out of memory when no allocation could hold them, as on 32-bit systems
@@ -12159,10 +12353,10 @@ VX_FN void vx_moved_take(vx_moved *mv) {
     vx_pages_len = vx_pages_cap = vx_page_table_cap = vx_larges_len = vx_larges_cap = vx_h.larges_sorted = 0;
     vx_h.chunks_len = vx_h.chunks_cap = 0;
     for (size_t c = 0; c < VX_CLASSES; c++) {
-        for (int a = 0; a < 2; a++) vx_h.kinds[a][c] = (vx_kind){NULL, NULL, NULL};
+        for (int a = 0; a < 2; a++) vx_h.kinds[a][c] = (vx_kind){NULL, NULL, NULL, NULL};
     }
     if (vx_h.mixed_len > 0) {
-        for (size_t i = 0; i < VX_MIXED; i++) vx_h.mixed[i].kind = (vx_kind){NULL, NULL, NULL};
+        for (size_t i = 0; i < VX_MIXED; i++) vx_h.mixed[i].kind = (vx_kind){NULL, NULL, NULL, NULL};
     }
     vx_heap_bytes = vx_h.gc_base = vx_h.page_scan = 0;
     vx_h.rem_len = vx_h.rem_done = 0;
@@ -12276,6 +12470,11 @@ VX_FN void vx_moved_fill(const char *buf, void *out) {
             pg->kind = vx_kind_get(&vx_h, vx_class_of[pg->size / 16], &mask, &period);
             pg->mask = mask;
             pg->period = period;
+            // Swept at the next collection, as if it had just allocated.
+            pg->free = NULL;
+            pg->next_free = NULL;
+            pg->queued = false;
+            pg->touched = true;
         }
         vx_page_add(pg);
     }
