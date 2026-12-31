@@ -9,7 +9,7 @@ A bug a user hit on a phone should be a file the developer opens on the Mac and 
 Record and replay is hard in most languages because nondeterminism leaks in everywhere: threads share memory, collectors run finalizers at any time, hash tables iterate in a random order, and native code calls back from any thread. Vex already rules most of that out:
 
 - **One thread per isolate, no shared mutable memory.** Values cross between isolates as copies (or, with [shared values](shared-values.md), as immutable regions). Within an isolate, tasks are cooperative and switch only at `await`. So the order of everything an isolate does follows from the order in which outside events reached it. There are no data races to record, which is what makes rr serialise every thread onto one core.
-- **The collector is unobservable.** There are no `weak` references and no finalizers written in Vex. An `extern type`'s release function is C, run after a collection; Vex code never sees it run (see [memory](memory.md)). Maps and sets iterate in insertion order, not hash order. No operation turns an address into a number.
+- **The collector is unobservable.** There are no finalizers written in Vex. The one way a program can see a collection is [`Weak.get`](memory.md#weak-references) returning `nil`, which is recorded as an input. An `extern type`'s release function is C, run after a collection; Vex code never sees it run (see [memory](memory.md)). Maps and sets iterate in insertion order, not hash order. No operation turns an address into a number.
 - **Every outside input already passes through a few places:** the runtime's clock, its random seed, its event loop (`vex_poll`), the standard library's system calls, and the C boundary (`extern fn` results, `export fn` and callback entries).
 - **The UI framework has a headless backend** that applies the same patch stream as UIKit and Android views, so a session from a phone can be shown on the Mac without a simulator (vex-ui's `docs/design/testing.md`).
 
@@ -64,7 +64,7 @@ extern fn gl_draw(count: int32)               // outputs only; replay skips it
 These are invariants for 1.0, each checked by a test that runs a program twice under `--record` and compares the logs:
 
 1. No API exposes an address as a number. An identity hash, if one is ever added, is a per-object counter.
-2. No weak references or finalizers run Vex code. If either is added, the order in which they run is recorded as an input.
+2. Whether each `Weak.get` returned `nil` is recorded and replayed, as it depends on when the collector ran. No finalizers run Vex code; if one is added, the order in which they run is recorded as an input.
 3. Map and set iteration stays in insertion order. Hashing may be seeded per process; the seed is recorded.
 4. Every new standard library function that reads the outside world says, in its implementation, which recording hook it uses. A test lists every C function the runtime calls and fails for one that is neither a hook nor marked deterministic.
 5. Collection timing changes only what `vex:runtime` reports, which is recorded.

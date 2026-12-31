@@ -344,7 +344,7 @@ The other terms get bounds of their own:
 
 Both follow one rule under SATB: **anything the program can reach again through a side table during marking is shaded gray when it is reached, and only the end of a cycle decides what died.**
 
-**Weak references.** A weak reference is a small heap object holding a pointer that the collector doesn't trace (its layout bit is clear), registered in a per-heap weak table.
+**Weak references.** A weak reference is a small heap object holding a pointer that the collector doesn't trace (its layout bit is clear), registered in a per-heap weak table. It is immutable; [memory.md](memory.md#weak-references) describes the lists, the sweep and moved results.
 
 - **Read barrier.** `get()` while `marking` is set shades the target gray if it isn't marked. Without it, the program could read a target the collector hasn't reached, store it into an object already scanned, drop the weak reference, and the collector would free a live object. The barrier is one test of `marking` (the same byte as the write barrier) and a slow path; it runs only in `get()`, never on ordinary loads.
 - **Clearing at the end.** In the end pause, every weak reference whose target is unmarked is cleared. The table is walked in the end pause when it is small (under 10,000 entries, an estimate to tune) and otherwise in slices after marking has ended but before sweeping can reach a target's page: a page holding weak targets isn't swept until its references are cleared, and `get()` on a not-yet-cleared reference whose target is unmarked returns nil, since marking is over and the target is dead.

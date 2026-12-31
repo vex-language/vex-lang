@@ -97,6 +97,9 @@ func (c *checker) notValueReasons(s *Struct, nested bool) []string {
 	if c.identical[s] {
 		why = append(why, "its values are compared with === or !==")
 	}
+	if c.weakHeld[s] {
+		why = append(why, "a Weak holds its values")
+	}
 	if len(s.Fields) == 0 && !d.Union && !d.Extension {
 		why = append(why, "it has no fields")
 	}

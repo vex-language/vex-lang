@@ -56,7 +56,7 @@ type DebugMember struct {
 // the same, such as a function type, gives that text as [fixed] instead.
 func DebugRepr(t types.Type, x string) (expr, fixed string) {
 	switch t.(type) {
-	case *types.FuncType, *types.Future, *types.Channel, *types.Stream:
+	case *types.FuncType, *types.Future, *types.Channel, *types.Weak, *types.Stream:
 		return "", "<" + t.String() + ">"
 	}
 	return repr(t, x), ""
