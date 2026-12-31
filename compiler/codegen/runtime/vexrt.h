@@ -629,15 +629,17 @@ VX_DATA uint64_t vx_turn_ids;
 VX_DATA VX_TLS int vx_sched_depth;  // how deeply the scheduler runs on this thread
 
 // Whether any thread of the process has made a slot. Set once and never
-// cleared, so a program without write turns pays for one plain load per
-// task switch, not for a thread-local one.
+// cleared, so a program without write turns pays for one relaxed load per
+// task switch, a plain load on x86-64 and arm64, not for a thread-local
+// one. A thread that hasn't seen the store yet has no slot of its own to
+// publish to, and a thread with a slot made the store itself.
 VX_DATA int vx_slots_made;
 
 // Publishes [t] as the running task, or no task when it is the main task
 // running the scheduler, or when [t] is NULL. A generator's body runs for
 // the task that asks it for values, so that task is shown in its place.
 VX_FN inline void vx_task_publish(vx_task *t) {
-    if (__builtin_expect(!vx_slots_made, 1)) return;
+    if (__builtin_expect(!__atomic_load_n(&vx_slots_made, __ATOMIC_RELAXED), 1)) return;
     while (t != NULL && t->gen && t->caller != NULL) t = t->caller;
     if (vx_my_slot != NULL) {
         uint64_t v = t == NULL || (t == &vx_main_task && vx_sched_depth > 0) ? 0 : t->turn_id;
