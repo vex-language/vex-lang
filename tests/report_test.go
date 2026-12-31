@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -171,10 +172,13 @@ func TestSaveArtifacts(t *testing.T) {
 }
 
 // Every got and want report of a program's output goes through
-// [reportDiff], which keeps the output when a log is cut. The compiler's
-// own diagnostics are the exception.
+// [reportDiff], which keeps the output when a log is cut. Reports of
+// diagnostics are the exception: the compiler's error and warning lists,
+// and the doc tool's warnings in doc_test.go. Those are text the Go code
+// builds itself, with no program's control bytes in it.
 func TestReportsKeepOutput(t *testing.T) {
-	byHand := regexp.MustCompile(`t\.(Errorf|Fatalf)\(".*--- want`)
+	byHand := regexp.MustCompile(`t\.(Errorf|Fatalf)\(".*--- want|t\.(Errorf|Fatalf)\("(got\\n.*want\\n|.*\\nwant:\\n)`)
+	diagnostics := []string{`"errors differ`, `"warnings differ`, `"warnings:\n`}
 	files, err := filepath.Glob("*_test.go")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no test files: %v", err)
@@ -185,7 +189,8 @@ func TestReportsKeepOutput(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i, line := range strings.Split(string(src), "\n") {
-			if byHand.MatchString(line) && !strings.Contains(line, `"errors differ`) && !strings.Contains(line, `"warnings differ`) {
+			excluded := slices.ContainsFunc(diagnostics, func(d string) bool { return strings.Contains(line, d) })
+			if byHand.MatchString(line) && !excluded {
 				t.Errorf("%s:%d: use reportDiff", file, i+1)
 			}
 		}

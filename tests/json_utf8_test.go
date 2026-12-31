@@ -83,6 +83,6 @@ fn main() throws {
 		"GOOD false false\n" +
 		"  \"hé€\U0001F600\" true\n"
 	if string(out) != want {
-		t.Errorf("got\n%s\nwant\n%s", out, want)
+		reportDiff(t, "output differs", out, []byte(want), stderr.Bytes())
 	}
 }
