@@ -39,7 +39,7 @@ go vet ./...
 go test ./...
 ```
 
-`go test` includes the golden tests: each program in `examples/` runs and its output is compared with the `.out` file next to it. Some tests need extra tools and skip without them, such as Xcode for iOS, the Android NDK for Android and lldb for the debugger.
+`go test` includes the golden tests: each program in `examples/` runs and its output is compared with the `.out` file next to it. Some tests need extra tools and skip without them, such as Xcode for iOS, the Android NDK for Android and lldb for the debugger. Tests that run on the iOS Simulator also skip unless `VEX_TEST_SIMULATOR` holds the name or identifier of a simulator they may boot and use; they never create one.
 
 Speed is the first goal of Vex. A change to code generation, the runtime or the collector that may affect speed, allocations or binary size also runs the benchmarks against their Go equivalents:
 

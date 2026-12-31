@@ -245,7 +245,8 @@ func TestTestArchiveFolders(t *testing.T) {
 }
 
 // A test library for the iOS Simulator, linked into a C host with
-// Xcode's clang, runs its tests on [testSimulator].
+// Xcode's clang, runs its tests on the
+// simulator.
 func TestTestArchiveSimulator(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs programs on the simulator")
