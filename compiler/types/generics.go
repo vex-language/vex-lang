@@ -697,6 +697,32 @@ func (c *checker) structTemplate(g *genericStruct) *Struct {
 	return g.tmpl
 }
 
+// Returns the structs and enums with the templates of every module's
+// generic ones, which are checked in place of their instances.
+func (c *checker) withTemplates() ([]*Struct, []*Enum) {
+	structs := slices.Clip(c.info.Structs)
+	enums := slices.Clip(c.info.Enums)
+	for _, d := range c.decls {
+		back := c.enter(d)
+		switch d := d.(type) {
+		case *ast.StructDecl:
+			if g := c.genStructs[d.Name.Name]; g != nil && g.decl == d {
+				if t := c.structTemplate(g); t != nil {
+					structs = append(structs, t)
+				}
+			}
+		case *ast.EnumDecl:
+			if g := c.genEnums[d.Name.Name]; g != nil && g.decl == d {
+				if t := c.enumTemplate(g); t != nil {
+					enums = append(enums, t)
+				}
+			}
+		}
+		back()
+	}
+	return structs, enums
+}
+
 // Runs [f], which builds something that is kept and never built again,
 // keeping the errors it reports even inside a speculative check.
 func (c *checker) once(f func()) {

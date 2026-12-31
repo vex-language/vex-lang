@@ -2,8 +2,6 @@ package types
 
 import (
 	"fmt"
-	"maps"
-	"slices"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
 )
@@ -114,12 +112,7 @@ func codableHint(t Type) string {
 // Checks the structs and enums that list `Codable`: their fields must be
 // Codable too. Generic types are checked on their templates.
 func (c *checker) checkCodable() {
-	structs := c.info.Structs
-	for _, name := range slices.Sorted(maps.Keys(c.genStructs)) {
-		if t := c.genStructs[name].tmpl; t != nil {
-			structs = append(structs, t)
-		}
-	}
+	structs, enums := c.withTemplates()
 	for _, s := range structs {
 		if s == c.info.Error || s.generic != nil && !s.abstract || !s.Codable() {
 			continue
@@ -130,12 +123,6 @@ func (c *checker) checkCodable() {
 			c.checkCodableMethods(s, s.Methods)
 		}
 		back()
-	}
-	enums := c.info.Enums
-	for _, name := range slices.Sorted(maps.Keys(c.genEnums)) {
-		if t := c.genEnums[name].tmpl; t != nil {
-			enums = append(enums, t)
-		}
 	}
 	for _, e := range enums {
 		if e.generic != nil && !e.abstract || !e.Codable() {
