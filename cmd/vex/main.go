@@ -184,10 +184,10 @@ package.toml follow --target.
   android-armv7     ones (armeabi-v7a) and the x86-64 emulator (x86_64),
   android-x64       built by the clang of the Android NDK, found through
                     ANDROID_NDK_HOME, ANDROID_NDK_ROOT, the newest stable
-                    one in $ANDROID_HOME/ndk or Android Studio's SDK. --min-os is
-                    the API level (default: android-min of the app's
-                    [platforms], else 26). --shared builds lib<name>.so for
-                    System.loadLibrary, with 16 KB pages; its stdout and
+                    one in $ANDROID_HOME/ndk or Android Studio's SDK.
+                    --min-os is the API level (default: android-min of the
+                    app's [platforms], else 26). --shared builds lib<name>.so
+                    for System.loadLibrary, with 16 KB pages; its stdout and
                     stderr go to logcat, tagged with its name. A program runs
                     from adb shell, and tests run on a device with vex test
                     --target. os.target is android. vex:net, vex:http and
