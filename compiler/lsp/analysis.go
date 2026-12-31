@@ -2,7 +2,6 @@ package lsp
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 	"github.com/vex-language/vex-lang/compiler/diag"
 	"github.com/vex-language/vex-lang/compiler/modules"
 	"github.com/vex-language/vex-lang/compiler/packages"
+	"github.com/vex-language/vex-lang/compiler/panics"
 	"github.com/vex-language/vex-lang/compiler/types"
 )
 
@@ -63,7 +63,7 @@ func analyze(target string, overlay map[string]string) (a *analysis) {
 	a = &analysis{files: map[string]*fileInfo{}}
 	defer func() {
 		if r := recover(); r != nil {
-			a.failure = fmt.Errorf("internal error while checking: %v", r)
+			a.failure = errors.New(panics.From(r).Report(modules.Version()))
 		}
 	}()
 	var pkgs map[string]*modules.Package
@@ -145,7 +145,7 @@ func merge[K comparable, V any](to, from map[K]V) {
 func check(prog *modules.Program) (info *types.Info, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			info, err = nil, fmt.Errorf("internal error while checking: %v", r)
+			info, err = nil, errors.New(panics.From(r).Report(modules.Version()))
 		}
 	}()
 	return types.CheckProgram(prog)

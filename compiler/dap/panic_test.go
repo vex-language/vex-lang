@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vex-language/vex-lang/compiler/codegen"
 	"github.com/vex-language/vex-lang/compiler/panics"
 )
 
@@ -103,5 +104,20 @@ func TestReaderPanics(t *testing.T) {
 			}
 			os.Remove(path)
 		})
+	}
+}
+
+// A panic while answering a request, such as inside the compiler, fails
+// it with an internal error and where to report it.
+func TestRequestPanic(t *testing.T) {
+	var out strings.Builder
+	s := &session{trace: newTracer(nil), w: &writer{w: &out, trace: newTracer(nil)}, opts: Options{
+		Build: func(string, string, bool, io.Writer) (string, *codegen.DebugInfo, error) { panic("planted") },
+	}}
+	defer s.shutdown()
+	s.handle(&message{Command: "launch", Arguments: []byte(`{"program":"main.vx"}`)})
+	msg := out.String()
+	if !strings.Contains(msg, "internal error: planted") || !strings.Contains(msg, panics.IssuesURL) || !strings.Contains(msg, "vex-crash-") || strings.Contains(msg, "goroutine ") {
+		t.Errorf("response %s", msg)
 	}
 }

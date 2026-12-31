@@ -13,6 +13,7 @@ import (
 	"github.com/vex-language/vex-lang/compiler/ast"
 	"github.com/vex-language/vex-lang/compiler/diag"
 	"github.com/vex-language/vex-lang/compiler/lexer"
+	"github.com/vex-language/vex-lang/compiler/panics"
 )
 
 // The maximum number of errors reported before parsing stops.
@@ -92,6 +93,7 @@ func markInternal(toks []lexer.Token) {
 // On syntax errors the returned error is a [diag.List] and the tree may be
 // incomplete. Lexical errors are returned without parsing.
 func Parse(f *diag.File) (*ast.File, error) {
+	panics.Plant("parse")
 	toks, docs, err := lexer.Scan(f)
 	if err != nil {
 		return nil, err

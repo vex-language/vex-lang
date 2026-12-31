@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -354,11 +353,8 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) (code int) {
 	defer func() {
 		if r := recover(); r != nil {
-			if w, ok := r.(*panics.Worker); ok {
-				code = internalError(w.Value, w.Stack, stderr)
-				return
-			}
-			code = internalError(r, debug.Stack(), stderr)
+			w := panics.From(r)
+			code = internalError(w.Value, w.Stack, stderr)
 		}
 	}()
 	// -v traces one command; vex called again in the same process, as

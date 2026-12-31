@@ -36,7 +36,7 @@ func Go(report func(*Worker), f func()) {
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				report(&Worker{Value: r, Stack: debug.Stack()})
+				report(From(r))
 			}
 		}()
 		f()
@@ -47,6 +47,15 @@ func Go(report func(*Worker), f func()) {
 type Worker struct {
 	Value any
 	Stack []byte
+}
+
+// Returns the panic [r], just recovered, with the calling goroutine's stack,
+// or with the worker's when [r] was carried from one by [Rethrow].
+func From(r any) *Worker {
+	if w, ok := r.(*Worker); ok {
+		return w
+	}
+	return &Worker{Value: r, Stack: debug.Stack()}
 }
 
 // Returns the value the worker panicked with, as text.
@@ -78,7 +87,7 @@ func (w *Worker) Report(version string) string {
 // first thing in the worker.
 func Catch(w **Worker) {
 	if r := recover(); r != nil {
-		*w = &Worker{Value: r, Stack: debug.Stack()}
+		*w = From(r)
 	}
 }
 

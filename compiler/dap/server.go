@@ -138,7 +138,10 @@ type thread struct {
 func (s *session) handle(m *message) (over bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			s.w.respond(m, nil, fmt.Sprintf("internal error in the debugger: %v; this is a bug in vex, please report it", r))
+			w := panics.From(r)
+			msg := w.Report(modules.Version())
+			s.trace.log("vex", msg+"\n"+string(w.Stack))
+			s.w.respond(m, nil, msg)
 			over = false
 		}
 	}()
