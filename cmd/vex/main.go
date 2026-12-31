@@ -35,7 +35,7 @@ const (
 )
 
 // Where bugs in vex are reported.
-const issuesURL = "https://github.com/vex-language/vex-lang/issues"
+const issuesURL = panics.IssuesURL
 
 // A subcommand such as `vex version`.
 type command struct {
@@ -391,10 +391,9 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 // beside the report, and returns the exit code for it.
 func internalError(r any, stack []byte, stderr io.Writer) int {
 	fmt.Fprintf(stderr, "vex: internal error: %v\nThis is a bug in vex %s. Please report it at %s with the command you ran", r, modules.Version(), issuesURL)
-	if f, err := os.CreateTemp("", "vex-crash-*.txt"); err == nil {
-		fmt.Fprintf(f, "vex %s\nargs: %q\npanic: %v\n\n%s", modules.Version(), os.Args, r, stack)
-		f.Close()
-		fmt.Fprintf(stderr, " and the file %s", f.Name())
+	w := &panics.Worker{Value: r, Stack: stack}
+	if path := w.Save(modules.Version()); path != "" {
+		fmt.Fprintf(stderr, " and the file %s", path)
 	}
 	fmt.Fprintln(stderr, ".")
 	return exitInternal

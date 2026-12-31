@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"syscall"
+
+	"github.com/vex-language/vex-lang/compiler/panics"
 )
 
 // The signals that ask vex to stop, caught while vex builds and runs a
@@ -44,8 +46,13 @@ func runForwarding(cmd *exec.Cmd) error {
 		return err
 	}
 	done := make(chan struct{})
-	defer close(done)
-	go func() {
+	forwarded := make(chan *panics.Worker, 1)
+	panics.Go(func(w *panics.Worker) {
+		// The signals act as usual again.
+		signal.Stop(s)
+		forwarded <- w
+	}, func() {
+		panics.Plant("signals")
 		for {
 			select {
 			case sig := <-s:
@@ -57,9 +64,13 @@ func runForwarding(cmd *exec.Cmd) error {
 					cmd.Process.Kill()
 				}
 			case <-done:
+				forwarded <- nil
 				return
 			}
 		}
-	}()
-	return cmd.Wait()
+	})
+	err := cmd.Wait()
+	close(done)
+	panics.Rethrow([]*panics.Worker{<-forwarded})
+	return err
 }

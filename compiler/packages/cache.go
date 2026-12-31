@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/filelock"
+	"github.com/vex-language/vex-lang/compiler/panics"
 )
 
 // The folder inside the cache that keeps the checksum logs' verified tree
@@ -249,14 +250,23 @@ func extractFiles(repo, to string, files []gitFile) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	go func() {
+	var crashed *panics.Worker
+	wrote := make(chan struct{})
+	panics.Go(func(w *panics.Worker) {
+		crashed = w
+		// git ends at the end of its input, so reading its output does too.
+		stdin.Close()
+		close(wrote)
+	}, func() {
+		panics.Plant("cache-batch")
 		w := bufio.NewWriter(stdin)
 		for _, f := range files {
 			fmt.Fprintln(w, f.oid)
 		}
 		w.Flush()
 		stdin.Close()
-	}()
+		close(wrote)
+	})
 	r := bufio.NewReader(stdout)
 	dirs := map[string]bool{}
 	writeErr := func() error {
@@ -308,6 +318,8 @@ func extractFiles(repo, to string, files []gitFile) error {
 	if err := cmd.Wait(); writeErr == nil && err != nil {
 		writeErr = errors.New("git cat-file failed: " + err.Error())
 	}
+	<-wrote
+	panics.Rethrow([]*panics.Worker{crashed})
 	if writeErr != nil {
 		return writeErr
 	}

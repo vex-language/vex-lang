@@ -6,6 +6,7 @@ package lsp
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/vex-language/vex-lang/compiler/diag"
+	"github.com/vex-language/vex-lang/compiler/panics"
 )
 
 // Choices for a [Server].
@@ -78,8 +80,16 @@ func Serve(in io.Reader, out io.Writer, opts Options) error {
 func (s *server) run() error {
 	msgs := make(chan *message, 64)
 	errc := make(chan error, 1)
-	go func() {
+	panics.Go(func(w *panics.Worker) {
+		msg := w.Report(s.opts.Version)
+		for _, method := range []string{"window/showMessage", "window/logMessage"} {
+			s.out.notify(method, map[string]any{"type": 1, "message": msg})
+		}
+		errc <- errors.New(msg)
+		close(msgs)
+	}, func() {
 		for {
+			panics.Plant("lsp-reader")
 			m, err := s.in.read()
 			if err != nil {
 				if _, ok := err.(*rpcError); ok {
@@ -92,7 +102,7 @@ func (s *server) run() error {
 			}
 			msgs <- m
 		}
-	}()
+	})
 	for m := range msgs {
 		if m.Method == "exit" {
 			if s.shutdown {

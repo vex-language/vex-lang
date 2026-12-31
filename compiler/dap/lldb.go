@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/vex-language/vex-lang/compiler/panics"
 )
 
 // The commands lldb runs for the adapter, loaded into its script
@@ -158,7 +160,7 @@ func findLLDB(path string) (string, error) {
 
 // Starts lldb at [path] and loads the adapter's commands, writing the
 // script into the folder [dir] and logging the traffic to [trace].
-func startLLDB(path, dir string, trace *tracer) (*lldb, error) {
+func startLLDB(path, dir string, trace *tracer, crashed func(*panics.Worker)) (*lldb, error) {
 	script := filepath.Join(dir, "vexdap.py")
 	if err := os.WriteFile(script, []byte(helperScript), 0o644); err != nil {
 		return nil, err
@@ -190,7 +192,15 @@ func startLLDB(path, dir string, trace *tracer) (*lldb, error) {
 		trace.log("vex", "debuginfod: off, "+debuginfodVar+" isn't set")
 	}
 	l := &lldb{cmd: cmd, stdin: stdin, trace: trace, pending: map[int]chan reply{}, done: make(chan struct{})}
-	go l.readReplies(stdout)
+	panics.Go(func(w *panics.Worker) {
+		// Nothing drains lldb's output now, so it can't end by itself.
+		cmd.Process.Kill()
+		crashed(w)
+		close(l.done)
+	}, func() {
+		panics.Plant("dap-lldb")
+		l.readReplies(stdout)
+	})
 	fmt.Fprintf(stdin, "command script import %s\n", strconv.Quote(filepath.ToSlash(script)))
 	if _, err := l.callTimeout(30*time.Second, map[string]any{"cmd": "ping"}); err != nil {
 		l.close()

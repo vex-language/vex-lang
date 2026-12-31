@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/vex-language/vex-lang/compiler/cc"
+	"github.com/vex-language/vex-lang/compiler/panics"
 )
 
 // The folder on a device that runs copy their own folders into.
@@ -454,7 +455,18 @@ func (s *Session) Run(c Cmd) (Result, error) {
 		return Result{}, err
 	}
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	// A panic on one of the run's goroutines, raised again on this one.
+	crash := make(chan *panics.Worker, 1)
+	report := func(w *panics.Worker) {
+		select {
+		case crash <- w:
+		default:
+		}
+	}
+	panics.Go(report, func() {
+		panics.Plant("adb-wait")
+		done <- cmd.Wait()
+	})
 	var timeout <-chan time.Time
 	if c.Timeout > 0 {
 		timer := time.NewTimer(c.Timeout)
@@ -471,7 +483,8 @@ func (s *Session) Run(c Cmd) (Result, error) {
 	// signaled it, so either is sent again until it finds the program or
 	// the run ends.
 	kill := func(sig string) {
-		go func() {
+		panics.Go(report, func() {
+			panics.Plant("adb-kill")
 			for {
 				if n, err := s.signal(scope, sig, killTimeout); err == nil && n > 0 {
 					return
@@ -482,11 +495,19 @@ func (s *Session) Run(c Cmd) (Result, error) {
 				case <-time.After(100 * time.Millisecond):
 				}
 			}
-		}()
+		})
 	}
 	for {
 		select {
+		case w := <-crash:
+			cmd.Process.Kill()
+			panic(w)
 		case err := <-done:
+			select {
+			case w := <-crash:
+				panic(w)
+			default:
+			}
 			res, err := s.finish(res, err, status)
 			// A stop or a timeout may end adb before the program, and the
 			// signals sent so far may not have reached it.

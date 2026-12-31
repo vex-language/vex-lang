@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/vex-language/vex-lang/compiler/codegen"
+	"github.com/vex-language/vex-lang/compiler/modules"
+	"github.com/vex-language/vex-lang/compiler/panics"
 )
 
 // How [Serve] builds and debugs programs.
@@ -235,7 +237,7 @@ func (s *session) handleLaunch(m *message) {
 		s.w.respond(m, nil, err.Error())
 		return
 	}
-	db, err := startLLDB(path, dir, s.trace)
+	db, err := startLLDB(path, dir, s.trace, s.crashed)
 	if err != nil {
 		s.w.respond(m, nil, err.Error())
 		return
@@ -422,49 +424,79 @@ func (s *session) resume(cmd map[string]any) {
 	s.resumed = make(chan struct{})
 	done := s.resumed
 	s.mu.Unlock()
-	go func() {
-		defer close(done)
+	panics.Go(func(w *panics.Worker) {
+		s.crashed(w)
+		close(done)
+	}, func() {
+		panics.Plant("dap-resume")
+		s.follow(cmd)
+		close(done)
+	})
+}
+
+// Waits for the program resumed with the lldb command [cmd] to stop or
+// end, and tells the editor.
+func (s *session) follow(cmd map[string]any) {
+	for {
+		var st status
+		err := s.db.call(cmd, &st)
+		again := err == nil && st.State == "stopped"
 		for {
-			var st status
-			err := s.db.call(cmd, &st)
-			again := err == nil && st.State == "stopped"
-			for {
-				s.mu.Lock()
-				work := s.pending
-				s.pending = nil
-				if len(work) == 0 {
-					// A pause nobody asked for comes from interrupting
-					// the program for the work just done.
-					again = again && st.Stop.Reason == "pause" && !s.pausing
-					s.interrupted = false
-					s.running = again
-					if !again && st.State == "stopped" {
-						s.pausing = false
-					}
-					s.mu.Unlock()
-					break
+			s.mu.Lock()
+			work := s.pending
+			s.pending = nil
+			if len(work) == 0 {
+				// A pause nobody asked for comes from interrupting
+				// the program for the work just done.
+				again = again && st.Stop.Reason == "pause" && !s.pausing
+				s.interrupted = false
+				s.running = again
+				if !again && st.State == "stopped" {
+					s.pausing = false
 				}
 				s.mu.Unlock()
-				for _, fn := range work {
-					fn()
-				}
+				break
 			}
-			switch {
-			case err != nil:
-				s.output("stderr", "vex dap: "+err.Error()+"\n")
-				s.finish(-1)
-				return
-			case st.State == "exited":
-				s.finish(st.ExitCode)
-				return
-			case again:
-				cmd = map[string]any{"cmd": "continue"}
-				continue
+			s.mu.Unlock()
+			for _, fn := range work {
+				fn()
 			}
-			s.report(st)
-			return
 		}
-	}()
+		switch {
+		case err != nil:
+			s.output("stderr", "vex dap: "+err.Error()+"\n")
+			s.finish(-1)
+			return
+		case st.State == "exited":
+			s.finish(st.ExitCode)
+			return
+		case again:
+			cmd = map[string]any{"cmd": "continue"}
+			continue
+		}
+		s.report(st)
+		return
+	}
+}
+
+// Ends the session after a panic on one of its goroutines, which is a bug
+// in vex: stops the program, shows the message and terminates.
+func (s *session) crashed(w *panics.Worker) {
+	msg := w.Report(modules.Version())
+	s.trace.log("vex", msg+"\n"+string(w.Stack))
+	s.mu.Lock()
+	ended, pid := s.exited, s.pid
+	s.exited, s.running, s.interrupted, s.pending = true, false, false, nil
+	s.mu.Unlock()
+	if !ended && pid > 0 {
+		if p, err := os.FindProcess(pid); err == nil {
+			p.Kill()
+		}
+	}
+	s.output("stderr", "vex dap: "+msg+"\n")
+	if !ended {
+		s.w.event("terminated", nil)
+	}
 }
 
 // Tells the editor where the program stopped.
