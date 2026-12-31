@@ -197,6 +197,15 @@ func NDKClang(ndk string) string {
 // Returns the clang of the Android NDK, or an error naming where it was
 // looked for.
 func androidCompiler(t Target) (string, error) {
+	for _, key := range []string{"ANDROID_NDK_HOME", "ANDROID_NDK_ROOT"} {
+		dir := getenv(key)
+		if isDir(dir) {
+			break
+		}
+		if dir != "" {
+			fmt.Fprintf(os.Stderr, "vex: warning: $%s is %s, which doesn't exist\n", key, dir)
+		}
+	}
 	ndk := FindNDK()
 	if ndk == "" {
 		return "", fmt.Errorf("building for %s needs the Android NDK; install it in Android Studio (SDK Manager > SDK Tools > NDK (Side by side)), or name its folder with $ANDROID_NDK_HOME or $ANDROID_NDK_ROOT (vex also looks in $ANDROID_HOME/ndk and %s)", t, filepath.Join(defaultAndroidSDKLabel(), "ndk"))
