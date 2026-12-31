@@ -20,8 +20,8 @@ jobs:
       # Pinned by commit: it runs with a write token on any pull request.
       - uses: actions/first-interaction@1c4688942c71f71d4f5502a26ea67c331730fa4d # v3.1.0
         with:
-          repo-token: ${{ github.token }}
-          issue-message: |
+          repo_token: ${{ github.token }}
+          issue_message: |
             Thanks for your first issue in Vex, and welcome! [CONTRIBUTING.md](https://github.com/vex-language/vex-lang/blob/main/CONTRIBUTING.md) says how issues are handled, and the form's question about the tools you used is explained in [AI_POLICY.md](https://github.com/vex-language/vex-lang/blob/main/AI_POLICY.md). Someone from the team will reply here.
-          pr-message: |
+          pr_message: |
             Thanks for your first pull request to Vex, and welcome! [CONTRIBUTING.md](https://github.com/vex-language/vex-lang/blob/main/CONTRIBUTING.md) has the checks to run and how a pull request merges: CI's `ci-gate`, then a review (`needs audit`, then `audit ok`), then `autosubmit`. Please answer the form's question about the tools you used; [AI_POLICY.md](https://github.com/vex-language/vex-lang/blob/main/AI_POLICY.md) explains it.

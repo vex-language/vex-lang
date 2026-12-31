@@ -416,12 +416,26 @@ func mustRead(t *testing.T, p string) []byte {
 func TestServerRepliesArePlainText(t *testing.T) {
 	s, _ := keys(t, "sum.example.org")
 	log := startLog(t, s, nil, map[string]string{"example.com/a@1.0.0": h1})
-	for _, path := range []string{"/latest", "/lookup/example.com/a@1.0.0", "/lookup/example.com/%3Cscript%3E@1.0.0"} {
+	for _, c := range []struct {
+		path string
+		want int
+	}{
+		{"/latest", http.StatusOK},
+		{"/lookup/example.com/a@1.0.0", http.StatusNotFound},
+		{"/lookup/example.com/%3Cscript%3E@1.0.0", http.StatusNotFound},
+		// The lookup's reply and its not-found error both echo the request.
+		{"/lookup?key=example.com/a&version=1.0.0", http.StatusOK},
+		{"/lookup?key=%3Cscript%3E&version=1.0.0", http.StatusNotFound},
+	} {
+		path := c.path
 		resp, err := http.Get(log.url + path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
+		if resp.StatusCode != c.want {
+			t.Errorf("%s: status %d, want %d", path, resp.StatusCode, c.want)
+		}
 		if got := resp.Header.Get("Content-Type"); got != "text/plain; charset=utf-8" {
 			t.Errorf("%s: Content-Type %q", path, got)
 		}

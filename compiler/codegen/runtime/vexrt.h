@@ -7676,18 +7676,19 @@ VX_FN HANDLE vx_os_win_start(const char *cmd, HANDLE out) {
     wchar_t *wcmd = vx_utf16_of(cmd);
     wchar_t shell[MAX_PATH];
     // CreateProcessW doesn't look an application name up on PATH, so the
-    // fallback is the full path of the system's cmd.exe; if even that
-    // isn't known, no application name, and the command line names it.
-    wchar_t *app = shell;
+    // fallback is the full path of the system's cmd.exe. Without one the
+    // start fails: a bare "cmd.exe" would be looked for in the current
+    // directory first.
     DWORD n = GetEnvironmentVariableW(L"ComSpec", shell, MAX_PATH);
     if (n == 0 || n >= MAX_PATH) {
         UINT s = GetSystemDirectoryW(shell, MAX_PATH - 8);
         if (s == 0 || s >= MAX_PATH - 8) {
-            wcscpy(shell, L"cmd.exe");
-            app = NULL;
-        } else {
-            wcscat(shell, L"\\cmd.exe");
+            DWORD e = s == 0 ? GetLastError() : ERROR_INSUFFICIENT_BUFFER;
+            free(wcmd);
+            vx_os_win_fail(e);
+            return NULL;
         }
+        wcscat(shell, L"\\cmd.exe");
     }
     size_t len = wcslen(shell) + wcslen(wcmd) + 8;
     wchar_t *line = malloc(len * sizeof(wchar_t));
@@ -7730,7 +7731,7 @@ VX_FN HANDLE vx_os_win_start(const char *cmd, HANDLE out) {
     si.StartupInfo.hStdError = child[2];
     si.lpAttributeList = attrs;
     PROCESS_INFORMATION pi;
-    if (CreateProcessW(app, line, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL, &si.StartupInfo, &pi)) {
+    if (CreateProcessW(shell, line, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL, &si.StartupInfo, &pi)) {
         CloseHandle(pi.hThread);
         proc = pi.hProcess;
     } else {
