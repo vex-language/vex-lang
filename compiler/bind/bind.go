@@ -1200,17 +1200,12 @@ func (b *binder) enumType(e *enum) (string, string) {
 			b.skip(c.name, fmt.Sprintf("it has the value of %s, and the cases of an extern enum need their own values", prev))
 			continue
 		}
-		if c.val == math.MinInt64 {
-			// The smallest int64, or 2^63 unsigned with the same bits: its
-			// negation overflows, so no Vex literal writes it.
-			b.skip(c.name, "its value, -9223372036854775808 (9223372036854775808 unsigned), has the bits of the smallest int64, which no Vex literal can write")
-			continue
-		}
 		seen[c.val] = c.name
 		line := vexNames[i] + " = " + strconv.FormatInt(c.val, 10)
 		if c.big {
 			// Vex literals stop at the largest int64, so the case holds the
-			// same 64 bits as the C value, written as a negative number.
+			// same 64 bits as the C value, written as a negative number:
+			// 2^63 becomes the smallest int64.
 			cv := strconv.FormatUint(uint64(c.val), 10)
 			line += " // " + cv + " in C: the same 64 bits"
 			b.notes = append(b.notes, fmt.Sprintf("%s: the value %s is above the largest int64, so the case holds the same 64 bits as %d", c.name, cv, c.val))
