@@ -29,6 +29,13 @@ updates:
       interval: weekly
     open-pull-requests-limit: 2
     labels: [dependencies, "area: editors"]
+    # typescript-eslint lags TypeScript majors, and @types/vscode must not
+    # be newer than engines.vscode, so both move only on purpose.
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/vscode"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       all:
         patterns: ["*"]
