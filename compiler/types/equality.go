@@ -2,7 +2,6 @@ package types
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 
 	"github.com/vex-language/vex-lang/compiler/ast"
@@ -117,12 +116,7 @@ func hashableField(t Type) bool {
 // Generic types are checked once, on their templates, whose constraints
 // then hold for every instance.
 func (c *checker) checkEquality() {
-	structs := c.info.Structs
-	for _, name := range slices.Sorted(maps.Keys(c.genStructs)) {
-		if t := c.genStructs[name].tmpl; t != nil {
-			structs = append(structs, t)
-		}
-	}
+	structs, enums := c.withTemplates()
 	for _, s := range structs {
 		if s == c.info.Error || s.generic != nil && !s.abstract || !s.Equatable() {
 			continue
@@ -131,12 +125,6 @@ func (c *checker) checkEquality() {
 		back := c.enter(s.Decl)
 		c.checkStructEquality(s)
 		back()
-	}
-	enums := c.info.Enums
-	for _, name := range slices.Sorted(maps.Keys(c.genEnums)) {
-		if t := c.genEnums[name].tmpl; t != nil {
-			enums = append(enums, t)
-		}
 	}
 	for _, e := range enums {
 		if e.generic != nil && !e.abstract {
