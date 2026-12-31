@@ -345,7 +345,7 @@ async fn main() throws {
 	}
 	want := "shell commands failed: 0\nslowest under 2 s: true\n"
 	if string(out) != want {
-		t.Errorf("got\n%s--- want\n%s--- stderr\n%s", out, want, stderr.String())
+		reportDiff(t, "output differs", out, []byte(want), stderr.Bytes())
 	}
 	// Each starter's slowest start, split by phase, on every run.
 	t.Logf("%s", stderr.String())
