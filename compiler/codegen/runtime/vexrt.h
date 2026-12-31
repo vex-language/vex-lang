@@ -1819,6 +1819,10 @@ VX_FN void vx_mark_gray(void) {
 VX_DATA bool vx_gc_verify;           // VEX_GC_VERIFY=1: check every minor collection
 VX_DATA bool vx_move_off;            // VEX_ISOLATE_COPY=1: copy isolate.run results rather than move them
 
+// Where [vx_collect] took its register snapshot, which the stack scan
+// starts from, or NULL outside a collection (docs/design/gc.md).
+VX_DATA VX_TLS const char *vx_scan_lo;
+
 __attribute__((noinline, no_sanitize_address))
 VX_FN void vx_mark_stack(void) {
     // Spill callee-saved registers onto the stack so they are scanned too.
@@ -1850,6 +1854,8 @@ VX_FN void vx_mark_stack(void) {
 #endif
     char here;
     const char *lo = (const char *)&regs < &here ? (const char *)&regs : &here;
+    // From the collection's entry, when it is on this stack.
+    if (vx_scan_lo && vx_scan_lo > lo && vx_scan_lo < vx_stack_base) lo = vx_scan_lo;
     vx_mark_range(lo, vx_stack_base);
 }
 
@@ -2368,11 +2374,46 @@ VX_FN int64_t vx_pause_p99(void) {
     return vx_h.pause_max;
 }
 
+#if !defined(VX_FREESTANDING) && !defined(__arm__) && !defined(VX_SCAN_COLLECTOR_FRAMES)
+#define VX_SCAN_FROM_ENTRY 1
+#endif
+
 // Collects garbage, on a stack cleared of stale pointers below this frame,
 // then releases the C pointers of the values found unreachable.
+//
+// The stack scan starts at this frame's stack pointer, not in the
+// collector's own frames: their pointers are its own working values, such
+// as large objects it looked up, and taken as roots they kept a dropped
+// object alive. __builtin_unwind_init saves every callee-saved register
+// in this frame, so a pointer the program holds in one is scanned there.
+// The setjmp snapshot alone isn't enough: glibc mangles rbp on x86-64 and
+// bionic every callee-saved register on arm64, and a deeper frame's save
+// area is below the scan. The stack pointer, rather than the snapshot's
+// address, takes in the save area wherever the compiler puts it (GCC puts
+// it below the locals on arm64).
 __attribute__((noinline))
 VX_FN void vx_collect(void) {
     if (vx_gc_held) return;
+#ifdef VX_SCAN_FROM_ENTRY
+#ifndef VX_GC_PLANT_SNAPSHOT_ONLY
+    __builtin_unwind_init();
+#endif
+    jmp_buf regs;
+    setjmp(regs);
+    const char *outer = vx_scan_lo, *lo = (const char *)&regs;
+#ifndef VX_GC_PLANT_SNAPSHOT_ONLY
+#if defined(__x86_64__)
+    __asm__ volatile("mov %%rsp, %0" : "=r"(lo));
+#elif defined(__aarch64__)
+    __asm__ volatile("mov %0, sp" : "=r"(lo));
+#elif defined(__i386__)
+    __asm__ volatile("mov %%esp, %0" : "=r"(lo));
+#elif defined(__riscv)
+    __asm__ volatile("mv %0, sp" : "=r"(lo));
+#endif
+#endif
+    vx_scan_lo = lo;
+#endif
     int64_t start = vx_time_ns();
     size_t bytes = vx_heap_bytes, count = vx_gc_count;
 #ifdef VX_FREESTANDING
@@ -2391,6 +2432,9 @@ VX_FN void vx_collect(void) {
     vx_collecting = false;
 #else
     vx_collect_now();
+#endif
+#ifdef VX_SCAN_FROM_ENTRY
+    vx_scan_lo = outer;
 #endif
     vx_res_run();
     if (vx_gc_count != count) vx_pause_note(vx_time_ns() - start, bytes, vx_h.last_major);
@@ -2884,6 +2928,15 @@ VX_FN void *vx_alloc_block(size_t n, uint64_t mask, size_t esz) {
         n = vx_class_size[cls];
         uint32_t period = vx_period(mask, esz);
         vx_kind *k = vx_kind_get(h, cls, &mask, &period);
+#ifndef VX_NO_DEAD_STACK_CLEAR
+        // At each page's end, zero the stack below: allocations happen at
+        // many depths, so one in a shallow frame wipes pointers that
+        // deeper calls left in the dead stack, before later frames are
+        // built over them in slots they never write, where the stack scan
+        // would take them as live. It narrows that window; it can't close
+        // it (docs/design/gc.md).
+        if (!k->free && k->bump == k->bump_end) vx_clear_stack();
+#endif
         if (k->free || (k->bump == k->bump_end && vx_kind_refill(k))) {
             p = k->free;
             k->free = *(void **)p;
@@ -3260,6 +3313,123 @@ VX_FN void vx_rt_collect(void) {
     vx_clear_stack();
     vx_collect_full();
 }
+
+#ifdef VX_TEST_STACK_RESIDUE
+// For tests of the dead-stack clearing: writes a pointer to the largest
+// large object into the dead stack, 1.5 KB below the caller of
+// [vx_test_plant_largest], as a returned call's spills would be.
+__attribute__((noinline)) static void vx_test_plant_at(void *p) {
+    void *volatile pad[64];
+    for (int i = 0; i < 64; i++) pad[i] = p;
+}
+__attribute__((noinline)) void vx_test_plant_largest(void) {
+    char skip[1536];
+    __asm__ volatile("" : : "r"(skip) : "memory");
+    vx_large *big = NULL;
+    for (size_t i = 0; i < vx_larges_len; i++) {
+        if (!big || vx_larges[i]->size > big->size) big = vx_larges[i];
+    }
+    vx_test_plant_at(big ? (void *)(big + 1) : NULL);
+}
+
+// Collects in full from a frame with 3 KB it never writes, where pointers
+// left in the dead stack stay for the stack scan.
+__attribute__((noinline)) void vx_test_collect_in_unwritten(void) {
+    char unwritten[3072];
+    __asm__ volatile("" : : "r"(unwritten) : "memory");
+    vx_collect_full();
+}
+#endif
+
+#ifdef VX_TEST_CALLEE_SAVED
+// For tests of the stack scan's start: collects while the only copy of a
+// pointer to a fresh object is in a callee-saved register that setjmp's
+// snapshot may mangle (rbp on x86-64, x19 on arm64), and prints whether
+// the object survived. [masked] is the pointer XORed with [key].
+#if defined(__x86_64__) && !defined(_WIN32)
+#define VX_TEST_CS_REG "rbp"
+__attribute__((noinline)) static uintptr_t vx_test_cs_collect(uintptr_t masked, uintptr_t key) {
+    void (*fn)(void) = vx_collect;
+    uintptr_t out;
+    __asm__ volatile(
+        "mov %%rsp, %%r12\n"
+        "sub $128, %%rsp\n"
+        "and $-16, %%rsp\n"
+        "push %%rbp\n"
+        "sub $8, %%rsp\n"
+        "mov %1, %%rbp\n"
+        "xor %2, %%rbp\n"
+        "xor %1, %1\n"
+        "call *%3\n"
+        "mov %%rbp, %0\n"
+        "add $8, %%rsp\n"
+        "pop %%rbp\n"
+        "mov %%r12, %%rsp\n"
+        : "=a"(out), "+D"(masked), "+S"(key)
+        : "b"(fn)
+        : "r12", "rcx", "rdx", "r8", "r9", "r10", "r11", "memory", "cc",
+          "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+          "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15");
+    return out;
+}
+#elif defined(__aarch64__)
+#define VX_TEST_CS_REG "x19"
+__attribute__((noinline)) static uintptr_t vx_test_cs_collect(uintptr_t masked, uintptr_t key) {
+    register uintptr_t a __asm__("x0") = masked;
+    register uintptr_t b __asm__("x1") = key;
+    register void (*f)(void) __asm__("x2") = vx_collect;
+    __asm__ volatile(
+        "stp x29, x30, [sp, #-32]!\n"
+        "str x19, [sp, #16]\n"
+        "eor x19, x0, x1\n"
+        "mov x0, #0\n"
+        "blr x2\n"
+        "mov x0, x19\n"
+        "ldr x19, [sp, #16]\n"
+        "ldp x29, x30, [sp], #32\n"
+        : "+r"(a), "+r"(b), "+r"(f)
+        :
+        : "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12",
+          "x13", "x14", "x15", "x16", "x17",
+#ifndef __APPLE__
+          "x18",
+#endif
+          "x30", "memory", "cc",
+          "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10",
+          "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v18", "v19", "v20",
+          "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31");
+    return a;
+}
+#endif
+
+#define VX_TEST_CS_KEY ((uintptr_t)0x5a5a5a5a5a5a5a5aull)
+
+__attribute__((noinline)) static uintptr_t vx_test_cs_make(void) {
+    int64_t *o = vx_alloc_obj(64, 0);
+    o[0] = 4242;
+    return (uintptr_t)o ^ VX_TEST_CS_KEY;
+}
+
+__attribute__((noinline)) static void vx_test_cs_scrub(void) {
+    volatile char z[8192];
+    for (int i = 0; i < 8192; i++) z[i] = 0;
+}
+
+__attribute__((noinline)) void vx_test_callee_saved(void) {
+#ifdef VX_TEST_CS_REG
+    uintptr_t masked = vx_test_cs_make();
+    vx_test_cs_scrub();
+    uintptr_t p = vx_test_cs_collect(masked, VX_TEST_CS_KEY);
+    char *start;
+    size_t size;
+    bool marked, atomic;
+    bool found = vx_object_at(p, &start, &size, &marked, &atomic);
+    printf("%s %s\n", VX_TEST_CS_REG, found && marked && start == (char *)p ? "kept" : "freed");
+#else
+    printf("unsupported\n");
+#endif
+}
+#endif
 
 // An idle collection runs once the bytes allocated since the last
 // collection reach this share of the bytes that start the next one.
