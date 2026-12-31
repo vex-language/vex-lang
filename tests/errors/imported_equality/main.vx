@@ -1,0 +1,10 @@
+// Errors in an imported module's declarations are reported in that
+// module's file, and a bad == where it is written.
+import "shapes"
+
+fn main() {
+    let a = shapes.Plain(n: 1)
+    println(a == a)
+}
+
+// error: 7:13: values of type shapes.Plain can't be compared with ==

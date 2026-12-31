@@ -127,15 +127,10 @@ func (c *checker) checkEquality() {
 		if s == c.info.Error || s.generic != nil && !s.abstract || !s.Equatable() {
 			continue
 		}
-		if s.IdentityEq() {
-			c.checkIdentity(s.Decl.Name.Name, s.Decl.Name, s.Decl.Interfaces, s.Methods, s.Operator("=="))
-			continue
-		}
-		if s.DerivesOrder() && !declares(s.Decl.Interfaces, "Equatable") && !declares(s.Decl.Interfaces, "Hashable") {
-			// Checked with the order, which needs ==.
-			continue
-		}
-		c.checkEqualFields(s.Decl.Name.Name, s.Decl.Name, s.Fields, s.Operator("==") != nil, s.Hashable(), s.Methods)
+		// Errors belong in the file that declares the type.
+		back := c.enter(s.Decl)
+		c.checkStructEquality(s)
+		back()
 	}
 	enums := c.info.Enums
 	for _, name := range slices.Sorted(maps.Keys(c.genEnums)) {
@@ -147,19 +142,39 @@ func (c *checker) checkEquality() {
 		if e.generic != nil && !e.abstract {
 			continue
 		}
-		if e.Decl != nil && c.listsIdentity(e.Decl.Interfaces) || implies(e.Interfaces, "Identity") {
-			c.errorAt(identityAt(e.Decl.Interfaces, e.Decl.Name), "list Equatable to compare the cases and their values", "enum %s can't be Identity: an enum is a value, compared by its case and the values it carries", e.Name)
-			continue
-		}
-		if !e.Equatable() {
-			continue
-		}
-		var fields []*Field
-		for _, cs := range e.Cases {
-			fields = append(fields, cs.Fields...)
-		}
-		c.checkEqualFields(e.Decl.Name.Name, e.Decl.Name, fields, e.Operator("==") != nil, e.Hashable(), e.Methods)
+		back := c.enter(e.Decl)
+		c.checkEnumEquality(e)
+		back()
 	}
+}
+
+// Checks a struct that has ==.
+func (c *checker) checkStructEquality(s *Struct) {
+	if s.IdentityEq() {
+		c.checkIdentity(s.Decl.Name.Name, s.Decl.Name, s.Decl.Interfaces, s.Methods, s.Operator("=="))
+		return
+	}
+	if s.DerivesOrder() && !declares(s.Decl.Interfaces, "Equatable") && !declares(s.Decl.Interfaces, "Hashable") {
+		// Checked with the order, which needs ==.
+		return
+	}
+	c.checkEqualFields(s.Decl.Name.Name, s.Decl.Name, s.Fields, s.Operator("==") != nil, s.Hashable(), s.Methods)
+}
+
+// Checks an enum that lists what gives it ==.
+func (c *checker) checkEnumEquality(e *Enum) {
+	if e.Decl != nil && c.listsIdentity(e.Decl.Interfaces) || implies(e.Interfaces, "Identity") {
+		c.errorAt(identityAt(e.Decl.Interfaces, e.Decl.Name), "list Equatable to compare the cases and their values", "enum %s can't be Identity: an enum is a value, compared by its case and the values it carries", e.Name)
+		return
+	}
+	if !e.Equatable() {
+		return
+	}
+	var fields []*Field
+	for _, cs := range e.Cases {
+		fields = append(fields, cs.Fields...)
+	}
+	c.checkEqualFields(e.Decl.Name.Name, e.Decl.Name, fields, e.Operator("==") != nil, e.Hashable(), e.Methods)
 }
 
 // Checks a struct [name], declared at [at], that compares by identity: it
@@ -170,9 +185,11 @@ func (c *checker) checkIdentity(name string, at ast.Node, listed []*ast.NamedTyp
 		why = "an interface it implements extends Identity"
 	}
 	if eq != nil && eq.Decl != nil {
+		defer c.enter(eq.Decl)()
 		c.errorAt(eq.Decl.Name, "remove this operator ==, or stop listing Identity", "%s compares by identity, since %s, so it can't define operator ==", name, why)
 	}
 	if h := memberOf(methods, "hash", ast.Method); h != nil && h.Decl != nil && len(h.Params) == 0 {
+		defer c.enter(h.Decl)()
 		c.errorAt(h.Decl.Name, "remove fn hash, which identity gives", "%s hashes by identity, since %s, so it can't define fn hash", name, why)
 	}
 }
@@ -193,6 +210,7 @@ func identityAt(list []*ast.NamedType, def ast.Node) ast.Node {
 func (c *checker) checkEqualFields(name string, at ast.Node, fields []*Field, ownEq, hashable bool, methods []*Func) {
 	own := memberOf(methods, "hash", ast.Method)
 	if own != nil && hashMethod(methods) == nil {
+		defer c.enter(own.Decl)()
 		c.errorAt(own.Decl.Name, "write fn hash() -> int", "hash must take no parameters and return int, so maps can use it")
 		return
 	}
