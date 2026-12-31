@@ -992,6 +992,13 @@ func (g *gen) enterFrame(name string) {
 	g.line("VX_ENTER(%s);", cQuote(name))
 }
 
+// Keeps the frames written before a loop, which may never end.
+func (g *gen) keepFrames() {
+	if g.traces {
+		g.line("VX_KEEP_FRAMES();")
+	}
+}
+
 // Returns [code], a call at [line], recording the line in the frame of the
 // function being generated first.
 func (g *gen) atLine(line int, code string) string {
@@ -1615,6 +1622,7 @@ func (g *gen) stmt(s ast.Stmt) {
 		saved := r.save()
 		r.enterLoop(s)
 		g.loopOf(s.Body)
+		g.keepFrames()
 		head := "while (" + cond(g.expr(s.Cond)) + ")"
 		r.assume(s.Cond)
 		g.block(head, s.Body)
@@ -1673,6 +1681,7 @@ func (g *gen) emitStmt(s ast.Stmt) {
 		g.ifStmt(s)
 	case *ast.WhileStmt:
 		g.loopOf(s.Body)
+		g.keepFrames()
 		switch {
 		case len(s.More) > 0 || s.Case != nil:
 			g.whileConds(s)
@@ -1721,6 +1730,7 @@ func (g *gen) emitStmt(s ast.Stmt) {
 		}
 	case *ast.RepeatStmt:
 		g.loopOf(s.Body)
+		g.keepFrames()
 		g.line("do {")
 		g.body(s.Body)
 		g.line("} while (%s);", cond(g.expr(s.Cond)))
