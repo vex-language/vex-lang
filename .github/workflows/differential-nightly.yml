@@ -48,8 +48,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Run the generated programs
@@ -62,7 +62,7 @@ jobs:
           set -o pipefail
           echo "seed base $VEX_DIFF_SEED shard $VEX_DIFF_SHARD"
           go test ./tests -run '^TestGeneratedPrograms$' -count=1 -timeout 110m 2>&1 | tee diff.log
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: generated-${{ matrix.shard }}
@@ -78,8 +78,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Compile the mutants
@@ -92,7 +92,7 @@ jobs:
           set -o pipefail
           echo "seed base $VEX_DIFF_SEED shard $VEX_DIFF_SHARD"
           go test ./tests -run '^TestMutatedPrograms$' -count=1 -timeout 110m 2>&1 | tee mutants.log
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: mutants-${{ matrix.shard }}
