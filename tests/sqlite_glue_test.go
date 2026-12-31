@@ -71,7 +71,7 @@ func TestSqliteGlue(t *testing.T) {
 	// With a steady clock that moves in coarse steps, as Windows' does, a
 	// stalled holder's reported hold still covers the busy timeout; with
 	// the hold measured on that clock instead (VXSQL_PLANT_HELD_STEADY),
-	// some fall short.
+	// holds that cross no 10 s step read as 0 ms, so nearly all fall short.
 	t.Run("held", func(t *testing.T) {
 		for _, planted := range []bool{false, true} {
 			flags := []string{"-DVXSQL_PLANT_COARSE_NOW"}
@@ -87,6 +87,8 @@ func TestSqliteGlue(t *testing.T) {
 			ok, out := check(coarse, "held")
 			if ok == planted {
 				t.Errorf("planted %v: ok %v\n%s", planted, ok, out)
+			} else if planted {
+				t.Logf("planted: %s", strings.TrimSpace(out))
 			}
 		}
 	})
@@ -383,7 +385,7 @@ static void check_clock(void) {
     CHECK(waited_on(1 * MS + 9 * MS / 10, MS * 15 / 100, 500 * MS) < 503 * MS);
 }
 
-// Under a steady clock that moves in 100 ms steps, each of 20 waits on a
+// Under a steady clock that moves in 10 s steps, each of 20 waits on a
 // holder that has just taken the turn and makes no progress reports a
 // hold of at least its busy timeout, as the stall it gave up on was.
 static void check_held(void) {
@@ -408,6 +410,7 @@ static void check_held(void) {
         __atomic_store_n(&release, 1, __ATOMIC_RELEASE);
         pthread_join(t, NULL);
     }
+    if (short_holds > 0) fprintf(stderr, "%d of 20 holds fell short\n", short_holds);
     CHECK(short_holds == 0);
     sqlite3_close_v2(db);
     sqlite3_close_v2(setup);

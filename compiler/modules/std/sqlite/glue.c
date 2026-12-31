@@ -352,9 +352,10 @@ static int64_t vxsql_now(void) {
     clock_gettime(CLOCK_MONOTONIC, &t);
     int64_t ms = (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 #ifdef VXSQL_PLANT_COARSE_NOW
-    // For tests: moves in 100 ms steps, coarser than GetTickCount64's
-    // 15.6 ms, so that a hold measured on it often falls short.
-    ms = ms / 100 * 100;
+    // For tests: moves in 10 s steps, far coarser than GetTickCount64's
+    // 15.6 ms, so that a short hold measured on it reads as 0 ms unless
+    // it crosses a step.
+    ms = ms / 10000 * 10000;
 #endif
     return ms;
 #endif
