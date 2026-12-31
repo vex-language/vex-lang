@@ -1,0 +1,44 @@
+// A started task runs until it waits on something that isn't ready: a
+// receive from a channel that already holds a value, or a read whose data
+// has arrived, finishes before the starter goes on, on every system; a
+// receive from an empty channel lets the starter go on.
+// stress: 20
+import "vex:net"
+
+async fn take(c: Channel<int>, name: string) {
+    let v = await c.receive() ?? -1
+    println("{name} got {v}")
+}
+
+async fn readOne(s: net.Socket) {
+    let data = try await s.read(1) catch e {
+        println("read: {e}")
+        return
+    }
+    println("read {data.len} byte")
+}
+
+async fn main() throws {
+    let ready = Channel<int>()
+    ready.send(1)
+    take(ready, "ready")
+    println("after starting the ready receive")
+    let empty = Channel<int>()
+    take(empty, "empty")
+    println("after starting the empty receive")
+    empty.send(2)
+
+    // One small write arrives in one piece: once its first byte has been
+    // read, the second is there.
+    let l = try await net.listen("127.0.0.1", 0)
+    let ends = try await all([l.accept(), net.connect("127.0.0.1", l.address.port)])
+    l.close()
+    try await ends[1].writeString("xy")
+    let first = try await ends[0].read(1)
+    println("first read {first.len} byte")
+    readOne(ends[0])
+    println("after starting the ready read")
+    ends[0].close()
+    ends[1].close()
+    println("main returns")
+}

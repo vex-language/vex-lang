@@ -3869,6 +3869,7 @@ let first = try await any([fetch("x.com"), fetch("y.com")])   // the first to fi
 ```
 
 - `Future<T>` holds a value of `T` once it is done; `Future<T, E>` can also fail with `E`, which is `Error` or an enum. A future can be stored, passed and awaited any number of times.
+- A started task runs until it waits on something that isn't ready, then its starter goes on. An `await` on something already done, such as a receive from a channel that holds a value or a read whose data has arrived, doesn't wait, on every system. Data that another socket just wrote may still be on its way, and when it arrives depends on the system: code that needs an order waits for it.
 - `await` works on a call of an async function, which runs it here, or on any future. Code that can fail needs `try`, `try?` or `try ... catch` around the await, as with other calls.
 - `all(futures)` gives a future of every value, failing at the first error; with `Future<void>` it gives `Future<void>`. `any(futures)` gives the first to finish.
 - `async fn main()` runs as the first task. The program ends when main is done and nothing else is pending: tasks still running keep it alive, and so do the timers they wait for. A task waiting on a socket, a channel or another future counts as running, on every system. A plain `fn main()` can start tasks too, and they run after it returns.
