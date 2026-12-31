@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/vex-language/vex-lang/compiler/panics"
 )
 
 // Sends what the program writes to its standard output and error, which
@@ -36,12 +38,18 @@ func newOutputTail(dir string, s *session) (*outputTail, string, string, error) 
 		}
 		t.files[i] = f
 	}
-	go t.poll()
+	panics.Go(func(w *panics.Worker) {
+		s.crashed(w)
+		close(t.done)
+	}, func() {
+		panics.Plant("dap-output")
+		t.poll()
+		close(t.done)
+	})
 	return t, paths[0], paths[1], nil
 }
 
 func (t *outputTail) poll() {
-	defer close(t.done)
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	for {
