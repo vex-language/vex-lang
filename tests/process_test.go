@@ -255,19 +255,26 @@ import "vex:time"
 /// end; returns the longest that took, in nanoseconds.
 async fn starter(quick: [string], end: int) throws -> int {
     var slowest = 0
+    var phases = ""
     while time.nanos() < end {
         let t0 = time.nanos()
         let p = try process.start(quick, stdout: .pipe)
+        let t1 = time.nanos()
         let text = try await p.stdout.readAll()
+        let t2 = time.nanos()
         await p.wait()
-        let took = time.nanos() - t0
+        let t3 = time.nanos()
+        let took = t3 - t0
         if took > slowest {
             slowest = took
+            phases = "spawn {(t1 - t0) / 1_000_000} ms, read to the end {(t2 - t1) / 1_000_000} ms, wait {(t3 - t2) / 1_000_000} ms"
         }
         if text.decodeUtf8()?.trim() != "x" {
             println("unexpected output")
         }
     }
+    // Which part of the slowest start took the time, so a slow run says.
+    eprintln("slowest start {slowest / 1_000_000} ms: {phases}")
     return slowest
 }
 
@@ -340,6 +347,8 @@ async fn main() throws {
 	if string(out) != want {
 		t.Errorf("got\n%s--- want\n%s--- stderr\n%s", out, want, stderr.String())
 	}
+	// Each starter's slowest start, split by phase, on every run.
+	t.Logf("%s", stderr.String())
 }
 
 // os.run and os.output start the shell holding the lock vex:process holds
