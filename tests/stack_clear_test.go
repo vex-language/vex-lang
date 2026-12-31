@@ -130,3 +130,56 @@ fn main() {
     println("made {made} MB live {runtime.stats().liveBytes / 1048576} MB")
 }
 `
+
+// A pointer the program holds only in a callee-saved register when it
+// collects keeps its object alive: the collector saves every such register
+// in its entry frame, which the stack scan covers. The register is the one
+// setjmp may mangle: rbp on x86-64 (glibc), x19 on arm64 (bionic). The
+// control (VX_GC_PLANT_SNAPSHOT_ONLY) starts the scan at the setjmp
+// snapshot with no forced saves, as before; whether it loses the object
+// depends on the C library and on whether the compiler happens to save the
+// register in that frame, so its result goes to the job summary, not into
+// the verdict.
+func TestCalleeSavedRegistersAreRoots(t *testing.T) {
+	if _, err := cc.Command(); err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "callee_saved.vx")
+	src := "extern fn calleeSaved() as \"vx_test_callee_saved\"\n\nfn main() {\n    calleeSaved()\n}\n"
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prog, opts, err := compileTraces(path, cc.Target{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, plant := range []string{"", "VX_GC_PLANT_SNAPSHOT_ONLY"} {
+		exe := filepath.Join(dir, "callee-saved-"+or(plant, "plain"))
+		o := opts
+		o.Flags = append(append([]string{}, opts.Flags...), "-DVX_TEST_CALLEE_SAVED")
+		if plant != "" {
+			o.Flags = append(o.Flags, "-D"+plant)
+		}
+		if err := cc.CompileWith(prog, exe, o); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(exe)
+		cmd.Env = append(os.Environ(), "VEX_GC_STRESS=0", "VEX_GC_VERIFY=0")
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("%s: %v\n%s", or(plant, "plain"), err, stderr.String())
+		}
+		got := strings.TrimSpace(stdout.String())
+		switch {
+		case got == "unsupported":
+			t.Skip("no callee-saved register test on this architecture")
+		case plant != "":
+			stepSummary("TestCalleeSavedRegistersAreRoots control " + plant + ": " + got)
+			t.Logf("%s: %s", plant, got)
+		case !strings.HasSuffix(got, " kept"):
+			t.Errorf("an object whose only pointer was in a callee-saved register: got %q, want it kept", got)
+		}
+	}
+}
