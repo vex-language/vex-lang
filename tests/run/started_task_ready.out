@@ -1,0 +1,8 @@
+ready got 1
+after starting the ready receive
+after starting the empty receive
+empty got 2
+first read 1 byte
+read 1 byte
+after starting the ready read
+main returns
