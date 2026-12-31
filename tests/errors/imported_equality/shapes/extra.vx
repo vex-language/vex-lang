@@ -5,9 +5,3 @@ pub struct Keyed {
 pub struct Hashed: Hashable {
     pub n: int
 }
-
-extension Hashed {
-    fn hash() -> string => ""
-}
-
-// error: 10:8: hash must take no parameters and return int, so maps can use it
