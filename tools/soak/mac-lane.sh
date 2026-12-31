@@ -8,7 +8,9 @@
 # Memory is sampled every 5 minutes. The check compares each program's
 # final 12 hours with its hours 12 to 24, windows of the same length (the
 # soak's rule 5); a run of 24 to 47 hours, the rehearsal, compares its
-# final 10 hours with hours 2 to 12 instead. A breach is recorded in
+# final 10 hours with hours 2 to 12 instead. After the check it runs the
+# starved write-turn holder test (tools/soak/starved-holder.sh), which
+# needs this Mac's efficiency cores. A breach is recorded in
 # <out-folder>/records.jsonl, and the lane ends by giving its records to
 # the ledger, which needs gh signed in; without it the lane fails and
 # <out-folder>/ledger-pending.txt says what to run. Stop it at once with
@@ -18,8 +20,14 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 if [ "${1:-}" = stop ]; then
 	[ $# -eq 2 ] || { echo "usage: $0 stop <out-folder>" >&2; exit 2; }
+	# Marks the stop first, so what it ends records no failure.
+	: >"$2/stopped"
 	for f in "$2"/lane.pid "$2"/*.pid; do
 		[ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null
+	done
+	# A process group, such as the starved-holder test's, ends whole.
+	for f in "$2"/*.pgid; do
+		[ -f "$f" ] && kill -TERM -- "-$(cat "$f")" 2>/dev/null
 	done
 	echo "stopped; a stop for the owner is not a red, and the lane's clock restarts when it starts again"
 	exit 0
@@ -38,6 +46,7 @@ else
 	exit 2
 fi
 mkdir -p "$out"
+rm -f "$out/stopped"
 echo $$ >"$out/lane.pid"
 export SOAK_SAMPLE_SECONDS=300
 
@@ -55,6 +64,9 @@ fi
 "$tool" plateau -workload long-running -lane long-running-mac -platform macos-arm64 \
 	-samples "$out/samples.csv" -early "$early" -late "$late" -bound 5 -out "$out/records.jsonl"
 plateau=$?
+# Row 62's starved-holder case runs only on real Apple silicon.
+"$here/starved-holder.sh" "$tool" "$out"
+starved=$?
 rm -f "$out/lane.pid"
 # The ledger exits 1 for reds, which the issues then hold, and 2 when it
 # couldn't run.
@@ -67,4 +79,4 @@ else
 	echo "mac-lane: gh isn't signed in, so the records didn't reach the ledger; run: $ledger" >&2
 	exit 1
 fi
-[ "$status" -eq 0 ] && [ "$plateau" -eq 0 ]
+[ "$status" -eq 0 ] && [ "$plateau" -eq 0 ] && [ "$starved" -eq 0 ]
