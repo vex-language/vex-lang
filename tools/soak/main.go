@@ -424,8 +424,12 @@ func Signature(workload, test, normLine string) string {
 	return hex.EncodeToString(sum[:])[:12]
 }
 
-// readRecords reads every *.jsonl file under dir.
+// readRecords reads every *.jsonl file under dir, which is missing when no
+// job uploaded records.
 func readRecords(dir string) ([]Record, error) {
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	var recs []Record
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
